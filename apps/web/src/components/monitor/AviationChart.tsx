@@ -4,15 +4,25 @@ import type { HistoryPoint } from '../../hooks/useTelemetryHistory';
 import { CHART_MODES, bearingDegrees, clampZoom, deltaWorldX, isLikelyFaaCoverage, project, unproject, validGeo, visibleTiles, type AviationChartMode, type GeoPoint } from '../../telemetry/aviationMap';
 import '../../styles/aviation-chart.css';
 
-interface Props { t: Pick<FlightTelemetry,'latitudeDegrees'|'longitudeDegrees'|'headingDegrees'|'flightPathDegrees'>; initialMode?: AviationChartMode; history: Pick<HistoryPoint,'at'|'latitude'|'longitude'>[]; live: boolean }
+interface Props { routeTrack?:number; t: Pick<FlightTelemetry,'latitudeDegrees'|'longitudeDegrees'|'headingDegrees'|'flightPathDegrees'>; initialMode?: AviationChartMode; history: Pick<HistoryPoint,'at'|'latitude'|'longitude'>[]; live: boolean }
 const valid = (x:number|null|undefined):x is number=>typeof x==='number'&&Number.isFinite(x);
 const fmt=(x:number|null|undefined,digits=2)=>valid(x)?x.toFixed(digits):'—';
 
-export function AviationChart({t,history,live,initialMode='vfr'}:Props) {
+export function AviationChart({t,history,live,routeTrack,initialMode='vfr'}:Props) {
   const aircraft=live && validGeo(t.latitudeDegrees,t.longitudeDegrees)
     ? {latitude:t.latitudeDegrees!,longitude:t.longitudeDegrees!} : null;
   const [mode,setMode]=useState<AviationChartMode>(initialMode);
-  const [zoom,setZoom]=useState(10);
+  const [zoom,setZoom]=useState(()=>{
+    if (routeTrack==null || !aircraft) return 10;
+    const origin=project(aircraft.latitude,aircraft.longitude,10);
+    let span=1;
+    for (const p of history) {
+      if (!validGeo(p.latitude,p.longitude)) continue;
+      const pt=project(p.latitude!,p.longitude!,10);
+      span=Math.max(span,Math.abs(deltaWorldX(pt.x,origin.x,10))/170,Math.abs(pt.y-origin.y)/110);
+    }
+    return clampZoom(initialMode,10-Math.ceil(Math.log2(span)));
+  });
   const [follow,setFollow]=useState(true);
   const [center,setCenter]=useState<GeoPoint|null>(null);
   const [dimensions,setDimensions]=useState({width:480,height:250});
@@ -55,7 +65,7 @@ export function AviationChart({t,history,live,initialMode='vfr'}:Props) {
   for(const p of trace) {
     const q=screen(p.latitude!,p.longitude!);
     if(!Number.isFinite(q.x)||!Number.isFinite(q.y)) continue;
-    track+=`${last && p.at-last.at<=1000 && Math.abs(q.x-last.x)<dimensions.width/2?'L':'M'}${q.x.toFixed(1)} ${q.y.toFixed(1)} `;
+    track+=`${last && (routeTrack!=null || p.at-last.at<=1000) && Math.abs(q.x-last.x)<(routeTrack!=null?128*2**z:dimensions.width/2)?'L':'M'}${q.x.toFixed(1)} ${q.y.toFixed(1)} `;
     last={...q,at:p.at};
   }
   const aircraftScreen=aircraft?screen(aircraft.latitude,aircraft.longitude):null;
@@ -127,6 +137,6 @@ export function AviationChart({t,history,live,initialMode='vfr'}:Props) {
       <div className="xav-attribution">{chart.attribution} · NOT FOR NAVIGATION</div>
       {canDraw&&<div className="xav-zoom-label">Z{z} · {follow?'FOLLOW':'FREE PAN'}</div>}
     </div>
-    <div className="xav-readout"><span>LAT {fmt(aircraft?.latitude,5)}°</span><span>LON {fmt(aircraft?.longitude,5)}°</span><span>TRK {fmt(live?observedTrack:null,1)}°</span><span>FPA {fmt(live?t.flightPathDegrees:null,1)}°</span><span>{trace.length} PTS</span></div>
+    <div className="xav-readout"><span>LAT {fmt(aircraft?.latitude,5)}°</span><span>LON {fmt(aircraft?.longitude,5)}°</span><span>TRK {fmt(live?(routeTrack??observedTrack):null,1)}°</span><span>FPA {fmt(live?t.flightPathDegrees:null,1)}°</span><span>{trace.length} PTS</span></div>
   </div>;
 }

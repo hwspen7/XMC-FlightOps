@@ -100,11 +100,13 @@ The default configuration has `XPLANE_OUTPUT_ENABLED=false`. Monitoring can be u
 
 ### Real-World Flight Operations
 
-[Download Live Flight for Windows x64](https://github.com/hwspen7/XMC-FlightOps/raw/refs/heads/feature/live-flight/downloads/XMC-LiveFlight-Windows-x64.zip) · [SHA-256 checksum](downloads/SHA256SUMS.txt)
+[Download Live and Historical Flight for Windows x64](https://github.com/hwspen7/XMC-FlightOps/raw/refs/heads/feature/live-flight/downloads/XMC-LiveFlight-Windows-x64.zip) · [SHA-256 checksum](downloads/SHA256SUMS.txt)
 
 The Windows package includes the native plugin and compiled application. Install Node.js 24, extract the archive and run **Install.cmd** with X-Plane closed. Start **Start.cmd**, load the stock Laminar Research Boeing 737-800, then open [Live Flight](http://127.0.0.1:3000/?view=desktop&page=live).
 
 [Live Flight](docs/live-flight.md) follows one airborne B738 from adsb.lol in the X-Plane 12 player aircraft. Open the desktop **Real-World Flight Ops** tab to select a flight. Player synchronization requires the updated native plugin and explicit simulator output. Stop requests a pause. Reload the flight before resuming.
+
+[Historical Flight](docs/live-flight.md#historical-flight) loads B738 segments by ICAO hex and UTC date or from a local readsb JSON or gzip file. Preview the route, choose a start time and optionally load Open-Meteo weather. The player follows a smoothed path with estimated attitude. Use the updated plugin for replay controls and regional weather restoration.
 
 ### Optional native plugin
 

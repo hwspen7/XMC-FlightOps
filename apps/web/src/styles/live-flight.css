@@ -49,3 +49,19 @@
 .xlf .xav-readout{font-size:11px}
 .xlf .xav-network{right:auto}
 .xlf-player{margin-top:18px}.xlf-player p{margin-top:5px;color:#cbe6f5}
+.xlf-tabs,.xlf-timeline>div{display:flex;align-items:center;gap:6px}
+.xlf-tabs{background:#061522;padding:4px;border:1px solid #26495f;border-radius:7px}
+.xlf-tabs button{background:transparent;border:0;color:#9fbcd1;padding:0 15px}
+.xlf-tabs button[aria-pressed=true]{background:#18435b;color:#94eaff;opacity:1}
+.xlf .xlf-fields{display:grid;grid-template-columns:100%;margin-bottom:15px;color-scheme:dark}
+.xlf-fields input[type=file]{font-size:12px;height:29px}
+.xlf-fields input::file-selector-button,.xlf-timeline select{background:#14354a;color:#a6e2ff;border:1px solid #31607a;border-radius:4px;padding:5px 10px}
+.xlf-timeline{margin-top:14px;font-size:12px;color:#9cc1d4}
+.xlf-timeline>div{justify-content:space-between}
+.xlf-timeline b{color:#91ebfa;font-size:14px}
+.xlf-timeline input{accent-color:#5cd5ef;cursor:pointer}
+.xlf-weather{padding:16px 0;border-bottom:1px solid #24465b}
+.xlf-weather button{width:100%;margin-top:12px}
+.xlf-weather p,.xlf-weather footer{margin-top:8px}
+.xlf .xlf-fields small{margin-top:7px}
+@media(max-width:900px){.xlf header{gap:12px}}

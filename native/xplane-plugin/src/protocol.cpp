@@ -42,8 +42,8 @@ bool valid_token(std::string_view token) {
     return true;
 }
 std::optional<Command> parse_command(std::string_view packet, std::string_view token) {
-    if (packet.size() > 384 || !valid_token(token)) return std::nullopt;
-    std::array<std::string_view, 12> parts{};
+    if (packet.size() > 768 || !valid_token(token)) return std::nullopt;
+    std::array<std::string_view, 29> parts{};
     std::size_t count = 0, offset = 0;
     while (offset <= packet.size() && count < parts.size()) {
         const auto end = packet.find('|', offset);
@@ -52,7 +52,8 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
         offset = end + 1;
     }
     if (count < 3 || parts[0] != "XMC1" || !token_equals(parts[1], token)) return std::nullopt;
-    if ((count == 11 && parts[2] == "LIVE") || (count == 4 && parts[2] == "LSTOP")) {
+    const bool pose=(count==16 || count==28) && parts[2]=="PATH";
+    if (pose || (count == 11 && parts[2] == "LIVE") || (count == 4 && parts[2] == "LSTOP")) {
         Command cmd{count == 4 ? Operation::LiveStop : Operation::Live};
         auto& f = cmd.live;
         if (!parse_sequence(parts[3], f.session) || !f.session || f.session > 9999999999999ULL) return std::nullopt;
@@ -67,8 +68,18 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
             input >> std::noskipws >> value;
             return input && input.eof() && std::isfinite(value) && value >= min && value <= max;
         };
-        if (!read(5,f.lat,-85,85) || !read(6,f.lon,-180,180) || !read(7,f.msl,0,15500) ||
-            !read(8,f.speed,40,390) || !read(9,f.climb,-61,61) || !read(10,f.track,0,360)) return std::nullopt;
+        if (!read(5,f.lat,-85,85) || !read(6,f.lon,-180,180) || !read(7,f.msl,pose?-500:0,15500) ||
+            !read(8,f.speed,pose?0:40,390) || !read(9,f.climb,-61,61) || !read(10,f.track,0,360)) return std::nullopt;
+        f.pose=pose;
+        if (pose && (!read(11,f.heading,0,360) || !read(12,f.pitch,-20,25) || !read(13,f.bank,-60,60)
+            || !read(14,f.rate,0,4) || !read(15,f.terrain,0,1))) return std::nullopt;
+        f.weather=count==28;
+        if (f.weather) {
+            if (!read(16,f.qnh,800,1100) || !read(17,f.sea_c,-90,65) || !read(18,f.cloud,0,1)
+                || !read(19,f.rain,0,1)) return std::nullopt;
+            for (int j=0;j<4;j++)
+                if (!read(20+2*j,f.wind[j],0,180) || !read(21+2*j,f.direction[j],0,360)) return std::nullopt;
+        }
         return cmd;
     }
     if (count == 3 && parts[2] == "ARM") return Command{Operation::Arm, 0, 0, 0, 0, {}};

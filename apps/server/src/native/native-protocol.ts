@@ -81,9 +81,10 @@ export function parseNativeTelemetry(packet: Buffer, token: string): NativeSampl
     const key = field.slice(0, index);
     const value = field.slice(index + 1);
     if (key === 'live') {
-      const match = /^(ready|busy|unsupported|placing|tracking|stopped|failed):(0|[1-9]\d{0,12})(?::([01]))?$/.exec(value);
+      const match = /^(ready|busy|unsupported|placing|tracking|stopped|failed):(0|[1-9]\d{0,12})(?::([01])(?::([01]))?)?$/.exec(value);
       if (livePlugin || !match) return null;
-      livePlugin = { state: match[1] as NonNullable<NativeSample['livePlugin']>['state'], session: Number(match[2]), stockB738: match[3] === '1' };
+      livePlugin = { state: match[1] as NonNullable<NativeSample['livePlugin']>['state'], session: Number(match[2]), stockB738: match[3] === '1',
+        ...(match[4] ? {replay:true,weather:match[4]==='1'} : {}) };
       continue;
     }
     if (key === 'armError') {

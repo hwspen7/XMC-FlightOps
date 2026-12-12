@@ -15,3 +15,4 @@ int XPLMGetDatavi(XPLMDataRef,int*,int,int);
 int XPLMGetDatab(XPLMDataRef,void*,int,int);
 void XPLMSetDatad(XPLMDataRef,double);
 void XPLMSetDatavi(XPLMDataRef,int*,int,int);
+void XPLMSetDatavf(XPLMDataRef,float*,int,int);

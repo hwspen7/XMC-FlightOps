@@ -1,6 +1,14 @@
-import type { LiveAircraft, LiveFlightStatus, LivePoint, SimulatorStatus } from '@xplane/shared';
+import { loadHistory, type Leg } from './history';
+import { fetchWeather, weatherAt, windHeading } from './weather';
+import type {
+  HistoricalWeather,
+  LiveAircraft,
+  LiveFlightStatus,
+  LivePoint,
+  SimulatorStatus,
+} from '@xplane/shared';
 import { AdsbSource, ConnectionError, FRESH_MS, POLL_MS } from './source';
-import { DELAY_MS, Trajectory } from './trajectory';
+import { DELAY_MS, reconstruct, separationM, Trajectory } from './trajectory';
 
 interface Bridge {
   status(): SimulatorStatus;
@@ -13,7 +21,8 @@ function blocked(sim: SimulatorStatus): string {
   if (sim.telemetry.aircraftIcao !== 'B738' || !sim.livePlugin.stockB738)
     return 'Load the default Laminar Research Boeing 737-800 (B738) and check the installed plugin.';
   if (sim.nativeArmed !== false || sim.simPaused !== false) return 'Disarm motion control and unpause X-Plane.';
-  if (['busy','unsupported'].includes(sim.livePlugin.state)) return 'Player override is busy or required DataRefs are unavailable.';
+  if (['busy', 'unsupported'].includes(sim.livePlugin.state))
+    return 'Player override is busy or required DataRefs are unavailable.';
   return '';
 }
 
@@ -23,11 +32,104 @@ export class LiveSession {
   private readonly paired = new WeakSet<object>();
   private readonly selected = new WeakMap<object, LiveAircraft[]>();
   private readonly searching = new WeakSet<object>();
-  constructor(private readonly bridge: Bridge, private readonly source = new AdsbSource()) {}
+  private readonly archives = new WeakMap<object, Leg[]>();
+  private readonly weather = new WeakMap<Leg, HistoricalWeather[]>();
+  private readonly loading = new WeakSet<object>();
 
-  get active() { return !!this.run; }
-  isOwner(client: object) { return this.run?.owner === client; }
-  isPaired(client: object) { return this.paired.has(client); }
+  async history(client: object, request: Parameters<typeof loadHistory>[0]) {
+    this.paired.add(client);
+    if (this.loading.has(client) || this.active) throw new Error('Finish the current request or sync first.');
+    this.loading.add(client);
+    try {
+      const legs = await loadHistory(request);
+      this.archives.set(client, legs);
+      return legs.map((l) => l.info);
+    } finally {
+      this.loading.delete(client);
+    }
+  }
+
+  async conditions(client: object, id: unknown) {
+    const leg = this.archives.get(client)?.find((l) => l.info.id === id);
+    if (!leg || this.loading.has(client) || this.active)
+      throw new Error('Select a flight and finish any active request.');
+    this.loading.add(client);
+    try {
+      const samples = this.weather.get(leg) ?? (await fetchWeather(leg));
+      this.weather.set(leg, samples);
+      return samples;
+    } finally {
+      this.loading.delete(client);
+    }
+  }
+
+  replay(client: object, request: { id?: unknown; at?: unknown; weather?: unknown; rate?: unknown }) {
+    if (this.active) return 'Another sync is in progress.';
+    const leg = this.archives.get(client)?.find((l) => l.info.id === request.id);
+    if (!leg || !this.isPaired(client)) return 'Find a historical flight first.';
+    const { at, rate } = request,
+      { start, end, hex, callsign, registration } = leg.info;
+    if (
+      typeof at !== 'number' ||
+      !Number.isFinite(at) ||
+      at < start ||
+      at >= end ||
+      typeof rate !== 'number' ||
+      ![0.5, 1, 2, 4].includes(rate)
+    )
+      return 'Invalid replay time or speed.';
+    const weather = request.weather === true ? this.weather.get(leg) : undefined;
+    if (request.weather === true && !weather) return 'Load historical weather first.';
+    const sim = this.bridge.status(),
+      error = blocked(sim);
+    if (error) return error;
+    if (!sim.livePlugin?.replay || (weather && !sim.livePlugin.weather))
+      return 'Install the reconstruction plugin and check weather availability.';
+    if (['tracking', 'placing'].includes(sim.livePlugin.state)) return 'Waiting for the previous sync to stop.';
+    this.message = '';
+    const selected = { ...reconstruct(leg.points, at), hex, callsign, registration };
+    const run = newRun(client, selected);
+    const path = weather
+      ? leg.points.map((p) => {
+          if (p.ground || p.heading != null) return p;
+          return { ...p, heading: windHeading(p.track, p.speedMps, p.mslM, weatherAt(weather, p.at)) };
+        })
+      : leg.points;
+    run.playback = { leg, at, rate, weather, paused: false, path };
+    run.source = selected;
+    this.run = run;
+    this.tick();
+    return '';
+  }
+
+  adjust(client: object, data: { paused?: unknown; rate?: unknown; at?: unknown }) {
+    const run = this.run,
+      p = run?.playback;
+    if (!p || !run || !this.isOwner(client) || run.phase !== 'tracking') return 'Replay controls unavailable.';
+    if (typeof data.paused === 'boolean') p.paused = data.paused;
+    else if (typeof data.rate === 'number' && [0.5, 1, 2, 4].includes(data.rate)) p.rate = data.rate;
+    else if (typeof data.at === 'number' && data.at >= p.leg.info.start && data.at < p.leg.info.end) {
+      if (separationM(reconstruct(p.leg.points, data.at), run.target!) > 30000)
+        return 'Seek within 30 km during replay. Select distant positions before starting.';
+      p.at = data.at;
+    } else return 'Invalid replay control.';
+    return '';
+  }
+
+  constructor(
+    private readonly bridge: Bridge,
+    private readonly source = new AdsbSource(),
+  ) {}
+
+  get active() {
+    return !!this.run;
+  }
+  isOwner(client: object) {
+    return this.run?.owner === client;
+  }
+  isPaired(client: object) {
+    return this.paired.has(client);
+  }
 
   async directory(client: object) {
     if (this.searching.has(client)) throw new Error('A search is already in progress.');
@@ -37,17 +139,19 @@ export class LiveSession {
       const rows = await this.source.list();
       this.selected.set(client, rows);
       return rows;
-    } finally { this.searching.delete(client); }
+    } finally {
+      this.searching.delete(client);
+    }
   }
 
   start(client: object, hex: unknown) {
     if (this.run) return 'Another sync is in progress.';
-    const aircraft = this.selected.get(client)?.find(row => row.hex === hex);
+    const aircraft = this.selected.get(client)?.find((row) => row.hex === hex);
     if (!aircraft || !this.paired.has(client)) return 'Refresh the directory and select a B738.';
     const sim = this.bridge.status();
     const error = blocked(sim);
     if (error) return error;
-    if (['tracking','placing'].includes(sim.livePlugin!.state)) return 'Waiting for the previous sync to stop.';
+    if (['tracking', 'placing'].includes(sim.livePlugin!.state)) return 'Waiting for the previous sync to stop.';
     this.message = '';
     this.run = newRun(client, aircraft);
     this.tick();
@@ -56,12 +160,26 @@ export class LiveSession {
 
   status(client: object): LiveFlightStatus {
     const run = this.run;
+    const playback = run?.playback;
     return {
-      paired: this.isPaired(client), owner: this.isOwner(client),
+      replay: playback
+        ? {
+            id: playback.leg.info.id,
+            start: playback.leg.info.start,
+            end: playback.leg.info.end,
+            paused: playback.paused,
+            rate: playback.rate,
+            weather: !!playback.weather,
+          }
+        : undefined,
+      paired: this.isPaired(client),
+      owner: this.isOwner(client),
       phase: run?.phase ?? (this.message ? 'stopped' : 'idle'),
-      source: run?.source ?? null, target: run?.target ?? null,
-      ageMs: run?.source ? Math.max(0, Date.now()-run.source.at) : null,
-      delayMs: DELAY_MS, message: run?.warning ?? this.message,
+      source: run?.source ?? null,
+      target: run?.target ?? null,
+      ageMs: run?.source && !playback ? Math.max(0, Date.now() - run.source.at) : null,
+      delayMs: playback ? 0 : DELAY_MS,
+      message: run?.warning ?? this.message,
     };
   }
 
@@ -93,39 +211,66 @@ export class LiveSession {
       const message = e instanceof Error ? e.message : 'ADS-B request failed.';
       if (run.source && e instanceof ConnectionError) run.warning = message;
       else this.stop(message);
-    } finally { run.pending = false; }
+    } finally {
+      run.pending = false;
+    }
   }
 
   tick() {
     const run = this.run;
     if (!run) return;
-    const now = Date.now(), sim = this.bridge.status(), plugin = sim.livePlugin;
+    const now = Date.now(),
+      sim = this.bridge.status(),
+      plugin = sim.livePlugin;
     const placing = run.phase === 'positioning';
     // XPLMPlaceUserAtLocation can temporarily block the flight loop during scenery loading.
-    if (placing && now-run.session > 180000) return this.stop('Scenery load timed out.');
-    if (now < run.lastTick || now-run.lastTick > 1500) return this.stop('Server clock or scheduler interrupted.');
+    if (placing && now - run.session > 180000) return this.stop('Scenery load timed out.');
+    if (now < run.lastTick || now - run.lastTick > 1500)
+      return this.stop('Server clock or scheduler interrupted.');
+    const elapsed = now - run.lastTick;
     run.lastTick = now;
     if (!placing || sim.telemetryFresh) {
       if (sim.simPaused && run.session) return this.stop('X-Plane paused. Reload the flight before resuming.');
       const error = blocked(sim);
       if (error) return this.stop(error);
-      if (plugin && run.session && plugin.session === run.session && ['failed','stopped'].includes(plugin.state))
+      if (plugin && run.session && plugin.session === run.session && ['failed', 'stopped'].includes(plugin.state))
         return this.stop('Plugin released the flight path. Check X-Plane and reload the flight.');
       if (run.phase === 'tracking' || run.phase === 'predicting') {
-        if (plugin?.session !== run.session || plugin.state !== 'tracking') return this.stop('Native tracking confirmation lost.');
+        if (plugin?.session !== run.session || plugin.state !== 'tracking')
+          return this.stop('Native tracking confirmation lost.');
       }
     }
-    if (now >= run.nextPoll && !run.pending) {
-      run.nextPoll = now + POLL_MS;
-      void this.poll(run);
+    let target: LivePoint;
+    const playback = run.playback;
+    if (playback) {
+      const { leg, weather, rate, paused } = playback;
+      if (run.phase === 'tracking' && !paused) {
+        if (playback.at >= leg.info.end) {
+          // Hold the final fix long enough for native and display updates.
+          if (now - run.endTime >= 400) return this.stop('Replay complete. Reload the flight before resuming.');
+        } else {
+          playback.at = Math.min(leg.info.end, playback.at + elapsed * rate);
+          if (playback.at === leg.info.end) run.endTime = now;
+        }
+      }
+      target = reconstruct(playback.path, playback.at);
+      run.source = { ...run.selected, ...target };
+      target.rate = paused || playback.at === leg.info.end || run.phase !== 'tracking' ? 0 : rate;
+      if (weather) target.weather = weatherAt(weather, playback.at);
+    } else {
+      if (now >= run.nextPoll && !run.pending) {
+        run.nextPoll = now + POLL_MS;
+        void this.poll(run);
+      }
+      if (now - (run.source?.at ?? run.started) > FRESH_MS) return this.stop('ADS-B position expired.');
+      const sample = run.path.sample(now);
+      if (!sample) {
+        if (run.session || now - run.started > 22000) this.stop('Not enough timely ADS-B observations.');
+        return;
+      }
+      if (sample.mslM < 0 || Math.abs(sample.lat) > 85) return this.stop('Outside the supported airborne range.');
+      target = sample;
     }
-    if (now-(run.source?.at ?? run.started) > FRESH_MS) return this.stop('ADS-B position expired.');
-    const target = run.path.sample(now);
-    if (!target) {
-      if (run.session || now-run.started > 22000) this.stop('Not enough timely ADS-B observations.');
-      return;
-    }
-    if (target.mslM < 0 || Math.abs(target.lat)>85) return this.stop('Outside the supported airborne range.');
     if (!run.session) run.session = now;
     run.target = target;
     if (plugin?.session === run.session && plugin.state === 'tracking') {
@@ -134,7 +279,7 @@ export class LiveSession {
       run.phase = 'positioning';
       // Avoid filling the UDP receive queue while X-Plane loads scenery.
       if (!sim.telemetryFresh || (sim.lastHeartbeatAgeMs ?? 0) > 500) return;
-      if (now-run.session > 3000 && plugin?.session !== run.session)
+      if (now - run.session > 3000 && plugin?.session !== run.session)
         return this.stop('Plugin did not acknowledge positioning. Check the clocks and plugin version.');
     }
     this.bridge.liveFrame(run.session, now, target);
@@ -142,7 +287,27 @@ export class LiveSession {
 }
 
 function newRun(owner: object, selected: LiveAircraft) {
-  return { owner, selected, phase: 'buffering' as LiveFlightStatus['phase'], path: new Trajectory(),
-    started: Date.now(), lastTick: Date.now(), session: 0, nextPoll: 0, pending: false,
-    warning: '', source: null as LiveAircraft | null, target: null as LivePoint | null };
+  return {
+    owner,
+    selected,
+    endTime: 0,
+    playback: null as {
+      leg: Leg;
+      path: LivePoint[];
+      at: number;
+      rate: number;
+      paused: boolean;
+      weather?: HistoricalWeather[];
+    } | null,
+    phase: 'buffering' as LiveFlightStatus['phase'],
+    path: new Trajectory(),
+    started: Date.now(),
+    lastTick: Date.now(),
+    session: 0,
+    nextPoll: 0,
+    pending: false,
+    warning: '',
+    source: null as LiveAircraft | null,
+    target: null as LivePoint | null,
+  };
 }

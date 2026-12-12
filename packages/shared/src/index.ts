@@ -244,7 +244,44 @@ export function archiveCrcUpdate(state:number,text:string):number{
 export function archiveCrcHex(state:number):string{return ((state^0xffffffff)>>>0).toString(16).padStart(8,'0');}
 
 // Live Flight always uses SI units and UTC milliseconds at the bridge boundary.
+export interface HistoricalWeather {
+  at: number;
+  qnh: number;
+  seaC: number;
+  cloud: number;
+  rain: number;
+  // Meteorological wind from true north, at surface and pressure levels.
+  winds: {speed:number; direction:number}[];
+}
+export interface FlightLeg {
+  id: string;
+  callsign: string;
+  registration: string;
+  hex: string;
+  start: number;
+  end: number;
+  count: number;
+  ground: boolean;
+  barometric: boolean;
+  preview: LivePoint[];
+}
+export interface FlightHistory { legs: FlightLeg[]; error?: string }
+export interface ReplayStatus {
+  id: string;
+  start: number;
+  end: number;
+  rate: number;
+  paused: boolean;
+  weather: boolean;
+}
 export interface LivePoint {
+  ground?: boolean;
+  terrain?: number;
+  heading?: number;
+  pitch?: number;
+  roll?: number;
+  rate?: number;
+  weather?: HistoricalWeather;
   at: number;
   lat: number;
   lon: number;
@@ -259,11 +296,14 @@ export interface LiveAircraft extends LivePoint {
   registration: string;
 }
 export interface LivePlugin {
+  replay?: boolean;
+  weather?: boolean;
   stockB738: boolean;
   session: number;
   state: 'ready' | 'busy' | 'unsupported' | 'placing' | 'tracking' | 'stopped' | 'failed';
 }
 export interface LiveFlightStatus {
+  replay?: ReplayStatus;
   phase: 'idle' | 'buffering' | 'positioning' | 'tracking' | 'predicting' | 'stopped';
   owner: boolean;
   paired: boolean;

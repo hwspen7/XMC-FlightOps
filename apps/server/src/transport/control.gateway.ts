@@ -11,7 +11,7 @@ import { settings } from '../configuration/settings';
 import { XPlaneService } from '../xplane/xplane.service';
 import { controlPhase } from './control-phase';
 
-@WebSocketGateway({ path: '/control' })
+@WebSocketGateway({ path: '/control', maxPayload: 12*1024*1024 })
 export class ControlGateway implements OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy {
   private readonly live: LiveSession;
   private lastPing = 0;
@@ -81,6 +81,39 @@ export class ControlGateway implements OnGatewayConnection, OnGatewayDisconnect,
     } catch (error) {
       this.send(client, 'live-directory', {aircraft: [], error: error instanceof Error ? error.message : 'Search failed.'});
     }
+  }
+
+  @SubscribeMessage('flight-history')
+  async history(@ConnectedSocket() client:WebSocket, @MessageBody() data:unknown) {
+    try {
+      if (!this.live.isPaired(client) && !this.validPairing(client,data)) throw new Error('Check the server pairing code.');
+      const legs=await this.live.history(client,(data??{}) as Parameters<LiveSession['history']>[1]);
+      this.send(client,'flight-history',{legs});
+    } catch (e) { this.send(client,'flight-history',{legs:[],error:e instanceof Error?e.message:'Trace unavailable.'}); }
+  }
+
+  @SubscribeMessage('flight-weather')
+  async weather(@ConnectedSocket() client:WebSocket, @MessageBody() id:unknown) {
+    if (typeof id!=='string' || id.length>64) return;
+    try {
+      const samples=await this.live.conditions(client,id);
+      this.send(client,'flight-weather',{id,samples});
+    } catch (e) { this.send(client,'flight-weather',{id,error:e instanceof Error?e.message:'Weather unavailable.'}); }
+  }
+
+  @SubscribeMessage('replay-start')
+  replayStart(@ConnectedSocket() client:WebSocket, @MessageBody() data:unknown) {
+    const error=this.control.isArmed()?'Disarm the mobile controller first.':
+      this.live.replay(client,(data??{}) as Parameters<LiveSession['replay']>[1]);
+    if (error) this.notice(client,error,'error');
+    this.broadcastStatus();
+  }
+
+  @SubscribeMessage('replay-control')
+  replayControl(@ConnectedSocket() client:WebSocket, @MessageBody() data:unknown) {
+    const error=this.live.adjust(client,(data??{}) as Parameters<LiveSession['adjust']>[1]);
+    if (error) this.notice(client,error,'error');
+    this.broadcastStatus();
   }
 
   @SubscribeMessage('live-start')

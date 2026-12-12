@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { LiveDirectory, ServerNotice, ServerStatus, SocketMessage } from '@xplane/shared';
+import type { FlightHistory, HistoricalWeather, LiveDirectory, ServerNotice, ServerStatus, SocketMessage } from '@xplane/shared';
 import { readSessionTicket, saveSessionTicket, validSessionTicket } from './controllerSession';
 import { EMPTY_FLIGHT_TELEMETRY } from '../telemetry/format';
 
@@ -24,6 +24,8 @@ export function useControlSocket() {
   const [connected, setConnected] = useState(false);
   const [sessionRestored, setSessionRestored] = useState(false);
   const [serverStatus, setServerStatus] = useState<ServerStatus>(DEFAULT_SERVER_STATUS);
+  const [archive,setArchive]=useState<FlightHistory|null>(null);
+  const [conditions,setConditions]=useState<{id:string;samples?:HistoricalWeather[];error?:string}|null>(null);
   const [directory, setDirectory] = useState<LiveDirectory | null>(null);
   const [notice, setNotice] = useState<ServerNotice | null>(null);
 
@@ -83,7 +85,7 @@ export function useControlSocket() {
       }
       setConnected(false);
       setSessionRestored(false);
-      setDirectory(null);
+      setDirectory(null); setArchive(null); setConditions(null);
       setServerStatus(DEFAULT_SERVER_STATUS);
       const ws = new WebSocket(socketAddress());
       active = ws;
@@ -126,6 +128,8 @@ export function useControlSocket() {
         lastMessageAt = Date.now();
         try {
           const message = JSON.parse(event.data) as SocketMessage;
+          if (message.event === 'flight-history') setArchive(message.data as FlightHistory);
+          if (message.event === 'flight-weather') setConditions(message.data as typeof conditions);
           if (message.event === 'live-directory') setDirectory(message.data as LiveDirectory);
           if (message.event === 'status') {
             const status = message.data as ServerStatus;
@@ -168,7 +172,7 @@ export function useControlSocket() {
         connectTimeout = undefined;
         setConnected(false);
         setSessionRestored(false);
-        setDirectory(null);
+        setDirectory(null); setArchive(null); setConditions(null);
         setServerStatus(DEFAULT_SERVER_STATUS);
         if (disposed || document.visibilityState === 'hidden') return;
         retry = Math.min(retry + 1, 5);
@@ -228,5 +232,5 @@ export function useControlSocket() {
     return true;
   }, []);
 
-  return { connected, directory, sessionRestored, serverStatus, notice, send };
+  return { connected, archive, conditions, directory, sessionRestored, serverStatus, notice, send };
 }

@@ -8,6 +8,9 @@ enum class Operation { Arm, Control, Disarm, Suspend, Resume, Throttle, Rudder, 
 struct LiveFrame {
     std::uint64_t session = 0, issued = 0;
     double lat = 0, lon = 0, msl = 0, speed = 0, climb = 0, track = 0;
+    bool pose=false, weather=false;
+    double heading=0,pitch=0,bank=0,rate=1,terrain=0;
+    double qnh=0,sea_c=0,cloud=0,rain=0,wind[4]{},direction[4]{};
 };
 struct Command {
     Operation operation;

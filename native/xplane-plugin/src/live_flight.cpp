@@ -12,6 +12,7 @@ constexpr double e2 = 0.00669437999014;
 constexpr const char* names[] = {"local_x","local_y","local_z","local_vx","local_vy","local_vz","psi","theta","phi"};
 }
 void LiveFlight::resolve() {
+    weather_.resolve();
     path_ = XPLMFindDataRef("sim/operation/override/override_planepath");
     icao_ = XPLMFindDataRef("sim/aircraft/view/acf_ICAO");
     paused_ = XPLMFindDataRef("sim/time/paused");
@@ -68,7 +69,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     if (cmd.operation != Operation::Live || f.issued+1500 < utc || f.issued > utc+1500) return;
     if (active()) {
         if (f.session != frame_.session || f.issued <= frame_.issued) return;
-        if (armed) return stop(true);
+        if (armed || f.weather!=frame_.weather || f.pose!=frame_.pose) return stop(true);
         frame_ = f;
         received_ = now;
         return;
@@ -76,7 +77,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     if (f.session <= frame_.session || f.session+2000 < utc) return;
     frame_ = f;
     failed_ = true;
-    if (armed || !available_ || !player_is_b738() || XPLMGetDatai(paused_) || override_value()!=0) return;
+    if (armed || (f.weather && !weather_.available()) || !available_ || !player_is_b738() || XPLMGetDatai(paused_) || override_value()!=0) return;
     last_tick_ = grace_ = started_ = received_ = now;
     failed_ = false;
     placing_ = true;
@@ -107,7 +108,7 @@ void LiveFlight::tick(Clock::time_point now) {
         placing_ = false;
     }
     if (now-received_ > milliseconds(1250) || override_value()!=1 ||
-        !apply(duration<double>(now-received_).count())) stop(true);
+        !weather_.apply(frame_,now) || !apply(duration<double>(now-received_).count())) stop(true);
 }
 bool LiveFlight::apply(double dt) {
     // Propagate only between bridge packets. Resolve both points in the
@@ -124,8 +125,20 @@ bool LiveFlight::apply(double dt) {
         XPLMWorldToLocal(lat,lon,frame_.msl+frame_.climb*seconds,p,p+1,p+2);
     };
     double p[3]{}, q[3]{};
+    dt *= frame_.rate;
     project(dt,p);
-    project(dt+0.1,q);
+    project(dt+(frame_.rate==0 ? 0 : 0.1),q);
+    if (frame_.terrain>0) {
+        if (!probe_) probe_=XPLMCreateProbe(xplm_ProbeY);
+        XPLMProbeInfo_t info{};
+        info.structSize=sizeof(info);
+        if (!probe_ || XPLMProbeTerrainXYZ(probe_,float(p[0]),float(p[1]+6000),float(p[2]),&info)!=xplm_ProbeHitTerrain)
+            return false;
+        // Approximate stock aircraft reference height above the runway.
+        const double offset=(info.locationY+2.5-p[1])*frame_.terrain;
+        p[1]+=offset;
+        q[1]+=offset;
+    }
     for (int i=0;i<3;i++) if (!std::isfinite(p[i]) || !std::isfinite(q[i]) || std::abs(q[i]-p[i])>50) return false;
     for (int i=0;i<3;i++) {
         XPLMSetDatad(refs_[i],p[i]);
@@ -137,16 +150,16 @@ bool LiveFlight::apply(double dt) {
         if (!std::isfinite(actual) || !std::isfinite(velocity) ||
             std::abs(actual-p[i]) > 1.0 || std::abs(velocity-(q[i]-p[i])*10) > 1.0) return false;
     }
-    // Override mode uses Euler angles. Track and flight path are visual
-    // approximations only. We have no measured pitch, yaw or bank.
-    XPLMSetDataf(refs_[6],float(frame_.track));
-    XPLMSetDataf(refs_[7],float(std::atan2(frame_.climb,frame_.speed)/rad));
-    XPLMSetDataf(refs_[8],0);
+    XPLMSetDataf(refs_[6],float(frame_.pose?frame_.heading:frame_.track));
+    XPLMSetDataf(refs_[7],float(frame_.pose?frame_.pitch:std::atan2(frame_.climb,frame_.speed)/rad));
+    XPLMSetDataf(refs_[8],float(frame_.bank));
     return true;
 }
 void LiveFlight::stop(bool failed) {
     if (!active()) return;
     if (!XPLMGetDatai(paused_)) XPLMCommandOnce(pause_);
+    weather_.restore();
+    if (probe_) { XPLMDestroyProbe(probe_); probe_=nullptr; }
     if (owned_ && override_value()==1) {
         int zero=0;
         XPLMSetDatavi(path_,&zero,0,1);
@@ -158,6 +171,6 @@ std::string LiveFlight::telemetry() const {
     const char* state = !available_ ? "unsupported" : owned_ ? "tracking" : placing_ ? "placing" :
         override_value()!=0 ? "busy" : failed_ ? "failed" : frame_.session ? "stopped" : "ready";
     return std::string("|live=")+state+":"+std::to_string(frame_.session) +
-        (player_is_b738() ? ":1" : ":0");
+        (player_is_b738() ? ":1" : ":0") + (weather_.available()?":1":":0");
 }
 }

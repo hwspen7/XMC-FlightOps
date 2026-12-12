@@ -1,5 +1,6 @@
 #pragma once
-#include "xmc/protocol.hpp"
+#include "xmc/weather.hpp"
+#include "XPLMScenery.h"
 #include "XPLMDataAccess.h"
 #include "XPLMUtilities.h"
 #include <array>
@@ -27,6 +28,8 @@ private:
     std::array<XPLMDataRef, 9> refs_{};
     bool available_ = false, placing_ = false, owned_ = false, failed_ = false;
     LiveFrame frame_{};
+    RegionalWeather weather_;
+    XPLMProbeRef probe_{};
     Clock::time_point received_{}, started_{}, last_tick_{}, grace_{};
 };
 }

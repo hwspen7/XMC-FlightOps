@@ -150,6 +150,13 @@ export class NativeBridgeService implements OnModuleInit, OnModuleDestroy {
     if (!settings.outputEnabled || !this.started) return;
     const fields = target ? ['LIVE', session, at, target.lat, target.lon, target.mslM,
       target.speedMps, target.climbMps, target.track] : ['LSTOP', session];
+    if (target && this.livePlugin?.replay && target.heading!=null) {
+      fields[0]='PATH';
+      fields.push(target.heading,target.pitch??0,target.roll??0,target.rate??1,target.terrain??0);
+      const w=target.weather;
+      if (w) fields.push(w.qnh,w.seaC,w.cloud,w.rain,...w.winds.flatMap(l=>[l.speed,l.direction]));
+      for (let i=3;i<fields.length;i++) fields[i]=Number(fields[i]).toFixed(i<=4?8:5);
+    }
     this.send(Buffer.from(['XMC1', settings.nativeToken, ...fields].join('|'), 'ascii'));
   }
 

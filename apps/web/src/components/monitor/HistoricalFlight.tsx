@@ -1,0 +1,421 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { CheckCircle2, Circle, History, Pause, Play, Square } from 'lucide-react';
+import type { FlightLeg, LivePoint } from '@xplane/shared';
+import type { useControlSocket } from '../../network/useControlSocket';
+import { AviationChart } from './AviationChart';
+
+const utc = (at: number) => new Date(at).toISOString().slice(11, 19);
+const date = (at: number) => new Date(at).toISOString().slice(0, 10);
+const fmt = (value?: number, n = 0) => (value == null ? '—' : value.toFixed(n));
+const minutes = (leg: FlightLeg) => Math.ceil((leg.end - leg.start) / 60000);
+function state(p: LivePoint) {
+  if (p.ground) return p.speedMps > 35 ? 'Runway roll' : p.speedMps > 1 ? 'Taxi' : 'Stationary';
+  return p.climbMps > 1 ? 'Climb' : p.climbMps < -1 ? 'Descent' : 'Level flight';
+}
+interface Props {
+  socket: ReturnType<typeof useControlSocket>;
+  tabs: ReactNode;
+  checks: ReadonlyArray<readonly [boolean | undefined, string]>;
+  initialHex: string;
+}
+export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
+  const {
+    archive,
+    conditions,
+    connected,
+    send,
+    notice,
+    serverStatus: { liveFlight: live, simulator: sim },
+  } = socket;
+  const [code, setCode] = useState(''),
+    [hex, setHex] = useState(initialHex);
+  const [day, setDay] = useState(date(Date.now() - 86400000));
+  const [pending, setPending] = useState(false),
+    [loading, setLoading] = useState(false);
+  const [id, setId] = useState(''),
+    [cursor, setCursor] = useState(0);
+  const [seek, setSeek] = useState<number | null>(null);
+  const [rate, setRate] = useState(1),
+    [weather, setWeather] = useState(false);
+  const [error, setError] = useState(''),
+    [filter, setFilter] = useState('');
+  const replay = live?.replay,
+    active = !!replay,
+    owner = live?.owner;
+  const leg = archive?.legs.find((l) => l.id === (replay?.id ?? id));
+  const samples = conditions?.id === leg?.id ? conditions?.samples : undefined;
+  const rows = archive?.legs.filter((l) => l.callsign.includes(filter.trim().toUpperCase())) ?? [];
+  const at = active ? (seek ?? live?.target?.at ?? replay.start) : cursor;
+  const preview = leg?.preview.reduce((a, b) => (Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a));
+  const p = active && seek === null ? live?.target : preview;
+  const wx =
+    p?.weather ??
+    ((active ? replay.weather : weather)
+      ? samples?.reduce((a, b) => (Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a))
+      : undefined);
+  const covered = leg?.preview.filter((x) => x.ground);
+  const stage =
+    p &&
+    leg &&
+    !p.ground &&
+    covered?.length &&
+    p.speedMps < 110 &&
+    p.climbMps > 1 &&
+    covered.some((x) => x.at <= at && at - x.at < 90000)
+      ? 'Takeoff'
+      : p && leg && !p.ground && covered?.some((x) => x.at > at && x.at - at < 90000) && p.climbMps < 0
+        ? 'Final approach'
+        : p
+          ? state(p)
+          : '';
+  const ready = checks.every(([ok]) => ok) && sim.livePlugin?.replay;
+  const busy = pending || loading || active;
+  const canControl = owner && live?.phase === 'tracking';
+  useEffect(() => {
+    setPending(false);
+    setFilter('');
+    setId('');
+    setWeather(false);
+  }, [archive]);
+  useEffect(() => {
+    setLoading(false);
+    setWeather(!!conditions?.samples);
+  }, [conditions]);
+  useEffect(() => {
+    if (live?.paired || !connected) setCode('');
+  }, [connected, live?.paired]);
+  useEffect(() => {
+    if (!active) setSeek(null);
+  }, [active]);
+  function commitSeek() {
+    if (active && seek != null) controls({ at: seek });
+    setSeek(null);
+  }
+  const request = (file?: string) => {
+    setError('');
+    if (send('flight-history', { pairingCode: code.trim(), hex: hex.trim(), day, file })) setPending(true);
+  };
+  function upload(file?: File) {
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) return setError('Choose a trace smaller than 8 MiB.');
+    const reader = new FileReader();
+    reader.onload = () => request(String(reader.result).split(',')[1]);
+    reader.onerror = () => setError('Could not read this trace.');
+    reader.readAsDataURL(file);
+  }
+  const pair = connected && (live?.paired || !!code.trim());
+  const controls = (data: object) => send('replay-control', data);
+  return (
+    <main className="xlf xpd-dashboard">
+      <header>
+        <div>
+          <small>REAL-WORLD FLIGHT OPERATIONS</small>
+          <h1>Historical Flight</h1>
+        </div>
+        {tabs}
+        <div className="xlf-source">
+          <a href="https://www.adsb.lol/docs/open-data/historical" target="_blank" rel="noreferrer">
+            adsb.lol
+          </a>{' '}
+          · ODbL 1.0
+        </div>
+      </header>
+      <div className="xlf-grid">
+        <section className="xlf-directory">
+          <div className="xlf-heading">
+            <h2>Flight archive</h2>
+            <small>B738 · UTC</small>
+          </div>
+          <form
+            className="xlf-fields"
+            onSubmit={(e) => {
+              e.preventDefault();
+              request();
+            }}
+          >
+            {!live?.paired && (
+              <label>
+                <input
+                  aria-label="Pairing code"
+                  type="password"
+                  placeholder="Server pairing code"
+                  autoComplete="off"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                />
+              </label>
+            )}
+            <label>
+              <input
+                aria-label="Aircraft address"
+                placeholder="ICAO hex, e.g. A35CFE"
+                maxLength={6}
+                value={hex}
+                onChange={(e) => setHex(e.target.value.toUpperCase())}
+              />
+            </label>
+            <label>
+              <input
+                aria-label="UTC date"
+                type="date"
+                value={day}
+                max={date(Date.now())}
+                onChange={(e) => setDay(e.target.value)}
+              />
+            </label>
+            <button disabled={!pair || busy || !/^[a-f0-9]{6}$/i.test(hex) || !day}>Find history</button>
+            <small>OR OPEN A READSB TRACE · JSON / GZIP</small>
+            <input
+              aria-label="Open trace"
+              type="file"
+              disabled={!pair || busy}
+              accept=".json,.gz,.gzip"
+              onChange={(e) => {
+                upload(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+          </form>
+          {(error || archive?.error) && <p role="alert">{error || archive?.error}</p>}
+          {pending ? (
+            <p role="status">Reading trace…</p>
+          ) : !archive?.legs.length ? (
+            <p>
+              Select an aircraft in Live Flight to copy its hex here, or enter an address. Coverage varies by day.
+            </p>
+          ) : (
+            <>
+              <label>
+                <input
+                  aria-label="Filter segments"
+                  placeholder="Filter by callsign"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                />
+              </label>
+              <div className="xlf-row">
+                <small>FLIGHT</small>
+                <small>UTC</small>
+                <small>MIN</small>
+              </div>
+              <div className="xlf-results">
+                {rows.map((l) => (
+                  <button
+                    className="xlf-row"
+                    key={l.id}
+                    aria-pressed={leg === l}
+                    disabled={busy}
+                    onClick={() => {
+                      setCursor(l.start);
+                      setId(l.id);
+                      setWeather(false);
+                    }}
+                  >
+                    <span>
+                      <b>{l.callsign}</b>
+                      <small>{l.registration || l.hex}</small>
+                    </span>
+                    <span>{utc(l.start).slice(0, 5)}</span>
+                    <span>{minutes(l)}</span>
+                  </button>
+                ))}
+              </div>
+              <footer>{rows.length} segments · Gaps over two minutes split the trace.</footer>
+            </>
+          )}
+        </section>
+        <section className="xlf-track">
+          <div className="xlf-heading">
+            <div>
+              <h2>{leg?.callsign ?? live?.source?.callsign ?? 'Flight path'}</h2>
+              <small>
+                {leg
+                  ? date(leg.start) + ' · ' + leg.hex.toUpperCase() + ' · ' + leg.count + ' FIXES'
+                  : 'BOEING 737-800'}
+              </small>
+            </div>
+            <strong role="status" className={live?.phase === 'tracking' ? 'xlf-confirmed' : ''}>
+              {active ? (replay.paused ? 'HOLDING' : live?.phase.toUpperCase()) : leg ? 'PREVIEW' : 'ARCHIVE'}
+            </strong>
+          </div>
+          {p ? (
+            <AviationChart
+              key={leg?.id}
+              initialMode="street"
+              routeTrack={p.track}
+              live={true}
+              history={leg?.preview.map((x) => ({ at: x.at, latitude: x.lat, longitude: x.lon })) ?? []}
+              t={{
+                latitudeDegrees: p.lat,
+                longitudeDegrees: p.lon,
+                headingDegrees: p.heading ?? p.track,
+                flightPathDegrees: (Math.atan2(p.climbMps, p.speedMps) * 180) / Math.PI,
+              }}
+            />
+          ) : (
+            <div className="xlf-empty">
+              <History size={40} strokeWidth={1.2} />
+              <b>Choose a recorded segment</b>
+              <span>Preview the route and start time before moving the aircraft.</span>
+            </div>
+          )}
+          {leg && (
+            <div className="xlf-timeline">
+              <div>
+                <small>{utc(leg.start)}</small>
+                <b>{utc(at)} UTC</b>
+                <small>{utc(leg.end)}</small>
+              </div>
+              <input
+                type="range"
+                aria-label="Replay time"
+                min={leg.start}
+                max={leg.end - 1}
+                step={1}
+                value={Math.min(at, leg.end - 1)}
+                disabled={active && !canControl}
+                onChange={(e) => (active ? setSeek(e.target.valueAsNumber) : setCursor(e.target.valueAsNumber))}
+                onKeyUp={commitSeek}
+                onPointerUp={commitSeek}
+                onPointerCancel={() => setSeek(null)}
+                onBlur={commitSeek}
+              />
+              <div>
+                {active && (
+                  <button disabled={!canControl} onClick={() => controls({ paused: !replay.paused })}>
+                    {replay.paused ? <Play size={14} /> : <Pause size={14} />}
+                    {replay.paused ? 'Resume' : 'Pause'}
+                  </button>
+                )}
+                <span>{stage}</span>
+                <select
+                  aria-label="Replay speed"
+                  disabled={active && !canControl}
+                  value={replay?.rate ?? rate}
+                  onChange={(e) =>
+                    active ? controls({ rate: Number(e.target.value) }) : setRate(Number(e.target.value))
+                  }
+                >
+                  {[0.5, 1, 2, 4].map((n) => (
+                    <option key={n} value={n}>
+                      {n}×
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+          {p && (
+            <>
+              <div className="xlf-values">
+                {[
+                  ['ALT · FT MSL', p.ground ? 'GND' : fmt(p.mslM / 0.3048)],
+                  ['GS · KT', fmt((p.speedMps * 3600) / 1852)],
+                  ['TRACK · °', fmt(p.track, 1)],
+                  ['VS · FT/MIN', fmt((p.climbMps * 60) / 0.3048)],
+                  ['HEADING · °', fmt(p.heading, 1)],
+                  ['PITCH · °', fmt(p.pitch, 1)],
+                  ['BANK · °', fmt(p.roll, 1)],
+                  ['SOURCE', active ? 'Replay' : 'Preview'],
+                ].map(([k, v]) => (
+                  <div key={k}>
+                    <small>{k}</small>
+                    <b>{v}</b>
+                  </div>
+                ))}
+              </div>
+              <footer>
+                Estimated attitude · {leg?.ground ? 'Terrain-aligned ground fixes' : 'Airborne coverage only'}
+                {leg?.barometric ? ' · Includes pressure altitude estimates' : ''} ·{' '}
+                {active ? 'Seek within 30 km' : 'Preview uses nearest route sample'}
+              </footer>
+            </>
+          )}
+        </section>
+        <section className="xlf-sync">
+          <div className="xlf-heading">
+            <h2>X-Plane 12</h2>
+            <small>{sim.simPaused ? 'PAUSED' : (sim.livePlugin?.state.toUpperCase() ?? 'OFFLINE')}</small>
+          </div>
+          <div className="xlf-checks">
+            {checks.map(([ok, label], i) => {
+              const pass = ok && (i !== 0 || sim.livePlugin?.replay);
+              return (
+                <span key={label} className={pass ? 'xlf-check' : ''}>
+                  {pass ? <CheckCircle2 size={15} /> : <Circle size={15} />}
+                  {i === 0 ? 'Reconstruction plugin' : label}
+                </span>
+              );
+            })}
+          </div>
+          <div className="xlf-weather">
+            <h2>Route weather</h2>
+            {!active && (
+              <button
+                disabled={!leg || busy}
+                onClick={() => {
+                  if (weather) setWeather(false);
+                  else if (samples) setWeather(true);
+                  else if (send('flight-weather', leg?.id)) setLoading(true);
+                }}
+              >
+                {loading ? 'Loading…' : weather ? 'Use simulator weather' : 'Load historical weather'}
+              </button>
+            )}
+            {conditions?.id === leg?.id && conditions?.error && <p role="alert">{conditions.error}</p>}
+            {wx ? (
+              <p>
+                {fmt(wx.qnh, 1)} hPa · {fmt(wx.seaC, 1)} °C MSL
+                <br />
+                Surface wind {fmt(wx.winds[0].direction)}° / {fmt(wx.winds[0].speed * 1.94384)} kt
+                <br />
+                Cloud {fmt(wx.cloud * 100)}% · Precip. intensity {fmt(wx.rain * 100)}%
+              </p>
+            ) : (
+              <p>Simulator weather</p>
+            )}
+            <footer>
+              <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">
+                Open-Meteo
+              </a>{' '}
+              · CC BY 4.0 · Loading sends route samples and dates. Weather replaces regional settings during
+              replay.
+            </footer>
+          </div>
+          {weather && !sim.livePlugin?.weather && (
+            <p role="alert">Weather controls unavailable. Check the plugin or use simulator weather.</p>
+          )}
+          {live?.message && <p role="alert">{live.message}</p>}
+          {notice && <p role="alert">{notice.message}</p>}
+          {active && (
+            <p>
+              Player · {fmt(sim.telemetry.latitudeDegrees ?? undefined, 5)}° /{' '}
+              {fmt(sim.telemetry.longitudeDegrees ?? undefined, 5)}°<br />
+              {fmt(sim.telemetry.altitudeFeet ?? undefined)} ft MSL
+            </p>
+          )}
+          <p>
+            {live?.phase === 'positioning'
+              ? 'Waiting for scenery and native tracking…'
+              : 'Replay moves the player aircraft. Stop or completion requests a pause. Reload the flight before resuming.'}
+          </p>
+          {active ? (
+            <button className="xlf-stop" disabled={!owner} onClick={() => send('live-stop')}>
+              <Square size={14} />
+              {owner ? 'Stop replay' : 'In use by another console'}
+            </button>
+          ) : (
+            <button
+              className="xlf-start"
+              disabled={busy || !ready || !leg || (weather && !sim.livePlugin?.weather)}
+              onClick={() => send('replay-start', { id, at: cursor, rate, weather })}
+            >
+              <Play size={16} />
+              Start replay
+            </button>
+          )}
+        </section>
+      </div>
+    </main>
+  );
+}

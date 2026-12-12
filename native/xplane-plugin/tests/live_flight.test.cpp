@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <algorithm>
 #include <string>
 #include <iostream>
 using namespace xmc;
@@ -20,13 +21,33 @@ bool writable=true;
 double& position(std::string name) {return values["sim/flightmodel/position/"+name];}
 }
 XPLMDataRef XPLMFindDataRef(const char* name) {return &values[name];}
+double& region(std::string name){return values["sim/weather/region/"+name];}
+std::map<void*,std::array<float,3>> weather;
+int probes=0;
+XPLMProbeRef XPLMCreateProbe(int){probes++;return &probes;}
+void XPLMDestroyProbe(XPLMProbeRef){probes--;}
+int XPLMProbeTerrainXYZ(XPLMProbeRef,float,float,float,XPLMProbeInfo_t* p){p->locationY=90;return 0;}
+void XPLMSetDatai(XPLMDataRef r,int v){*static_cast<double*>(r)=v;}
+int XPLMGetDatavf(XPLMDataRef r,float* dst,int,int n){
+    if (!dst) return 3;
+    assert(n==3);
+    std::copy_n(weather[r].data(),3,dst);
+    return 3;
+}
+void XPLMSetDatavf(XPLMDataRef r,float* src,int,int n){
+    assert(n==3);
+    std::copy_n(src,3,weather[r].data());
+}
 int XPLMCanWriteDataRef(XPLMDataRef) {return writable;}
 int XPLMGetDataRefTypes(XPLMDataRef ref) {
+    if(ref==&region("change_mode") || ref==&region("update_immediately"))return xplmType_Int;
+    for (auto name:{"wind_speed_msc","wind_direction_degt","wind_altitude_msl_m","cloud_coverage_percent"})
+        if(ref==&region(name))return xplmType_FloatArray;
     if(ref==&values["sim/operation/override/override_planepath"])return xplmType_IntArray;
     return ref==&position("local_x")||ref==&position("local_y")||ref==&position("local_z") ? xplmType_Double : xplmType_Float;
 }
 int XPLMGetDatab(XPLMDataRef,void* out,int,int) {std::memcpy(out,type.c_str(),5);return 5;}
-int XPLMGetDatai(XPLMDataRef){return paused;}
+int XPLMGetDatai(XPLMDataRef r){return r==&values["sim/time/paused"]?paused:int(*static_cast<double*>(r));}
 float XPLMGetDataf(XPLMDataRef ref){return float(*static_cast<double*>(ref));}
 double XPLMGetDatad(XPLMDataRef ref){return *static_cast<double*>(ref);}
 int XPLMGetDatavi(XPLMDataRef,int* out,int i,int n){assert(!i && n==1);*out=path;return 1;}
@@ -75,7 +96,7 @@ int main(){
     LiveFlight f;f.resolve();
     f.accept(*cmd,false,13000,now);assert(!f.active());
     f.accept(*cmd,false,10000,now);f.tick(now+50ms);
-    assert(path==1 && writes==9 && f.telemetry()=="|live=tracking:10000:1");
+    assert(path==1 && writes==9 && f.telemetry()=="|live=tracking:10000:1:1");
     assert(std::abs(position("local_vx")-230)<1 && std::abs(position("local_vz"))<0.01);
     assert(std::abs(position("local_x")-11.5)<0.05 && position("local_vy")==5 && position("psi")==90);
     f.accept(*cmd,false,11000,now+1s); // duplicate cannot keep the watchdog alive
@@ -98,6 +119,25 @@ int main(){
     f.accept(far,false,60000,now);f.tick(now);assert(path);
     model="Aircraft/B737-800X/b738.acf";
     f.tick(now+10ms);
-    assert(!path && paused && f.telemetry()=="|live=failed:60000:0");
+    assert(!path && paused && f.telemetry()=="|live=failed:60000:0:1");
+    model=stock;paused=0;
+    const std::string replay="PATH|80000|80000|0|10|150|3|0|90|93|2|9|0|1";
+    assert(!parse(replay+"|10") && !parse(replay+"|900|10|2|0|3|20|5|10|10|5|8|0"));
+    assert(!parse("PATH|80000|80000|0|10|150|3|0|90|93|2|9|7|1"));
+    auto frame=parse(replay+"|999|15|0.8|0.4|3|355|5|5|10|5|8|0");
+    assert(frame && frame->live.weather);
+    region("change_mode")=7;
+    region("sealevel_pressure_pas")=101325;
+    weather[&region("wind_altitude_msl_m")]={0,725,5575};
+    weather[&region("wind_speed_msc")]={12,13,14};
+    f.accept(*frame,false,80000,now);f.tick(now+100ms);
+    assert(path && probes==1 && region("change_mode")==3 && region("update_immediately")==1);
+    assert(region("sealevel_pressure_pas")==99900 && weather[&region("wind_speed_msc")][1]==4);
+    assert(weather[&region("wind_direction_degt")][1]==0);
+    assert(position("local_y")==92.5 && position("local_vx")==0);
+    assert(position("psi")==93 && position("theta")==2 && position("phi")==9);
+    f.tick(now+2s);
+    assert(!path && !probes && paused && region("change_mode")==7 && region("update_immediately")==0);
+    assert(region("sealevel_pressure_pas")==101325 && weather[&region("wind_speed_msc")][1]==13);
     std::cout<<"Live Flight lifecycle passed\n";
 }

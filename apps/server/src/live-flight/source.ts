@@ -26,6 +26,8 @@ export function aircraftFromFeed(payload: unknown, now: number): LiveAircraft[] 
     const mslM = ellipsoidToEgm96(row.lat, row.lon, row.alt_geom * 0.3048);
     if (!number(mslM,0,15500)) continue;
     aircraft.push({ hex: row.hex.toLowerCase(), callsign,
+      heading: number(row.true_heading,0,360) ? row.true_heading : undefined,
+      roll: number(row.roll,-60,60) ? row.roll : undefined,
       registration: typeof row.r === 'string' ? row.r.slice(0,12) : '',
       at, lat: row.lat, lon: row.lon, mslM, speedMps: row.gs * 1852/3600,
       climbMps: rate * 0.3048/60, track: row.track % 360 });

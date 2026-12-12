@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Radio, RefreshCw, Search, Square, Plane, CheckCircle2, Circle } from 'lucide-react';
 import type { LiveAircraft, LivePoint } from '@xplane/shared';
 import type { useControlSocket } from '../../network/useControlSocket';
+import { HistoricalFlight } from './HistoricalFlight';
 import { AviationChart } from './AviationChart';
 import '../../styles/live-flight.css';
 
@@ -18,6 +19,7 @@ export function LiveFlight({socket,visible}:{socket:ReturnType<typeof useControl
   const { directory, serverStatus, connected, send, notice } = socket;
   const { liveFlight: live, simulator: sim } = serverStatus;
   const [code,setCode] = useState(''), [query,setQuery] = useState(''), [hex,setHex] = useState('');
+  const [past,setPast]=useState(false);
   const [busy,setBusy] = useState(false);
   const [history,setHistory] = useState<{at:number; latitude:number; longitude:number}[]>([]);
   const running = live && !['idle','stopped'].includes(live.phase);
@@ -39,7 +41,7 @@ export function LiveFlight({socket,visible}:{socket:ReturnType<typeof useControl
   useEffect(()=>{if(live?.paired) setCode('');},[live?.paired]);
   useEffect(()=>{setHistory([]);},[aircraft?.hex,running]);
   useEffect(()=>{
-    if (!target) return;
+    if (!target || live?.replay) return;
     setHistory(prev => {
       const last = prev.at(-1);
       return last && target.at-last.at < 500 ? prev : [...prev.slice(-1199),{at:target.at,latitude:target.lat,longitude:target.lon}];
@@ -49,8 +51,15 @@ export function LiveFlight({socket,visible}:{socket:ReturnType<typeof useControl
   const refresh = () => {
     if (send('live-directory',{pairingCode: code.trim()})) {setBusy(true); setHex('');}
   };
+  const historical=running?!!live?.replay:past;
+  const tabs=<div className="xlf-tabs">
+    <button aria-pressed={!historical} disabled={running} onClick={()=>setPast(false)}>Live Flight</button>
+    <button aria-pressed={historical} disabled={running} onClick={()=>setPast(true)}>Historical Flight</button>
+  </div>;
+  if (historical) return <HistoricalFlight socket={socket} tabs={tabs} checks={checks} initialHex={hex}/>;
   return <main className="xlf xpd-dashboard">
     <header><div><small>REAL-WORLD FLIGHT OPERATIONS</small><h1>Live Flight</h1></div>
+      {tabs}
       <div className="xlf-source"><Radio size={16}/> ADS-B · <a href="https://www.adsb.lol/docs/open-data/api" target="_blank" rel="noreferrer">adsb.lol</a> · ODbL 1.0</div>
     </header>
     <div className="xlf-grid">
@@ -88,6 +97,7 @@ export function LiveFlight({socket,visible}:{socket:ReturnType<typeof useControl
           {[['ALTITUDE · FT MSL',feet(point)],['GROUND SPEED · KT',knots(point)],['TRUE TRACK · °',fmt(point?.track,1)],
             ['VERTICAL · FT/MIN', point ? fmt(point.climbMps*60/.3048) : '—']].map(([k,v])=><div key={k}><small>{k}</small><b>{v}</b></div>)}
         </div>
+        {target && <footer>Estimated attitude · HDG {fmt(target.heading,1)}° · Pitch {fmt(target.pitch,1)}° · Bank {fmt(target.roll,1)}°</footer>}
         <footer>{target?'Commanded path · '+live!.delayMs/1000+' s delay':aircraft?'ADS-B snapshot · '+utc(aircraft.at):'ADS-B observations'}
           {live?.ageMs != null && ' · Last fix '+fmt(live.ageMs/1000,1)+' s ago'}
 </footer>

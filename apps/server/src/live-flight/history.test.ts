@@ -1,0 +1,243 @@
+import { gzipSync } from 'node:zlib';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { HistoricalWeather, SimulatorStatus } from '@xplane/shared';
+import { emptyTelemetry } from '../xplane/telemetry';
+import { parseNativeTelemetry } from '../native/native-protocol';
+import { loadHistory, parseTrace } from './history';
+import { LiveSession } from './session';
+import { reconstruct, smoothHistory } from './trajectory';
+import { fetchWeather, weatherAt, windHeading } from './weather';
+
+const timestamp = Date.parse('2025-02-01T00:00Z') / 1000;
+const fix = (dt: number, lon: number, id = 'ABC123', alt: number | string = 8000) => [
+  dt,
+  0,
+  lon,
+  alt,
+  240,
+  90,
+  0,
+  600,
+  { flight: id + '  ' },
+  'adsb_icao',
+  null,
+  null,
+  null,
+  null,
+];
+const trace = {
+  icao: 'A123FE',
+  t: 'B738',
+  r: 'N123',
+  timestamp,
+  trace: [fix(0, 0), fix(10, 0.01), fix(20, 0.02)],
+};
+const file = gzipSync(JSON.stringify(trace)).toString('base64');
+const leg = parseTrace(trace)[0];
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('Archive selection', () => {
+  it('loads gzip and readsb offsets, rejects invalid types and corrupt archives', async () => {
+    const [l] = await loadHistory({ file });
+    expect(l.info).toMatchObject({
+      hex: 'a123fe',
+      callsign: 'ABC123',
+      count: 3,
+      start: timestamp * 1000,
+      barometric: true,
+    });
+    expect(l.points[1].speedMps).toBeCloseTo(123.4667);
+    expect(l.points[1].climbMps).toBeCloseTo(3.048);
+    expect(() => parseTrace({ ...trace, t: 'B38M' })).toThrow(/B738/);
+    await expect(loadHistory({ file: 'e30=' })).rejects.toThrow(/B738/);
+    await expect(loadHistory({ file: 'invalid' })).rejects.toThrow(/Invalid/);
+  });
+  it('pins the archive domain, aircraft identity and requested calendar day', async () => {
+    const fetcher = vi.fn(async () => Response.json(trace));
+    vi.stubGlobal('fetch', fetcher);
+    for (const day of ['2025-02-29', '../../', '2048-02-01']) {
+      await expect(loadHistory({ hex: trace.icao, day })).rejects.toThrow(/date/);
+    }
+    await expect(loadHistory({ hex: '../123', day: '2025-02-01' })).rejects.toThrow();
+    expect(fetcher).not.toHaveBeenCalled();
+    await loadHistory({ hex: trace.icao, day: '2025-02-01' });
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://adsb.lol/globe_history/2025/02/01/traces/fe/trace_full_a123fe.json',
+      expect.anything(),
+    );
+    await expect(loadHistory({ hex: 'abcdef', day: '2025-02-01' })).rejects.toThrow(/different/);
+    await expect(loadHistory({ hex: trace.icao, day: '2025-02-02' })).rejects.toThrow(/continuous/);
+  });
+  it('splits changes of callsign, implausible jumps and outages and skips stale and repeated points', () => {
+    const stale = fix(4, 0.005);
+    stale[6] = 1;
+    const legs = parseTrace({
+      ...trace,
+      trace: [
+        fix(0, 0),
+        stale,
+        fix(10, 0.01),
+        fix(10, 0.01),
+        fix(11, 0.011, 'OTHER'),
+        fix(20, 0.02, 'OTHER'),
+        fix(21, 1, 'OTHER'),
+        fix(30, 1.01, 'OTHER'),
+        fix(160, 1.1, 'OTHER'),
+        fix(170, 1.11, 'OTHER'),
+      ],
+    });
+    expect(legs.map((x) => x.info.count)).toEqual([2, 2, 2, 2]);
+    expect(legs[1].info.callsign).toBe('OTHER');
+  });
+  it('handles moving ground reports without barometric height, speed or track', () => {
+    const g = [0, 0, 0, 'ground', null, null, 0, null, { flight: 'ABC123' }];
+    const l = parseTrace({
+      ...trace,
+      trace: [g, [5, 0, 0.0005, 'ground', 10, 90, 0, 0], fix(10, 0.002, 'ABC123', 120)],
+    })[0];
+    expect(l.points[0].track).toBeCloseTo(90);
+    expect(l.points[0].speedMps).toBeCloseTo(11.12, 1);
+    expect(reconstruct(l.points, l.info.start)).toMatchObject({ pitch: 0, roll: 0, terrain: 1 });
+    expect(reconstruct(l.points, l.info.start + 7500).terrain).toBeCloseTo(0.5);
+  });
+});
+
+describe('Motion and route weather', () => {
+  it('preserves endpoints and bounds uneven intervals without overshooting a turn', () => {
+    const points = leg.points.map((p, i) => ({
+      ...p,
+      roll: undefined,
+      at: [0, 2000, 8200][i],
+      track: [355, 0, 10][i],
+      mslM: [800, 920, 910][i],
+    }));
+    for (let at = 0; at <= 8200; at += 10) {
+      const p = reconstruct(points, at);
+      expect(p.mslM).toBeLessThanOrEqual(920.000001);
+      expect(p.mslM).toBeGreaterThanOrEqual(800);
+      expect(p.track < 11 || p.track >= 355).toBe(true);
+      expect(p.roll).toBeGreaterThan(0);
+      expect(p.roll).toBeLessThanOrEqual(35);
+    }
+    expect(reconstruct(points, 2000)).toMatchObject({ track: 0, mslM: 920 });
+    expect(
+      reconstruct(
+        points.map((p) => ({ ...p, roll: -5, heading: 6 })),
+        2000,
+      ),
+    ).toMatchObject({ roll: -5, heading: 6 });
+  });
+  it('corrects gaps in geometric altitude and limits bank and pitch changes', () => {
+    const raw = [fix(0, 0), fix(5, 0.005), fix(10, 0.01)];
+    raw[0][10] = raw[2][10] = 6900;
+    const { points } = parseTrace({ ...trace, trace: raw })[0];
+    expect(Math.abs(points[1].mslM - points[0].mslM)).toBeLessThan(2);
+    const smoothed = smoothHistory(
+      points.map((p, i) => ({ ...p, at: 1000 * i, roll: i === 1 ? 60 : 0, pitch: i === 1 ? 15 : 0 })),
+    );
+    expect(smoothed[1].roll).toBeLessThanOrEqual(5);
+    expect(smoothed[1].pitch).toBeLessThanOrEqual(2);
+    expect(smoothed.map((x) => x.lon)).toEqual(points.map((x) => x.lon));
+  });
+  it('interpolates wind across north and corrects for crosswind at altitude', () => {
+    const wx = (at: number, direction: number): HistoricalWeather => ({
+      at,
+      qnh: 1000,
+      seaC: 12,
+      cloud: 0,
+      rain: 0,
+      winds: [0, 0, 0, 20].map((speed) => ({ speed, direction })),
+    });
+    expect(weatherAt([wx(0, 350), wx(10, 10)], 5).winds[0].direction).toBeCloseTo(0);
+    expect(windHeading(0, 200, 11000, wx(0, 90))).toBeCloseTo(5.71, 1);
+    expect(windHeading(0, 200, 0, wx(0, 90))).toBeCloseTo(0);
+  });
+  it('uses UTC hourly samples and refuses missing weather', async () => {
+    const hourly: Record<string, (number | null)[]> = {
+      time: [timestamp, timestamp + 3600],
+      pressure_msl: [1001, 1002],
+      temperature_2m: [10, 10],
+      precipitation: [2, 2],
+      cloud_cover: [20, 20],
+    };
+    for (const level of ['10m', '850hPa', '500hPa', '250hPa']) {
+      hourly['wind_speed_' + level] = [5, 10];
+      hourly['wind_direction_' + level] = [350, 10];
+    }
+    const site = { hourly, elevation: 100, hourly_units: { pressure_msl: 'hPa', wind_speed_10m: 'm/s' } };
+    vi.stubGlobal('fetch', async () => Response.json([site, site]));
+    const wx = await fetchWeather(leg);
+    expect(wx[0]).toMatchObject({ rain: 0.2, qnh: 1001, cloud: 0.2, seaC: 10.65 });
+    expect(wx[1].winds[0].speed).toBeCloseTo(5 + 20 / 720);
+    hourly.pressure_msl[0] = null;
+    await expect(fetchWeather(leg)).rejects.toThrow(/incomplete/);
+  });
+});
+
+describe('Historical replay', () => {
+  async function setup() {
+    vi.useFakeTimers();
+    vi.setSystemTime(1750000000000);
+    const sim = {
+      transport: 'native',
+      simPaused: false,
+      nativeArmed: false,
+      outputEnabled: true,
+      telemetryFresh: true,
+      telemetry: { ...emptyTelemetry(), aircraftIcao: 'B738' },
+      livePlugin: { stockB738: true, state: 'ready', session: 0, replay: true, weather: true },
+    } as SimulatorStatus;
+    const liveFrame = vi.fn(),
+      session = new LiveSession({ status: () => sim, liveFrame }),
+      owner = {};
+    const [l] = await session.history(owner, { file });
+    const tick = (ms: number) => {
+      vi.advanceTimersByTime(ms);
+      session.tick();
+    };
+    return { session, liveFrame, sim, owner, tick, request: { id: l.id, at: l.start, rate: 1 } };
+  }
+  it('requires paired selection and native capability before starting', async () => {
+    const { session, sim, request, owner, liveFrame } = await setup();
+    expect(session.replay({}, request)).toMatch(/historical/);
+    expect(session.replay(owner, { ...request, weather: true })).toMatch(/weather/);
+    expect(session.replay(owner, { ...request, at: NaN })).toMatch(/Invalid/);
+    sim.livePlugin!.replay = false;
+    expect(session.replay(owner, request)).toMatch(/plugin/);
+    expect(liveFrame).not.toHaveBeenCalled();
+    expect(
+      parseNativeTelemetry(Buffer.from('XMT1|token|armed=0|live=ready:0:1:0'), 'token')?.livePlugin,
+    ).toMatchObject({ replay: true, weather: false });
+  });
+  it('holds for scenery and pause, checks ownership, seeks, scales time and stops at the end', async () => {
+    const { session, sim, request, owner, liveFrame, tick } = await setup();
+    const start = Date.now(),
+      target = () => session.status(owner).target!;
+    expect(session.replay(owner, request)).toBe('');
+    expect(session.start(owner, trace.icao)).toMatch(/progress/);
+    sim.telemetryFresh = false;
+    for (let i = 0; i < 10; i++) tick(1000);
+    expect(target().at).toBe(request.at);
+    sim.telemetryFresh = true;
+    Object.assign(sim.livePlugin!, { session: start, state: 'tracking' });
+    tick(50);
+    tick(500);
+    expect(target().at).toBe(request.at + 500);
+    expect(session.adjust({}, { paused: true })).toMatch(/unavailable/);
+    session.adjust(owner, { paused: true });
+    tick(500);
+    expect(target()).toMatchObject({ rate: 0, at: request.at + 500 });
+    expect(session.adjust(owner, { at: request.at + 18000 })).toBe('');
+    session.adjust(owner, { rate: 4 });
+    session.adjust(owner, { paused: false });
+    tick(500);
+    expect(target().at).toBe(request.at + 20000);
+    tick(500);
+    expect(session.active).toBe(false);
+    expect(liveFrame).toHaveBeenLastCalledWith(start, Date.now(), null);
+    expect(session.status(owner).message).toMatch(/complete/);
+  });
+});
