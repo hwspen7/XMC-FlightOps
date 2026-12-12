@@ -57,6 +57,7 @@ const AUXILIARY_ACTIONS = new Set([
 ]);
 
 export interface NativeSample {
+  livePlugin?: import('@xplane/shared').LivePlugin;
   armed: boolean;
   pause?: { simPaused: boolean; nativeInterrupted: boolean; pauseOwned: boolean };
   armError: NativeArmError | null;
@@ -65,10 +66,11 @@ export interface NativeSample {
 }
 
 export function parseNativeTelemetry(packet: Buffer, token: string): NativeSample | null {
-  if (packet.length > 4096 || packet.length < token.length + 12) return null;
+  if (packet.length > 8192 || packet.length < token.length + 12) return null;
   const fields = packet.toString('utf8').split('|');
   if (fields[0] !== 'XMT1' || fields[1] !== token || !/^armed=[01]$/.test(fields[2] ?? '')) return null;
   const values: NativeSample['values'] = {};
+  let livePlugin: NativeSample['livePlugin'];
   let armError: NativeArmError | null = null;
   const metrics: NativeMetricValues = {};
   const seenMetrics = new Set<string>();
@@ -78,6 +80,12 @@ export function parseNativeTelemetry(packet: Buffer, token: string): NativeSampl
     if (index <= 0) return null;
     const key = field.slice(0, index);
     const value = field.slice(index + 1);
+    if (key === 'live') {
+      const match = /^(ready|busy|unsupported|placing|tracking|stopped|failed):(0|[1-9]\d{0,12})$/.exec(value);
+      if (livePlugin || !match) return null;
+      livePlugin = { state: match[1] as NonNullable<NativeSample['livePlugin']>['state'], session: Number(match[2]) };
+      continue;
+    }
     if (key === 'armError') {
       if (armError !== null || !ARM_ERRORS.has(value as NativeArmError)) return null;
       armError = value as NativeArmError;
@@ -125,6 +133,7 @@ export function parseNativeTelemetry(packet: Buffer, token: string): NativeSampl
   if (pauseCount !== 0 && pauseCount !== 3) return null;
   if (pauseCount === 3 && pauseFields.pauseOwned && (!pauseFields.nativeInterrupted || !pauseFields.simPaused)) return null;
   return {
+    ...(livePlugin && {livePlugin}),
     armed: fields[2] === 'armed=1', armError, values,
     ...(seenMetrics.size ? { metrics } : {}),
     ...(pauseCount === 3 ? { pause: {

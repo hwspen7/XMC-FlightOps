@@ -1,0 +1,51 @@
+.xlf.xpd-dashboard{max-width:1780px;padding:24px clamp(14px,3vw,54px);min-height:calc(100vh - 54px);font-variant-numeric:tabular-nums}
+.xlf header,.xlf-heading,.xlf-source,.xlf form,.xlf label,.xlf-checks span,.xlf button{display:flex;align-items:center;gap:9px}
+.xlf header,.xlf-heading{justify-content:space-between;flex-wrap:wrap}
+.xlf header{margin:0 0 20px}
+.xlf h1,.xlf h2{margin:0;color:#ecf7ff;letter-spacing:-.02em}
+.xlf h1{font-size:29px;margin-top:5px}
+.xlf h2{font-size:17px}
+.xlf small{display:block;font-size:10px;letter-spacing:.08em;color:#86acc6;font-weight:650}
+.xlf header small,.xlf a,.xlf-source{color:#67d6ed}
+.xlf-grid{display:grid;grid-template-columns:minmax(285px,1fr) minmax(430px,2.3fr) minmax(230px,.85fr);gap:14px;align-items:start}
+.xlf section{background:#091e2e;border:1px solid #24465b;border-radius:8px;min-width:0;padding:18px}
+.xlf-heading{margin-bottom:18px;gap:8px}
+.xlf-heading div small{margin-top:6px}
+.xlf-heading strong{color:#f2c37e;font-size:11px;letter-spacing:.09em}
+.xlf .xlf-confirmed,.xlf-check{color:#60e2bf}
+.xlf button{justify-content:center;font-size:12px;letter-spacing:0;min-height:36px}
+.xlf button:disabled{opacity:.52;cursor:default}
+.xlf label{background:#041524;border:1px solid #2e5268;border-radius:4px;min-width:0;flex:1;padding:0 10px;color:#8fb4ca}
+.xlf input{border:none;min-width:0;width:100%;color:#e0f4ff;background:none;font:inherit;height:34px;outline:none}
+.xlf label:focus-within{border-color:#49c4ea}
+.xlf p,.xlf footer,.xlf-empty{color:#9fbcd1;line-height:1.6;font-size:13px;margin:16px 0 0}
+.xlf footer{font-size:11px}
+.xlf [role=alert]{color:#ffd296}
+.xlf .xlf-row{display:grid;grid-template-columns:1.2fr 1fr .85fr;text-align:right;gap:3px;width:100%;padding:10px 8px}
+.xlf .xlf-row>:first-child{text-align:left}
+.xlf div.xlf-row{margin-top:12px}
+.xlf button.xlf-row{background:none;border:0;border-top:1px solid #1c3a50;color:#bfdbec;font-size:13px;font-weight:500;border-radius:0}
+.xlf-row small{margin-top:3px;font-size:9px}
+.xlf button.xlf-row:hover,.xlf button.xlf-row[aria-pressed=true]{background:#143952;color:#8feaff}
+.xlf button.xlf-row[aria-pressed=true]{box-shadow:inset 3px 0 #52d2e9;opacity:1}
+.xlf-results{overflow-y:auto;max-height:clamp(280px,53vh,650px);scrollbar-color:#35566c transparent;scrollbar-width:thin}
+.xlf-empty,.xlf .xav-map{height:clamp(285px,46vh,630px)}
+.xlf-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px;padding:20px;border:1px solid #224052;background:radial-gradient(ellipse,#11344888,transparent 65%),linear-gradient(#16324688 1px,transparent 1px),linear-gradient(90deg,#16324688 1px,transparent 1px),#071a29;background-size:auto,38px 38px,38px 38px,auto}
+.xlf-empty b{color:#d2ebfa;font-size:16px}
+.xlf-values{display:grid;grid-template-columns:repeat(4,1fr);margin-top:17px;gap:14px}
+.xlf-values small{font-size:9px;letter-spacing:.04em}
+.xlf-values b{display:block;font-size:22px;margin-top:5px;font-weight:550}
+.xlf-checks{display:grid;gap:14px;padding:17px 0;border-block:1px solid #24465b;font-size:13px;color:#93acc2}
+.xlf button.xlf-start,.xlf button.xlf-stop{background:#63d8e9;color:#022134;width:100%;margin-top:20px;padding:12px;font-size:14px}
+.xlf button.xlf-stop{background:#ffb37f}
+@media(max-width:1160px){.xpd-workspace-nav{flex-wrap:wrap}.xlf-grid{grid-template-columns:minmax(265px,1fr) 2fr}.xlf-sync{grid-column:1/-1}.xlf-checks{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:780px){.xlf-grid{grid-template-columns:1fr}.xlf-results{max-height:210px}.xlf-values{grid-template-columns:1fr 1fr}.xlf section{padding:12px}}
+
+.xlf.xpd-dashboard button.xlf-stop:hover{background:#ffca9b;color:#091e2e}
+.xlf.xpd-dashboard button.xlf-start:hover{background:#87eef9;color:#091e2e}
+.xlf .xav-map>img[hidden]{display:none}
+.xlf .xav-controls button{min-height:29px}
+.xlf .xav-mode-row button{min-height:29px}
+.xlf .xav-readout{font-size:11px}
+.xlf .xav-network{right:auto}
+.xlf-player{margin-top:18px}.xlf-player p{margin-top:5px;color:#cbe6f5}

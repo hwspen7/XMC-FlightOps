@@ -98,6 +98,10 @@ Open **http://127.0.0.1:3000/?view=desktop** for the monitoring console. For dev
 
 The default configuration has `XPLANE_OUTPUT_ENABLED=false`. Monitoring can be used without enabling remote flight-control output. Review `.env.example` before configuring control or network access.
 
+### Real-World Flight Operations
+
+[Live Flight](docs/live-flight.md) follows one airborne B738 from adsb.lol in the X-Plane 12 player aircraft. Open the desktop **Real-World Flight Ops** tab to select a flight. Player synchronization requires the updated native plugin and explicit simulator output. Stop requests a pause. Reload the flight before resuming.
+
 ### Optional native plugin
 
 The official X-Plane SDK must be downloaded separately. It is **not bundled** with this repository.

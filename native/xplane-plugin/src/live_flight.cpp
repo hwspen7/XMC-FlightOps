@@ -1,0 +1,144 @@
+#include "xmc/live_flight.hpp"
+#include "XPLMGraphics.h"
+#include "XPLMPlanes.h"
+#include <cmath>
+#include <cstring>
+#include <numbers>
+
+namespace xmc {
+namespace {
+constexpr double rad = std::numbers::pi / 180;
+constexpr double e2 = 0.00669437999014;
+constexpr const char* names[] = {"local_x","local_y","local_z","local_vx","local_vy","local_vz","psi","theta","phi"};
+}
+void LiveFlight::resolve() {
+    path_ = XPLMFindDataRef("sim/operation/override/override_planepath");
+    icao_ = XPLMFindDataRef("sim/aircraft/view/acf_ICAO");
+    paused_ = XPLMFindDataRef("sim/time/paused");
+    pause_ = XPLMFindCommand("sim/operation/pause_toggle");
+    latitude_ = XPLMFindDataRef("sim/flightmodel/position/latitude");
+    longitude_ = XPLMFindDataRef("sim/flightmodel/position/longitude");
+    available_ = path_ && icao_ && paused_ && pause_ && latitude_ && longitude_ &&
+        XPLMCanWriteDataRef(path_) && (XPLMGetDataRefTypes(path_) & xplmType_IntArray);
+    for (std::size_t i=0; i<refs_.size(); ++i) {
+        refs_[i] = XPLMFindDataRef((std::string("sim/flightmodel/position/") + names[i]).c_str());
+        if (!refs_[i] || !XPLMCanWriteDataRef(refs_[i]) ||
+            !(XPLMGetDataRefTypes(refs_[i]) & (i<3 ? xplmType_Double : xplmType_Float))) available_ = false;
+    }
+}
+bool LiveFlight::player_is_b738() const {
+    char id[8]{};
+    return XPLMGetDatab(icao_,id,0,7) >= 4 && std::strcmp(id,"B738")==0;
+}
+int LiveFlight::override_value() const {
+    int flag = -1;
+    return path_ && XPLMGetDatavi(path_,&flag,0,1)==1 ? flag : -1;
+}
+bool LiveFlight::near_target() const {
+    const double dlat = XPLMGetDatad(latitude_)-frame_.lat;
+    const double dlon = std::remainder(XPLMGetDatad(longitude_)-frame_.lon,360.)*std::cos(frame_.lat*rad);
+    return std::hypot(dlat,dlon) < 0.45;
+}
+void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock::time_point now) {
+    const auto& f = cmd.live;
+    if (cmd.operation == Operation::LiveStop) {
+        if (f.session == frame_.session) stop();
+        // Remember a stop that overtook its first position packet.
+        if (!active() && f.session > frame_.session && f.session <= utc+1500) frame_.session = f.session;
+        return;
+    }
+    if (cmd.operation != Operation::Live || f.issued+1500 < utc || f.issued > utc+1500) return;
+    if (active()) {
+        if (f.session != frame_.session || f.issued <= frame_.issued) return;
+        if (armed) return stop(true);
+        frame_ = f;
+        received_ = now;
+        return;
+    }
+    if (f.session <= frame_.session || f.session+2000 < utc) return;
+    frame_ = f;
+    failed_ = true;
+    if (armed || !available_ || !player_is_b738() || XPLMGetDatai(paused_) || override_value()!=0) return;
+    last_tick_ = grace_ = started_ = received_ = now;
+    failed_ = false;
+    placing_ = true;
+    if (!near_target()) {
+        // A large teleport needs X-Plane's scenery loader. Wait for a fresh
+        // server frame after this call before acquiring the flight path.
+        XPLMPlaceUserAtLocation(f.lat,f.lon,float(f.msl),float(f.track),float(f.speed));
+    }
+}
+void LiveFlight::tick(Clock::time_point now) {
+    using namespace std::chrono;
+    if (!active()) return;
+    if (!player_is_b738() || XPLMGetDatai(paused_)) return stop(true);
+    if (placing_) {
+        // Scene loading can stall callbacks. Require fresh data after a stall,
+        // giving the server time to observe that telemetry has resumed.
+        if (now-last_tick_ > seconds(1)) grace_ = now + seconds(2);
+        last_tick_ = now;
+        if (now-started_ > seconds(180) || override_value()!=0) return stop(true);
+        if (!near_target() || now-received_ > milliseconds(1250)) {
+            if (now > grace_ && now-received_ > seconds(3)) stop(true);
+            return;
+        }
+        int one=1;
+        XPLMSetDatavi(path_,&one,0,1);
+        if (override_value()!=1) return stop(true);
+        owned_ = true;
+        placing_ = false;
+    }
+    if (now-received_ > milliseconds(1250) || override_value()!=1 ||
+        !apply(duration<double>(now-received_).count())) stop(true);
+}
+bool LiveFlight::apply(double dt) {
+    // Propagate only between bridge packets. Resolve both points in the
+    // current scenery frame so a changed origin cannot corrupt velocity.
+    const double t = frame_.track*rad;
+    const double north = frame_.speed*std::cos(t), east = frame_.speed*std::sin(t);
+    const double sin_lat = std::sin(frame_.lat*rad);
+    const double w = 1-e2*sin_lat*sin_lat;
+    const double n = 6378137./std::sqrt(w);
+    const double m = n*(1-e2)/w;
+    const auto project = [&](double seconds, double* p) {
+        const double lat = frame_.lat + north*seconds/((m+frame_.msl)*rad);
+        const double lon = std::remainder(frame_.lon + east*seconds/((n+frame_.msl)*rad*std::cos(frame_.lat*rad)),360.);
+        XPLMWorldToLocal(lat,lon,frame_.msl+frame_.climb*seconds,p,p+1,p+2);
+    };
+    double p[3]{}, q[3]{};
+    project(dt,p);
+    project(dt+0.1,q);
+    for (int i=0;i<3;i++) if (!std::isfinite(p[i]) || !std::isfinite(q[i]) || std::abs(q[i]-p[i])>50) return false;
+    for (int i=0;i<3;i++) {
+        XPLMSetDatad(refs_[i],p[i]);
+        XPLMSetDataf(refs_[i+3],float((q[i]-p[i])*10));
+    }
+    for (int i=0;i<3;i++) {
+        const double actual = XPLMGetDatad(refs_[i]);
+        const double velocity = XPLMGetDataf(refs_[i+3]);
+        if (!std::isfinite(actual) || !std::isfinite(velocity) ||
+            std::abs(actual-p[i]) > 1.0 || std::abs(velocity-(q[i]-p[i])*10) > 1.0) return false;
+    }
+    // Override mode uses Euler angles. Track and flight path are visual
+    // approximations only. We have no measured pitch, yaw or bank.
+    XPLMSetDataf(refs_[6],float(frame_.track));
+    XPLMSetDataf(refs_[7],float(std::atan2(frame_.climb,frame_.speed)/rad));
+    XPLMSetDataf(refs_[8],0);
+    return true;
+}
+void LiveFlight::stop(bool failed) {
+    if (!active()) return;
+    if (!XPLMGetDatai(paused_)) XPLMCommandOnce(pause_);
+    if (owned_ && override_value()==1) {
+        int zero=0;
+        XPLMSetDatavi(path_,&zero,0,1);
+    }
+    placing_ = owned_ = false;
+    failed_ = failed;
+}
+std::string LiveFlight::telemetry() const {
+    const char* state = !available_ ? "unsupported" : owned_ ? "tracking" : placing_ ? "placing" :
+        override_value()!=0 ? "busy" : failed_ ? "failed" : frame_.session ? "stopped" : "ready";
+    return std::string("|live=")+state+":"+std::to_string(frame_.session);
+}
+}

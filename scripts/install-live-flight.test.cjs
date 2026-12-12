@@ -1,0 +1,30 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const {install}=require('./install-live-flight.cjs');
+
+test('installs a loopback plugin, preserves unrelated settings and backs up previous files',t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'xmc-install-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const sim=path.join(root,'X-Plane 12');
+  const plugin=path.join(sim,'Resources','plugins','XPlaneMotionController');
+  const env=path.join(root,'.env'),dll=path.join(root,'win.xpl');
+  assert.throws(()=>install(root,sim,dll),/X-Plane.exe/);
+  fs.mkdirSync(path.join(plugin,'64'),{recursive:true});
+  fs.writeFileSync(path.join(sim,'X-Plane.exe'),'');
+  fs.writeFileSync(dll,'updated');
+  fs.writeFileSync(path.join(plugin,'64','win.xpl'),'existing');
+  fs.writeFileSync(env,'HOST=0.0.0.0\nADSB_LOL_API_KEY=preserved');
+  install(root,sim,dll);
+  const config=fs.readFileSync(env,'utf8');
+  assert.doesNotMatch(config,/HOST=0\.0\.0\.0/);
+  assert.match(config,/ADSB_LOL_API_KEY=preserved/);
+  assert.match(config,/XPLANE_OUTPUT_ENABLED=true/);
+  const secret=/NATIVE_SHARED_TOKEN=([a-f0-9]{64})/.exec(config)[1];
+  assert.ok(fs.readFileSync(path.join(plugin,'controller.conf'),'utf8').includes('token='+secret));
+  assert.equal(fs.readFileSync(path.join(plugin,'64','win.xpl'),'utf8'),'updated');
+  const dir=path.join(root,'live-flight-backups');
+  assert.equal(fs.readFileSync(path.join(dir,fs.readdirSync(dir)[0],'win.xpl'),'utf8'),'existing');
+});

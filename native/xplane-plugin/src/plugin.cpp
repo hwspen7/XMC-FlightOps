@@ -1,10 +1,11 @@
 /* XMC_CONTROL_INSTRUMENT_RELIABILITY_20261029 */
+#include "xmc/network.hpp"
+#include "xmc/live_flight.hpp"
 #include "xmc/config.hpp"
 #include "xmc/control.hpp"
 #include "xmc/native_metrics.hpp"
 #include "xmc/pause_guard.hpp"
 #include "xmc/latest_control.hpp"
-#include "xmc/network.hpp"
 #include "xmc/protocol.hpp"
 #include "xmc/telemetry.hpp"
 #include "xmc/flight_analysis.hpp"
@@ -27,6 +28,7 @@ xmc::LatestControl latest_control;
 xmc::Telemetry telemetry;
 xmc::FlightAnalysis flight_analysis;
 xmc::PauseGuard pause_guard;
+xmc::LiveFlight live;
 bool running = false;
 bool resolved = false;
 XPLMCommandRef hide_mouse_yoke = nullptr;
@@ -72,6 +74,7 @@ float flight_loop(float, float, int, void*) {
     if (!resolved) {
         control.resolve();
         telemetry.resolve();
+        live.resolve();
         pause_guard.resolve();
         mouse_yoke_ref = XPLMFindDataRef("sim/joystick/mouse_is_joystick");
         hide_mouse_yoke = XPLMFindCommand("FlyWithLua/SimpleMouseYoke/HideMouseYoke");
@@ -102,6 +105,14 @@ float flight_loop(float, float, int, void*) {
         auto incoming = udp_link.receive();
         if (!incoming) break;
         if (auto command = xmc::parse_command(*incoming, config->token)) {
+            if (command->operation == xmc::Operation::Live || command->operation == xmc::Operation::LiveStop) {
+                using namespace std::chrono;
+                const auto utc = duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+                live.accept(*command,control.armed(),utc,steady_clock::now());
+                if (live.active()) latest_control.discard();
+                continue;
+            }
+            if (live.active()) continue;
             if (command->operation == xmc::Operation::Control) {
                 latest_control.offer(*command);
                 continue;
@@ -156,6 +167,7 @@ float flight_loop(float, float, int, void*) {
             }
         }
     }
+    live.tick(std::chrono::steady_clock::now());
     apply_latest();
     const bool was_armed = control.armed();
     control.tick();
@@ -174,6 +186,7 @@ float flight_loop(float, float, int, void*) {
         std::string packet = telemetry.packet(config->token, control.armed());
         // Timestamp the actual native snapshot, independent of network arrival jitter.
         const auto capture_us = std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count();
+        packet += live.telemetry();
         packet += "|nativeSampleTimeUs=" + std::to_string(capture_us);
         packet += "|nativeSampleSequence=" + std::to_string(++telemetry_sequence);
         packet += "|armError=";
@@ -215,6 +228,7 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
     return 1;
 }
 PLUGIN_API void XPluginStop() {
+    live.stop();
     XPLMUnregisterFlightLoopCallback(flight_loop, nullptr);
     control.release();
     restore_mouse();
@@ -225,5 +239,5 @@ PLUGIN_API void XPluginStop() {
     running = false;
 }
 PLUGIN_API int XPluginEnable() { running = true; resolved = false; native_metrics = xmc::NativeMetrics{}; latest_control.discard(); flight_analysis.reset(); throttle_command_rejected = false; return 1; }
-PLUGIN_API void XPluginDisable() { running = false; control.release(); restore_mouse(); native_metrics.on_disarm(); latest_control.discard(); }
+PLUGIN_API void XPluginDisable() { live.stop(); running = false; control.release(); restore_mouse(); native_metrics.on_disarm(); latest_control.discard(); }
 PLUGIN_API void XPluginReceiveMessage(XPLMPluginID, int, void*) {}

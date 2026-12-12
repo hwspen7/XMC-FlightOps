@@ -4,14 +4,14 @@ import type { HistoryPoint } from '../../hooks/useTelemetryHistory';
 import { CHART_MODES, bearingDegrees, clampZoom, deltaWorldX, isLikelyFaaCoverage, project, unproject, validGeo, visibleTiles, type AviationChartMode, type GeoPoint } from '../../telemetry/aviationMap';
 import '../../styles/aviation-chart.css';
 
-interface Props { t: FlightTelemetry; history: Pick<HistoryPoint,'at'|'latitude'|'longitude'>[]; live: boolean }
+interface Props { t: Pick<FlightTelemetry,'latitudeDegrees'|'longitudeDegrees'|'headingDegrees'|'flightPathDegrees'>; initialMode?: AviationChartMode; history: Pick<HistoryPoint,'at'|'latitude'|'longitude'>[]; live: boolean }
 const valid = (x:number|null|undefined):x is number=>typeof x==='number'&&Number.isFinite(x);
 const fmt=(x:number|null|undefined,digits=2)=>valid(x)?x.toFixed(digits):'—';
 
-export function AviationChart({t,history,live}:Props) {
+export function AviationChart({t,history,live,initialMode='vfr'}:Props) {
   const aircraft=live && validGeo(t.latitudeDegrees,t.longitudeDegrees)
     ? {latitude:t.latitudeDegrees!,longitude:t.longitudeDegrees!} : null;
-  const [mode,setMode]=useState<AviationChartMode>('vfr');
+  const [mode,setMode]=useState<AviationChartMode>(initialMode);
   const [zoom,setZoom]=useState(10);
   const [follow,setFollow]=useState(true);
   const [center,setCenter]=useState<GeoPoint|null>(null);
@@ -59,8 +59,14 @@ export function AviationChart({t,history,live}:Props) {
     last={...q,at:p.at};
   }
   const aircraftScreen=aircraft?screen(aircraft.latitude,aircraft.longitude):null;
+  // Keep an earth-referenced plot and a distance scale even if every XYZ tile fails.
+  const grid = failed && centerPixels && localCenter ? {
+    left: Math.floor((centerPixels.x-dimensions.width/2)/128)*128,
+    top: Math.floor((centerPixels.y-dimensions.height/2)/128)*128,
+    metresPerPixel: 40075016.686*Math.cos(localCenter.latitude*Math.PI/180)/(256*2**z),
+  } : null;
   const updateMode=(next:AviationChartMode)=>{setMode(next);setFailed(false);setZoom(v=>clampZoom(next,v));};
-  const adjustZoom=(delta:number)=>setZoom(old=>clampZoom(mode,old+delta));
+  const adjustZoom=(delta:number)=>{setFailed(false);setZoom(old=>clampZoom(mode,old+delta));};
   const onWheel=(e:WheelEvent<HTMLDivElement>)=>{e.preventDefault();adjustZoom(e.deltaY<0?1:-1);};
   const pointerDown=(e:PointerEvent<HTMLDivElement>)=>{
     if(e.button!==0||!localCenter) return;
@@ -84,8 +90,24 @@ export function AviationChart({t,history,live}:Props) {
       {CHART_MODES.map(c=><button key={c.id} type="button" aria-pressed={mode===c.id} className={mode===c.id?'selected':''} onClick={()=>updateMode(c.id)}>{c.label}</button>)}
     </div>
     <div className="xav-map" ref={viewport} onWheel={onWheel} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}>
-      {canDraw&&tiles.map(tile=><img key={tile.id} src={tile.src} style={{left:tile.left,top:tile.top}} alt="" draggable={false} decoding="async" onError={()=>setFailed(true)}/>)}
+      {canDraw&&tiles.map(tile=><img key={tile.id} src={tile.src} style={{left:tile.left,top:tile.top}} alt="" draggable={false} decoding="async" onError={e=>{e.currentTarget.hidden=true; e.currentTarget.style.display="none";setFailed(true);}}/>)}
       {canDraw&&<svg className="xav-track" viewBox={`0 0 ${dimensions.width} ${dimensions.height}`} preserveAspectRatio="none" aria-label="Observed aircraft position and recorded ground track">
+        {grid && centerPixels && <g fill="#93b8c9" fontSize="10" strokeWidth="1">
+          {Array.from({length:Math.ceil(dimensions.width/128)+1},(_,i)=>{
+            const px = grid.left+i*128, x = px-centerPixels.x+dimensions.width/2;
+            return <g key={i}><path d={`M${x} 0v${dimensions.height}`} stroke="#6db1d3" opacity=".3"/>
+              {x>4 && x<dimensions.width-90 && <text x={x+4} y={15}>{unproject(px,centerPixels.y,z).longitude.toFixed(3)}°</text>}</g>;
+          })}
+          {Array.from({length:Math.ceil(dimensions.height/128)+1},(_,i)=>{
+            const py = grid.top+i*128, y = py-centerPixels.y+dimensions.height/2;
+            return <g key={i}><path d={`M0 ${y}h${dimensions.width}`} stroke="#6db1d3" opacity=".3"/>
+              {y>35 && y<dimensions.height-45 && <text x={5} y={y-4}>{unproject(centerPixels.x,py,z).latitude.toFixed(3)}°</text>}</g>;
+          })}
+          {aircraftScreen && [60,120].map(r=><g key={r}>
+            <circle cx={aircraftScreen.x} cy={aircraftScreen.y} r={r} fill="none" stroke="#6db1d3" strokeDasharray="4 5"/>
+            <text x={aircraftScreen.x+5} y={aircraftScreen.y-r-4}>{(grid.metresPerPixel*r/1852).toPrecision(2)} NM</text>
+          </g>)}
+        </g>}
         <path d={track} fill="none" stroke="#081722" strokeWidth="5" strokeLinejoin="round" opacity=".85"/>
         <path d={track} fill="none" stroke="#11c2e8" strokeWidth="2.6" strokeLinejoin="round"/>
         {aircraftScreen&&<g transform={`translate(${aircraftScreen.x} ${aircraftScreen.y}) rotate(${valid(t.headingDegrees)?t.headingDegrees:0})`}>
@@ -101,7 +123,7 @@ export function AviationChart({t,history,live}:Props) {
       </div>
       {!canDraw && <div className="xav-empty">AWAITING VALID AIRCRAFT COORDINATES</div>}
       {mode!=='street'&&aircraft&&!coverage&&<div className="xav-notice">FAA chart coverage is regional. Select STREET outside the United States.</div>}
-      {failed&&<div className="xav-notice xav-network">One or more chart tiles unavailable. Check network, zoom or geographic coverage.</div>}
+      {failed&&<div className="xav-notice xav-network">Chart coverage incomplete · Coordinate grid enabled</div>}
       <div className="xav-attribution">{chart.attribution} · NOT FOR NAVIGATION</div>
       {canDraw&&<div className="xav-zoom-label">Z{z} · {follow?'FOLLOW':'FREE PAN'}</div>}
     </div>

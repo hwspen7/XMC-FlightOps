@@ -4,7 +4,11 @@
 #include <string_view>
 
 namespace xmc {
-enum class Operation { Arm, Control, Disarm, Suspend, Resume, Throttle, Rudder, Brakes, Reverse, Action };
+enum class Operation { Arm, Control, Disarm, Suspend, Resume, Throttle, Rudder, Brakes, Reverse, Action, Live, LiveStop };
+struct LiveFrame {
+    std::uint64_t session = 0, issued = 0;
+    double lat = 0, lon = 0, msl = 0, speed = 0, climb = 0, track = 0;
+};
 struct Command {
     Operation operation;
     std::uint64_t sequence = 0;
@@ -12,6 +16,7 @@ struct Command {
     float pitch = 0;
     float throttle = 0;
     std::string_view action;
+    LiveFrame live{};
 };
 // The caller must independently authenticate the source IP and shared token.
 std::optional<Command> parse_command(std::string_view packet, std::string_view token);

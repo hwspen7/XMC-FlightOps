@@ -1,5 +1,7 @@
 #include "xmc/protocol.hpp"
 #include <charconv>
+#include <sstream>
+#include <locale>
 #include <cmath>
 #include <cerrno>
 #include <cstdlib>
@@ -40,8 +42,8 @@ bool valid_token(std::string_view token) {
     return true;
 }
 std::optional<Command> parse_command(std::string_view packet, std::string_view token) {
-    if (packet.size() > 256 || !valid_token(token)) return std::nullopt;
-    std::array<std::string_view, 7> parts{};
+    if (packet.size() > 384 || !valid_token(token)) return std::nullopt;
+    std::array<std::string_view, 12> parts{};
     std::size_t count = 0, offset = 0;
     while (offset <= packet.size() && count < parts.size()) {
         const auto end = packet.find('|', offset);
@@ -50,6 +52,25 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
         offset = end + 1;
     }
     if (count < 3 || parts[0] != "XMC1" || !token_equals(parts[1], token)) return std::nullopt;
+    if ((count == 11 && parts[2] == "LIVE") || (count == 4 && parts[2] == "LSTOP")) {
+        Command cmd{count == 4 ? Operation::LiveStop : Operation::Live};
+        auto& f = cmd.live;
+        if (!parse_sequence(parts[3], f.session) || !f.session || f.session > 9999999999999ULL) return std::nullopt;
+        if (count == 4) return cmd;
+        if (!parse_sequence(parts[4], f.issued) || f.issued < f.session || f.issued > 9999999999999ULL)
+            return std::nullopt;
+        const auto read = [&](int i, double& value, double min, double max) {
+            const auto part = parts[i];
+            if (part.empty() || part.size() > 32) return false;
+            std::istringstream input{std::string(part)};
+            input.imbue(std::locale::classic());
+            input >> std::noskipws >> value;
+            return input && input.eof() && std::isfinite(value) && value >= min && value <= max;
+        };
+        if (!read(5,f.lat,-85,85) || !read(6,f.lon,-180,180) || !read(7,f.msl,0,15500) ||
+            !read(8,f.speed,40,390) || !read(9,f.climb,-61,61) || !read(10,f.track,0,360)) return std::nullopt;
+        return cmd;
+    }
     if (count == 3 && parts[2] == "ARM") return Command{Operation::Arm, 0, 0, 0, 0, {}};
     if (count == 3 && parts[2] == "DISARM") return Command{Operation::Disarm, 0, 0, 0, 0, {}};
     if (count == 3 && parts[2] == "SUSPEND") return Command{Operation::Suspend, 0, 0, 0, 0, {}};

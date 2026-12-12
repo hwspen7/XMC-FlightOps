@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ServerNotice, ServerStatus, SocketMessage } from '@xplane/shared';
+import type { LiveDirectory, ServerNotice, ServerStatus, SocketMessage } from '@xplane/shared';
 import { readSessionTicket, saveSessionTicket, validSessionTicket } from './controllerSession';
 import { EMPTY_FLIGHT_TELEMETRY } from '../telemetry/format';
 
@@ -24,6 +24,7 @@ export function useControlSocket() {
   const [connected, setConnected] = useState(false);
   const [sessionRestored, setSessionRestored] = useState(false);
   const [serverStatus, setServerStatus] = useState<ServerStatus>(DEFAULT_SERVER_STATUS);
+  const [directory, setDirectory] = useState<LiveDirectory | null>(null);
   const [notice, setNotice] = useState<ServerNotice | null>(null);
 
   useEffect(() => {
@@ -40,6 +41,7 @@ export function useControlSocket() {
     let retry = 0;
     let lastMessageAt = 0;
     let backgrounded = false;
+    let liveOwner = false;
     let recoveryFromBackground = false;
     let failedHandshakes = 0;
 
@@ -81,6 +83,7 @@ export function useControlSocket() {
       }
       setConnected(false);
       setSessionRestored(false);
+      setDirectory(null);
       setServerStatus(DEFAULT_SERVER_STATUS);
       const ws = new WebSocket(socketAddress());
       active = ws;
@@ -123,7 +126,12 @@ export function useControlSocket() {
         lastMessageAt = Date.now();
         try {
           const message = JSON.parse(event.data) as SocketMessage;
-          if (message.event === 'status') setServerStatus(message.data as ServerStatus);
+          if (message.event === 'live-directory') setDirectory(message.data as LiveDirectory);
+          if (message.event === 'status') {
+            const status = message.data as ServerStatus;
+            liveOwner = !!status.liveFlight?.owner;
+            setServerStatus(status);
+          }
           if (message.event === 'notice') setNotice(message.data as ServerNotice);
           if (message.event === 'recording-csv') {
             const data = message.data as { filename?: unknown; csv?: unknown };
@@ -160,6 +168,7 @@ export function useControlSocket() {
         connectTimeout = undefined;
         setConnected(false);
         setSessionRestored(false);
+        setDirectory(null);
         setServerStatus(DEFAULT_SERVER_STATUS);
         if (disposed || document.visibilityState === 'hidden') return;
         retry = Math.min(retry + 1, 5);
@@ -170,6 +179,11 @@ export function useControlSocket() {
 
     function onForeground() {
       if (document.visibilityState === 'hidden') { backgrounded = true; return; }
+      if (active?.readyState === WebSocket.OPEN && Date.now()-lastMessageAt < 2000 &&
+          new URLSearchParams(window.location.search).get('view') !== 'mobile' && liveOwner) {
+        backgrounded = false;
+        return;
+      }
       if (!backgrounded && active?.readyState === WebSocket.OPEN &&
           Date.now() - lastMessageAt < 2000) return;
       backgrounded = false;
@@ -214,5 +228,5 @@ export function useControlSocket() {
     return true;
   }, []);
 
-  return { connected, sessionRestored, serverStatus, notice, send };
+  return { connected, directory, sessionRestored, serverStatus, notice, send };
 }

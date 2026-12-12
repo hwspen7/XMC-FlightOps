@@ -1,3 +1,4 @@
+import { LiveSession } from '../live-flight/session';
 import { Logger, OnModuleDestroy } from '@nestjs/common';
 import { ControllerSession } from './controller-session';
 import { FlightPackageRecorder } from '../flight-recording/flight-package';
@@ -12,6 +13,9 @@ import { controlPhase } from './control-phase';
 
 @WebSocketGateway({ path: '/control' })
 export class ControlGateway implements OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy {
+  private readonly live: LiveSession;
+  private lastPing = 0;
+  private readonly pong = new WeakMap<WebSocket, number>();
   private readonly logger = new Logger(ControlGateway.name);
   private readonly clock = setInterval(() => this.tick(), 50);
   private lastStatusAt = 0;
@@ -28,15 +32,19 @@ export class ControlGateway implements OnGatewayConnection, OnGatewayDisconnect,
     private readonly control: ControlService,
     private readonly simulator: XPlaneService,
   ) {
+    this.live = new LiveSession(this.simulator);
     // Capture every accepted native packet; polling is only for legacy UDP and link maintenance.
     this.detachSnapshot=this.simulator.onNativeSnapshot?.(status=>this.flightPackage.capture(status,this.control.metrics()));
   }
 
   handleConnection(client: WebSocket): void {
+    this.pong.set(client, Date.now());
+    client.on?.('pong', () => this.pong.set(client, Date.now()));
     this.sendStatus(client);
   }
 
   handleDisconnect(client: WebSocket): void {
+    if (this.live.isOwner(client)) this.live.stop('Live Flight console disconnected.');
     if (this.sessionClient === client) this.sessionClient = null;
     if (this.control.suspend(client)) {
       this.logger.warn('Controller connection lost; requested simulator pause');
@@ -61,24 +69,54 @@ export class ControlGateway implements OnGatewayConnection, OnGatewayDisconnect,
     this.broadcastStatus();
   }
 
+  @SubscribeMessage('live-directory')
+  async liveDirectory(@ConnectedSocket() client: WebSocket, @MessageBody() data: unknown) {
+    if (!this.live.isPaired(client) && !this.validPairing(client, data)) {
+      this.send(client, 'live-directory', {aircraft: [], error: 'Invalid pairing code or too many attempts. Check the server console.'});
+      return;
+    }
+    try {
+      const aircraft = await this.live.directory(client);
+      this.send(client, 'live-directory', {aircraft});
+    } catch (error) {
+      this.send(client, 'live-directory', {aircraft: [], error: error instanceof Error ? error.message : 'Search failed.'});
+    }
+  }
+
+  @SubscribeMessage('live-start')
+  liveStart(@ConnectedSocket() client: WebSocket, @MessageBody() data: unknown) {
+    const error = this.control.isArmed() ? 'Disarm the mobile controller first.' : this.live.start(client, data);
+    if (error) this.notice(client, error, 'error');
+    this.broadcastStatus();
+  }
+
+  @SubscribeMessage('live-stop')
+  liveStop(@ConnectedSocket() client: WebSocket) {
+    if (this.live.isOwner(client)) this.live.stop('Synchronization stopped by the operator.');
+    this.broadcastStatus();
+  }
+
+  private validPairing(client: WebSocket, data: unknown) {
+    const now = Date.now(), previous = this.attempts.get(client);
+    const attempts = previous && now - previous.windowStart < 60_000 ? previous : { count: 0, windowStart: now };
+    attempts.count++;
+    this.attempts.set(client, attempts);
+    if (attempts.count > 5 || !data || typeof data !== 'object' ||
+        !('pairingCode' in data) || data.pairingCode !== settings.pairingCode) return false;
+    this.attempts.delete(client);
+    return true;
+  }
+
   @SubscribeMessage('arm')
   onArm(@ConnectedSocket() client: WebSocket, @MessageBody() data: ArmRequest): void {
+    if (this.live.active || ['placing','tracking'].includes(this.simulator.status().livePlugin?.state ?? '')) {
+      this.notice(client, 'Live Flight owns the player aircraft.', 'error');
+      return;
+    }
     const alreadyPaired = this.sessionClient === client;
-    if (!alreadyPaired) {
-      const now = Date.now();
-      const previous = this.attempts.get(client);
-      const attempts = previous && now - previous.windowStart < 60_000
-        ? previous : { count: 0, windowStart: now };
-      attempts.count++;
-      this.attempts.set(client, attempts);
-      if (attempts.count > 5) {
-        this.notice(client, 'Too many pairing attempts. Try again shortly.', 'error');
-        return;
-      }
-      if (!data || typeof data.pairingCode !== 'string' || data.pairingCode !== settings.pairingCode) {
-        this.notice(client, 'Invalid pairing code', 'error');
-        return;
-      }
+    if (!alreadyPaired && !this.validPairing(client, data)) {
+      this.notice(client, 'Invalid pairing code or too many attempts. Try again shortly.', 'error');
+      return;
     }
     if (settings.outputEnabled && !this.simulator.status().reachable) {
       this.notice(client, 'X-Plane has not responded to the simulator probe', 'error');
@@ -158,6 +196,14 @@ export class ControlGateway implements OnGatewayConnection, OnGatewayDisconnect,
   }
 
   private tick(): void {
+    if (Date.now()-this.lastPing >= 3000 && this.server) {
+      this.lastPing = Date.now();
+      for (const client of this.server.clients) {
+        if (Date.now()-(this.pong.get(client) ?? 0) > 10000) client.terminate();
+        else if (client.readyState === WebSocket.OPEN) client.ping();
+      }
+    }
+    this.live.tick();
     const snapshot=this.simulator.status();
     if(snapshot.transport!=='native'||!snapshot.telemetryFresh||!this.detachSnapshot)this.flightPackage.capture(snapshot,this.control.metrics());
     if (this.recording.status().active) {
@@ -193,6 +239,7 @@ export class ControlGateway implements OnGatewayConnection, OnGatewayDisconnect,
   private sendStatus(client: WebSocket): void {
     const simulator = this.simulator.status();
     this.send(client, 'status', {
+      liveFlight: this.live.status(client),
       armed: this.control.isArmed(),
       ownedByYou: this.control.isOwner(client),
       simulator,
@@ -219,6 +266,7 @@ export class ControlGateway implements OnGatewayConnection, OnGatewayDisconnect,
 
   onModuleDestroy(): void {
     clearInterval(this.clock);
+    this.live.stop('Server stopped.');
     this.detachSnapshot?.();
     this.flightPackage.finish();
     this.control.suspend();

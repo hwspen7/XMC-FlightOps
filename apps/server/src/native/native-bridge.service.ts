@@ -12,6 +12,7 @@ import {
 export class NativeBridgeService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(NativeBridgeService.name);
   private readonly socket: Socket = createSocket('udp4');
+  private livePlugin: SimulatorStatus['livePlugin'];
   private started = false;
   private lastTelemetryAt = 0;
   private lastReport: FlightTelemetry = emptyTelemetry();
@@ -51,6 +52,7 @@ export class NativeBridgeService implements OnModuleInit, OnModuleDestroy {
       // native process after loss of heartbeat; the archive marks a restart.
       if(now-this.lastTelemetryAt<2000 && seq!=null && prevSeq!=null && sourceAt!=null && prevSource!=null && (seq<=prevSeq || sourceAt<=prevSource))return;
       this.lastTelemetryAt = now;
+      this.livePlugin = decoded.livePlugin;
       this.armedReported = decoded.armed;
       this.armErrorReported = decoded.armError;
       this.lastPause = decoded.pause ?? null;
@@ -122,6 +124,7 @@ export class NativeBridgeService implements OnModuleInit, OnModuleDestroy {
       reachable,
       transport: 'native',
       advisoryEvents: this.advisoryEvents,
+      livePlugin: reachable ? this.livePlugin : null,
       nativeArmed: reachable ? this.armedReported : null,
       nativeArmError: reachable ? this.armErrorReported : null,
       simPaused: reachable ? this.lastPause?.simPaused ?? null : null,
@@ -141,6 +144,13 @@ export class NativeBridgeService implements OnModuleInit, OnModuleDestroy {
       receivedFields: reachable ? this.latestFields : 0,
       subscribedFields: NATIVE_FIELDS.length,
     };
+  }
+
+  liveFrame(session: number, at: number, target: import('@xplane/shared').LivePoint | null) {
+    if (!settings.outputEnabled || !this.started) return;
+    const fields = target ? ['LIVE', session, at, target.lat, target.lon, target.mslM,
+      target.speedMps, target.climbMps, target.track] : ['LSTOP', session];
+    this.send(Buffer.from(['XMC1', settings.nativeToken, ...fields].join('|'), 'ascii'));
   }
 
   activate(): void {

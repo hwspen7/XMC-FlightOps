@@ -1,0 +1,32 @@
+#pragma once
+#include "xmc/protocol.hpp"
+#include "XPLMDataAccess.h"
+#include "XPLMUtilities.h"
+#include <array>
+#include <chrono>
+#include <string>
+
+namespace xmc {
+// All XPLM access is confined to the simulator thread.
+class LiveFlight {
+public:
+    using Clock = std::chrono::steady_clock;
+    void resolve();
+    void accept(const Command&, bool armed, std::uint64_t utc_ms, Clock::time_point now);
+    void tick(Clock::time_point now);
+    void stop(bool failed = false);
+    bool active() const { return placing_ || owned_; }
+    std::string telemetry() const;
+private:
+    bool player_is_b738() const;
+    int override_value() const;
+    bool near_target() const;
+    bool apply(double dt);
+    XPLMDataRef path_{}, icao_{}, paused_{}, latitude_{}, longitude_{};
+    XPLMCommandRef pause_{};
+    std::array<XPLMDataRef, 9> refs_{};
+    bool available_ = false, placing_ = false, owned_ = false, failed_ = false;
+    LiveFrame frame_{};
+    Clock::time_point received_{}, started_{}, last_tick_{}, grace_{};
+};
+}

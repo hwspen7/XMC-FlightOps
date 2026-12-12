@@ -24,3 +24,6 @@ certs/
 
 # Local simulator flight packages
 flight-archives/
+
+# Local plugin and bridge configuration backups
+live-flight-backups/

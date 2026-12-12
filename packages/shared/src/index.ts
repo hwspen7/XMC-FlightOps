@@ -162,6 +162,7 @@ export interface FlightAdvisoryEvent {
 }
 
 export interface SimulatorStatus {
+  livePlugin?: LivePlugin | null;
   transport?: 'udp' | 'native';
   nativeArmed?: boolean | null;
   nativeArmError?: NativeArmError | null;
@@ -213,6 +214,7 @@ export interface RecordingStatus {
   meanFeedbackRoundTripMs: number | null;
 }
 export interface ServerStatus {
+  liveFlight?: LiveFlightStatus;
   controlPhase: ControlPhase;
   armed: boolean;
   ownedByYou: boolean;
@@ -240,3 +242,37 @@ export function archiveCrcUpdate(state:number,text:string):number{
   return c>>>0;
 }
 export function archiveCrcHex(state:number):string{return ((state^0xffffffff)>>>0).toString(16).padStart(8,'0');}
+
+// Live Flight always uses SI units and UTC milliseconds at the bridge boundary.
+export interface LivePoint {
+  at: number;
+  lat: number;
+  lon: number;
+  mslM: number;
+  speedMps: number;
+  climbMps: number;
+  track: number;
+}
+export interface LiveAircraft extends LivePoint {
+  hex: string;
+  callsign: string;
+  registration: string;
+}
+export interface LivePlugin {
+  session: number;
+  state: 'ready' | 'busy' | 'unsupported' | 'placing' | 'tracking' | 'stopped' | 'failed';
+}
+export interface LiveFlightStatus {
+  phase: 'idle' | 'buffering' | 'positioning' | 'tracking' | 'predicting' | 'stopped';
+  owner: boolean;
+  paired: boolean;
+  source: LiveAircraft | null;
+  target: LivePoint | null;
+  message: string;
+  delayMs: number;
+  ageMs: number | null;
+}
+export interface LiveDirectory {
+  aircraft: LiveAircraft[];
+  error?: string;
+}
