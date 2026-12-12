@@ -1,7 +1,7 @@
 import { useEffect,useMemo,useRef,useState,type ChangeEvent } from 'react';
 import type { ServerStatus } from '@xplane/shared';
 import { archiveFrom, demonstration, measure, parseArchive,sampleFromServer,type FlightArchive,type RecorderEvent } from '../../telemetry/flightRecorder';
-import { phaseLabel,value,type TimelinePoint } from '../../telemetry/flightAnalytics';
+import { pathDriven,phaseLabel,value,type TimelinePoint } from '../../telemetry/flightAnalytics';
 import '../../styles/flight-recorder.css';
 const exportFile=(filename:string,text:string,mime='application/json')=>{const url=URL.createObjectURL(new Blob([text],{type:mime}));const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 const formatTime=(at:number)=>new Date(at).toLocaleTimeString();
@@ -21,7 +21,7 @@ export function FlightRecorder({status,connected}:{status:ServerStatus;connected
  const lastSample=useRef<number|null>(null),lastEventId=useRef(0);
  const lastConfiguration=useRef<{phase:number|null;gear:number|null;flap:number|null;ap:number|null}|null>(null);
  const t=status.simulator.telemetry,at=t.receivedAt,advisories=status.simulator.advisoryEvents??[];
- useEffect(()=>{if(!recording||!connected)return;const p=sampleFromServer(status);if(!p||lastSample.current===p.at)return;if(lastSample.current!==null&&p.at-lastSample.current<300)return;
+ useEffect(()=>{if(!recording||!connected||pathDriven(status)||status.simulator.simPaused)return;const p=sampleFromServer(status);if(!p||lastSample.current===p.at)return;if(lastSample.current!==null&&p.at-lastSample.current<300)return;
   lastSample.current=p.at;
   const now={phase:t.nativeFlightPhase??null,gear:t.gearHandleDown,flap:t.flapHandleRatio,ap:t.autopilotServosOn};
   const before=lastConfiguration.current;

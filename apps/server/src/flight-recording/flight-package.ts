@@ -4,7 +4,7 @@ import { createGzip } from 'node:zlib';
 import { resolve } from 'node:path';
 import { settings } from '../configuration/settings';
 import { randomUUID } from 'node:crypto';
-import { archiveCrcUpdate, archiveCrcHex, type ControlMonitor, type SimulatorStatus } from '@xplane/shared';
+import { archiveCrcUpdate, archiveCrcHex, type PathReference, type ControlMonitor, type SimulatorStatus } from '@xplane/shared';
 
 // A flight package is a streaming NDJSON archive. It contains every distinct
 // telemetry snapshot seen by the gateway, not every internal simulator frame.
@@ -28,12 +28,23 @@ export class FlightPackageRecorder {
   private lostPackets=0;
   private pausedPackets=0;
   private wasPaused=false;
+  private pathSession: number | null=null;
   constructor(private readonly directory = resolve(settings.projectRoot, process.env.XMC_FLIGHT_ARCHIVE_DIR || 'flight-archives'),
               private readonly log: (message: string) => void = console.warn,
               private readonly gzip = process.env.XMC_FLIGHT_ARCHIVE_GZIP !== 'false') {}
 
-  capture(sim: SimulatorStatus, control: ControlMonitor, now = Date.now()): void {
+  capture(sim: SimulatorStatus, control: ControlMonitor, now = Date.now(), reference?: PathReference): void {
     const t = sim.telemetry;
+    const plugin=sim.livePlugin;
+    const driven=plugin?.state==='tracking' || plugin?.state==='placing' || plugin?.state==='busy';
+    const session=driven ? plugin.session : null;
+    if (sim.telemetryFresh && sim.reachable && session!==this.pathSession) {
+      this.finish(this.pathSession===null?'external-path-start':'external-path-end');
+      this.preflight=[];this.preflightChars=0;this.pathSession=session;
+    }
+    if (plugin?.state==='placing') return;
+    if (!driven || reference?.session!==session || reference?.issued!==t.nativePathIssuedMs) reference=undefined;
+    const mode=driven ? reference?.mode ?? 'external' : 'simulator';
     if(sim.reachable&&sim.telemetryFresh&&sim.simPaused===true&&t){
       this.lastFresh=now;this.wasPaused=true;
       const seq=t.nativeSampleSequence??null,src=t.nativeSampleTimeUs??null;
@@ -58,12 +69,12 @@ export class FlightPackageRecorder {
     // Archive cursor uses monotonically ordered receive-time milliseconds;
     // original receive and source clocks remain in telemetry.
     this.lastAt = Math.max(t.receivedAt,this.lastAt+1);
-    const row = { type: 'sample', at: this.lastAt, telemetry: t, control,
+    const row = { type: 'sample', mode, reference, at: this.lastAt, telemetry: t, control,
       diagnostics: sim.nativeDiagnostics ?? null, advisories: sim.advisoryEvents ?? [],
       transport: sim.transport ?? 'udp', receivedFields: sim.receivedFields, subscribedFields: sim.subscribedFields };
     if (!this.stream) {
       if (now < this.retryAt) return;
-      if (!(t.onGround === 0 || (t.groundSpeedKnots ?? 0) >= 2)) {
+      if (!driven && !(t.onGround === 0 || (t.groundSpeedKnots ?? 0) >= 2)) {
         // Bounded pre-roll retains recent cockpit preparation without endless idle files.
         const encoded=JSON.stringify(row);this.preflight.push({at:this.lastAt,row:encoded});this.preflightChars+=encoded.length;
         while(this.preflight.length > 12000 || this.preflightChars>8*1024*1024 || (this.preflight[0] && t.receivedAt - this.preflight[0].at > 300_000)){const old=this.preflight.shift();if(old)this.preflightChars-=old.row.length;}
@@ -82,7 +93,7 @@ export class FlightPackageRecorder {
         stream.on('drain', () => { if (this.stream === stream) this.blocked = false; });
         this.write({ type: 'manifest', schema: 'xmc.flight-package.v1', startedAt: this.preflight[0]?.at ?? t.receivedAt,
           source: sim.transport ?? 'udp', aircraftIcao: t.aircraftIcao, clock: 'ordered receive epoch ms; native monotonic us retained', integrity:'crc32-jsonl',
-          startReason: t.onGround === 0 ? 'airborne-observed' : 'ground-movement', preflightSamples: this.preflight.length });
+          startReason: driven ? 'external-path' : t.onGround === 0 ? 'airborne-observed' : 'ground-movement', preflightSamples: this.preflight.length });
         for (const prior of this.preflight) { this.writeLine(prior.row); this.count++; }
         this.preflight = []; this.preflightChars=0;
       } catch (err) { this.log('Cannot create flight archive: ' + String(err)); this.retryAt = now + 30_000; return; }
@@ -92,7 +103,7 @@ export class FlightPackageRecorder {
     // Preserve missing channels and input provenance; do not fabricate physical data.
     this.write(row);
     this.count++;
-    if (t.onGround === 1 && t.groundSpeedKnots !== null && t.groundSpeedKnots < 1) {
+    if (!driven && t.onGround === 1 && t.groundSpeedKnots !== null && t.groundSpeedKnots < 1) {
       this.stoppedAt ??= now;
       const running = t.engineRunningLeft === 1 || t.engineRunningRight === 1;
       const threshold = this.airborne ? (running ? 300_000 : 120_000) : 600_000;

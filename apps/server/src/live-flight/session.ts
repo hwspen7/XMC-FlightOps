@@ -158,6 +158,15 @@ export class LiveSession {
     return '';
   }
 
+  reference(sim: SimulatorStatus): import('@xplane/shared').PathReference | undefined {
+    const run=this.run, issued=sim.telemetry.nativePathIssuedMs;
+    if (!run || issued==null || sim.livePlugin?.state!=='tracking' || sim.livePlugin.session!==run.session) return;
+    const target=run.sent.get(issued);
+    if (!target) return;
+    return {mode:run.playback?'historical':'live',session:run.session,issued,
+      callsign:run.selected.callsign,hex:run.selected.hex,target};
+  }
+
   status(client: object): LiveFlightStatus {
     const run = this.run;
     const playback = run?.playback;
@@ -282,6 +291,8 @@ export class LiveSession {
       if (now - run.session > 3000 && plugin?.session !== run.session)
         return this.stop('Plugin did not acknowledge positioning. Check the clocks and plugin version.');
     }
+    run.sent.set(now,target);
+    if (run.sent.size>100) run.sent.delete(run.sent.keys().next().value!);
     this.bridge.liveFrame(run.session, now, target);
   }
 }
@@ -290,6 +301,7 @@ function newRun(owner: object, selected: LiveAircraft) {
   return {
     owner,
     selected,
+    sent: new Map<number,LivePoint>(),
     endTime: 0,
     playback: null as {
       leg: Leg;

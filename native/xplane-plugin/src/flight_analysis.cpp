@@ -69,6 +69,12 @@ std::string AnalysisResult::append_fields() const {
 }
 
 AnalysisResult FlightAnalysis::process(std::string_view packet, Clock::time_point now) {
+    using namespace std::chrono_literals;
+    if (!history_.empty() && (now<=history_.back().at || now-history_.back().at>1s)) {
+        const int count=event_count_;
+        reset();
+        event_count_=count;
+    }
     const auto v = parse(packet);
     auto ias = get(v, "indicatedAirspeedKnots");
     auto agl = get(v, "aglFeet");
@@ -96,12 +102,14 @@ AnalysisResult FlightAnalysis::process(std::string_view packet, Clock::time_poin
     const bool gear_conflict = have_gear && (*gear > 0.5
         ? (*g0 < 0.9 || *g1 < 0.9 || *g2 < 0.9)
         : (*g0 > 0.1 || *g1 > 0.1 || *g2 > 0.1));
-    const bool on_approach = airborne && agl && *agl > 200 && *agl < 1000;
+    const auto phase=phase_analysis_.update({get(v,"onGround"),agl,ias,vsi,get(v,"groundSpeedKnots")},now);
+    const bool on_approach = airborne && agl && *agl > 200 && *agl <= 1000 && vsi &&
+        (*vsi< -150 || phase==FlightPhase::Approach) && phase!=FlightPhase::GoAround;
     const std::array<bool, 11> symptoms{
         airborne && vne && *vne > 50 && speed > *vne,
         airborne && agl && *agl > 100 && stall && *stall > 30 && speed > 25 && speed < *stall * 1.1,
         airborne && bank && std::fabs(*bank) > 50,
-        airborne && agl && *agl < 500 && vsi && *vsi < -1500,
+        airborne && agl && *agl < 600 && vsi && *vsi < -1500,
         airborne && n1l && n1r && greater(v, "throttleRatio", 0.5) &&
             std::max(*n1l, *n1r) > 35 && std::fabs(*n1l - *n1r) > 25,
         airborne && agl && *agl < 2500 && gear_conflict,
@@ -111,20 +119,22 @@ AnalysisResult FlightAnalysis::process(std::string_view packet, Clock::time_poin
         airborne && wing_ice && *wing_ice > 0.1 && anti_ice && pitot && *anti_ice < 0.5 && *pitot < 0.5,
         on_approach && ((vsi && (*vsi < -1300 || *vsi > 500)) || (bank && std::fabs(*bank) > 30))
     };
-    // Three consecutive indications to raise (30 for gear); five to clear.
+    // Both persistence time and consecutive samples must agree at any capture cadence.
     // Brief spikes cannot create a flood of events on the browser or server.
     for (std::size_t i = 0; i < symptoms.size(); ++i) {
         const std::uint32_t mask = 1u << i;
         if (symptoms[i]) {
             // Gear actuators require settling time after an intentional handle move.
-            const unsigned assert_samples = i == 5 ? 30u : 3u;
+            const unsigned assert_samples = 3u;
+            if (!present_[i]) raised_since_[i]=now;
             present_[i] = std::min(present_[i] + 1, assert_samples);
             absent_[i] = 0;
-            if (present_[i] >= assert_samples && !(active_ & mask)) { active_ |= mask; ++event_count_; }
+            if (present_[i] >= assert_samples && now-raised_since_[i]>=(i==5?2900ms:200ms) && !(active_ & mask)) { active_ |= mask; ++event_count_; }
         } else {
+            if (!absent_[i]) clear_since_[i]=now;
             absent_[i] = std::min(absent_[i] + 1, 5u);
             present_[i] = 0;
-            if (absent_[i] >= 5) active_ &= ~mask;
+            if (absent_[i] >= 5 && now-clear_since_[i]>=400ms) active_ &= ~mask;
         }
     }
     history_.push_back({now, ias, alt, bank});
@@ -134,7 +144,7 @@ AnalysisResult FlightAnalysis::process(std::string_view packet, Clock::time_poin
 
     AnalysisResult result;
     result.alerts = active_;
-    result.phase = static_cast<int>(phase_analysis_.update({get(v,"onGround"),agl,ias,vsi}, now));
+    result.phase = static_cast<int>(phase);
     for (std::size_t i = 0; i < weights.size(); ++i) {
         if (!(active_ & (1u << i))) continue;
         if (i <= 3) result.handling_risk += weights[i];

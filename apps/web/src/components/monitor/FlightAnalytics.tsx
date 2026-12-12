@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type PointerEvent } from 'react';
+import {energyHeight,windComponents} from '../../telemetry/engineering';
 import type { ServerStatus } from '@xplane/shared';
-import { extrema, picture, toTimelinePoint, value, type TimelinePoint, type TrendKey } from '../../telemetry/flightAnalytics';
+import { extrema, picture, pathDriven, toTimelinePoint, value, type TimelinePoint, type TrendKey } from '../../telemetry/flightAnalytics';
 import '../../styles/flight-analytics.css';
 const colors={cyan:'#56c9ed',gold:'#f2bf7d',green:'#67d1a5',violet:'#afadf8',red:'#f17d83',muted:'#607f9b'};
-const tracks:[string,TrendKey,string][]=[['Indicated airspeed','ias','KT'],['Altitude (MSL)','alt','FT'],['Vertical speed','vs','FPM'],['Bank / pitch','bank','DEG'],['N1 engine 1 / 2','n1l','%'],['Engine temperatures','egtl','°C'],['Advisory risk','risk','/100']];
+const tracks:[string,TrendKey,string][]=[['Indicated airspeed','ias','KT'],['Altitude (MSL)','alt','FT'],['Vertical speed','vs','FPM'],['Bank / pitch','bank','DEG'],['N1 engine 1 / 2','n1l','%'],['Engine temperatures','egtl','°C'],['Advisory index','risk','/100']];
 const finite=(x:number|null):x is number=>x!==null&&Number.isFinite(x);
 function MultiTrack({points,events}:{points:TimelinePoint[];events:{at:number;flag:number;event:string}[]}) {
  const [windowMs,setWindowMs]=useState(300000),[focus,setFocus]=useState<number|null>(null),[selected,setSelected]=useState<TrendKey>('ias');
@@ -69,11 +70,23 @@ function HeadingRose({t}:{t:ServerStatus['simulator']['telemetry']}){
 export function FlightAnalytics({status,connected}:{status:ServerStatus;connected:boolean}) {
  const t=status.simulator.telemetry,live=connected&&status.simulator.reachable&&status.simulator.telemetryFresh;
  const [points,setPoints]=useState<TimelinePoint[]>([]);
+ const driven=pathDriven(status), paused=status.simulator.simPaused;
  const at=t.receivedAt;
- useEffect(()=>{if(!live||at===null)return;setPoints(prev=>{if(prev.at(-1)?.at===at)return prev;const next=toTimelinePoint(t,at);return [...prev,next].filter(p=>at-p.at<=900000).slice(-9000);});},[live,at]);
+ useEffect(()=>{setPoints([]);},[driven,t.aircraftIcao]);
+ useEffect(()=>{if(!live||at===null||driven||paused)return;setPoints(prev=>{if(prev.at(-1)?.at===at)return prev;const next=toTimelinePoint(t,at);return [...prev,next].filter(p=>at-p.at<=900000).slice(-9000);});},[live,at]);
+ const wind=windComponents(t,t.headingDegrees);
+ const power=energyHeight(t);
  const situation=picture(status,connected);const native=status.simulator.advisoryEvents??[];
- return <section className="xmc-pro-suite"><header className="xmc-pro-heading"><div><span>FLIGHT ANALYTICS / OBSERVATION WORKBENCH</span><h2>Flight situation & advanced analytics</h2><p>Timestamp-aligned real readbacks. Unsupported sensors are unavailable, never estimated.</p></div><span className={`xmc-condition ${situation.condition.toLowerCase()}`}>{situation.condition}</span></header>
- <div className="xmc-pro-kpis">{[['FLIGHT PHASE',situation.phase],['DATA INTEGRITY',situation.quality],['SOURCE',status.simulator.transport??'UDP'],['ADVISORY COUNT',String(situation.evidence.length)],['SAMPLES',String(points.length)]].map(([k,v])=><div key={k}><small>{k}</small><strong>{v}</strong></div>)}</div>
+ if(driven || paused) return <section className="xmc-pro-suite"><h2>{driven?'External flight path':'Simulator paused'}</h2>
+ <p>Flight advisories suspended. {driven?'Open Flight Reconstruction after sync to review commanded and observed positions. Derived simulator channels may be frozen.':''}</p></section>;
+ return <section className="xmc-pro-suite"><header className="xmc-pro-heading"><div><span>FLIGHT ANALYTICS / OBSERVATION WORKBENCH</span><h2>Flight situation & advanced analytics</h2><p>Core data requires ground contact, AGL, IAS, vertical speed, bank, altitude and ground speed. Advisories are simulation review cues.</p></div><span className={`xmc-condition ${situation.condition.toLowerCase()}`}>{situation.condition}</span></header>
+ <div className="xmc-pro-kpis">{[['FLIGHT PHASE',situation.phase],['CORE CHANNELS',situation.quality],['SOURCE',status.simulator.transport??'UDP'],['ADVISORY COUNT',String(situation.evidence.length)],['SAMPLES',String(points.length)]].map(([k,v])=><div key={k}><small>{k}</small><strong>{v}</strong></div>)}</div>
+ {live&&<div className="xmc-pro-kpis">{[
+   ['ENERGY HEIGHT · FT',value(power)],['WIND FROM · °T',value(t.windFromTrueDegrees)],
+   ['HEADWIND · KT',value(wind?.head,1)],['FROM RIGHT · KT',value(wind?.cross,1)],
+   ['TWIN FLOW · KG/H',finite(t.fuelFlowLeftKgS)&&finite(t.fuelFlowRightKgS)?value(3600*(t.fuelFlowLeftKgS+t.fuelFlowRightKgS)):'—']
+ ].map(([k,v])=><div key={k}><small>{k}</small><strong>{v}</strong></div>)}</div>}
+ <p>Wind components use aircraft heading. Open Flight Reconstruction for a runway reference and full-flight review.</p>
  <SpeedEnvelope t={t}/><MultiTrack points={points} events={native}/><div className="xmc-advanced-grid"><EngineCrossplot points={points}/><HeadingRose t={t}/></div>
  <div className="xmc-advanced-card"><div className="xmc-card-head"><div><b>OBSERVED EXCEPTIONS</b><small>Explicit source evidence · unverified heuristics are not aircraft warnings</small></div></div><div className="xmc-evidence">{situation.evidence.length?situation.evidence.map(e=><div key={e.name}><b>{e.level} · {e.name}</b><span>{e.observed}</span><small>{e.context}</small></div>):<p>None flagged from the available advisory rules. This does not imply all aircraft systems are healthy.</p>}</div></div>
  </section>;

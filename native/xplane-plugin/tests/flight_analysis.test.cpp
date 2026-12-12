@@ -42,7 +42,7 @@ int main() {
         {"overspeed", "onGround=0|aglFeet=3000|indicatedAirspeedKnots=240|speedVneKnots=190", 0},
         {"stall margin", "onGround=0|aglFeet=3000|indicatedAirspeedKnots=55|speedVsKnots=60", 1},
         {"bank", "onGround=0|aglFeet=3000|rollDegrees=56", 2},
-        {"terrain descent", "onGround=0|aglFeet=400|verticalSpeedFpm=-1800", 3},
+        {"terrain descent", "onGround=0|aglFeet=550|verticalSpeedFpm=-1800", 3},
         {"engine split", "onGround=0|aglFeet=3000|throttleRatio=0.9|n1LeftPercent=85|n1RightPercent=45", 4},
         {"gear transit prolonged", "onGround=0|aglFeet=900|gearHandleDown=1|gearDeploy0Ratio=1|gearDeploy1Ratio=0|gearDeploy2Ratio=1", 5, 30},
         {"electrical", "onGround=0|aglFeet=3000|electricalBusVolts=14", 6},

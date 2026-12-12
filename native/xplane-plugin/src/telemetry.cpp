@@ -33,7 +33,7 @@ std::string Telemetry::packet(std::string_view token, bool armed) const {
         value *= field.scale;
         if (!std::isfinite(value)) continue;
         char number[48];
-        std::snprintf(number, sizeof(number), "%.7g", value);
+        std::snprintf(number, sizeof(number), (types & xplmType_Double) ? "%.12g" : "%.7g", value);
         result += "|";
         result += field.key;
         result += "=";

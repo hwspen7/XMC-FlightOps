@@ -15,7 +15,7 @@ export type NativeMetricField = keyof typeof NATIVE_METRIC_FIELDS;
 export type NativeMetricValues = Partial<Record<(typeof NATIVE_METRIC_FIELDS)[NativeMetricField], number>>;
 
 export const NATIVE_FIELDS = [
-  'nativeSampleTimeUs', 'nativeSampleSequence',
+  'nativeSampleTimeUs', 'nativeSampleSequence', 'windSpeedKnots', 'windFromTrueDegrees', 'nativePathIssuedMs',
   'engineRunningLeft', 'engineRunningRight', 'selectedHeadingDegrees', 'selectedVerticalSpeedFpm', 'flightDirectorMode', 'autopilotHeadingMode', 'autopilotAltitudeMode', 'autopilotNavMode', 'autopilotApproachMode', 'navDeviationDots', 'glideslopeDeviationDots', 'electricalBusVolts', 'batteryVolts', 'generatorLeftOn', 'generatorRightOn', 'hydraulicPressure1Raw', 'hydraulicPressure2Raw', 'hydraulicFluid1Ratio', 'cabinAltitudeFeet', 'cabinDifferentialPsi', 'cabinVerticalSpeedFpm', 'pitotHeatOn', 'wingAntiIceOn', 'wingIceRatio', 'nativeRiskScore', 'nativeFlightPhase', 'nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk', 'nativeAlertFlags', 'nativeEventCount', 'nativeAnalysisSamples', 'nativeIasTrendKtMin', 'nativeAltitudeTrendFpm', 'nativeBankRmsDegrees',
   'normalLoadG', 'outsideAirTempC', 'n2LeftPercent', 'n2RightPercent', 'egtLeftC', 'egtRightC', 'fuelFlowLeftKgS', 'fuelFlowRightKgS', 'oilPressureLeftPsi', 'oilPressureRightPsi', 'grossWeightKg', 'fuelWeightKg',
   'rollDegrees', 'pitchDegrees', 'headingDegrees', 'indicatedAirspeedKnots',
@@ -114,13 +114,15 @@ export function parseNativeTelemetry(packet: Buffer, token: string): NativeSampl
     if (!KEYS.has(key) || Object.prototype.hasOwnProperty.call(values, key) || value.length > 32 || value.trim() === '') return null;
     const parsed = Number(value);
     if (!Number.isFinite(parsed)) return null;
-    if ((key === 'nativeSampleTimeUs' || key === 'nativeSampleSequence') && (!Number.isSafeInteger(parsed) || parsed < 0)) return null;
+    if ((key === 'nativeSampleTimeUs' || key === 'nativeSampleSequence' || key === 'nativePathIssuedMs') && (!Number.isSafeInteger(parsed) || parsed < 0)) return null;
     if ((NORMALIZED_CONTROL_FIELDS.has(key) && (parsed < -1.01 || parsed > 1.01)) ||
         ((key === 'rollOverrideState' || key === 'pitchOverrideState' || key === 'rudderOverrideState' ||
           key === 'reverseActive' || key === 'onGround' || key === 'autothrottleOn' || key === 'mouseYokeActive' ||
           key === 'mouseYokeHideAvailable') && parsed !== 0 && parsed !== 1)) return null;
     if (key === 'flapDetentCount' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 10)) return null;
-    if (key === 'nativeFlightPhase' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 7)) return null;
+    if (key === 'nativeFlightPhase' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 12)) return null;
+    if (key==='windSpeedKnots' && (parsed<0 || parsed>600)) return null;
+    if (key==='windFromTrueDegrees' && (parsed<0 || parsed>360)) return null;
     if (['nativeHandlingRisk','nativePropulsionRisk','nativeSystemsRisk','nativeApproachRisk'].includes(key) && (!Number.isInteger(parsed) || parsed < 0 || parsed > 100)) return null;
     if (key === 'nativeRiskScore' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 100)) return null;
     if (key === 'nativeAlertFlags' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 2047)) return null;

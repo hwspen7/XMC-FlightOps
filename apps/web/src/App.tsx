@@ -13,7 +13,7 @@ import './styles/professional-dashboard.css';
 type Workspace = 'overview' | 'operations' | 'reconstruction' | 'live';
 
 function DesktopWorkspace({ flight, onMobile }: { flight: ReturnType<typeof useFlightController>; onMobile: () => void }) {
-  const [page, setPage] = useState<Workspace>(() => new URLSearchParams(window.location.search).get('page') === 'live' ? 'live' : 'overview');
+  const [page, setPage] = useState<Workspace>(() => (['live','operations','reconstruction'] as const).find(p=>p===new URLSearchParams(window.location.search).get('page'))??'overview');
   const { serverStatus, connected } = flight.socket;
   return <div className="xpd-workspace">
     <nav className="xpd-workspace-nav" aria-label="Desktop flight monitoring sections">

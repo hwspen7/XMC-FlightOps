@@ -10,3 +10,9 @@ describe('native phase and risk diagnostics',()=>{
  it('rejects arbitrary phase values',()=>expect(parseNativeTelemetry(frame('nativeFlightPhase=17'),token)).toBeNull());
  it('rejects out-of-bounds risk',()=>expect(parseNativeTelemetry(frame('nativeSystemsRisk=110'),token)).toBeNull());
 });
+it('accepts rollout and wind metadata and rejects invalid source stamps',()=>{
+ expect(parseNativeTelemetry(frame('nativeFlightPhase=8|windSpeedKnots=20|windFromTrueDegrees=310|nativePathIssuedMs=1090'),token)?.values)
+   .toMatchObject({nativeFlightPhase:8,windSpeedKnots:20,windFromTrueDegrees:310,nativePathIssuedMs:1090});
+ for(const input of ['windSpeedKnots=-1','windFromTrueDegrees=380','nativePathIssuedMs=0.2','nativeFlightPhase=13'])
+   expect(parseNativeTelemetry(frame(input),token)).toBeNull();
+});

@@ -16,9 +16,11 @@ private:
         int array_index;
         XPLMDataRef reference = nullptr;
     };
-    static constexpr std::size_t field_count = 91;
+    static constexpr std::size_t field_count = 93;
     XPLMDataRef aircraft_icao_ = nullptr;
     std::array<Field, field_count> fields_{{
+        {"windSpeedKnots", "sim/weather/aircraft/wind_now_speed_msc", 1.943844492, -1},
+        {"windFromTrueDegrees", "sim/weather/aircraft/wind_now_direction_degt", 1, -1},
         {"normalLoadG", "sim/flightmodel2/misc/gforce_normal", 1, -1},
         {"outsideAirTempC", "sim/cockpit2/temperature/outside_air_temp_degc", 1, -1},
         {"n2LeftPercent", "sim/cockpit2/engine/indicators/N2_percent", 1, 0},

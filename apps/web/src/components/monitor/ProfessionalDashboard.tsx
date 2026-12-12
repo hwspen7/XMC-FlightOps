@@ -114,7 +114,7 @@ function Symmetry({history}:{history:HistoryPoint[]}) {
 }
 function Risk({t,live}:{t:FlightTelemetry;live:boolean}){
   const rows:[string,number|null,string][]=[['HANDLING',visibleValue(t.nativeHandlingRisk??null,live),C.cyan],['PROPULSION',visibleValue(t.nativePropulsionRisk??null,live),C.green],['SYSTEMS',visibleValue(t.nativeSystemsRisk??null,live),C.amber],['APPROACH',visibleValue(t.nativeApproachRisk??null,live),C.violet],['TOTAL',visibleValue(t.nativeRiskScore,live),C.red]];
-  return <Section title="RISK COMPONENTS" sub="C++ ADVISORY / NOT CERTIFIED"><div className="xpd-risks">{rows.map(([label,v,color])=><div key={label}><span>{label}</span><strong>{read(v)}{okay(v)?'/100':''}</strong><div><i style={{width:`${okay(v)?Math.min(100,Math.max(0,v)):0}%`,background:color}}/></div></div>)}</div></Section>;
+  return <Section title="ADVISORY INDICES" sub="WEIGHTED RULES / SIMULATION ONLY"><div className="xpd-risks">{rows.map(([label,v,color])=><div key={label}><span>{label}</span><strong>{read(v)}{okay(v)?'/100':''}</strong><div><i style={{width:`${okay(v)?Math.min(100,Math.max(0,v)):0}%`,background:color}}/></div></div>)}</div></Section>;
 }
 export function ProfessionalDashboard({status,connected,onMobile}:{status:ServerStatus;connected:boolean;onMobile:()=>void}){
   const history=useTelemetryHistory(status,connected);
@@ -122,8 +122,10 @@ export function ProfessionalDashboard({status,connected,onMobile}:{status:Server
   const [chartWindow,setChartWindow]=useState(300000);
   const sim=status.simulator,live=connected&&sim.reachable&&sim.telemetryFresh,t=sim.telemetry;
   const state=useMemo(()=>picture(status,connected),[status,connected]);
+  const driven=['placing','tracking','busy'].includes(sim.livePlugin?.state??'');
   return <main className="xpd-dashboard">
     <div className="xpd-section-bar"><strong>FLIGHT OPERATIONS OVERVIEW</strong><span>SIMULATOR READBACK · NOT CERTIFIED FOR FLIGHT</span><div><button type="button" onClick={onMobile}>OPEN MOBILE VIEW</button></div></div>
+    {driven&&<p role="status">External path control active. Airspeed and other derived values may be frozen. Use Real-World Flight Ops for the current target.</p>}
     <div className="xpd-status-strip">
       <div className="xpd-phase"><small>FLIGHT PHASE</small><strong>{state.phase}</strong><span>SIMULATOR PHASE ESTIMATE</span></div>
       {[['IAS',read(visibleValue(t.indicatedAirspeedKnots,live)),'KT'],['BARO ALT',read(visibleValue(t.altitudeFeet,live)),'FT'],['VERTICAL SPEED',signed(visibleValue(t.verticalSpeedFpm,live),0),'FPM'],['HEADING',read(visibleValue(t.headingDegrees,live)),'°'],['GROUND SPEED',read(visibleValue(t.groundSpeedKnots,live)),'KT'],['MACH',read(visibleValue(t.machNumber,live),2),''],['G LOAD',read(visibleValue(t.normalLoadG,live),2),'G']].map(([label,value,unit])=><div key={label}><Metric label={label} value={value} unit={unit}/></div>)}

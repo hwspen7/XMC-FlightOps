@@ -54,6 +54,7 @@ private:
     std::deque<Sample> history_;
     std::array<unsigned, 11> present_{};
     std::array<unsigned, 11> absent_{};
+    std::array<Clock::time_point,11> raised_since_{}, clear_since_{};
     std::uint32_t active_ = 0;
     int event_count_ = 0;
 };

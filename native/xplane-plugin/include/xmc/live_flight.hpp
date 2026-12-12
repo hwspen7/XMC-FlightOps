@@ -16,6 +16,7 @@ public:
     void accept(const Command&, bool armed, std::uint64_t utc_ms, Clock::time_point now);
     void tick(Clock::time_point now);
     void stop(bool failed = false);
+    std::uint64_t applied_at() const { return owned_ ? frame_.issued : 0; }
     bool active() const { return placing_ || owned_; }
     std::string telemetry() const;
 private:

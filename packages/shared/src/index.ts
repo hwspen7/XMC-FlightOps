@@ -13,7 +13,19 @@ export type AuxiliaryAction = 'trim-up' | 'trim-down' | 'flaps-up' | 'flaps-down
   | 'view-left' | 'view-right' | 'view-up' | 'view-down'
   | 'view-center' | 'view-zoom-in' | 'view-zoom-out';
 
+export type RecordingMode = 'simulator' | 'live' | 'historical' | 'external';
+export interface PathReference {
+  mode: 'live' | 'historical';
+  session: number;
+  issued: number;
+  callsign: string;
+  hex: string;
+  target: LivePoint;
+}
 export interface FlightTelemetry {
+  windSpeedKnots?: number | null;
+  windFromTrueDegrees?: number | null;
+  nativePathIssuedMs?: number | null;
   rollDegrees: number | null;
   pitchDegrees: number | null;
   headingDegrees: number | null;

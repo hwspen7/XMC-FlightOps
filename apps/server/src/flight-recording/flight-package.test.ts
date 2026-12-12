@@ -44,3 +44,26 @@ describe('compressed archives and source sequence accounting',()=>{
   }finally{rmSync(dir,{recursive:true,force:true});}
  });
 });
+
+it('isolates a driven flight, stores only acknowledged references and closes on paused release',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'xmc-path-'));
+ try{
+  const recorder=new FlightPackageRecorder(dir,()=>{},false);
+  const flight=sim(1000,0,100);
+  const tracking={...sim(1100,0,100),livePlugin:{session:1000,state:'tracking' as const,stockB738:true}};
+  tracking.telemetry.nativePathIssuedMs=1090;
+  recorder.capture(flight,control,1000);
+  recorder.capture(tracking,control,1100,{mode:'historical',session:1000,issued:1090,hex:'aa2222',callsign:'TEST123',
+    target:{at:100,lat:0,lon:0,mslM:250,speedMps:0,climbMps:0,track:90}});
+  tracking.telemetry.receivedAt=1150;
+  recorder.capture(tracking,control,1150);
+  recorder.capture({...sim(1200,1,0),simPaused:true},control,1200);
+  for(let i=0;i<100&&readdirSync(dir).filter(x=>x.endsWith('.jsonl')).length!==2;i++)await new Promise(r=>setTimeout(r,10));
+  const files=readdirSync(dir).sort().map(n=>readFileSync(join(dir,n),'utf8').trim().split('\n').map(x=>JSON.parse(x)));
+  expect(files).toHaveLength(2);
+  expect(files[0][1].mode).toBe('simulator');
+  expect(files[1][1].reference.issued).toBe(1090);
+  expect(files[1][2].mode).toBe('external');
+  expect(files[1].at(-1).reason).toBe('external-path-end');
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});

@@ -203,7 +203,10 @@ float flight_loop(float, float, int, void*) {
         packet += "|reverseActive=" + std::to_string(control.reverse_active() ? 1 : 0);
         packet += "|mouseYokeActive=" + std::to_string(mouse_yoke_ref ? XPLMGetDatai(mouse_yoke_ref) : 0);
         packet += "|mouseYokeHideAvailable=" + std::to_string(hide_mouse_yoke != nullptr);
-        packet += flight_analysis.process(packet, now).append_fields();
+        if (live.active() || pause_guard.paused()) {
+            if (live.applied_at()) packet += "|nativePathIssuedMs=" + std::to_string(live.applied_at());
+            flight_analysis.reset();
+        } else packet += flight_analysis.process(packet, now).append_fields();
         native_metrics.append_telemetry(packet, now);
         udp_link.send(packet);
         last_telemetry = now;

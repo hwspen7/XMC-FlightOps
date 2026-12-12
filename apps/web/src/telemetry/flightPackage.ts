@@ -1,8 +1,18 @@
 import { archiveCrcUpdate, archiveCrcHex, type FlightTelemetry, type ControlMonitor } from '@xplane/shared';
 
-export interface FlightSample { type: 'sample'; at: number; telemetry: FlightTelemetry; control: ControlMonitor; }
+export interface FlightSample { mode?:import('@xplane/shared').RecordingMode; reference?:import('@xplane/shared').PathReference; type: 'sample'; at: number; telemetry: FlightTelemetry; control: ControlMonitor; }
 export interface FlightPackage { aircraft: string; source: string; samples: FlightSample[]; complete: boolean; reason: string; integrity?: 'verified'|'legacy'|'incomplete'; totalSamples?:number; segment?:boolean; }
 export const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+function validateOrigin(sample:FlightSample) {
+  const {mode,reference:r}=sample;
+  if(mode!==undefined && !['simulator','external','historical','live'].includes(mode)) throw Error('Invalid recording mode');
+  if(r!==undefined && (!r || !['live','historical'].includes(r.mode) || mode!==r.mode ||
+      typeof r.callsign!=='string'||typeof r.hex!=='string'||!Number.isSafeInteger(r.session)||
+      !Number.isSafeInteger(r.issued)||r.issued!==sample.telemetry.nativePathIssuedMs||
+      !r.target||!finite(r.target.at)||!finite(r.target.lat)||!finite(r.target.lon)||
+      !finite(r.target.mslM)||Math.abs(r.target.lat)>90||Math.abs(r.target.lon)>180))
+    throw Error('Invalid path reference or unmatched command time');
+}
 export function parseFlightPackage(raw: string): FlightPackage {
   return parseFlightLines(raw.split(/\r?\n/));
 }
@@ -23,6 +33,7 @@ function parseFlightLines(lines:Iterable<string>):FlightPackage {
     if (p.type !== 'sample' || !Number.isSafeInteger(p.at) || !p.telemetry || !p.control ||
         typeof p.telemetry !== 'object' || typeof p.control !== 'object' || Array.isArray(p.telemetry)||Array.isArray(p.control)||p.at<0 ||
         (samples.length && p.at <= samples[samples.length - 1].at)) throw Error('Invalid or unordered sample');
+    validateOrigin(p);
     crc=archiveCrcUpdate(crc,line+'\n');samples.push(p);
   }
   if(end&&header.integrity==='crc32-jsonl'&&end.crc32!==archiveCrcHex(crc))throw Error('Archive checksum mismatch');
@@ -44,22 +55,37 @@ export function displacement(a: FlightTelemetry, b: FlightTelemetry): [number, n
   return [dist*Math.sin(bearing), dist*Math.cos(bearing)];
 }
 export function phase(t: FlightTelemetry): string {
-  const native = ['Unknown','Ground','Takeoff','Climb','Cruise','Descent','Approach','Landing'][t.nativeFlightPhase ?? 0];
+  const native = ['Unknown','Ground','Takeoff','Climb','Cruise','Descent','Approach','Landing','Rollout','Taxi','Go-around','Rejected takeoff','Level flight'][t.nativeFlightPhase ?? 0];
   if (native && native !== 'Unknown') return native;
   if (t.onGround === 1) return (t.groundSpeedKnots ?? 0) < 2 ? 'Stopped' : 'Ground movement';
   if (t.onGround !== 0) return 'Unknown';
   if (!finite(t.verticalSpeedFpm)) return 'Airborne';
   return t.verticalSpeedFpm > 300 ? 'Climb' : t.verticalSpeedFpm < -300 ? (finite(t.aglFeet) && t.aglFeet < 1500 ? 'Approach' : 'Descent') : 'Level flight';
 }
+// Use a single clock for each interval and never span a loss of continuity.
+export function intervalSeconds(a:FlightSample,b:FlightSample):number|null {
+  if (b.at<=a.at || b.at-a.at>1000 || a.mode!==b.mode) return null;
+  const x=a.telemetry,y=b.telemetry;
+  if (isDriven(a)!==isDriven(b))return null;
+  const u=x.nativeSampleTimeUs,v=y.nativeSampleTimeUs;
+  if (x.nativeSampleSequence!=null || y.nativeSampleSequence!=null) {
+    if (!finite(x.nativeSampleSequence) || y.nativeSampleSequence!==x.nativeSampleSequence+1) return null;
+  }
+  if (u==null && v==null) return (b.at-a.at)/1000;
+  return finite(u)&&finite(v)&&v>u&&v-u<=1e6?(v-u)/1e6:null;
+}
+export function isDriven(s:FlightSample) {
+  return !!s.reference || s.telemetry.nativePathIssuedMs!=null || (s.mode!=null && s.mode!=='simulator');
+}
 export interface FlightEvent { index: number; kind: 'Liftoff' | 'Touchdown'; bracketMs: number; }
 export function flightEvents(s: readonly FlightSample[]): FlightEvent[] {
   const events: FlightEvent[] = [];
   for (let i=1;i<s.length;i++) {
-    const a=s[i-1], b=s[i], dt=b.at-a.at;
-    const sourceA=a.telemetry.nativeSampleTimeUs,sourceB=b.telemetry.nativeSampleTimeUs;
-    const seqA=a.telemetry.nativeSampleSequence,seqB=b.telemetry.nativeSampleSequence;
-    const bracket=finite(sourceA)&&finite(sourceB)&&finite(seqA)&&finite(seqB)&&seqB===seqA+1&&sourceB>sourceA?(sourceB-sourceA)/1000:dt;
-    if (dt<=0 || dt>1000 || (a.telemetry.onGround!==0 && a.telemetry.onGround!==1) || (b.telemetry.onGround!==0 && b.telemetry.onGround!==1)) continue;
+    const a=s[i-1],b=s[i],dt=intervalSeconds(a,b);
+    if (dt==null || isDriven(a) || isDriven(b) || ![0,1].includes(a.telemetry.onGround??-1) || ![0,1].includes(b.telemetry.onGround??-1)) continue;
+    const bracket=dt*1000;
+    const step=displacement(a.telemetry,b.telemetry);
+    if(step && Math.hypot(...step)>100+450*dt)continue;
     if (a.telemetry.onGround!==b.telemetry.onGround) events.push({index:i,kind:b.telemetry.onGround===1?'Touchdown':'Liftoff',bracketMs:bracket});
   }
   return events;
@@ -69,7 +95,9 @@ export function distance(s: readonly FlightSample[], start: number, end: number)
   let total=0;
   for(let i=start+1;i<=end;i++){
     const d=displacement(s[i-1].telemetry,s[i].telemetry);
-    if (!d || s[i].at-s[i-1].at>1000||s[i].at<=s[i-1].at) return null;
+    if (!d) return null;
+    const dt=intervalSeconds(s[i-1],s[i]);
+    if(!dt||Math.hypot(...d)>100+450*dt)return null;
     total+=Math.hypot(...d);
   }
   return total;
@@ -198,7 +226,7 @@ export function responseSpectrum(s:readonly FlightSample[],axis:'Roll'|'Pitch') 
 export function rotationCandidate(s:readonly FlightSample[],index:number):number|null {
   if(index<2)return null;
   for(let i=index-1;i>=1&&s[index].at-s[i].at<=15000;i--){
-    if(s[i].telemetry.onGround!==1 || s[i+1].at-s[i].at>1000)break;
+    if(s[i].telemetry.onGround!==1 || intervalSeconds(s[i],s[i+1])==null || intervalSeconds(s[i-1],s[i])==null)break;
     const p=s[i].telemetry;
     if(!finite(p.pitchRateDegreesPerSecond)||p.pitchRateDegreesPerSecond<1 || !finite(p.groundSpeedKnots)||p.groundSpeedKnots<30)continue;
     const prior=s[i-1].telemetry.pitchRateDegreesPerSecond;
@@ -230,6 +258,7 @@ export async function importFlightFile(file:Blob,range?:{startMinutes:number;dur
     if(p.type==='end'){if(!Number.isSafeInteger(p.samples)||typeof p.reason!=='string')throw Error('Invalid footer');end=p;continue;}
     if(p.type!=='sample'||!Number.isSafeInteger(p.at)||p.at<0||!p.telemetry||typeof p.telemetry!=='object'||Array.isArray(p.telemetry)||!p.control||typeof p.control!=='object'||Array.isArray(p.control)||(totalSamples>0&&p.at<=lastAt))throw Error('Invalid or unordered sample');
     lastAt=p.at;const originAt:number=firstAt??Number(p.at);firstAt=originAt;totalSamples++;
+    validateOrigin(p);
     crc=archiveCrcUpdate(crc,line+'\n');
     const relativeMs=Number(p.at)-originAt;
     if(range&&(relativeMs<range.startMinutes*60000||relativeMs>(range.startMinutes+range.durationMinutes)*60000))continue;
@@ -277,9 +306,9 @@ export function matchRunway(runways:readonly AirportRunway[],t:FlightTelemetry){
 // Keep transient contact events separately; no fictitious wheel-level data.
 export function contactDetails(s:readonly FlightSample[],event:FlightEvent){
   const i=event.index,ground=event.kind==='Touchdown'?1:0;let end=i;
-  while(end+1<s.length&&s[end+1].at-s[end].at<=1000&&s[end+1].telemetry.onGround===ground&&s[end].at-s[i].at<3000)end++;
+  while(end+1<s.length&&intervalSeconds(s[end],s[end+1])!=null&&s[end+1].telemetry.onGround===ground&&s[end].at-s[i].at<3000)end++;
   const duration=s[end].at-s[i].at;
-  const next=s[end+1],reverted=next&&next.at-s[end].at<=1000&&next.telemetry.onGround===1-ground;
+  const next=s[end+1],reverted=next&&intervalSeconds(s[end],next)!=null&&next.telemetry.onGround===1-ground;
   return {duration,classification:duration>=1000?'sustained':reverted?'transient':'unconfirmed',
     peakG:event.kind==='Touchdown'?s.slice(i,end+1).reduce<number|null>((m,p)=>finite(p.telemetry.normalLoadG)?Math.max(m??-Infinity,p.telemetry.normalLoadG):m,null):null};
 }
@@ -301,7 +330,7 @@ export function runwayRoll(s:readonly FlightSample[],event:FlightEvent,r:Runway)
   const i=event.index,p=runwayPosition(r,s[i].telemetry);
   if(!p?.inside)return null;
   let start=i,end=i;
-  const valid=(a:number,b:number)=>{const q=runwayPosition(r,s[a].telemetry);return s[a].telemetry.onGround===1&&q?.inside&&Math.abs(s[a].at-s[b].at)<=1000;};
+  const valid=(a:number,b:number)=>{const q=runwayPosition(r,s[a].telemetry);return s[a].telemetry.onGround===1&&q?.inside&&intervalSeconds(s[Math.min(a,b)],s[Math.max(a,b)])!=null;};
   if(event.kind==='Liftoff'){while(start>0&&valid(start-1,start))start--;}
   else {while(end+1<s.length&&valid(end+1,end)){end++;if(finite(s[end].telemetry.groundSpeedKnots)&&s[end].telemetry.groundSpeedKnots!<2)break;}}
   if(start===end)return null;
@@ -316,7 +345,7 @@ export function contactSequence(s:readonly FlightSample[],events:readonly Flight
   return events.map((e,i)=>{
     const prev=events[i-1],next=events[i+1];
     const details=contactDetails(s,e);
-    const near=(a:FlightEvent,b:FlightEvent)=>s[b.index].at-s[a.index].at<=5000&&s.slice(a.index,b.index+1).every((p,j,arr)=>j===0||p.at-arr[j-1].at<=1000);
+    const near=(a:FlightEvent,b:FlightEvent)=>s[b.index].at-s[a.index].at<=5000&&s.slice(a.index,b.index+1).every((p,j,arr)=>j===0||intervalSeconds(arr[j-1],p)!=null);
     const bounce=e.kind==='Liftoff'&&prev?.kind==='Touchdown'&&next?.kind==='Touchdown'&&near(prev,e)&&near(e,next)&&
       s.slice(e.index,next.index+1).every(p=>finite(p.telemetry.aglFeet)&&p.telemetry.aglFeet<30);
     return {...e,...details,label:bounce?'Possible bounce':e.kind};
