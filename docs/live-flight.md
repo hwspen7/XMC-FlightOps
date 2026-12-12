@@ -1,6 +1,6 @@
 # Live Flight for X-Plane 12
 
-Live Flight moves the player aircraft along one airborne Boeing 737-800 trajectory. The initial profile is the Laminar Research 737-800. Both aircraft must report ICAO type B738. Select the simulator aircraft manually. The plugin checks the type code, so it cannot distinguish third-party B738 implementations. Use the default aircraft for the first test.
+Live Flight moves the player aircraft along one airborne Boeing 737-800 trajectory. Only the stock Laminar Research 737-800 is supported. Both aircraft must report ICAO type B738. Select the simulator aircraft manually. The plugin also checks the player model path against `Aircraft/Laminar Research/Boeing 737-800/b738.acf` under the simulator root. Third-party aircraft in other folders are rejected, even if their type code matches. An in-place modification of the original file cannot be detected.
 
 ## Windows setup
 
@@ -36,7 +36,7 @@ The local installer sets loopback HTTP port 3000, disables TLS in this copy, ena
 - [readsb fields](https://github.com/wiedehopf/readsb/blob/dev/README-json.md) supply position age, geometric height above WGS84, ground speed, true track and geometric or barometric climb rate. EGM96 converts height to metres MSL. Pressure altitude alone cannot drive the aircraft. Ground targets, incomplete observations and positions beyond 85° latitude are excluded.
 - The server resamples at a nominal 20 Hz with a 9-second delay and up to 3 seconds of extrapolation. It rejects impossible jumps, identity changes and reports older than 12 seconds. A new selection requires an explicit start. No synthetic fallback is used.
 - The native plugin calls [XPLMPlaceUserAtLocation](https://developer.x-plane.com/sdk/XPLMPlaceUserAtLocation/) for distant scenery. During tracking it controls only override_planepath[0], converts coordinates via XPLMWorldToLocal and writes local position and velocity each flight loop. It checks the written values and reports a session-specific acknowledgment. Loss of fresh commands for 1.25 seconds while tracking triggers a pause request and override release when the flight loop runs. Scenery loading has a separate 180-second startup window.
-- Track, flight-path inclination and level wings approximate visual orientation. Wind correction, detailed attitude, ground movement, weather, history and interactive takeover are outside this phase. [X-Plane positioning behavior](https://developer.x-plane.com/article/movingtheplane/) means derived instruments such as IAS can freeze during override. Use the ADS-B ground speed and position readback for verification. For simulation only.
+- Track, flight-path inclination and level wings approximate visual orientation. Wind correction, detailed attitude, ground movement, weather, history and interactive takeover are outside Live Flight. [X-Plane positioning behavior](https://developer.x-plane.com/article/movingtheplane/) means derived instruments such as IAS can freeze during override. Use the ADS-B ground speed and position readback for verification. For simulation only.
 
 ## Verification
 

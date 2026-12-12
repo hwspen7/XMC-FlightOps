@@ -10,7 +10,8 @@ interface Bridge {
 function blocked(sim: SimulatorStatus): string {
   if (sim.transport !== 'native' || !sim.outputEnabled) return 'Enable native transport and simulator output.';
   if (!sim.telemetryFresh || !sim.livePlugin) return 'Waiting for the Live Flight plugin.';
-  if (sim.telemetry.aircraftIcao !== 'B738') return 'Load the Boeing 737-800 (B738) in X-Plane.';
+  if (sim.telemetry.aircraftIcao !== 'B738' || !sim.livePlugin.stockB738)
+    return 'Load the default Laminar Research Boeing 737-800 (B738) and check the installed plugin.';
   if (sim.nativeArmed !== false || sim.simPaused !== false) return 'Disarm motion control and unpause X-Plane.';
   if (['busy','unsupported'].includes(sim.livePlugin.state)) return 'Player override is busy or required DataRefs are unavailable.';
   return '';

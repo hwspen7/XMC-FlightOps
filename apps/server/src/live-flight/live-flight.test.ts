@@ -65,7 +65,7 @@ function harness() {
   vi.spyOn(source,'list').mockResolvedValue([row]);
   const read = vi.spyOn(source,'read').mockImplementation(async()=>({...row,at:Date.now()}));
   const sim:SimulatorStatus = {reachable:true,telemetryFresh:true,transport:'native',outputEnabled:true,
-    nativeArmed:false,simPaused:false,livePlugin:{state:'ready',session:0},host:'localhost',port:49051,
+    nativeArmed:false,simPaused:false,livePlugin:{stockB738:true,state:'ready',session:0},host:'localhost',port:49051,
     lastHeartbeatAgeMs:10,receivedFields:10,subscribedFields:10,telemetry:{...emptyTelemetry(),aircraftIcao:'B738'}};
   const liveFrame = vi.fn();
   const session = new LiveSession({status:()=>sim,liveFrame},source);
@@ -86,7 +86,10 @@ describe('Live Flight ownership and native acknowledgments',()=>{
     sim.outputEnabled=false;expect(session.start(owner,row.hex)).toMatch(/output/);
     sim.outputEnabled=true;sim.telemetry.aircraftIcao='B789';expect(session.start(owner,row.hex)).toMatch(/B738/);
     sim.telemetry.aircraftIcao='B738';sim.nativeArmed=true;expect(session.start(owner,row.hex)).toMatch(/Disarm/);
-    sim.nativeArmed=false;sim.livePlugin=null;expect(session.start(owner,row.hex)).toMatch(/plugin/);
+    sim.nativeArmed=false;
+    sim.livePlugin!.stockB738=false;
+    expect(session.start(owner,row.hex)).toMatch(/Laminar Research/);
+    sim.livePlugin=null;expect(session.start(owner,row.hex)).toMatch(/plugin/);
     expect(liveFrame).not.toHaveBeenCalled();
   });
   it('buffers two positions, waits for player confirmation and stops on loss',async()=>{
@@ -97,7 +100,7 @@ describe('Live Flight ownership and native acknowledgments',()=>{
     expect(session.isOwner({})).toBe(false);
     await advance(8);expect(liveFrame).not.toHaveBeenCalled();
     await advance(1);expect(session.status(owner).phase).toBe('positioning');
-    sim.livePlugin={state:'tracking',session:time+9000};
+    sim.livePlugin={stockB738:true,state:'tracking',session:time+9000};
     await advance(1);expect(session.status(owner).phase).toBe('tracking');
     sim.telemetryFresh=false;
     await advance(1);expect(session.active).toBe(false);
@@ -121,7 +124,9 @@ describe('Live Flight ownership and native acknowledgments',()=>{
   });
   it('rejects malformed, repeated and spoofed acknowledgments',()=>{
     const parse = (x:string)=>parseNativeTelemetry(Buffer.from('XMT1|secret|armed=0|live='+x),'secret');
-    expect(parse('tracking:123')?.livePlugin).toEqual({state:'tracking',session:123});
+    expect(parse('tracking:123')?.livePlugin).toEqual({state:'tracking',session:123,stockB738:false});
+    expect(parse('ready:0:1')?.livePlugin?.stockB738).toBe(true);
+    expect(parse('ready:0:2')).toBeNull();
     expect(parse('tracking:123|live=ready:0')).toBeNull();
     expect(parse('moving:1')).toBeNull();
     expect(parse('tracking:NaN')).toBeNull();

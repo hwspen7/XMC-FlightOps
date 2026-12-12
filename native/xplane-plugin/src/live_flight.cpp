@@ -28,7 +28,25 @@ void LiveFlight::resolve() {
 }
 bool LiveFlight::player_is_b738() const {
     char id[8]{};
-    return XPLMGetDatab(icao_,id,0,7) >= 4 && std::strcmp(id,"B738")==0;
+    if (!icao_ || XPLMGetDatab(icao_,id,0,7)<4 || std::strcmp(id,"B738")!=0) return false;
+
+    // Third-party aircraft can report B738 too. Compare against the simulator
+    // installation root without sending any local file paths over the network.
+    char name[1024]{}, path[2048]{}, root[2048]{};
+    XPLMGetNthAircraftModel(0,name,path);
+    XPLMGetSystemPath(root);
+    const auto normalize = [](std::string value) {
+        for (char& c : value) {
+            if (c == '\\' || c == ':') c = '/';
+            else if (c >= 'A' && c <= 'Z') c = char(c-'A'+'a');
+        }
+        return value;
+    };
+    const auto model = normalize(path);
+    auto base = normalize(root);
+    if (!base.empty() && base.back()!='/') base += '/';
+    constexpr auto stock = "aircraft/laminar research/boeing 737-800/b738.acf";
+    return model == stock || (!base.empty() && model == base + stock);
 }
 int LiveFlight::override_value() const {
     int flag = -1;
@@ -139,6 +157,7 @@ void LiveFlight::stop(bool failed) {
 std::string LiveFlight::telemetry() const {
     const char* state = !available_ ? "unsupported" : owned_ ? "tracking" : placing_ ? "placing" :
         override_value()!=0 ? "busy" : failed_ ? "failed" : frame_.session ? "stopped" : "ready";
-    return std::string("|live=")+state+":"+std::to_string(frame_.session);
+    return std::string("|live=")+state+":"+std::to_string(frame_.session) +
+        (player_is_b738() ? ":1" : ":0");
 }
 }

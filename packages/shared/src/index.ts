@@ -259,6 +259,7 @@ export interface LiveAircraft extends LivePoint {
   registration: string;
 }
 export interface LivePlugin {
+  stockB738: boolean;
   session: number;
   state: 'ready' | 'busy' | 'unsupported' | 'placing' | 'tracking' | 'stopped' | 'failed';
 }

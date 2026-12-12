@@ -30,7 +30,7 @@ export function LiveFlight({socket,visible}:{socket:ReturnType<typeof useControl
   const checks = [
     [connected && sim.transport === 'native' && sim.telemetryFresh && !!sim.livePlugin, 'Native plugin'],
     [sim.outputEnabled,'Output enabled'],
-    [sim.telemetry.aircraftIcao === 'B738','B738 loaded'],
+    [sim.telemetry.aircraftIcao === 'B738' && sim.livePlugin?.stockB738,'Laminar Research 737-800'],
     [!serverStatus.armed && sim.nativeArmed === false && sim.simPaused === false &&
       !!sim.livePlugin && !['busy','unsupported'].includes(sim.livePlugin.state), 'Controls clear'],
   ] as const;
@@ -109,7 +109,7 @@ export function LiveFlight({socket,visible}:{socket:ReturnType<typeof useControl
           running ? 'Keep this browser tab open. Stopping requests a simulator pause. Reload the flight before resuming.' :
           !checks[0][0] ? 'Install the updated plugin and set XPLANE_TRANSPORT=native.' :
           !sim.outputEnabled ? 'Set XPLANE_OUTPUT_ENABLED=true and restart the server.' :
-          !checks[2][0] ? 'Load the default Boeing 737-800 in X-Plane.' :
+          !checks[2][0] ? 'Load the default Laminar Research Boeing 737-800. If it is loaded, update the XMC plugin.' :
           sim.simPaused ? 'Simulator paused. Reload the flight before resuming. No automatic handoff.' :
           !ready ? 'Check simulator pause, motion control and other plugins using the player aircraft.' :
           'Sync moves the player aircraft. Stop requests a pause. Reload the flight before resuming.'}</p>

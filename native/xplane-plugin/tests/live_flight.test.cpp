@@ -14,6 +14,8 @@ namespace {
 std::map<std::string,double> values;
 int paused=0, path=0, writes=0, loads=0;
 std::string type="B738";
+const std::string stock = R"(C:\X-Plane 12\Aircraft\Laminar Research\Boeing 737-800\b738.acf)";
+std::string model=stock;
 bool writable=true;
 double& position(std::string name) {return values["sim/flightmodel/position/"+name];}
 }
@@ -33,6 +35,12 @@ void XPLMSetDatad(XPLMDataRef ref,double v){assert(path==1);*static_cast<double*
 void XPLMSetDataf(XPLMDataRef ref,float v){XPLMSetDatad(ref,v);}
 XPLMCommandRef XPLMFindCommand(const char*){return &paused;}
 void XPLMCommandOnce(XPLMCommandRef){assert(!paused);paused=1;}
+void XPLMGetSystemPath(char* out){std::strcpy(out,"C:/X-Plane 12/");}
+void XPLMGetNthAircraftModel(int index,char* name,char* out){
+    assert(index==0);
+    std::strcpy(name,"b738.acf");
+    std::strcpy(out,model.c_str());
+}
 void XPLMPlaceUserAtLocation(double lat,double lon,float,float,float){
     loads++;position("latitude")=lat;position("longitude")=lon;
 }
@@ -57,13 +65,17 @@ int main(){
     };
     path=1;reject();assert(path==1);path=0;
     type="A320";reject();type="B738";
+    model="C:/X-Plane 12/Aircraft/B737-800X/b738.acf";reject();
+    model="C:/Other/Aircraft/Laminar Research/Boeing 737-800/b738.acf";reject();
+    model="";reject();
+    model=stock;
     paused=1;reject();paused=0;
     writable=false;reject();writable=true;
     reject(true);
     LiveFlight f;f.resolve();
     f.accept(*cmd,false,13000,now);assert(!f.active());
     f.accept(*cmd,false,10000,now);f.tick(now+50ms);
-    assert(path==1 && writes==9 && f.telemetry()=="|live=tracking:10000");
+    assert(path==1 && writes==9 && f.telemetry()=="|live=tracking:10000:1");
     assert(std::abs(position("local_vx")-230)<1 && std::abs(position("local_vz"))<0.01);
     assert(std::abs(position("local_x")-11.5)<0.05 && position("local_vy")==5 && position("psi")==90);
     f.accept(*cmd,false,11000,now+1s); // duplicate cannot keep the watchdog alive
@@ -80,5 +92,12 @@ int main(){
     f.accept(*parse("LSTOP|10000"),false,50010,now);assert(path);
     f.accept(*parse("LSTOP|20000"),false,50010,now);assert(!path && paused);
     f.stop();assert(paused);
+    paused=0;
+    model="Aircraft/Laminar Research/Boeing 737-800/b738.acf";
+    far.live.session=far.live.issued=60000;
+    f.accept(far,false,60000,now);f.tick(now);assert(path);
+    model="Aircraft/B737-800X/b738.acf";
+    f.tick(now+10ms);
+    assert(!path && paused && f.telemetry()=="|live=failed:60000:0");
     std::cout<<"Live Flight lifecycle passed\n";
 }
