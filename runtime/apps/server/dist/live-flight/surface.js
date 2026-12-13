@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.SurfaceDriver = void 0;
 exports.addSurface = addSurface;
 exports.groundPlan = groundPlan;
+exports.routeSceneryTiles = routeSceneryTiles;
 const node_fs_1 = require("node:fs");
 const promises_1 = require("node:fs/promises");
 const node_path_1 = require("node:path");
@@ -162,14 +163,10 @@ async function addSurface(info, points) {
     catch (e) {
         info.surfaceError = options.departureError = options.arrivalError = message(e);
     }
-    const tiles = new Map();
-    for (const point of points) {
-        const lat = Math.floor(point.lat), lon = Math.floor(point.lon);
-        tiles.set(lat + ',' + lon, { lat, lon });
-    }
+    const inventory = routeSceneryTiles(points);
     const signed = (x, width) => (x < 0 ? '-' : '+') + String(Math.abs(x)).padStart(width, '0');
     const missing = [];
-    const samples = [...tiles.values()].slice(0, 512);
+    const samples = inventory.tiles.slice(0, 512);
     for (const { lat, lon } of samples) {
         const tile = signed(lat, 2) + signed(lon, 3);
         const folder = signed(Math.floor(lat / 10) * 10, 2) + signed(Math.floor(lon / 10) * 10, 3);
@@ -177,7 +174,7 @@ async function addSurface(info, points) {
         if (!(await (0, promises_1.stat)(file).catch(() => null))?.isFile())
             missing.push(tile);
     }
-    info.sceneryCoverage = { checked: samples.length, missing, scope: 'Installed default base DSF samples only; ocean/custom scenery may be valid without a default file.' };
+    info.sceneryCoverage = { checked: samples.length, missing, scope: 'Route centerline default DSF inventory: ' + samples.length + '/' + inventory.tiles.length + ' tiles checked, ' + inventory.invalidPoints + ' invalid fixes. ' + (samples.length === inventory.tiles.length && !inventory.invalidPoints ? 'Inventory complete. ' : 'Inventory incomplete. ') + 'Ocean/custom scenery may be valid without a default file; no terrain or obstacle clearance is established.' };
 }
 const valid = (p) => Number.isFinite(p.lat + p.lon) && Math.abs(p.lat) < 86 && Math.abs(p.lon) <= 180;
 // Start the search at each legal runway access. Reverse the directed network
@@ -455,4 +452,36 @@ class SurfaceDriver {
     }
 }
 exports.SurfaceDriver = SurfaceDriver;
+// Inventory the cells intersected by the piecewise-linear route centerline.
+// Default DSF existence is not terrain/obstacle or procedure clearance.
+function routeSceneryTiles(points) {
+    const tiles = new Map();
+    const valid = (p) => Number.isFinite(p.lat) && Number.isFinite(p.lon) && p.lat >= -90 && p.lat < 90 && p.lon >= -180 && p.lon <= 180;
+    const wrap = (x) => ((x + 180) % 360 + 360) % 360 - 180;
+    const add = (lat, lon) => { const y = Math.floor(lat), x = Math.floor(wrap(lon)); tiles.set(y + ',' + x, { lat: y, lon: x }); };
+    const boundaries = (a, b, steps) => { if (a === b)
+        return; for (let x = Math.floor(Math.min(a, b)) + 1; x < Math.max(a, b); x++)
+        steps.add((x - a) / (b - a)); };
+    let invalidPoints = 0;
+    for (let i = 0; i < points.length; i++) {
+        const b = points[i];
+        if (!valid(b)) {
+            invalidPoints++;
+            continue;
+        }
+        add(b.lat, b.lon);
+        if (!i || !valid(points[i - 1]))
+            continue;
+        const a = points[i - 1], dy = b.lat - a.lat, dx = wrap(b.lon - a.lon), x = a.lon + dx;
+        const steps = new Set([0, 1]);
+        boundaries(a.lat, b.lat, steps);
+        boundaries(a.lon, x, steps);
+        const t = [...steps].sort((a, b) => a - b);
+        for (let j = 1; j < t.length; j++) {
+            const k = (t[j - 1] + t[j]) * .5;
+            add(a.lat + dy * k, a.lon + dx * k);
+        }
+    }
+    return { tiles: [...tiles.values()], invalidPoints };
+}
 //# sourceMappingURL=surface.js.map

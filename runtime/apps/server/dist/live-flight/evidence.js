@@ -4,6 +4,7 @@ exports.FlightAudit = void 0;
 exports.stopped = stopped;
 exports.saveEvidence = saveEvidence;
 const gain_screening_1 = require("./gain-screening");
+const control_readback_1 = require("./control-readback");
 const coupled_identification_1 = require("./coupled-identification");
 const landing_qualification_1 = require("./landing-qualification");
 const response_identification_1 = require("./response-identification");
@@ -19,6 +20,7 @@ class FlightAudit {
     lastStage = '';
     disturbanceClock;
     responseIdentifier = new response_identification_1.ResponseIdentifier();
+    controlReadback = new control_readback_1.ControlReadbackAudit();
     coupledIdentifier = new coupled_identification_1.CoupledIdentifier();
     qualityPrev;
     contactClock;
@@ -39,7 +41,7 @@ class FlightAudit {
             ground: !!pilot.surface,
             surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
             parking: false,
-            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision:'flare-response-2' },
+            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-2' },
             fmsExpected: pilot.fms.length,
             verified: false,
             nativeRequested: pilot.flight.managed,
@@ -68,24 +70,29 @@ class FlightAudit {
         this.responseIdentifier.observe(t);
         this.coupledIdentifier.observe(t);
         const quality = r.flightQuality;
-        
+        this.controlReadback.observe(t);
+        quality.controlReadback = this.controlReadback.report;
         const clock = t.routeSimTimeSec, air = !p.actual.ground;
-        if(clock!=null&&Number.isFinite(clock)&&(['Final approach','Flare','Landing bounce'].includes(p.stage)||p.stage.startsWith('Rollout'))&&(air||this.contactClock==null||clock-this.contactClock<=6)){
-          const trace=quality.landingTrace??=[];
-          const last=trace.at(-1);
-          if(last==null||clock>last.clock){
-            const value=(v)=>v!=null&&Number.isFinite(v)?v:null;
-            trace.push({clock,stage:p.stage,aglFt:value(t.aglFeet),sinkFpm:value(t.verticalSpeedFpm),iasKt:value(t.indicatedAirspeedKnots),pitchDeg:value(t.pitchDegrees),pitchRate:value(t.pitchRateDegreesPerSecond),angleOfAttack:value(t.angleOfAttackDegrees),targetPitch:value(p.targetPitch),targetSinkFpm:value(p.targetVerticalFpm),pitchCommand:value(p.inputs.pitch),pitchReadback:value(t.simJoystickPitchRatio),throttleCommand:value(p.inputs.throttle),throttleReadback:value(t.throttleRatio),normalG:value(t.normalLoadG),ground:!air});
-            if(trace.length>2400)trace.splice(0,trace.length-2400);
-          }
+        if (clock != null && Number.isFinite(clock) && (['Final approach', 'Flare', 'Landing bounce'].includes(p.stage) || p.stage.startsWith('Rollout')) && (air || this.contactClock == null || clock - this.contactClock <= 6)) {
+            const trace = quality.landingTrace ??= [];
+            const last = trace.at(-1);
+            if (last == null || clock > last.clock) {
+                const value = (v) => v != null && Number.isFinite(v) ? v : null;
+                trace.push({ clock, stage: p.stage, aglFt: value(t.aglFeet), sinkFpm: value(t.verticalSpeedFpm), iasKt: value(t.indicatedAirspeedKnots), pitchDeg: value(t.pitchDegrees), pitchRate: value(t.pitchRateDegreesPerSecond), angleOfAttack: value(t.angleOfAttackDegrees), targetPitch: value(p.targetPitch), targetSinkFpm: value(p.targetVerticalFpm), pitchCommand: value(p.inputs.pitch), pitchReadback: value(t.simJoystickPitchRatio), throttleCommand: value(p.inputs.throttle), throttleReadback: value(t.throttleRatio), normalG: value(t.normalLoadG), ground: !air });
+                if (trace.length > 2400)
+                    trace.splice(0, trace.length - 2400);
+            }
         }
-        if(clock!=null&&Number.isFinite(clock)&&p.aircraftHealth){
-          const health=p.aircraftHealth;
-          const m=quality.aircraftHealth??={latest:health,samples:0,observedSamples:0,events:[]};
-          const previous=m.samples?m.latest.flags.join('|'):'';
-          m.samples++;if(health.coverage>0)m.observedSamples++;
-          if(previous!==health.flags.join('|')&&m.events.length<200)m.events.push({clock,flags:health.flags});
-          m.latest=health;
+        if (clock != null && Number.isFinite(clock) && p.aircraftHealth) {
+            const health = p.aircraftHealth;
+            const m = quality.aircraftHealth ??= { latest: health, samples: 0, observedSamples: 0, events: [] };
+            const previous = m.samples ? m.latest.flags.join('|') : '';
+            m.samples++;
+            if (health.coverage > 0)
+                m.observedSamples++;
+            if (previous !== health.flags.join('|') && m.events.length < 200)
+                m.events.push({ clock, flags: health.flags });
+            m.latest = health;
         }
         if (clock != null && Number.isFinite(clock) && air && (p.recovery?.includes('Observed rapid wind / airspeed loss') || p.recovery?.includes('Observed abnormal approach descent'))) {
             const measured = (v) => v != null && Number.isFinite(v) ? v : null;
@@ -239,8 +246,8 @@ class FlightAudit {
                             m.maxNormalJerkGPerSec = Math.max(m.maxNormalJerkGPerSec ?? 0, Math.abs(g - previous.g) / dt);
                         m.controlReversals += axes.filter((v, i) => v * previous.axes[i] < 0 && Math.abs(v) > 0.04 && Math.abs(previous.axes[i]) > 0.04).length;
                     }
-                    if (previous.air && !air && stage === 'Rollout' && !quality.touchdown && previous.sink != null && Number.isFinite(previous.sink)) {
-                        quality.touchdown = { pitchDeg: p.actual.pitch ?? 0, bankDeg: p.actual.roll ?? 0, headingErrorDeg: Math.abs(((p.actual.heading ?? 0) - this.pilot.flight.plan.arrival.course + 540) % 360 - 180), sinkFpm: previous.sink, normalG: g != null && Number.isFinite(g) ? g : null };
+                    if (previous.air && !air && stage === 'Rollout' && !quality.touchdown && previous.sink != null && Number.isFinite(previous.sink) && [p.actual.pitch, p.actual.roll, p.actual.heading].every(v => typeof v === 'number' && Number.isFinite(v))) {
+                        quality.touchdown = { pitchDeg: p.actual.pitch, bankDeg: p.actual.roll, headingErrorDeg: Math.abs(((p.actual.heading) - this.pilot.flight.plan.arrival.course + 540) % 360 - 180), sinkFpm: previous.sink, normalG: g != null && Number.isFinite(g) ? g : null };
                         this.contactClock = clock;
                     }
                 }

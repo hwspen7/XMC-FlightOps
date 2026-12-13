@@ -1,11 +1,12 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.LiveSession = void 0;
+const mission_1 = require("./mission");
 const recovery_1 = require("./recovery");
 const case_route_1 = require("./case-route");
-const {missionRoute}=require("./mission");
 const incidents_1 = require("./incidents");
 const evidence_1 = require("./evidence");
+const landing_qualification_1 = require("./landing-qualification");
 const feedback_1 = require("./feedback");
 const shared_1 = require("@xplane/shared");
 const flight_provider_1 = require("./flight-provider");
@@ -106,7 +107,7 @@ class LiveSession {
         this.loading.add(client);
         try {
             const online = this.results.get(client)?.find((x) => x.row.key === request.catalogId);
-            const legs = request.mission != null ? [missionRoute(request.mission)] : request.scenarioId != null ? [(0, case_route_1.caseRoute)(request.scenarioId)] : online
+            const legs = request.mission != null ? [(0, mission_1.missionRoute)(request.mission)] : request.scenarioId != null ? [(0, case_route_1.caseRoute)(request.scenarioId)] : online
                 ? await (0, flight_provider_1.onlineTrack)(online)
                 : request.catalogId != null
                     ? this.catalog().open(request.catalogId)
@@ -130,8 +131,9 @@ class LiveSession {
             throw new Error('Select a flight and finish any active request.');
         this.loading.add(client);
         try {
-            if(leg.info.plannedMission)throw Error('Planned missions use simulator weather.');
-      const samples = this.weather.get(leg) ?? (await (0, weather_1.fetchWeather)(leg));
+            if (leg.info.plannedMission)
+                throw Error('Planned missions use simulator weather.');
+            const samples = this.weather.get(leg) ?? (await (0, weather_1.fetchWeather)(leg));
             this.weather.set(leg, samples);
             return samples;
         }
@@ -145,7 +147,8 @@ class LiveSession {
         const leg = this.archives.get(client)?.find((l) => l.info.id === request.id);
         if (!leg || !this.isPaired(client))
             return 'Find a historical flight first.';
-        if(leg.info.scenarioId||leg.info.plannedMission)return 'Synthetic references are for physics flight only.';
+        if (leg.info.scenarioId || leg.info.plannedMission)
+            return 'Synthetic references are for physics flight only.';
         if (leg.info.route?.aircraft !== 'B738')
             return 'Player playback requires a B738 flight.';
         const { at, rate } = request, { start, end, hex, callsign, registration } = leg.info;
@@ -234,8 +237,9 @@ class LiveSession {
         catch (e) {
             return e.message;
         }
-        if(leg.info.plannedMission&&(request.historicalTime===true||request.weather===true||(request.incident)?.mode==='historical'))return 'Planned missions require simulator time/weather and no historical incident reference.';
-    const historicalClock = request.historicalTime === true ? (() => { const date = new Date(leg.info.start); return { day: Math.floor((date.getTime() - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86400000), seconds: date.getUTCHours() * 3600 + date.getUTCMinutes() * 60 + date.getUTCSeconds() }; })() : undefined;
+        if (leg.info.plannedMission && (request.historicalTime === true || request.weather === true || request.incident?.mode === 'historical'))
+            return 'Planned missions require simulator time/weather and no historical incident reference.';
+        const historicalClock = request.historicalTime === true ? (() => { const date = new Date(leg.info.start); return { day: Math.floor((date.getTime() - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86400000), seconds: date.getUTCHours() * 3600 + date.getUTCMinutes() * 60 + date.getUTCSeconds() }; })() : undefined;
         if (historicalClock && (!cockpitSync || t.routeEnvironmentReady !== 1))
             return 'Historical date/time interface unavailable. Use simulator time.';
         const weather = request.weather === true ? this.weather.get(leg) : undefined;
@@ -286,8 +290,8 @@ class LiveSession {
         };
         if (scenario)
             run.route.audit.report.incident = scenario.report;
-        run.route.audit.report.plannedMission=leg.info.plannedMission;
-    run.route.audit.report.missionProfile = pilot.independentProfile?'geometry-based':'historical-reference';
+        run.route.audit.report.plannedMission = leg.info.plannedMission;
+        run.route.audit.report.missionProfile = pilot.independentProfile ? 'geometry-based' : 'historical-reference';
         run.route.audit.report.sceneryCoverage = leg.info.sceneryCoverage;
         run.route.audit.report.weatherSource = weather ? 'historical' : 'simulator';
         run.route.audit.report.historicalClock = historicalClock;
@@ -415,6 +419,8 @@ class LiveSession {
             return;
         if (run.route) {
             const report = run.route.audit.end(Date.now(), message);
+            message = (0, landing_qualification_1.landingCompletionMessage)(message, report.completed, report.flightQuality?.landingQualification);
+            report.message = message;
             run.route.scenario?.finish(report.gaps);
             report.session = run.session || run.started;
             const finalSim = this.bridge.status();

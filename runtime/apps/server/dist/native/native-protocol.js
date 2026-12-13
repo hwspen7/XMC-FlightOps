@@ -28,7 +28,7 @@ for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrus
         channels.push(`${key}${i}`);
 }
 exports.NATIVE_FIELDS = [
-    ...channels, 'incidentCatalog', 'incidentAvailable', 'incidentApplied', 'incidentDirty', 'routeTrimReady', 'routeTrimState', 'routeTrimWrites', 'routeEnvironmentReady', 'routeEnvironmentSet', 'routeSceneryStatus', 'routeMcpReady', 'routeMcpStatus', 'routeMcpSpeed', 'routeMcpAltitude', 'routeMcpHeading', 'routeMcpVertical', 'routeClockReady', 'routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet', 'routeSimTimeSec', 'routeHold', 'routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands', 'routeFault', 'routeChecks', 'routeVertical', 'routeRelease', 'routeClearance', 'routeFeatures', 'routeLoaded', 'routeDirector', 'routeNavBits', 'routeLeg', 'routeActive', 'routeCapability', 'groundTrackTrue', 'systemsCapability', 'systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
+    ...channels, 'incidentCatalog', 'incidentAvailable', 'incidentApplied', 'incidentDirty', 'routeTrimReady', 'routeTrimState', 'routeTrimWrites', 'routeControlExpected', 'routeControlMatched', 'routeControlMismatch', 'routeEnvironmentReady', 'routeEnvironmentSet', 'routeSceneryStatus', 'routeMcpReady', 'routeMcpStatus', 'routeMcpSpeed', 'routeMcpAltitude', 'routeMcpHeading', 'routeMcpVertical', 'routeClockReady', 'routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet', 'routeSimTimeSec', 'routeHold', 'routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands', 'routeFault', 'routeChecks', 'routeVertical', 'routeRelease', 'routeClearance', 'routeFeatures', 'routeLoaded', 'routeDirector', 'routeNavBits', 'routeLeg', 'routeActive', 'routeCapability', 'groundTrackTrue', 'systemsCapability', 'systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
     'engineCount', 'gearRetractable', 'gearSkids', 'airDensity', 'ambientPa', 'windVerticalMs', 'simRate', 'liftN', 'dragN', 'sideN', 'navLateralValid', 'navVerticalValid', 'navAidType', 'localVx', 'localAx', 'localVy', 'localAy', 'localVz', 'localAz', 'rollMomentNm', 'pitchMomentNm', 'yawMomentNm',
     'nativeSampleTimeUs', 'nativeSampleSequence', 'windSpeedKnots', 'windFromTrueDegrees', 'nativePathIssuedMs',
     'engineRunningLeft', 'engineRunningRight', 'selectedHeadingDegrees', 'selectedVerticalSpeedFpm', 'flightDirectorMode', 'autopilotHeadingMode', 'autopilotAltitudeMode', 'autopilotNavMode', 'autopilotApproachMode', 'navDeviationDots', 'glideslopeDeviationDots', 'electricalBusVolts', 'batteryVolts', 'generatorLeftOn', 'generatorRightOn', 'hydraulicPressure1Raw', 'hydraulicPressure2Raw', 'hydraulicFluid1Ratio', 'cabinAltitudeFeet', 'cabinDifferentialPsi', 'cabinVerticalSpeedFpm', 'pitotHeatOn', 'wingAntiIceOn', 'wingIceRatio', 'nativeRiskScore', 'nativeFlightPhase', 'nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk', 'nativeAlertFlags', 'nativeEventCount', 'nativeAnalysisSamples', 'nativeIasTrendKtMin', 'nativeAltitudeTrendFpm', 'nativeBankRmsDegrees',
@@ -154,6 +154,8 @@ function parseNativeTelemetry(packet, token, onReject) {
         }
         if (key.startsWith('incident') && (!Number.isInteger(parsed) || parsed < 0 || parsed > (key === 'incidentAvailable' ? 63 : 2 ** shared_1.maxEvents - 1)))
             return reject('invalid-field:' + key);
+        if (['routeControlExpected', 'routeControlMatched', 'routeControlMismatch'].includes(key) && (!Number.isInteger(parsed) || parsed < 0 || parsed > 32767))
+            return reject('invalid-field:' + key);
         if (key === 'routeTrimReady' && ![0, 1].includes(parsed))
             return reject('invalid-field:' + key);
         if (key === 'routeTrimState' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 4))
@@ -209,6 +211,11 @@ function parseNativeTelemetry(packet, token, onReject) {
         if ((key === 'engineRunningLeft' || key === 'engineRunningRight' || key === 'generatorLeftOn' || key === 'generatorRightOn') && parsed !== 0 && parsed !== 1)
             return reject('invalid-field:' + key);
         values[key] = parsed;
+    }
+    const expected = values.routeControlExpected, matched = values.routeControlMatched, mismatch = values.routeControlMismatch;
+    if (expected != null || matched != null || mismatch != null) {
+        if (expected == null || matched == null || mismatch == null || (matched & mismatch) !== 0 || ((matched | mismatch) & ~expected) !== 0)
+            return reject('inconsistent-route-control-readback');
     }
     if (!values.incidentCatalog && ((values.incidentApplied ?? 0) > 63 || (values.incidentDirty ?? 0) > 63))
         return reject('invalid-field:incidentCatalog');

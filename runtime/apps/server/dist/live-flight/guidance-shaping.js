@@ -19,7 +19,7 @@ exports.flapExtensionAllowed = flapExtensionAllowed;
 exports.exitControl = exitControl;
 exports.verticalDisturbanceStep = verticalDisturbanceStep;
 function smoothTarget(state, demand, dt, rate, accel, lag) {
-    if (!(dt > 0))
+    if (!Number.isFinite(dt) || dt <= 0 || dt > .3 || !Number.isFinite(demand))
         return state.value;
     const desired = Math.max(-rate, Math.min(rate, (demand - state.value) / lag));
     state.rate = Math.max(state.rate - accel * dt, Math.min(state.rate + accel * dt, desired));
@@ -113,9 +113,9 @@ function goAroundFlap(previous, demand, actual, climb, agl, ias) {
     return ias >= minimum ? Math.max(next, demand) : previous;
 }
 function disturbanceStep(s, dt, ias, headwind, reference, climb, active) {
-    if (active && Number.isFinite(headwind) && dt === 0)
+    if (active && [ias, headwind, reference, climb].every(Number.isFinite) && dt === 0)
         return s.seconds >= .75;
-    if (!active || !Number.isFinite(headwind) || dt < 0 || dt > .2) {
+    if (!active || ![ias, headwind, reference, climb, dt].every(Number.isFinite) || dt < 0 || dt > .2) {
         s.ias = undefined;
         s.wind = undefined;
         s.iasRate = s.windRate = s.seconds = 0;
@@ -211,7 +211,7 @@ function exitControl(s, speed, gap, runwayRemaining, dt, ground) {
 function verticalDisturbanceStep(s, dt, climb, expected, active) {
     // Simulator-specific approach monitor, separate from horizontal wind data.
     // Do not infer meteorological cause from observed flight response.
-    if (!active || !Number.isFinite(climb) || !Number.isFinite(expected) || dt < 0 || dt > .2) {
+    if (!active || ![climb, expected, dt].every(Number.isFinite) || dt < 0 || dt > .2) {
         s.filtered = undefined;
         s.seconds = 0;
         return false;

@@ -7,8 +7,8 @@ exports.station = station;
 exports.planRoute = planRoute;
 exports.onRunway = onRunway;
 exports.measured = measured;
+const aircraft_health_1 = require("./aircraft-health");
 const gear_evidence_1 = require("./gear-evidence");
-const {AircraftMonitor}=require("./aircraft-health");
 const guidance_shaping_1 = require("./guidance-shaping");
 var guidance_shaping_2 = require("./guidance-shaping");
 Object.defineProperty(exports, "smoothTarget", { enumerable: true, get: function () { return guidance_shaping_2.smoothTarget; } });
@@ -124,16 +124,16 @@ class FlightRoute {
         for (let i = 1; i < this.points.length; i++)
             this.distances.push(this.distances[i - 1] + Math.max(0.01, (0, trajectory_1.separationM)(this.points[i - 1], this.points[i])));
         this.total = this.distances.at(-1);
-    // Experimental mission profile derived from geometry, not archive kinematics.
-    if(independentProfile&&!airborneStart){
-      const ceiling=Math.max(departure.elevation,arrival.elevation)+clamp(this.total*.034,1100,10500);
-      this.points.forEach((fix,i)=>{
-        const s=this.distances[i],remaining=this.total-s;
-        const height=i===0?departure.elevation:i===this.points.length-1?arrival.elevation:
-          Math.min(ceiling,departure.elevation+Math.max(0,s-1400)*.08,arrival.elevation+Math.max(0,remaining-300)*.0524+15);
-        this.points[i]={...fix,mslM:height,speedMps:i===0||i===this.points.length-1?0:230/kt,climbMps:0,systems:undefined};
-      });
-    }
+        // Experimental mission profile derived from geometry, not archive kinematics.
+        if (independentProfile && !airborneStart) {
+            const ceiling = Math.max(departure.elevation, arrival.elevation) + clamp(this.total * .034, 1100, 10500);
+            this.points.forEach((fix, i) => {
+                const s = this.distances[i], remaining = this.total - s;
+                const height = i === 0 ? departure.elevation : i === this.points.length - 1 ? arrival.elevation :
+                    Math.min(ceiling, departure.elevation + Math.max(0, s - 1400) * .08, arrival.elevation + Math.max(0, remaining - 300) * .0524 + 15);
+                this.points[i] = { ...fix, mslM: height, speedMps: i === 0 || i === this.points.length - 1 ? 0 : 230 / kt, climbMps: 0, systems: undefined };
+            });
+        }
     }
     advance(p, speed, dt) {
         const max = Math.min(this.total, this.distance + Math.max(25, speed * dt * 3 + 10));
@@ -231,6 +231,7 @@ function measured(t, at, managed = false) {
 class RoutePilot {
     plan;
     managed;
+    independentProfile;
     path;
     redirected = false;
     inputs = (0, exports.initialInputs)();
@@ -250,7 +251,7 @@ class RoutePilot {
     speedBias = 0;
     lastSpeed;
     acceleration = 0;
-    aircraftMonitor=new AircraftMonitor();
+    aircraftMonitor = new aircraft_health_1.AircraftMonitor();
     noProgress = 0;
     lastDistance = 0;
     final = false;
@@ -369,8 +370,8 @@ class RoutePilot {
         const dep = offset(departure, p, departure.course), arr = offset(arrival, p, arrival.course);
         if (Math.abs(p.roll) > 48 || p.pitch < -18 || p.pitch > 28)
             throw Error('Attitude outside the route envelope.');
-        const aircraftHealth=this.aircraftMonitor.observe(t,dt,this.inputs);
-        const mass=aircraftHealth.performance.massKg;
+        const aircraftHealth = this.aircraftMonitor.observe(t, dt, this.inputs);
+        const mass = aircraftHealth.performance.massKg;
         // Simulator airframe speeds are reference values. Scale for the
         // current mass and learn net propulsion response from both engines.
         const vs0 = t.speedVsoKnots, clean = t.speedVsKnots;
@@ -677,7 +678,7 @@ class RoutePilot {
         const headwind = (t.windSpeedKnots ?? 0) * Math.cos(((t.windFromTrueDegrees ?? course) - course) * rad);
         const ratio = t.trueAirspeedKnots && t.trueAirspeedKnots > 70 ? clamp(ias / t.trueAirspeedKnots, 0.35, 1.15) : 1;
         const desired = (ahead.speedMps * kt + headwind) * ratio;
-        let targetKt = this.independentProfile ? (p.mslM < 3050 ? 230 : 280)*clamp(Math.sqrt(mass/65000),.94,1.06) : clamp(desired, 205, p.mslM < 3050 ? 250 : 315);
+        let targetKt = this.independentProfile ? (p.mslM < 3050 ? 230 : 280) * clamp(Math.sqrt(mass / 65000), .94, 1.06) : clamp(desired, 205, p.mslM < 3050 ? 250 : 315);
         if ((t.machNumber ?? 0) > 0.01)
             targetKt = Math.min(targetKt, (ias * 0.79) / t.machNumber);
         if (approach)
@@ -756,7 +757,7 @@ class RoutePilot {
             pitch = ias >= rotation ? 10 : 0;
         if (this.flare && !this.touchdown) {
             // Shape the sink target once; do not attenuate the corrective pitch a second time.
-            const sink = -.85+(this.flareEntrySink+.85)*Math.pow(clamp(agl/this.flareHeight,0,1),3);
+            const sink = -.85 + (this.flareEntrySink + .85) * Math.pow(clamp(agl / this.flareHeight, 0, 1), 3);
             vs = sink; // Report the actual blended flare vertical demand.
             const gamma = Math.atan2(p.climbMps, Math.max(50, gs)) / rad;
             const aoa = clamp(t.angleOfAttackDegrees ?? p.pitch - gamma, 1, 8);
@@ -888,8 +889,8 @@ class RoutePilot {
                                                     : 'Cruise';
         this.progress = {
             stage,
-            missionProfile:this.independentProfile?'geometry-based':'historical-reference',
-          aircraftHealth,
+            missionProfile: this.independentProfile ? 'geometry-based' : 'historical-reference',
+            aircraftHealth,
             propulsion: glide ? 'Unpowered glide' : direction > 0 ? 'Left engine out' : direction < 0 ? 'Right engine out' : 'Normal',
             attempts: this.circuit ? 1 : 0,
             circuitLeg: this.circuit || undefined,
@@ -913,7 +914,7 @@ class RoutePilot {
             actual: p,
             inputs: { ...input },
             elapsed: this.elapsed,
-            fuelUsed: aircraftHealth.performance.fuelUsedKg??undefined,
+            fuelUsed: aircraftHealth.performance.fuelUsedKg ?? undefined,
         };
         return target;
     }

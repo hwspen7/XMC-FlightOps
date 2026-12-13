@@ -142,11 +142,11 @@ class RecoveryMonitor {
         const air = !p.actual.ground;
         const glide = p.propulsion === 'Unpowered glide';
         const powerLoss = glide || p.propulsion?.endsWith('engine out');
-        const health=p.aircraftHealth;
-        const reason=glide?'No engine running':powerLoss?'Single engine operation':
-          health?.flags.includes('Both hydraulic indications low')?'Both hydraulic indications low':
-          health?.flags.includes('Low measured electrical bus')?'Low bus voltage':
-          health?.flags.includes('High cabin altitude')?'High cabin altitude':'';
+        const health = p.aircraftHealth;
+        const reason = glide ? 'No engine running' : powerLoss ? 'Single engine operation' :
+            health?.flags.includes('Both hydraulic indications low') ? 'Both hydraulic indications low' :
+                health?.flags.includes('Low measured electrical bus') ? 'Low bus voltage' :
+                    health?.flags.includes('High cabin altitude') ? 'High cabin altitude' : '';
         if (reason !== this.lastReason) {
             this.nextCheck = 0;
             this.handled = '';
@@ -218,12 +218,11 @@ class RecoveryMonitor {
         item('Aircraft response', p.actual.roll == null || t.sideslipDegrees == null
             ? undefined
             : Math.abs(p.actual.roll) < 30 && Math.abs(t.sideslipDegrees) < 10, 'Bank and available slip indication');
-        const ok=(status)=>status==null||status==='unknown'?undefined:status==='normal';
-        item('Electrical supply',ok(health?.electrical),health?.electrical??'Unknown');
-        const h1=ok(health?.hydraulic1),h2=ok(health?.hydraulic2);
-        item('Hydraulics',h1===false||h2===false?false:h1===true&&h2===true?true:undefined,
-          'Channel 1: '+(health?.hydraulic1??'unknown')+' · Channel 2: '+(health?.hydraulic2??'unknown'));
-        item('Pressurization',ok(health?.pressurization),health?.pressurization??'Unknown');
+        const ok = (status) => status == null || status === 'unknown' ? undefined : status === 'normal';
+        item('Electrical supply', ok(health?.electrical), health?.electrical ?? 'Unknown');
+        const h1 = ok(health?.hydraulic1), h2 = ok(health?.hydraulic2);
+        item('Hydraulics', h1 === false || h2 === false ? false : h1 === true && h2 === true ? true : undefined, 'Channel 1: ' + (health?.hydraulic1 ?? 'unknown') + ' · Channel 2: ' + (health?.hydraulic2 ?? 'unknown'));
+        item('Pressurization', ok(health?.pressurization), health?.pressurization ?? 'Unknown');
         if (reason)
             item('Recovery route', r.decisions?.at(-1)?.reason === reason && !!r.decisions.at(-1)?.selected, r.decisions?.at(-1)?.reason === reason ? r.decisions.at(-1).action : 'Monitoring flight state', true);
         if (['Approach', 'Final approach', 'Flare', 'Rollout'].includes(p.stage)) {
