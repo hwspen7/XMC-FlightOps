@@ -40,3 +40,18 @@ Confirmed health faults persist through missing telemetry; an unknown channel ca
 
 - Each gate requires its own evidence; build success or flight completion alone does not close a gate.
 - A gate may be marked PASS only after its independent evidence is reviewed against predefined criteria on the exact tested build. QA-02 requires all other 18 gates to pass.
+
+## Code regression evidence (not simulator qualification)
+
+Verified source revision: [592bed7](https://github.com/hwspen7/XMC-FlightOps/commit/592bed7ebb0a40b72f1b572027f33f38ab2d1860). [Quality Checks run 49177768899](https://github.com/hwspen7/XMC-FlightOps/actions/runs/49177768899) succeeded: web 145/145, server 182/182, native core jobs on Linux, macOS and Windows succeeded. Windows runtime publication is not established by this run.
+
+| Gate | Verified software regression scope | Result |
+| --- | --- | --- |
+| FC-03 | Invalid disturbance telemetry/time rejection | TEST PASSED (focused scope) |
+| FC-04 | Invalid guidance demand/time rejection | TEST PASSED (focused scope) |
+| SYS-03 | Gear mismatch retention on missing telemetry | TEST PASSED (focused scope) |
+| PERF-01 | Discontinuous airborne mass rejection | TEST PASSED (focused scope) |
+| PERF-04 | Fuel-flow integration continuity | TEST PASSED (focused scope) |
+| QA-01 | Six synthetic landing evidence cases, including hard touchdown, bounce and invalid wheel evidence | TEST PASSED (focused scope) |
+
+These regression results do not close the full engineering or simulator gates. Remaining functionality and integration evidence must be tracked separately. A later source revision requires fresh CI evidence.
