@@ -552,6 +552,16 @@ export interface SubsystemEvidence {
  samples:number; unavailableSamples:number; invalidSamples:number; inhibitedSamples:number;
  channels:Record<string,ControlReadbackChannel>;
 }
+export interface GainTrialRatio {pitchP:number;pitchD:number;rollP:number;rollD:number}
+export interface GainTrialProfile {
+ kind:'xplane12-gain-trial-v1'; sourceCommit:string; regime:string; ratio:GainTrialRatio;
+ trainingSessions:number[]; validationSessions:number[];
+}
+export interface GainTrialEvidence {
+ profile:GainTrialProfile; activeSeconds:number; eligibleSeconds:number; transitions:number;
+ status:'not-exercised'|'exercised'|'aborted'; abortReason?:string;
+ maxPitchError:number; maxBankError:number; maxIasError:number; maxBodyRate:number;
+}
 export interface FlightQuality {
  subsystemManagement?:SubsystemEvidence;
  weatherQuality?:WeatherQuality;
@@ -579,6 +589,8 @@ export interface FlightQuality {
   warnings:string[];
 }
 export interface FlightEvidence {
+ sourceCommit?:string;
+ gainTrial?:GainTrialEvidence;
   plannedMission?:boolean;
   missionProfile?:'geometry-based'|'historical-reference';
   incident?:IncidentReport;
@@ -730,6 +742,7 @@ export interface AircraftHealth {
  coverage:number;flags:string[];performance:AircraftPerformance;
 }
 export interface RouteProgress {
+ gainTrial?:GainTrialEvidence;
  fuelPlan?:FuelPlan;
  airData?:AirDataState;
  aircraftHealth?:AircraftHealth;
