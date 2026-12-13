@@ -60,6 +60,12 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   routeLoaded?:number|null;
   routeChecks?: number | null;
   routeFault?: number | null;
+  routeHold?: number | null;
+  routeHoldCount?: number | null;
+  routeLoopGapMs?: number | null;
+  routeCommandGapMs?: number | null;
+  routeLoopWorkUs?: number | null;
+  routeStaleCommands?: number | null;
   routeVertical?: number | null;
   routeRelease?: number | null;
   routeClearance?: number | null;
@@ -242,6 +248,12 @@ export interface PhysicsFeedbackDiagnostics {
   nativeLinkStart?: NativeLinkDiagnostics;
   nativeLinkEnd?: NativeLinkDiagnostics;
   finalNativeFault?: string;
+  peakNativeLoopGapMs?: number;
+  peakNativeCommandGapMs?: number;
+  peakNativeLoopWorkUs?: number;
+  nativeHoldCount?: number;
+  nativeStaleCommands?: number;
+  stationaryKeepalives?: number;
 }
 export interface SimulatorStatus {
   nativeLinkDiagnostics?: NativeLinkDiagnostics;

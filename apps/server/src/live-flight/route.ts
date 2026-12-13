@@ -259,6 +259,9 @@ export class RoutePilot {
   private missedFrom?: Position;
   private terrainTime = 0;
   private bounceTime = 0;
+  resetPreparation() {
+    if (!this.rolling) this.readyTime = 0;
+  }
   goAround() {
     if (!this.final || this.touchdown || this.flare || this.circuit || this.requested) return false;
     this.requested = true;

@@ -27,8 +27,8 @@ const {recoveryMode,nativeFaultName} = require('../runtime/apps/server/dist/live
 const {parseNativeTelemetry} = require('../runtime/apps/server/dist/native/native-protocol.js');
 test('314 ms preparing heartbeat is held safely; expiry is bounded',()=>{
   assert.equal(recoveryMode(t,314,0,314,'Heartbeat stale (314 ms)',false,true),'brake-hold');
-  assert.equal(recoveryMode(t,801,500,801,'Heartbeat stale',false,true),'stop');
-  assert.equal(recoveryMode(t,100,800,800,'Command acknowledgement stale',false,true),'stop');
+  assert.equal(recoveryMode(t,1801,500,1801,'Heartbeat stale',false,true),'stop');
+  assert.equal(recoveryMode(t,100,1800,1800,'Command acknowledgement stale',false,true),'stop');
 });
 test('moving or airborne recovery never refreshes stale commands',()=>{
   assert.equal(recoveryMode({...t,onGround:0},314,0,314,'Heartbeat stale',false,false),'observe-only');
@@ -48,4 +48,22 @@ test('native fault and rejection reason are decoded without packet contents',()=
   assert.equal(parseNativeTelemetry(packet('onGround=7'),token,x=>reasons.push(x)),null);
   assert.equal(parseNativeTelemetry(packet('secretUnknownField=123'),token,x=>reasons.push(x)),null);
   assert.deepEqual(reasons,['invalid-field:routeFault','invalid-field:onGround','unknown-field']);
+});
+
+test('preparing hold tolerates measured simulator stall, not moving control',()=>{
+  assert.equal(recoveryMode(t,563,0,563,'Heartbeat stale (563 ms)',false,true),'brake-hold');
+  assert.equal(recoveryMode(t,1430,0,1430,'Heartbeat stale (1430 ms)',false,true),'brake-hold');
+  assert.equal(recoveryMode({...t,routeHold:1},20,0,600,'Native stationary hold awaiting fresh command',false,true),'brake-hold');
+  assert.equal(recoveryMode({...t,routeHold:1,onGround:0},20,0,600,'Native stationary hold awaiting fresh command',false,false),'stop');
+  assert.equal(recoveryMode({...t,onGround:0},563,0,563,'Heartbeat stale',false,false),'stop');
+  assert.equal(recoveryMode(t,20,0,1800,'Command acknowledgement stale',false,true),'stop');
+  assert.equal(feedbackIssue({...t,routeHold:1},1100,20,sent,-1),'Native stationary hold awaiting fresh command');
+});
+test('native hold diagnostics are validated',()=>{
+  const token='TestToken123456789';
+  const packet=s=>Buffer.from('XMT1|'+token+'|armed=0|'+s);
+  assert.deepEqual(parseNativeTelemetry(packet('routeHold=1|routeHoldCount=2|routeLoopGapMs=1430|routeCommandGapMs=563|routeLoopWorkUs=300|routeStaleCommands=3'),token).values,
+    {routeHold:1,routeHoldCount:2,routeLoopGapMs:1430,routeCommandGapMs:563,routeLoopWorkUs:300,routeStaleCommands:3});
+  assert.equal(parseNativeTelemetry(packet('routeHold=2'),token),null);
+  assert.equal(parseNativeTelemetry(packet('routeLoopGapMs=-1'),token),null);
 });

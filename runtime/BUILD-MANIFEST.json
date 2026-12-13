@@ -115,13 +115,13 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 30877,
-      "zipCrc32": "8b74d65b"
+      "bytes": 30955,
+      "crc32": "852e7e1a"
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
-      "bytes": 28097,
-      "crc32": "50ce2437"
+      "bytes": 29663,
+      "crc32": "6782de32"
     },
     {
       "path": "apps/server/dist/live-flight/source.js",
@@ -160,8 +160,8 @@
     },
     {
       "path": "apps/server/dist/native/native-protocol.js",
-      "bytes": 16136,
-      "crc32": "f6bbac95"
+      "bytes": 16578,
+      "crc32": "b75e82f4"
     },
     {
       "path": "apps/server/dist/transport/control-phase.js",
@@ -281,11 +281,11 @@
     },
     {
       "path": "apps/server/dist/live-flight/feedback.js",
-      "bytes": 3664,
-      "crc32": "9cad5fae"
+      "bytes": 3834,
+      "crc32": "c3707b4d"
     }
   ],
   "nativeSourceCommit": "dd12f896bc0c874e7c93fae4fecea18ea6e0a87b",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Physics feedback protocol 2: monotonic heartbeat, bounded stationary recovery, no stale moving commands, recovery deadlines, native link and applied-command fault diagnostics. Legacy ZIP unchanged."
+  "serverUpdate": "Protocol 3 stationary keepalive, preparation continuity reset and native loop/hold diagnostics. Matched native runtime required; legacy ZIP unchanged."
 }

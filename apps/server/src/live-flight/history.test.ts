@@ -288,10 +288,10 @@ describe('Historical replay', () => {
     tick(50);
     expect(session.status(owner).replay?.progress?.stage).toBe('Preparing');
     expect(session.status(owner).message).toBe('');
-    sim.lastHeartbeatAgeMs = 314;
-    tick(314);
+    sim.lastHeartbeatAgeMs = 563;
+    tick(563);
     expect(session.active).toBe(true);
-    expect(session.status(owner).message).toContain('Heartbeat stale (314 ms)');
+    expect(session.status(owner).message).toContain('Heartbeat stale (563 ms)');
     expect(liveFrame.mock.calls.at(-1)![3]).toMatchObject({inputs:{brakes:1,throttle:0}});
     sim.lastHeartbeatAgeMs = 10;
     sim.telemetry.nativePathIssuedMs = Date.now();
@@ -304,10 +304,10 @@ describe('Historical replay', () => {
     expect(session.active).toBe(true);
     sim.lastHeartbeatAgeMs = 10;
     sim.telemetry.nativePathIssuedMs = Date.now();
-    tick(500);
+    tick(1500);
     expect(session.status(owner).message).toMatch(/feedback lost: recovery deadline expired/);
     expect(session.status(owner).evidence).toMatchObject({completed:false,stopConfirmed:false,samples:3,
-      feedbackDiagnostics:{peakHeartbeatAgeMs:314,recoveries:2,degradedTicks:3}});
+      feedbackDiagnostics:{peakHeartbeatAgeMs:563,recoveries:2,degradedTicks:3}});
     expect(session.status(owner).evidence?.playerModel).toBe(zibo ? 'Zibo 737-800' : 'Laminar Research 737-800');
     expect(session.status({}).evidence).toBeUndefined();
     expect(liveFrame).toHaveBeenLastCalledWith(start, Date.now(), null);

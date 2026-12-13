@@ -243,6 +243,9 @@ class RoutePilot {
     missedFrom;
     terrainTime = 0;
     bounceTime = 0;
+    resetPreparation() {
+        if (!this.rolling) this.readyTime = 0;
+    }
     goAround() {
         if (!this.final || this.touchdown || this.flare || this.circuit || this.requested)
             return false;

@@ -45,6 +45,8 @@ class LiveSession {
             if (r.feedbackDiagnostics) {
                 r.feedbackDiagnostics.nativeLinkEnd = sim.nativeLinkDiagnostics;
                 r.feedbackDiagnostics.finalNativeFault = (0, feedback_1.nativeFaultName)(sim.telemetry.routeFault);
+                r.feedbackDiagnostics.nativeHoldCount = Math.max(r.feedbackDiagnostics.nativeHoldCount ?? 0, sim.telemetry.routeHoldCount ?? 0);
+                r.feedbackDiagnostics.nativeStaleCommands = Math.max(r.feedbackDiagnostics.nativeStaleCommands ?? 0, sim.telemetry.routeStaleCommands ?? 0);
             }
         }
         else if (Date.now() - r.ended < 3500)
@@ -421,6 +423,11 @@ class LiveSession {
         const elapsed = now - run.lastTick;
         run.lastTick = now;
         if (!placing || sim.telemetryFresh) {
+            if (plugin &&
+                run.session &&
+                plugin.session === run.session &&
+                ['failed', 'stopped'].includes(plugin.state))
+                return this.stop('Plugin released the flight path (' + (0, feedback_1.nativeFaultName)(sim.telemetry.routeFault) + '). Check X-Plane and reload the flight.');
             if (sim.simPaused && run.session && !(placing && run.route?.command.initialize))
                 return this.stop('X-Plane paused. Reload the flight before resuming.');
             const error = placing && run.route?.command.initialize && plugin?.state === 'placing' ? '' : blocked(sim);
@@ -429,11 +436,6 @@ class LiveSession {
             if (plugin && (plugin.stockB738 || plugin.ziboAutomation != null) &&
                 run.zibo !== (plugin.ziboAutomation != null))
                 return this.stop('Player aircraft changed. Select the flight again.');
-            if (plugin &&
-                run.session &&
-                plugin.session === run.session &&
-                ['failed', 'stopped'].includes(plugin.state))
-                return this.stop('Plugin released the flight path (' + (0, feedback_1.nativeFaultName)(sim.telemetry.routeFault) + '). Check X-Plane and reload the flight.');
             if (run.phase === 'tracking' || run.phase === 'predicting') {
                 if (plugin?.session !== run.session || plugin.state !== 'tracking')
                     return this.stop('Native tracking confirmation lost.');
@@ -448,6 +450,14 @@ class LiveSession {
                 const issued = sim.telemetry.nativePathIssuedMs;
                 const diag = run.feedbackDiagnostics;
                 const age = sim.lastHeartbeatAgeMs;
+                const safeCommand = (!pilot.progress || pilot.progress.stage === 'Preparing') &&
+                  command.inputs.throttle === 0 && command.inputs.brakes === 1 && command.inputs.gear === 1 &&
+                  !command.ops?.ground && !command.ops?.engage && !command.ops?.tow;
+                diag.peakNativeLoopGapMs = Math.max(diag.peakNativeLoopGapMs ?? 0, sim.telemetry.routeLoopGapMs ?? 0);
+                diag.peakNativeCommandGapMs = Math.max(diag.peakNativeCommandGapMs ?? 0, sim.telemetry.routeCommandGapMs ?? 0);
+                diag.peakNativeLoopWorkUs = Math.max(diag.peakNativeLoopWorkUs ?? 0, sim.telemetry.routeLoopWorkUs ?? 0);
+                diag.nativeHoldCount = Math.max(diag.nativeHoldCount ?? 0, sim.telemetry.routeHoldCount ?? 0);
+                diag.nativeStaleCommands = Math.max(diag.nativeStaleCommands ?? 0, sim.telemetry.routeStaleCommands ?? 0);
                 if (age != null) diag.peakHeartbeatAgeMs = Math.max(diag.peakHeartbeatAgeMs, age);
                 if (issued != null && issued <= now) diag.peakAckAgeMs = Math.max(diag.peakAckAgeMs, now - issued);
                 if (run.lastFeedback) diag.maxFeedbackGapMs = Math.max(diag.maxFeedbackGapMs, now - run.lastFeedback);
@@ -463,23 +473,29 @@ class LiveSession {
                     if (diag.events.length < 64) diag.events.push({ atMs: now - run.started, state: 'degraded', detail: problem });
                   }
                   diag.degradedTicks++;
-                  const safeCommand = (!pilot.progress || pilot.progress.stage === 'Preparing') &&
-                    command.inputs.throttle === 0 && command.inputs.brakes === 1 && command.inputs.gear === 1 &&
-                    !command.ops?.ground && !command.ops?.engage && !command.ops?.tow;
+
                   const mode = (0, feedback_1.recoveryMode)(sim.telemetry, age, now - (initial ? run.feedbackStarted : run.recoverySince), initial ? 0 : now - run.lastFeedback, problem, initial, safeCommand);
                   if (mode === 'stop') return this.stop('Physics feedback lost: ' + problem + '.');
-                  const deadline = initial ? run.feedbackStarted + 2500 : run.lastFeedback + (mode === 'brake-hold' ? 800 : 450);
+                  const deadline = initial ? run.feedbackStarted + 2500 : run.lastFeedback + (mode === 'brake-hold' ? 1800 : 450);
                   run.recoveryDeadline = run.recoveryDeadline ? Math.min(run.recoveryDeadline, deadline) : deadline;
                   run.warning = 'Physics feedback recovering (' + mode + '): ' + problem + '.';
                   // In motion, no stale command can refresh the independent native watchdog.
                   if (mode === 'observe-only') return;
+                  pilot.flight.resetPreparation();
+                  if (now - run.lastSent < 100) return;
                   target = run.target ?? target;
                 } else {
                   try {
                     const stamp = sim.telemetry.nativeSampleSequence ?? issued;
-                    if (run.lastStamp === stamp) return;
+                    if (run.lastStamp === stamp) {
+                      if (!safeCommand || run.recoverySince || now - run.lastSent < 100) return;
+                      diag.stationaryKeepalives = (diag.stationaryKeepalives ?? 0) + 1;
+                      target = run.target ?? target;
+                    } else {
                     const recovering = !!run.recoverySince;
-                    target = pilot.update(sim.telemetry, run.lastFeedback && !recovering ? (now - run.lastFeedback) / 1000 : 0.05);
+                    const gap = run.lastFeedback ? now - run.lastFeedback : 0;
+                    if (safeCommand && (recovering || gap > 300)) pilot.flight.resetPreparation();
+                    target = pilot.update(sim.telemetry, safeCommand && (recovering || gap > 300 || !run.lastFeedback) ? 0 : run.lastFeedback && !recovering ? gap / 1000 : 0.05);
                     run.lastStamp = stamp;
                     run.lastApplied = issued;
                     run.lastFeedback = now;
@@ -491,6 +507,7 @@ class LiveSession {
                     }
                     run.warning = '';
                     run.route.audit.record(sim.telemetry, pilot.progress, now, issued);
+                    }
                   } catch (e) {
                     return this.stop(e.message);
                   }
@@ -552,10 +569,11 @@ class LiveSession {
         else {
             run.phase = 'positioning';
             // Avoid filling the UDP receive queue while X-Plane loads scenery.
-            if (!sim.telemetryFresh || (sim.lastHeartbeatAgeMs ?? 0) > (run.route && run.recoverySince && plugin?.state === 'tracking' ? 800 : 500)) return;
+            if (!sim.telemetryFresh || (sim.lastHeartbeatAgeMs ?? 0) > (run.route && run.recoverySince && plugin?.state === 'tracking' ? 1800 : 500)) return;
             if (now - run.session > 3000 && plugin?.session !== run.session)
                 return this.stop('Plugin did not acknowledge positioning. Check the clocks and plugin version.');
         }
+        run.lastSent = now;
         run.sent.set(now, target);
         if (run.sent.size > 100)
             run.sent.delete(run.sent.keys().next().value);
@@ -579,6 +597,7 @@ function newRun(owner, selected, sim) {
         recoverySince: 0,
         recoveryDeadline: 0,
         lastApplied: 0,
+        lastSent: 0,
         feedbackDiagnostics: { peakHeartbeatAgeMs: 0, peakAckAgeMs: 0, maxFeedbackGapMs: 0, degradedTicks: 0, recoveries: 0, events: [], nativeLinkStart: sim.nativeLinkDiagnostics },
         route: null,
         playback: null,

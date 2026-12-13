@@ -5,6 +5,7 @@ export function feedbackIssue(t: FlightTelemetry, now: number, age: number | nul
     if (!t.routeCapability) return 'Native physics capability unavailable';
     if ((t.routeFault ?? 0) !== 0) return 'Native physics fault: ' + nativeFaultName(t.routeFault);
     if (age == null || !Number.isFinite(age) || age < 0 || age > 300) return 'Heartbeat stale (' + String(age) + ' ms)';
+    if (t.routeHold === 1) return 'Native stationary hold awaiting fresh command';
     const issued = t.nativePathIssuedMs;
     if (issued == null) return 'Command acknowledgement missing';
     if (now < issued) return 'Command acknowledgement is in the future';
@@ -28,19 +29,19 @@ export function startupMayWait(t: FlightTelemetry, age: number | null | undefine
 
 export function recoveryMode(t: FlightTelemetry, age: number | null | undefined, elapsed: number, sinceGood: number, problem: string, initial: boolean, safeCommand: boolean): 'stop' | 'brake-hold' | 'observe-only' {
     if (!problem || age == null || !Number.isFinite(age) || age < 0 || elapsed < 0 || sinceGood < 0) return 'stop';
-    const transient = problem.startsWith('Heartbeat stale') || problem.startsWith('Command acknowledgement stale');
+    const transient = problem.startsWith('Heartbeat stale') || problem.startsWith('Command acknowledgement stale') || problem === 'Native stationary hold awaiting fresh command';
     const initialAck = initial && (problem === 'Command acknowledgement missing' || problem.startsWith('Command acknowledgement does not match sent commands'));
     if (!transient && !initialAck) return 'stop';
     if (t.routeActive !== 1 || !t.routeCapability || !((t.routeChecks ?? 0) & 1) || (t.routeFault ?? 0) !== 0) return 'stop';
     const stationary = safeCommand && ((t.routeChecks ?? 0) & 25) === 9 && t.onGround === 1 &&
         t.groundSpeedKnots != null && t.groundSpeedKnots >= 0 && t.groundSpeedKnots < 4 &&
         t.autopilotServosOn === 0 && t.autothrottleOn === 0;
-    if (stationary && age <= 800 && elapsed < (initial ? 2500 : 800) && (initial || sinceGood < 800))
+    if (stationary && age <= 1800 && elapsed < (initial ? 2500 : 1800) && (initial || sinceGood < 1800))
         return 'brake-hold';
     // No new command is transmitted during a moving-aircraft recovery.
     const flags = (t.routeChecks ?? 0) & 25;
     const coupled = t.routeDirector === 1 || t.routeDirector === 2;
-    if (!initial && transient && (coupled ? flags === 17 : flags === 9) && age <= 450 && sinceGood < 450 && elapsed < 450) return 'observe-only';
+    if (!initial && transient && t.routeHold !== 1 && (coupled ? flags === 17 : flags === 9) && age <= 450 && sinceGood < 450 && elapsed < 450) return 'observe-only';
     return 'stop';
 }
 export function nativeFaultName(code: number | null | undefined): string {
