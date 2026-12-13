@@ -5,6 +5,9 @@ exports.stopped = stopped;
 exports.saveEvidence = saveEvidence;
 const gain_screening_1 = require("./gain-screening");
 const control_readback_1 = require("./control-readback");
+const handling_audit_1 = require("./handling-audit");
+const performance_model_1 = require("./performance-model");
+const runway_audit_1 = require("./runway-audit");
 const coupled_identification_1 = require("./coupled-identification");
 const landing_qualification_1 = require("./landing-qualification");
 const response_identification_1 = require("./response-identification");
@@ -21,6 +24,9 @@ class FlightAudit {
     disturbanceClock;
     responseIdentifier = new response_identification_1.ResponseIdentifier();
     controlReadback = new control_readback_1.ControlReadbackAudit();
+    handling = new handling_audit_1.HandlingAudit();
+    performance = new performance_model_1.PerformanceRecorder();
+    runwayAudit = new runway_audit_1.RunwayAudit();
     coupledIdentifier = new coupled_identification_1.CoupledIdentifier();
     qualityPrev;
     contactClock;
@@ -70,6 +76,14 @@ class FlightAudit {
         this.responseIdentifier.observe(t);
         this.coupledIdentifier.observe(t);
         const quality = r.flightQuality;
+        this.handling.observe(t, p);
+        this.performance.observe(t, p);
+        this.runwayAudit.observe(t, p, this.pilot.flight.plan.departure, this.pilot.flight.plan.arrival);
+        if (p.fuelPlan) {
+            const m = quality.fuelPlan ??= { initial: p.fuelPlan, latest: p.fuelPlan, observedBurnKg: null };
+            m.latest = p.fuelPlan;
+            m.observedBurnKg = p.fuelUsed ?? null;
+        }
         this.controlReadback.observe(t);
         quality.controlReadback = this.controlReadback.report;
         const clock = t.routeSimTimeSec, air = !p.actual.ground;
@@ -351,6 +365,9 @@ class FlightAudit {
             quality.responseIdentification = this.responseIdentifier.report();
             quality.responseIdentification.coupled = this.coupledIdentifier.report();
             quality.responseIdentification.gainScreening = (0, gain_screening_1.screenResponse)(quality.responseIdentification);
+            quality.performanceTrace = this.performance.report;
+            quality.runwayPerformance = this.runwayAudit.report;
+            quality.handling = this.handling.finish(r.completed);
             quality.landingQualification = (0, landing_qualification_1.qualifyLanding)(quality, r.completed);
             if (!quality.touchdown)
                 quality.warnings.push('No continuous touchdown quality bracket');

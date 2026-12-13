@@ -33,7 +33,7 @@ exports.NATIVE_FIELDS = [
     'nativeSampleTimeUs', 'nativeSampleSequence', 'windSpeedKnots', 'windFromTrueDegrees', 'nativePathIssuedMs',
     'engineRunningLeft', 'engineRunningRight', 'selectedHeadingDegrees', 'selectedVerticalSpeedFpm', 'flightDirectorMode', 'autopilotHeadingMode', 'autopilotAltitudeMode', 'autopilotNavMode', 'autopilotApproachMode', 'navDeviationDots', 'glideslopeDeviationDots', 'electricalBusVolts', 'batteryVolts', 'generatorLeftOn', 'generatorRightOn', 'hydraulicPressure1Raw', 'hydraulicPressure2Raw', 'hydraulicFluid1Ratio', 'cabinAltitudeFeet', 'cabinDifferentialPsi', 'cabinVerticalSpeedFpm', 'pitotHeatOn', 'wingAntiIceOn', 'wingIceRatio', 'nativeRiskScore', 'nativeFlightPhase', 'nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk', 'nativeAlertFlags', 'nativeEventCount', 'nativeAnalysisSamples', 'nativeIasTrendKtMin', 'nativeAltitudeTrendFpm', 'nativeBankRmsDegrees',
     'normalLoadG', 'outsideAirTempC', 'n2LeftPercent', 'n2RightPercent', 'egtLeftC', 'egtRightC', 'fuelFlowLeftKgS', 'fuelFlowRightKgS', 'oilPressureLeftPsi', 'oilPressureRightPsi', 'grossWeightKg', 'fuelWeightKg',
-    'rollDegrees', 'pitchDegrees', 'headingDegrees', 'indicatedAirspeedKnots', 'pilotIasKt', 'copilotIasKt', 'standbyIasKt', 'cgPercentMac',
+    'rollDegrees', 'pitchDegrees', 'headingDegrees', 'indicatedAirspeedKnots', 'pilotIasKt', 'copilotIasKt', 'standbyIasKt', 'cgPercentMac', 'regionRunwayFrictionCode',
     'speedVsoKnots', 'speedVsKnots', 'speedVfeKnots', 'speedVnoKnots', 'speedVneKnots', 'selectedAltitudeFeet',
     'groundSpeedKnots', 'altitudeFeet', 'verticalSpeedFpm', 'magneticHeadingDegrees',
     'trueAirspeedKnots', 'aglFeet', 'angleOfAttackDegrees', 'sideslipDegrees',
@@ -155,6 +155,8 @@ function parseNativeTelemetry(packet, token, onReject) {
         if (key.startsWith('incident') && (!Number.isInteger(parsed) || parsed < 0 || parsed > (key === 'incidentAvailable' ? 63 : 2 ** shared_1.maxEvents - 1)))
             return reject('invalid-field:' + key);
         if (['routeControlExpected', 'routeControlMatched', 'routeControlMismatch'].includes(key) && (!Number.isInteger(parsed) || parsed < 0 || parsed > 32767))
+            return reject('invalid-field:' + key);
+        if (key === 'regionRunwayFrictionCode' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 15))
             return reject('invalid-field:' + key);
         if (key === 'routeTrimReady' && ![0, 1].includes(parsed))
             return reject('invalid-field:' + key);

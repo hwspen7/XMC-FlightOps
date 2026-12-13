@@ -273,7 +273,7 @@ class LiveSession {
         const run = newRun(client, selected, sim);
         run.source = selected;
         run.playback = { leg, path: leg.points, at: selected.at, rate: 1, paused: false, weather };
-        const execution = new execution_1.RouteExecution(pilot, fms ? (0, execution_1.buildFms)(pilot.path) : [], ground || arrivalTaxi ? { outbound: ground ? surface?.outbound : undefined, inbound: arrivalTaxi ? surface?.inbound : undefined, alternatives: arrivalTaxi ? surface?.alternatives : undefined } : undefined, cockpitSync);
+        const execution = new execution_1.RouteExecution(pilot, fms ? (0, execution_1.buildFms)(pilot.path) : [], ground || arrivalTaxi ? { outbound: ground ? surface?.outbound : undefined, inbound: arrivalTaxi ? surface?.inbound : undefined, alternatives: arrivalTaxi ? surface?.alternatives : undefined } : undefined, cockpitSync, leg.info.missionAlternate?.distanceM ?? null);
         const { start, ops } = execution;
         if (ground &&
             !initialize &&

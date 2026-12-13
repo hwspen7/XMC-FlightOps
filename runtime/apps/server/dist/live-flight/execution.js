@@ -4,6 +4,7 @@ exports.RouteExecution = void 0;
 exports.buildFms = buildFms;
 const guidance_shaping_1 = require("./guidance-shaping");
 const route_1 = require("./route");
+const performance_model_1 = require("./performance-model");
 const surface_1 = require("./surface");
 const trajectory_1 = require("./trajectory");
 // Split the most poorly represented segment first. Include vertical error so
@@ -69,15 +70,17 @@ class RouteExecution {
     propulsion = false;
     engineWait = 0;
     fuel;
+    fuelPlanner;
     deviationSeconds = 0;
     progress;
     inputs = (0, route_1.initialInputs)();
     finished = false;
-    constructor(flight, fms, surface, cockpitSync = false) {
+    constructor(flight, fms, surface, cockpitSync = false, alternateDistanceM = null) {
         this.flight = flight;
         this.fms = fms;
         this.surface = surface;
         this.cockpitSync = cockpitSync;
+        this.fuelPlanner = new performance_model_1.FuelPlanner(alternateDistanceM, surface?.outbound ? 10 : 0, surface?.inbound ? 8 : 0);
         const r = flight.plan.departure;
         this.start = surface?.outbound
             ? { ...r, ...surface.outbound.nodes[0], course: surface.outbound.heading }
@@ -364,10 +367,12 @@ class RouteExecution {
             this.progress.targetGroundKt = this.driver.speed * 1.94384449;
             this.progress.nextTaxi = 'Node ' + (this.driver.index + 1) + ' / ' + this.driver.leg.nodes.length;
         }
-        if (t.fuelWeightKg != null) {
+        if (typeof t.fuelWeightKg === 'number' && Number.isFinite(t.fuelWeightKg) && t.fuelWeightKg >= 0 && t.fuelWeightKg <= 30000) {
             this.fuel ??= t.fuelWeightKg;
-            this.progress.fuelUsed = this.fuel - t.fuelWeightKg;
+            if (t.fuelWeightKg <= this.fuel)
+                this.progress.fuelUsed = this.fuel - t.fuelWeightKg;
         }
+        this.progress.fuelPlan = this.fuelPlanner.update(t, this.progress, dt, this.flight.path.total);
         return target;
     }
 }

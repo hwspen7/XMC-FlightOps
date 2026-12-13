@@ -16,6 +16,18 @@ function missionRoute(request, resolve = review_1.namedRunway, now = Date.now())
     for (const r of [dep, arr])
         if (![r.lat, r.lon, r.course, r.elevation, r.length, r.width].every(Number.isFinite) || Math.abs(r.lat) > 70 || Math.abs(r.lon) > 180 || r.course < 0 || r.course >= 360 || r.length < 1800 || r.width < 29)
             throw Error('Runway geometry outside the experimental mission model.');
+    let missionAlternate;
+    if (q.alternate != null && q.alternate !== '' || q.alternateRunway != null && q.alternateRunway !== '') {
+        if (!valid(q.alternate) || !runway(q.alternateRunway) || q.alternate === q.destination)
+            throw Error('Enter a distinct alternate ICAO and explicit alternate runway.');
+        const alternate = resolve(q.alternate, q.alternateRunway);
+        if (![alternate.lat, alternate.lon, alternate.course, alternate.elevation, alternate.length, alternate.width].every(Number.isFinite) || Math.abs(alternate.lat) > 70 || Math.abs(alternate.lon) > 180 || alternate.course < 0 || alternate.course >= 360 || alternate.length < 1800 || alternate.width < 29)
+            throw Error('Alternate runway geometry unavailable.');
+        const distanceM = (0, route_1.delta)(arr, alternate).distance;
+        if (!Number.isFinite(distanceM) || distanceM < 10000 || distanceM > 900000)
+            throw Error('Alternate distance outside the simulator planning range.');
+        missionAlternate = { runway: alternate.name, distanceM };
+    }
     const direct = (0, route_1.delta)(dep, arr).distance;
     if (!Number.isFinite(direct) || direct < 70000 || direct > 900000)
         throw Error('Experimental mission distance must be 70–900 km.');
@@ -43,6 +55,6 @@ function missionRoute(request, resolve = review_1.namedRunway, now = Date.now())
     const modeled = profile.points;
     plan.distanceM = profile.total;
     plan.last = modeled.length - 2;
-    return { points: modeled, info: { id: (0, node_crypto_1.randomUUID)(), plannedMission: true, callsign: 'SIM ' + q.origin + '-' + q.destination, registration: '', hex: '', start: modeled[0].at, end: modeled[modeled.length - 1].at, count: modeled.length, ground: true, barometric: false, preview: modeled, plan, route: { origin: q.origin, destination: q.destination, departure: true, arrival: true, maxGap: 0, aircraft: 'B738', airline: 'Planned simulation mission', number: '' } } };
+    return { points: modeled, info: { id: (0, node_crypto_1.randomUUID)(), plannedMission: true, missionAlternate, callsign: 'SIM ' + q.origin + '-' + q.destination, registration: '', hex: '', start: modeled[0].at, end: modeled[modeled.length - 1].at, count: modeled.length, ground: true, barometric: false, preview: modeled, plan, route: { origin: q.origin, destination: q.destination, departure: true, arrival: true, maxGap: 0, aircraft: 'B738', airline: 'Planned simulation mission', number: '' } } };
 }
 //# sourceMappingURL=mission.js.map
