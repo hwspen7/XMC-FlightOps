@@ -1,3 +1,4 @@
+import { PhysicsPanel, PhysicsReadout } from './PhysicsPanel';
 import { FlightCatalog } from './FlightCatalog';
 import { FlightReview, SystemsPanel, RouteProfile } from './FlightReview';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -43,15 +44,17 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
     [filter, setFilter] = useState('');
   const replay = live?.replay,
     active = !!replay,
+    physics = !!replay?.physics,
+    progress = replay?.progress,
     owner = live?.owner;
   const leg = archive?.legs.find((l) => l.id === (replay?.id ?? id));
   const samples = conditions?.id === leg?.id ? conditions?.samples : undefined;
   const rows = archive?.legs.filter((l) => l.callsign.includes(filter.trim().toUpperCase())) ?? [];
   const at = active ? (seek ?? live?.target?.at ?? replay.start) : cursor;
   const preview = leg?.preview.reduce((a, b) => (Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a));
-  const p = active && seek === null ? live?.target : preview;
+  const p = physics ? progress?.actual : active && seek === null ? live?.target : preview;
   const wx =
-    p?.weather ??
+    (physics ? live?.target?.weather : p?.weather) ??
     ((active ? replay.weather : weather)
       ? samples?.reduce((a, b) => (Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a))
       : undefined);
@@ -266,8 +269,8 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
           ) : (
             <div className="xlf-empty">
               <History size={40} strokeWidth={1.2} />
-              <b>Choose a recorded segment</b>
-              <span>Preview the route and start time before moving the aircraft.</span>
+              <b>{physics ? 'Waiting for flight telemetry' : 'Choose a recorded segment'}</b>
+              {!physics && <span>Preview the route and start time before moving the aircraft.</span>}
             </div>
           )}
           {leg && (
@@ -275,7 +278,10 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               <RouteProfile leg={leg} at={at} />
               <div>
                 <small>{utc(leg.start)}</small>
-                <b>{utc(at)} UTC</b>
+                <b>
+                  {physics ? 'Reference · ' : ''}
+                  {utc(at)} UTC
+                </b>
                 <small>{utc(leg.end)}</small>
               </div>
               <input
@@ -285,7 +291,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                 max={leg.end - 1}
                 step={1}
                 value={Math.min(at, leg.end - 1)}
-                disabled={active && !canControl}
+                disabled={physics || (active && !canControl)}
                 onChange={(e) =>
                   active ? setSeek(e.target.valueAsNumber) : setCursor(e.target.valueAsNumber)
                 }
@@ -295,16 +301,16 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                 onBlur={commitSeek}
               />
               <div>
-                {active && (
+                {active && !physics && (
                   <button disabled={!canControl} onClick={() => controls({ paused: !replay.paused })}>
                     {replay.paused ? <Play size={14} /> : <Pause size={14} />}
                     {replay.paused ? 'Resume' : 'Pause'}
                   </button>
                 )}
-                <span>{stage}</span>
+                <span>{physics ? (progress?.stage ?? 'Loading runway') : stage}</span>
                 <select
                   aria-label="Replay speed"
-                  disabled={active && !canControl}
+                  disabled={physics || (active && !canControl)}
                   value={replay?.rate ?? rate}
                   onChange={(e) =>
                     active ? controls({ rate: Number(e.target.value) }) : setRate(Number(e.target.value))
@@ -330,7 +336,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                   ['HEADING · °', fmt(p.heading, 1)],
                   ['PITCH · °', fmt(p.pitch, 1)],
                   ['BANK · °', fmt(p.roll, 1)],
-                  ['SOURCE', active ? 'Replay' : 'Preview'],
+                  ['SOURCE', physics ? 'X-Plane' : active ? 'Replay' : 'Preview'],
                 ].map(([k, v]) => (
                   <div key={k}>
                     <small>{k}</small>
@@ -338,14 +344,21 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                   </div>
                 ))}
               </div>
-              <footer>
-                Estimated attitude · {leg?.ground ? 'Terrain-aligned ground fixes' : 'Airborne coverage only'}
-                {leg?.barometric ? ' · Includes pressure altitude estimates' : ''} ·{' '}
-                {active ? 'Seek within 30 km' : 'Preview uses nearest route sample'}
-              </footer>
+              {!physics && (
+                <footer>
+                  Estimated attitude ·{' '}
+                  {leg?.ground ? 'Terrain-aligned ground fixes' : 'Airborne coverage only'}
+                  {leg?.barometric ? ' · Includes pressure altitude estimates' : ''} ·{' '}
+                  {active ? 'Seek within 30 km' : 'Preview uses nearest route sample'}
+                </footer>
+              )}
             </>
           )}
-          <SystemsPanel point={p} sim={sim} active={active && seek === null} />
+          {physics ? (
+            progress && <PhysicsReadout progress={progress} sim={sim} />
+          ) : (
+            <SystemsPanel point={p} sim={sim} active={active && seek === null} />
+          )}
           {leg && <FlightReview leg={leg} weather={samples} jump={active ? undefined : setCursor} />}
         </section>
         <section className="xlf-sync">
@@ -413,15 +426,28 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               {fmt(sim.telemetry.altitudeFeet ?? undefined)} ft MSL
             </p>
           )}
+          {!busy && leg?.route?.aircraft === 'B738' && (
+            <PhysicsPanel
+              key={leg.id}
+              leg={leg}
+              sim={sim}
+              ready={!!ready && (!weather || !!sim.livePlugin?.weather)}
+              launch={(initialize) => send('route-start', { id: leg.id, weather, initialize })}
+            />
+          )}
           <p>
-            {live?.phase === 'positioning'
-              ? 'Waiting for scenery and native tracking…'
-              : 'Replay moves the player aircraft. Stop or completion requests a pause. Reload the flight before resuming.'}
+            {physics
+              ? 'Physics flight · ' +
+                (progress?.stage ?? 'Loading runway') +
+                '. Stop requests a pause. Reload before resuming.'
+              : live?.phase === 'positioning'
+                ? 'Waiting for scenery and native tracking…'
+                : 'Replay moves the player aircraft. Stop or completion requests a pause. Reload the flight before resuming.'}
           </p>
           {active ? (
             <button className="xlf-stop" disabled={!owner} onClick={() => send('live-stop')}>
               <Square size={14} />
-              {owner ? 'Stop replay' : 'In use by another console'}
+              {owner ? (physics ? 'Stop flight' : 'Stop replay') : 'In use by another console'}
             </button>
           ) : (
             <button

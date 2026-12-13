@@ -97,3 +97,13 @@
 .xc-scale{flex-wrap:wrap}
 .xlf .xc-scale small{font-size:9px}
 .xlf .xc-days{font-size:12px;width:100%;min-height:30px;background:#102e43;color:#acd9ea;border:1px solid #294f64;border-radius:4px}
+.xlf-physics{padding:16px 0;margin-top:14px;border-block:1px solid #24465b}
+.xlf-physics h3{color:#a1c5dc;font-size:13px;margin:18px 0 8px}
+.xlf-physics .xlf-values{grid-template-columns:repeat(auto-fit,minmax(116px,1fr));margin-top:8px}
+.xlf-physics b,.xlf-physics .xlf-values b{font-size:15px;color:#e5f4ff;margin:4px 0;display:block}
+.xlf-physics progress{display:block;width:100%;height:6px;accent-color:#60e2bf}
+.xlf-physics label{font-size:13px;margin-top:10px;cursor:pointer}
+.xlf-physics input{width:16px;flex:none;accent-color:#63d8e9}
+.xlf-physics p,.xlf-physics footer{margin:10px 0 0}
+.xlf-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:10px;margin-top:12px}
+.xlf-pair small{letter-spacing:0}

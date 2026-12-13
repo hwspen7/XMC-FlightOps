@@ -48,7 +48,40 @@ Open **Real-World Flight Ops → Historical Flight** and enter the pairing code 
 - Direct lookup accepts a six-digit aircraft hex and UTC date. Import also accepts one B738 readsb JSON or gzip file, limited to 8 MiB before and after decompression. Direct and imported traces persist alongside the daily index in the flight-history folder, accessible to paired clients. Set XMC_HISTORY_DIR to change its location. To clear saved history, stop the server and move the entire folder to a backup location. Keep personal recordings separate from shared catalogs.
 - The bundled OurAirports reference is public domain. The OpenFlights operator reference is distributed under ODbL. See apps/server/data/NOTICE.md. Public ADS-B traces are subject to [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Check data terms before redistribution. UTC midnight splits daily files. Separate segments require separate playback.
 
+### Physics flight
+
+**Fly route** runs an experimental feedback controller for the stock Laminar Research Boeing 737-800 in X-Plane 12. The result is a new simulator flight using historical route geometry. **Start replay** remains available for synchronized visual playback with a timeline. Neither mode is for real aircraft or training credit.
+
+1. Update the plugin, server and web app together. Open a separate simulator flight with the stock aircraft. Use normal speed, disarm mobile controls, disengage autopilot and autothrottle and disable conflicting input plugins. Check fuel, payload and weather for the intended duration. Start in light winds.
+2. Choose a historical B738 segment with both transitions observed. Look under **Physics flight** for the two estimated runway identifiers, true courses and usable lengths. Verify the selected runways against your installed scenery. A missing or ambiguous match blocks launch. Public data and add-on scenery can disagree.
+3. Line up with engines running, stopped on the centerline near the departure threshold. The manual check allows 120 m before to 350 m beyond the threshold, within 8° of true runway course and below 4 kt. Where supported, selecting **Load departure runway** and clicking **Fly route** requests a new simulator flight 55 m along the runway with engines running. This ends the current flight and may reset simulator settings. Leave the option unchecked to retain your own setup. The console never falls back to forced placement.
+4. Click **Fly route** and keep the console connected. Preparation holds the brakes until both engines, all three gear indications and flap deployment are confirmed. Watch commanded inputs, actual IAS, engine response, fuel, flight path and deviations. The map shows the simulator aircraft. The profile, reference UTC and historical approach review describe the archive. Time follows the simulation and can differ from the original schedule. Seeking and accelerated replay are disabled.
+5. Supervise the entire run. **Stop flight**, disconnects, loss of feedback, conflicting authority, detected flight envelope violations and completion request a pause and release controls. Check the pause in X-Plane and reload before resuming. There is no player handoff. Flight archives are saved on the server. Open **Flight Reconstruction** for **Flight vs route**, contact, fuel and energy measurements.
+
+#### How it works
+
+The route builder uses a sustained airborne interval of at least 60 seconds, two ground transitions within 30 seconds each, runway geometry and at least 18 km of track. The simulated runway length filters are 1,800 m for departure and 1,650 m for arrival. These filters cannot establish aircraft performance. The builder accounts for displaced thresholds and rejects contradictory backward fixes where the adjacent reported tracks agree. Progress follows the aircraft's projection onto a local portion of the route. Crossing a later segment does not advance the flight clock to that segment.
+
+The controller steers with roll, pitch and yaw inputs. It adjusts throttle in response to airspeed, speed trend and vertical guidance. It requests gear, flaps, speedbrakes, brakes and available lights. Position, velocity, attitude, engine spool, thrust, fuel burn, forces, loads, gear deployment and wheel contact come from the simulator. The controller uses heuristic targets, including weight-adjusted speeds and a geometric 3° final. It cannot recover the original crew's controls, actual payload, precise weather, avionics programming or real touchdown loads. It does not fly taxi routes, manage failures or traffic, guarantee terrain clearance or execute an automatic missed approach. Curved finals, short fields, extreme winds and scenery differences can lead to an interruption or an unsuccessful landing.
+
+The optional [flight initialization API](https://developer.x-plane.com/sdk/XPLMInitFlight/) is resolved at runtime. The plugin uses the dedicated FLY message with an immutable start point. It never enables the player path override for a physics session. Only the three pilot axes and toe brakes acquire input overrides. During tracking the server rejects feedback older than 300 ms or an unrecognized or overdue command acknowledgement. The plugin independently stops after a 500 ms command gap. These are simulator safeguards. Always check the simulator directly after an interruption.
+
+#### Validation
+
+After a build, set XMC_HISTORY_DIR to an indexed archive directory. Run the following from the repository root.
+
+```sh
+node scripts/check-physics-routes.cjs
+node scripts/check-route-feedback.cjs 20 0
+```
+
+The first check samples all matching route profiles. The second takes a count and offset in sorted segment order and feeds the controller a simplified point-mass model with lagged controls. Only that test model advances the synthetic aircraft. It does not reproduce the stock aircraft, real terrain, system delays or simulated weather. An exclusion is a segment with no eligible plan. An interruption on an eligible plan fails the test.
+
+In X-Plane, test manual and automatic runway setup separately. Verify that sim/operation/override/override_planepath[0] remains zero, that position and velocity respond continuously to the controls and that N1, IAS, fuel, gear and wheel contact change in the simulator. Repeat with a change in wind. Check the approach against the actual scenery, then verify rollout, full stop, pause and override release. Repeat with a console disconnect and with an input conflict. Save the archived telemetry and compare flight duration, route deviations and contact evidence. Offline regression cannot replace this check.
+
 ### Aircraft systems and landing review
+
+The visual estimates below apply to path playback. During physics flight the cockpit readouts use simulator telemetry.
 
 - Engine speed, thrust, lights, gear, flaps, spoilers, speedbrakes, guidance, fuel and weight are visual estimates. The two engines share an assumed throttle schedule and simplified altitude correction. Indicated speed is a density proxy from ground speed. Initial historical fuel depends on segment duration with a 5,000 to 20,500 kg range. The live model starts at 9,000 kg. Fuel flow is integrated on source time above an assumed zero-fuel mass of 57,000 kg. The model cannot infer actual fuel loads or autopilot selections.
 - The plugin attempts 22 optional channels after acquiring the player path. Each channel needs a compatible writable DataRef. The display counts immediate matching readbacks. Aircraft code may change them afterwards. The plugin snapshots and restores touched channels when the same stock aircraft and path are still owned. Guidance and weight estimates never command the autopilot or change fuel tanks. Reload after stopping.

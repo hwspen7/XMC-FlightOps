@@ -187,6 +187,7 @@ float flight_loop(float, float, int, void*) {
         // Timestamp the actual native snapshot, independent of network arrival jitter.
         const auto capture_us = std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count();
         packet += live.telemetry();
+        packet += "|routeCapability="+std::to_string(live.route_capability())+"|routeActive="+(live.physics()?"1":"0");
         packet += "|systemsCapability=1|systemsApplied=" + std::to_string(live.systems_applied());
         packet += "|nativeSampleTimeUs=" + std::to_string(capture_us);
         packet += "|nativeSampleSequence=" + std::to_string(++telemetry_sequence);
@@ -204,8 +205,8 @@ float flight_loop(float, float, int, void*) {
         packet += "|reverseActive=" + std::to_string(control.reverse_active() ? 1 : 0);
         packet += "|mouseYokeActive=" + std::to_string(mouse_yoke_ref ? XPLMGetDatai(mouse_yoke_ref) : 0);
         packet += "|mouseYokeHideAvailable=" + std::to_string(hide_mouse_yoke != nullptr);
-        if (live.active() || pause_guard.paused()) {
-            if (live.applied_at()) packet += "|nativePathIssuedMs=" + std::to_string(live.applied_at());
+        if (live.applied_at()) packet += "|nativePathIssuedMs=" + std::to_string(live.applied_at());
+        if ((live.active() && !live.physics()) || pause_guard.paused()) {
             flight_analysis.reset();
         } else packet += flight_analysis.process(packet, now).append_fields();
         native_metrics.append_telemetry(packet, now);

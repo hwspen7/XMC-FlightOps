@@ -4,7 +4,7 @@ import type { AuxiliaryAction, FlightAdvisoryEvent, FlightTelemetry, NativeArmEr
 import { settings } from '../configuration/settings';
 import { emptyTelemetry } from '../xplane/telemetry';
 import {
-  NATIVE_FIELDS, encodeNativeAction, encodeNativeArm, encodeNativeControl,
+  encodeRoute, NATIVE_FIELDS, encodeNativeAction, encodeNativeArm, encodeNativeControl,
   encodeNativeDisarm, encodeNativeResume, encodeNativeSuspend, encodeNativeThrottle, encodeNativePedal, parseNativeTelemetry,
 } from './native-protocol';
 
@@ -146,8 +146,12 @@ export class NativeBridgeService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  liveFrame(session: number, at: number, target: import('@xplane/shared').LivePoint | null) {
+  liveFrame(session: number, at: number, target: import('@xplane/shared').LivePoint | null, route?:import('@xplane/shared').RouteCommand) {
     if (!settings.outputEnabled || !this.started) return;
+    if (route && target) {
+      if(this.lastReport.routeCapability) this.send(encodeRoute(settings.nativeToken,session,at,route,target.weather));
+      return;
+    }
     const fields = target ? ['LIVE', session, at, target.lat, target.lon, target.mslM,
       target.speedMps, target.climbMps, target.track] : ['LSTOP', session];
     if (target && this.livePlugin?.replay && target.heading!=null) {

@@ -1,3 +1,4 @@
+import { planRoute } from './route';
 import { route, landing } from './review';
 import { configure } from './systems';
 import { randomUUID } from 'node:crypto';
@@ -173,6 +174,7 @@ export function parseTrace(
     legs.push({
       points: path,
       info: {
+        ...(path.length && data.t === 'B738' ? planRoute(path) : {}),
         route: summary,
         landing: path.length ? landing(fixes) : undefined,
         id: randomUUID(),

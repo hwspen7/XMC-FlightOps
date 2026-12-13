@@ -39,7 +39,7 @@ function near(p: LivePoint) {
 }
 const label = (a?: Field) => (a ? a.slice(0, 3).filter(Boolean).join(' ') : '');
 // Both transitions must bracket the same sustained airborne interval.
-function airborne(points: LivePoint[]) {
+export function airborne(points: LivePoint[]) {
   let begin = -1,
     end = -1,
     duration = 0,
@@ -69,7 +69,7 @@ function airborne(points: LivePoint[]) {
     end >= 0 && end + 1 < points.length && points[end].speedMps > 15
       ? (points[end + 1].at - points[end].at) / 1000
       : undefined;
-  return { end, duration, before, after, maxGap: gap / 1000 };
+  return { begin, end, duration, before, after, maxGap: gap / 1000 };
 }
 export function route(points: LivePoint[], aircraft: string, callsign: string): FlightRoute {
   const { before, after, maxGap, duration } = airborne(points);
@@ -118,7 +118,18 @@ function axis(r: End, p: Fix, track: number) {
     station > length - displaced * 0.3048 + 100
   )
     return;
-  return { id, project, bearing, elevation, score: Math.abs(lateral) + angle * 5 };
+  return {
+    id,
+    project,
+    bearing,
+    elevation,
+    length,
+    displaced,
+    lat,
+    lon,
+    width,
+    score: Math.abs(lateral) + angle * 5,
+  };
 }
 
 export function landing(points: Fix[]): LandingReview | undefined {
@@ -224,4 +235,29 @@ export function landing(points: Fix[]): LandingReview | undefined {
     }
   }
   return review;
+}
+
+// Use the ground report adjacent to the sustained flight, well before the
+// taxi turn. Reject ambiguous parallels rather than choosing a runway by name.
+export function runwayAt(p: LivePoint, track: number): import('@xplane/shared').RouteRunway | undefined {
+  const airport = near(p);
+  if (!airport) return;
+  const candidates = airport[6]
+    .map((r) => axis(r, p, track))
+    .filter((x) => x != null)
+    .sort((a, b) => a.score - b.score);
+  const r = candidates[0];
+  if (!r || candidates[1]?.score - r.score < 15) return;
+  const elevation = r.elevation ?? airport[5];
+  if (elevation == null) return;
+  const offset = (r.displaced * 0.3048) / 111195;
+  return {
+    name: airport[0] + ' ' + r.id,
+    course: r.bearing,
+    lat: r.lat + offset * Math.cos(r.bearing * rad),
+    lon: shortest(r.lon + (offset * Math.sin(r.bearing * rad)) / Math.cos(r.lat * rad)),
+    elevation: elevation * 0.3048,
+    length: r.length - r.displaced * 0.3048,
+    width: (r.width ?? 145) * 0.3048,
+  };
 }

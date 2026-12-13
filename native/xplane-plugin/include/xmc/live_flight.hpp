@@ -1,5 +1,6 @@
 #pragma once
 #include "xmc/weather.hpp"
+#include "xmc/route_controls.hpp"
 #include "xmc/cockpit.hpp"
 #include "XPLMScenery.h"
 #include "XPLMDataAccess.h"
@@ -14,6 +15,8 @@ class LiveFlight {
 public:
     using Clock = std::chrono::steady_clock;
     void resolve();
+    int route_capability() const { return route_.capability(); }
+    bool physics() const { return active() && frame_.physics; }
     unsigned systems_applied() const { return cockpit_.applied(); }
     void accept(const Command&, bool armed, std::uint64_t utc_ms, Clock::time_point now);
     void tick(Clock::time_point now);
@@ -33,6 +36,7 @@ private:
     LiveFrame frame_{};
     RegionalWeather weather_;
     Cockpit cockpit_;
+    RouteControls route_;
     XPLMProbeRef probe_{};
     Clock::time_point received_{}, started_{}, last_tick_{}, grace_{};
 };

@@ -112,6 +112,8 @@ The Windows package includes the native plugin and compiled application. Install
 
 [Historical Flight](docs/live-flight.md#historical-flight) indexes worldwide public ADS-B days. Search by flight number, operator, registration, route, date and aircraft type. Select a segment to review the altitude profile, runway estimates and landing evidence. Stock B738 playback adds modeled cockpit channels with plugin readback. Optional online lookup uses your Flightradar24 subscription.
 
+[Physics flight](docs/live-flight.md#physics-flight) adds **Fly route** beside the historical replay controls. On eligible B738 routes the controller follows the archived path with pilot inputs from runway preparation to rollout. X-Plane computes the aircraft motion and engine response. Monitor this experimental mode in a separate test flight. Optional runway loading replaces the current simulator flight. In-simulator acceptance is pending.
+
 ### Optional native plugin
 
 The official X-Plane SDK must be downloaded separately. It is **not bundled** with this repository.

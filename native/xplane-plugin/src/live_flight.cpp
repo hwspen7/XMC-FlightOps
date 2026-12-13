@@ -14,6 +14,7 @@ constexpr const char* names[] = {"local_x","local_y","local_z","local_vx","local
 void LiveFlight::resolve() {
     weather_.resolve();
     cockpit_.resolve();
+    route_.resolve();
     path_ = XPLMFindDataRef("sim/operation/override/override_planepath");
     icao_ = XPLMFindDataRef("sim/aircraft/view/acf_ICAO");
     paused_ = XPLMFindDataRef("sim/time/paused");
@@ -70,7 +71,8 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     if (cmd.operation != Operation::Live || f.issued+1500 < utc || f.issued > utc+1500) return;
     if (active()) {
         if (f.session != frame_.session || f.issued <= frame_.issued) return;
-        if (armed || f.cockpit!=frame_.cockpit || f.weather!=frame_.weather || f.pose!=frame_.pose) return stop(true);
+        if (armed || f.physics!=frame_.physics || (f.physics && (f.initialize!=frame_.initialize ||
+            f.lat!=frame_.lat || f.lon!=frame_.lon || f.track!=frame_.track)) || f.cockpit!=frame_.cockpit || f.weather!=frame_.weather || f.pose!=frame_.pose) return stop(true);
         frame_ = f;
         received_ = now;
         return;
@@ -82,6 +84,10 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     last_tick_ = grace_ = started_ = received_ = now;
     failed_ = false;
     placing_ = true;
+    if (f.physics) {
+        if (!route_.initialize(f)) { placing_=false; failed_=true; }
+        return;
+    }
     if (!near_target()) {
         // A large teleport needs X-Plane's scenery loader. Wait for a fresh
         // server frame after this call before acquiring the flight path.
@@ -91,6 +97,26 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
 void LiveFlight::tick(Clock::time_point now) {
     using namespace std::chrono;
     if (!active()) return;
+    if (frame_.physics) {
+        // This branch must never reach pose application or path ownership.
+        if (override_value()!=0) return stop(true);
+        if (placing_) {
+            if (now-started_>seconds(180)) return stop(true);
+            if (now-last_tick_>seconds(1)) grace_=now+seconds(2);
+            last_tick_=now;
+            if (now-received_>seconds(3) && now>grace_) return stop(true);
+            const double north=XPLMGetDatad(latitude_)-frame_.lat;
+            const double east=std::remainder(XPLMGetDatad(longitude_)-frame_.lon,360.)*std::cos(rad*frame_.lat);
+            if (!player_is_b738() || XPLMGetDatai(paused_) || now-received_>milliseconds(350) ||
+                std::hypot(north,east)>.004 || !route_.aligned(frame_)) return;
+            if (!route_.acquire()) return stop(true);
+            owned_=true;
+            placing_=false;
+        }
+        if (!player_is_b738() || XPLMGetDatai(paused_) || now-received_>milliseconds(500) ||
+            !weather_.apply(frame_,now) || !route_.apply(frame_)) stop(true);
+        return;
+    }
     if (!player_is_b738() || XPLMGetDatai(paused_)) return stop(true);
     if (placing_) {
         // Scene loading can stall callbacks. Require fresh data after a stall,
@@ -161,9 +187,10 @@ void LiveFlight::stop(bool failed) {
     if (!active()) return;
     if (!XPLMGetDatai(paused_)) XPLMCommandOnce(pause_);
     weather_.restore();
-    cockpit_.restore(owned_ && player_is_b738() && override_value()==1);
+    if (frame_.physics) route_.release(player_is_b738());
+    else cockpit_.restore(owned_ && player_is_b738() && override_value()==1);
     if (probe_) { XPLMDestroyProbe(probe_); probe_=nullptr; }
-    if (owned_ && override_value()==1) {
+    if (!frame_.physics && owned_ && override_value()==1) {
         int zero=0;
         XPLMSetDatavi(path_,&zero,0,1);
     }

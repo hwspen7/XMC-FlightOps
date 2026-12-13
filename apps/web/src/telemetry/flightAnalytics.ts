@@ -11,6 +11,9 @@ export const value = (n:number|null|undefined,digits=0)=>valid(n)?n.toFixed(digi
 /** Aircraft-agnostic advisory interpretation. Neither inferred flags nor absence of data are certified warnings. */
 export const advisories = ['Vne exceedance','Low-speed reference','Bank excursion','High sink near terrain','Engine spool asymmetry','Gear indication mismatch','Bus voltage','Hydraulic quantity','Cabin altitude','Icing exposure','Approach excursion'];
 export function pathDriven(status:ServerStatus) {
+ const sim=status.simulator;
+ if(sim.livePlugin?.state==='tracking' && sim.telemetry.routeActive===1 &&
+    status.liveFlight?.replay?.physics && status.liveFlight.phase==='tracking')return false;
  return ['placing','tracking','busy'].includes(status.simulator.livePlugin?.state??'') ||
    ['positioning','tracking','predicting'].includes(status.liveFlight?.phase??'');
 }

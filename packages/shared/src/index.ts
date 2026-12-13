@@ -13,9 +13,9 @@ export type AuxiliaryAction = 'trim-up' | 'trim-down' | 'flaps-up' | 'flaps-down
   | 'view-left' | 'view-right' | 'view-up' | 'view-down'
   | 'view-center' | 'view-zoom-in' | 'view-zoom-out';
 
-export type RecordingMode = 'simulator' | 'live' | 'historical' | 'external';
+export type RecordingMode = 'simulator' | 'live' | 'historical' | 'physics' | 'external';
 export interface PathReference {
-  mode: 'live' | 'historical';
+  mode: 'live' | 'historical' | 'physics';
   session: number;
   issued: number;
   callsign: string;
@@ -56,6 +56,9 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
 
   windSpeedKnots?: number | null;
   windFromTrueDegrees?: number | null;
+  routeCapability?:number|null;
+  routeActive?:number|null;
+  groundTrackTrue?:number|null;
   systemsCapability?:number|null;
   systemsApplied?:number|null;
   nativePathIssuedMs?: number | null;
@@ -299,6 +302,8 @@ export interface HistoricalWeather {
   winds: {speed:number; direction:number}[];
 }
 export interface FlightLeg {
+  plan?:RoutePlan;
+  planError?:string;
   route?:FlightRoute;
   landing?:LandingReview;
   id: string;
@@ -314,6 +319,8 @@ export interface FlightLeg {
 }
 export interface FlightHistory { legs: FlightLeg[]; error?: string }
 export interface ReplayStatus {
+  physics?:boolean;
+  progress?:RouteProgress;
   id: string;
   start: number;
   end: number;
@@ -391,4 +398,53 @@ export interface IndexProgress {
 export interface FlightCatalog {
   online?:boolean; rows:CatalogItem[]; offset:number; count:number; days:string[];
   job?:IndexProgress; error?:string;
+}
+
+// Ground-start metadata is only used for flight initialization. Route commands
+// carry pilot inputs and never contain a desired aircraft pose or velocity.
+export interface RouteRunway {
+  name: string;
+  lat: number;
+  lon: number;
+  course: number;
+  length: number;
+  elevation: number;
+  width: number;
+}
+export interface RoutePlan {
+  departure: RouteRunway;
+  arrival: RouteRunway;
+  first: number;
+  last: number;
+  distanceM: number;
+}
+export interface PilotInputs {
+  roll: number;
+  pitch: number;
+  yaw: number;
+  throttle: number;
+  brakes: number;
+  gear: number;
+  flap: number;
+  spoiler: number;
+  lights: number;
+}
+export interface RouteCommand {
+  start: RouteRunway;
+  initialize: boolean;
+  inputs: PilotInputs;
+}
+export interface RouteProgress {
+  stage: string;
+  distanceM: number;
+  remainingM: number;
+  lateralM: number;
+  verticalM: number;
+  targetKt: number;
+  targetBank: number;
+  targetPitch: number;
+  actual: LivePoint;
+  inputs: PilotInputs;
+  elapsed: number;
+  fuelUsed?: number;
 }

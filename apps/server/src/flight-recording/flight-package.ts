@@ -44,7 +44,9 @@ export class FlightPackageRecorder {
     }
     if (plugin?.state==='placing') return;
     if (!driven || reference?.session!==session || reference?.issued!==t.nativePathIssuedMs) reference=undefined;
-    const mode=driven ? reference?.mode ?? 'external' : 'simulator';
+    const physics=plugin?.state==='tracking' && t.routeActive===1;
+    if(reference && (reference.mode==='physics')!==physics)reference=undefined;
+    const mode=physics ? 'physics' : driven ? reference?.mode ?? 'external' : 'simulator';
     if(sim.reachable&&sim.telemetryFresh&&sim.simPaused===true&&t){
       this.lastFresh=now;this.wasPaused=true;
       const seq=t.nativeSampleSequence??null,src=t.nativeSampleTimeUs??null;
@@ -93,7 +95,7 @@ export class FlightPackageRecorder {
         stream.on('drain', () => { if (this.stream === stream) this.blocked = false; });
         this.write({ type: 'manifest', schema: 'xmc.flight-package.v1', startedAt: this.preflight[0]?.at ?? t.receivedAt,
           source: sim.transport ?? 'udp', aircraftIcao: t.aircraftIcao, clock: 'ordered receive epoch ms; native monotonic us retained', integrity:'crc32-jsonl',
-          startReason: driven ? 'external-path' : t.onGround === 0 ? 'airborne-observed' : 'ground-movement', preflightSamples: this.preflight.length });
+          startReason: physics?'physics-flight':driven ? 'external-path' : t.onGround === 0 ? 'airborne-observed' : 'ground-movement', preflightSamples: this.preflight.length });
         for (const prior of this.preflight) { this.writeLine(prior.row); this.count++; }
         this.preflight = []; this.preflightChars=0;
       } catch (err) { this.log('Cannot create flight archive: ' + String(err)); this.retryAt = now + 30_000; return; }

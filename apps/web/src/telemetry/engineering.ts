@@ -210,13 +210,22 @@ const absolute = (x: unknown) => (finite(x) ? Math.abs(x) : null);
 function drivenError(s: FlightSample) {
   const r = s.reference,
     t = s.telemetry;
-  if (!r || !r.target || !Number.isSafeInteger(r.issued) || r.issued !== t.nativePathIssuedMs || r.mode !== s.mode)
+  if (
+    !r ||
+    !r.target ||
+    !Number.isSafeInteger(r.issued) ||
+    r.issued !== t.nativePathIssuedMs ||
+    r.mode !== s.mode
+  )
     return null;
   const p = r.target;
   const d = displacement({ latitudeDegrees: p.lat, longitudeDegrees: p.lon } as T, t);
   const dh =
     finite(t.altitudeFeet) && finite(p.mslM) && !p.ground && !p.terrain ? t.altitudeFeet * ft - p.mslM : null;
-  const heading = difference(t.headingDegrees, p.heading ?? p.track);
+  const heading =
+    s.mode === 'physics'
+      ? difference(t.groundTrackTrue, p.track)
+      : difference(t.headingDegrees, p.heading ?? p.track);
   return {
     horizontal: d ? Math.hypot(...d) : null,
     vertical: dh,
@@ -332,14 +341,15 @@ export function reviewFlight(
     }
     section.end = i;
     const energy = driven ? null : energyHeight(t);
-    const err = driven ? drivenError(p) : null;
+    const err = driven || p.mode === 'physics' ? drivenError(p) : null;
     if (i % Math.ceil(s.length / 800) === 0 || i === s.length - 1) {
       profile.push({ index: i, at: p.at, alt, energy, error: err?.horizontal ?? null, breakBefore: broken });
       broken = false;
     }
     if (err) {
       paired++;
-      for (const [name, value] of Object.entries(err)) stat(name).add(absolute(value), i);
+      for (const [name, value] of Object.entries(err))
+        stat(p.mode === 'physics' ? 'route_' + name : name).add(absolute(value), i);
     }
     stat('altitude').add(alt, i);
     if (dt != null) {
@@ -459,7 +469,8 @@ export function reviewFlight(
     kind: 'max' | 'min' | 'rms' | 'mean' = 'max',
   ) {
     const m = stat(key);
-    const value = kind === 'mean' ? m.sum / m.count : kind === 'rms' ? Math.sqrt(m.squares / m.count) : m[kind];
+    const value =
+      kind === 'mean' ? m.sum / m.count : kind === 'rms' ? Math.sqrt(m.squares / m.count) : m[kind];
     add(
       group,
       name,
@@ -497,7 +508,13 @@ export function reviewFlight(
     measure('Dynamics', 'load', 'Peak normal load', 'g');
     measure('Dynamics', 'load', 'Minimum normal load', 'g', 'min');
     for (const axis of ['Roll', 'Pitch', 'Yaw'])
-      measure('Dynamics', axis.toLowerCase() + 'RateDegreesPerSecond', axis + ' acceleration RMS', '°/s²', 'rms');
+      measure(
+        'Dynamics',
+        axis.toLowerCase() + 'RateDegreesPerSecond',
+        axis + ' acceleration RMS',
+        '°/s²',
+        'rms',
+      );
     for (const axis of ['Roll', 'Pitch']) {
       measure('Control tracking', axis, axis + ' input error RMS', 'ratio', 'rms');
       measure('Control tracking', axis, axis + ' input bias', 'ratio', 'mean');
@@ -525,6 +542,17 @@ export function reviewFlight(
     measure('Environment', 'wind', 'Peak effective wind', 'kt');
     measure('Environment', 'oat', 'Minimum outside temperature', '°C', 'min');
   }
+  if (!driven && modes.includes('physics')) {
+    for (const [key, unit] of [
+      ['horizontal', 'm'],
+      ['vertical', 'm'],
+      ['heading', '°'],
+    ]) {
+      const label = key === 'heading' ? 'Ground track' : key === 'vertical' ? 'Vertical' : 'Horizontal';
+      measure('Flight vs route', 'route_' + key, label + ' RMS', unit, 'rms');
+      measure('Flight vs route', 'route_' + key, label + ' maximum error', unit);
+    }
+  }
   const contacts = driven ? [] : contactReport(s, runway);
   const reference = s.find((x) => x.reference)?.reference;
   return {
@@ -533,7 +561,9 @@ export function reviewFlight(
     modes,
     driven,
     unmarked,
-    identity: reference ? { callsign: reference.callsign, hex: reference.hex, session: reference.session } : null,
+    identity: reference
+      ? { callsign: reference.callsign, hex: reference.hex, session: reference.session }
+      : null,
     integrity: archive.integrity,
     complete: archive.complete,
     reason: archive.reason,
@@ -604,8 +634,19 @@ export function reviewCsv(a: Review, b?: Review, route?: import('./routeComparis
       for (const [key, val] of Object.entries(values))
         output.push([tag, section, event, key, Array.isArray(val) ? val.join(' | ') : val, '', index, at]);
     };
-    const { metrics, profile, phases, episodes, gates, contacts, limits, identity, quality, runway, ...source } =
-      r;
+    const {
+      metrics,
+      profile,
+      phases,
+      episodes,
+      gates,
+      contacts,
+      limits,
+      identity,
+      quality,
+      runway,
+      ...source
+    } = r;
     write('Recording', '', source);
     write('Quality', '', quality);
     write('Settings', '', limits);

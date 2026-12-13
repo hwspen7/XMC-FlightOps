@@ -1,4 +1,6 @@
 import { onlineSearch, onlineTrack, type ProviderResult } from './flight-provider';
+import { RoutePilot, onRunway, initialInputs, measured, station } from './route';
+import type { RouteCommand } from '@xplane/shared';
 import { Catalog } from './catalog';
 import { estimate } from './systems';
 import { loadHistory, type Leg } from './history';
@@ -15,7 +17,7 @@ import { DELAY_MS, reconstruct, separationM, Trajectory } from './trajectory';
 
 interface Bridge {
   status(): SimulatorStatus;
-  liveFrame(session: number, at: number, target: LivePoint | null): void;
+  liveFrame(session: number, at: number, target: LivePoint | null, command?: RouteCommand): void;
 }
 
 function blocked(sim: SimulatorStatus): string {
@@ -135,10 +137,53 @@ export class LiveSession {
     return '';
   }
 
+  fly(client: object, request: { id?: unknown; initialize?: unknown; weather?: unknown }) {
+    if (this.active || this.loading.has(client)) return 'Another request or flight is in progress.';
+    const leg = this.archives.get(client)?.find((l) => l.info.id === request.id);
+    if (!leg || !this.isPaired(client) || leg.info.route?.aircraft !== 'B738')
+      return 'Select a B738 flight first.';
+    const { plan, callsign, registration, hex } = leg.info;
+    if (!plan) return leg.info.planError ?? 'Flight has no runway-to-runway plan.';
+    const sim = this.bridge.status(),
+      error = blocked(sim);
+    if (error) return error;
+    if (sim.livePlugin?.state === 'tracking' || sim.livePlugin?.state === 'placing')
+      return 'Wait for the previous flight to stop.';
+    const t = sim.telemetry;
+    if (!t.routeCapability || !sim.livePlugin?.replay) return 'Install the physics flight plugin.';
+    const initialize = request.initialize === true;
+    if (initialize && t.routeCapability !== 2)
+      return 'Runway initialization unavailable. Line up at ' + plan.departure.name + '.';
+    if (!initialize && !onRunway(plan.departure, t))
+      return 'Line up stationary at ' + plan.departure.name + ' or select automatic runway setup.';
+    if (t.rollOverrideState || t.pitchOverrideState || t.rudderOverrideState)
+      return 'Another controller owns the flight controls.';
+    try {
+      measured(t, 0);
+    } catch (e) {
+      return (e as Error).message;
+    }
+    const weather = request.weather === true ? this.weather.get(leg) : undefined;
+    if (request.weather === true && (!weather || !sim.livePlugin.weather))
+      return 'Load route weather or use simulator weather.';
+    const pilot = new RoutePilot(leg.points, plan);
+    if (pilot.path.points.length < 4) return 'Too few consistent airborne fixes for physics flight.';
+    const selected = { ...pilot.path.sample(0), callsign, registration, hex };
+    const run = newRun(client, selected);
+    run.source = selected;
+    run.playback = { leg, path: leg.points, at: selected.at, rate: 1, paused: false, weather };
+    const start = { ...plan.departure, ...station(plan.departure, 55) };
+    run.route = { pilot, command: { start, initialize, inputs: initialInputs() } };
+    this.message = '';
+    this.run = run;
+    this.tick();
+    return '';
+  }
+
   adjust(client: object, data: { paused?: unknown; rate?: unknown; at?: unknown }) {
     const run = this.run,
       p = run?.playback;
-    if (!p || !run || !this.isOwner(client) || run.phase !== 'tracking')
+    if (!p || !run || run.route || !this.isOwner(client) || run.phase !== 'tracking')
       return 'Replay controls unavailable.';
     if (typeof data.paused === 'boolean') p.paused = data.paused;
     else if (typeof data.rate === 'number' && [0.5, 1, 2, 4].includes(data.rate)) p.rate = data.rate;
@@ -206,7 +251,7 @@ export class LiveSession {
     const target = run.sent.get(issued);
     if (!target) return;
     return {
-      mode: run.playback ? 'historical' : 'live',
+      mode: run.route ? 'physics' : run.playback ? 'historical' : 'live',
       session: run.session,
       issued,
       callsign: run.selected.callsign,
@@ -221,6 +266,8 @@ export class LiveSession {
     return {
       replay: playback
         ? {
+            physics: !!run?.route,
+            progress: run?.route?.pilot.progress,
             id: playback.leg.info.id,
             start: playback.leg.info.start,
             end: playback.leg.info.end,
@@ -280,16 +327,17 @@ export class LiveSession {
       sim = this.bridge.status(),
       plugin = sim.livePlugin;
     const placing = run.phase === 'positioning';
-    // XPLMPlaceUserAtLocation can temporarily block the flight loop during scenery loading.
+    // Simulator initialization can temporarily block the flight loop during scenery loading.
     if (placing && now - run.session > 180000) return this.stop('Scenery load timed out.');
     if (now < run.lastTick || now - run.lastTick > 1500)
       return this.stop('Server clock or scheduler interrupted.');
     const elapsed = now - run.lastTick;
     run.lastTick = now;
     if (!placing || sim.telemetryFresh) {
-      if (sim.simPaused && run.session)
+      if (sim.simPaused && run.session && !(placing && run.route?.command.initialize))
         return this.stop('X-Plane paused. Reload the flight before resuming.');
-      const error = blocked(sim);
+      const error =
+        placing && run.route?.command.initialize && plugin?.state === 'placing' ? '' : blocked(sim);
       if (error) return this.stop(error);
       if (
         plugin &&
@@ -305,7 +353,33 @@ export class LiveSession {
     }
     let target: LivePoint;
     const playback = run.playback;
-    if (playback) {
+    if (run.route && playback) {
+      const { pilot, command } = run.route;
+      target = pilot.path.sample(0);
+      if (plugin?.session === run.session && plugin.state === 'tracking') {
+        const issued = sim.telemetry.nativePathIssuedMs;
+        if (
+          sim.telemetry.routeActive !== 1 ||
+          !sim.telemetry.routeCapability ||
+          (sim.lastHeartbeatAgeMs ?? Infinity) > 300 ||
+          issued == null ||
+          !run.sent.has(issued) ||
+          now - issued > 450
+        )
+          return this.stop('Physics feedback lost.');
+        try {
+          target = pilot.update(sim.telemetry, elapsed / 1000);
+        } catch (e) {
+          return this.stop((e as Error).message);
+        }
+        command.inputs = { ...pilot.inputs };
+        if (pilot.finished)
+          return this.stop('Route complete. Aircraft stopped on runway. Reload before resuming.');
+      }
+      playback.at = target.at;
+      if (playback.weather) target.weather = weatherAt(playback.weather, target.at);
+      run.source = { ...run.selected, ...target };
+    } else if (playback) {
       const { leg, weather, rate, paused } = playback;
       if (run.phase === 'tracking' && !paused) {
         if (playback.at >= leg.info.end) {
@@ -349,7 +423,8 @@ export class LiveSession {
     }
     run.sent.set(now, target);
     if (run.sent.size > 100) run.sent.delete(run.sent.keys().next().value!);
-    this.bridge.liveFrame(run.session, now, target);
+    if (run.route) this.bridge.liveFrame(run.session, now, target, run.route.command);
+    else this.bridge.liveFrame(run.session, now, target);
   }
 }
 
@@ -359,6 +434,7 @@ function newRun(owner: object, selected: LiveAircraft) {
     selected,
     sent: new Map<number, LivePoint>(),
     endTime: 0,
+    route: null as { pilot: RoutePilot; command: RouteCommand } | null,
     playback: null as {
       leg: Leg;
       path: LivePoint[];

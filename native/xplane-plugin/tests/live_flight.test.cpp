@@ -13,13 +13,18 @@ using namespace xmc;
 using namespace std::chrono_literals;
 namespace {
 std::map<std::string,double> values;
-int paused=0, path=0, writes=0, loads=0;
+int paused=0, path=0, writes=0, loads=0, path_sets=0, initializations=0;
 std::string type="B738";
 const std::string stock = R"(C:\X-Plane 12\Aircraft\Laminar Research\Boeing 737-800\b738.acf)";
 std::string model=stock;
 bool writable=true;
 double& position(std::string name) {return values["sim/flightmodel/position/"+name];}
 }
+int init_flight(const char* json){
+    assert(std::strstr(json,"lle_ground_start") && std::strstr(json,"b738.acf"));
+    initializations++;return 0;
+}
+void* XPLMFindSymbol(const char*){return reinterpret_cast<void*>(&init_flight);}
 XPLMDataRef XPLMFindDataRef(const char* name) {return &values[name];}
 double& region(std::string name){return values["sim/weather/region/"+name];}
 std::map<void*,std::array<float,3>> weather;
@@ -42,6 +47,8 @@ int XPLMCanWriteDataRef(XPLMDataRef) {return writable;}
 int XPLMGetDataRefTypes(XPLMDataRef ref) {
     if(ref==&values["sim/cockpit2/controls/gear_handle_down"]||ref==&values["sim/cockpit2/switches/beacon_on"])return xplmType_Int;
     if(ref==&values["sim/cockpit2/engine/indicators/N1_percent"]||ref==&values["sim/aircraft/parts/acf_gear_deploy"])return xplmType_FloatArray;
+    for (auto key:{"override_joystick_roll","override_joystick_pitch","override_joystick_heading","override_toe_brakes"})
+        if(ref==&values[std::string("sim/operation/override/")+key])return xplmType_Int;
     if(ref==&region("change_mode") || ref==&region("update_immediately"))return xplmType_Int;
     for (auto name:{"wind_speed_msc","wind_direction_degt","wind_altitude_msl_m","cloud_coverage_percent"})
         if(ref==&region(name))return xplmType_FloatArray;
@@ -53,9 +60,19 @@ int XPLMGetDatai(XPLMDataRef r){return r==&values["sim/time/paused"]?paused:int(
 float XPLMGetDataf(XPLMDataRef ref){return float(*static_cast<double*>(ref));}
 double XPLMGetDatad(XPLMDataRef ref){return *static_cast<double*>(ref);}
 int XPLMGetDatavi(XPLMDataRef,int* out,int i,int n){assert(!i && n==1);*out=path;return 1;}
-void XPLMSetDatavi(XPLMDataRef,int* in,int i,int n){assert(!i && n==1);path=*in;}
+void XPLMSetDatavi(XPLMDataRef,int* in,int i,int n){assert(!i && n==1);path=*in;path_sets++;}
 void XPLMSetDatad(XPLMDataRef ref,double v){assert(path==1);*static_cast<double*>(ref)=v;writes++;}
-void XPLMSetDataf(XPLMDataRef ref,float v){XPLMSetDatad(ref,v);}
+void XPLMSetDataf(XPLMDataRef ref,float v){
+    if(path==0){
+        for(auto& [name,value]:values) if(&value==ref){
+            assert(name.starts_with("sim/joystick/") || name.starts_with("sim/cockpit2/controls/") ||
+              name=="sim/cockpit2/engine/actuators/throttle_ratio_all");
+            value=v;return;
+        }
+        assert(false);
+    }
+    XPLMSetDatad(ref,v);
+}
 XPLMCommandRef XPLMFindCommand(const char*){return &paused;}
 void XPLMCommandOnce(XPLMCommandRef){assert(!paused);paused=1;}
 void XPLMGetSystemPath(char* out){std::strcpy(out,"C:/X-Plane 12/");}
@@ -155,5 +172,47 @@ int main(){
     assert(position("indicated_airspeed")==141);
     f.tick(now+2s);
     assert(!path && paused && flap==.25 && n1[0]==30 && n1[1]==31 && f.systems_applied()==0);
+    paused=0;
+    const auto prior=path_sets, prior_writes=writes, prior_loads=loads;
+    const std::string pilot="FLY|100000|100000|0|10|90|1|0|0|0|0|1|1|0.375|0|15";
+    assert(!parse(pilot+"|1") && !parse("FLY|100000|100000|0|10|90|1|2|0|0|0|1|1|0|0|15"));
+    assert(parse(pilot+"|999|15|0.8|0.4|3|355|5|5|10|5|8|0")->live.weather);
+    auto launch=*parse(pilot);
+    position("psi")=90;values["sim/flightmodel/failures/onground_any"]=1;
+    assert(f.route_capability()==2);
+    f.accept(launch,false,100000,now);f.tick(now);
+    assert(f.physics() && f.applied_at()==100000 && initializations==1);
+    assert(values["sim/operation/override/override_joystick_pitch"]==1 && !path);
+    launch.live.issued+=50; launch.live.pilot.throttle=.9;launch.live.pilot.pitch=.25;
+    f.accept(launch,false,100050,now+50ms);f.tick(now+50ms);
+    assert(values["sim/joystick/yoke_pitch_ratio"]==.25 && initializations==1);
+    assert(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]>.89);
+    f.tick(now+600ms);
+    assert(!f.active() && paused && !values["sim/operation/override/override_joystick_pitch"]);
+    assert(path_sets==prior && writes==prior_writes && prior_loads==loads && !path);
+    paused=0;launch.live.session=launch.live.issued=101000;launch.live.pilot.throttle=0;launch.live.pilot.pitch=0;
+    values["sim/operation/override/override_toe_brakes"]=1;
+    f.accept(launch,false,101000,now+1s);f.tick(now+1s);
+    assert(!f.active() && initializations==1 && values["sim/operation/override/override_toe_brakes"]==1);
+    // Manual setup must never initialize a new flight. A change of
+    // authority or of the immutable runway must release every owned axis.
+    values["sim/operation/override/override_toe_brakes"]=0;
+    launch.live.initialize=false;
+    launch.live.session=launch.live.issued=102000;
+    f.accept(launch,false,102000,now+2s);f.tick(now+2s);
+    assert(f.physics() && f.applied_at()==102000 && initializations==1);
+    values["sim/cockpit2/autopilot/servos_on"]=1;
+    f.tick(now+2050ms);
+    assert(!f.active() && paused && !values["sim/operation/override/override_toe_brakes"]);
+    paused=0;
+    values["sim/cockpit2/autopilot/servos_on"]=0;
+    launch.live.session=launch.live.issued=103000;
+    f.accept(launch,false,103000,now+3s);f.tick(now+3s);
+    assert(f.applied_at()==103000);
+    launch.live.issued+=50;
+    launch.live.lon+=.01;
+    f.accept(launch,false,103050,now+3050ms);
+    assert(!f.active() && paused && !values["sim/operation/override/override_joystick_roll"]);
+    assert(path_sets==prior && writes==prior_writes && prior_loads==loads && !path);
     std::cout<<"Live Flight lifecycle passed\n";
 }

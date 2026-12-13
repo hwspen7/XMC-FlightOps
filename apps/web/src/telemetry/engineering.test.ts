@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { FlightTelemetry, ServerStatus } from '@xplane/shared';
-import { compareReviews, defaults, energyHeight, reviewCsv, reviewFlight, windComponents } from './engineering';
+import {
+  compareReviews,
+  defaults,
+  energyHeight,
+  reviewCsv,
+  reviewFlight,
+  windComponents,
+} from './engineering';
 import { flightEvents, parseFlightPackage, type FlightPackage, type FlightSample } from './flightPackage';
 import { picture } from './flightAnalytics';
 
@@ -27,9 +34,17 @@ const sample = (at: number, values: Partial<FlightTelemetry> = {}) =>
     control: {},
   }) as FlightSample;
 function pack(samples: FlightSample[]): FlightPackage {
-  return { samples, source: 'native', aircraft: 'B738', complete: true, reason: 'test', integrity: 'verified' };
+  return {
+    samples,
+    source: 'native',
+    aircraft: 'B738',
+    complete: true,
+    reason: 'test',
+    integrity: 'verified',
+  };
 }
-const metric = (r: ReturnType<typeof reviewFlight>, name: string) => r.metrics.find((x) => x.name === name)?.value;
+const metric = (r: ReturnType<typeof reviewFlight>, name: string) =>
+  r.metrics.find((x) => x.name === name)?.value;
 describe('engineering review', () => {
   it('uses TAS for energy and keeps missing values absent', () => {
     const t = sample(0, { trueAirspeedKnots: (100 * 3600) / 1852 }).telemetry;
@@ -133,7 +148,12 @@ describe('engineering review', () => {
     expect(r.episodes[0]).toMatchObject({ name: 'Bank excursion', start: 0, end: 1, seconds: 0.2 });
   });
   it('suppresses simulator inferences for externally driven tracks and wraps heading error', () => {
-    const s = sample(0, { headingDegrees: 1, normalLoadG: 9, nativeAlertFlags: 2047, nativePathIssuedMs: 999 });
+    const s = sample(0, {
+      headingDegrees: 1,
+      normalLoadG: 9,
+      nativeAlertFlags: 2047,
+      nativePathIssuedMs: 999,
+    });
     s.mode = 'historical';
     s.reference = {
       issued: 999,
@@ -159,7 +179,9 @@ describe('engineering review', () => {
     expect(r.quality.paired).toBe(1);
     const bad = { ...s, reference: { ...s.reference, issued: 998 } };
     const header = { type: 'manifest', schema: 'xmc.flight-package.v1' };
-    expect(() => parseFlightPackage([header, bad].map((x) => JSON.stringify(x)).join('\n'))).toThrow(/reference/);
+    expect(() => parseFlightPackage([header, bad].map((x) => JSON.stringify(x)).join('\n'))).toThrow(
+      /reference/,
+    );
   });
   it('compares matched flights with signed differences and safe CSV strings', () => {
     const a = reviewFlight({ ...pack([sample(0)]), reason: '=2+2' });
@@ -192,6 +214,33 @@ describe('engineering review', () => {
     expect(picture(status, true).evidence[0].name).toBe('Bank excursion');
     status.simulator.livePlugin = { state: 'tracking', session: 99, stockB738: true };
     expect(picture(status, true).condition).toBe('UNKNOWN');
+    Object.assign(status, { liveFlight: { phase: 'tracking', replay: { physics: true } } });
+    status.simulator.telemetry.routeActive = 1;
+    expect(picture(status, true).evidence[0].name).toBe('Bank excursion');
+  });
+  it('retains measured performance and compares ground track for verified physics runs', () => {
+    const s = sample(0, {
+      nativePathIssuedMs: 51,
+      routeActive: 1,
+      headingDegrees: 16,
+      groundTrackTrue: 1,
+      normalLoadG: 1.2,
+    });
+    s.mode = 'physics';
+    s.reference = {
+      session: 50,
+      issued: 51,
+      callsign: 'TEST',
+      hex: 'a12345',
+      mode: 'physics',
+      target: { at: 0, lat: 0, lon: 0, mslM: 600, track: 359, speedMps: 70, climbMps: 0 },
+    };
+    const r = reviewFlight(pack([s]));
+    expect(r.driven).toBe(false);
+    expect(metric(r, 'Ground track RMS')).toBeCloseTo(2);
+    expect(metric(r, 'Peak normal load')).toBeCloseTo(1.2);
+    s.telemetry.routeActive = 0;
+    expect(reviewFlight(pack([s])).driven).toBe(true);
   });
 });
 

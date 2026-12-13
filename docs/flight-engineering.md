@@ -2,6 +2,8 @@
 
 Open [Flight Analytics](http://127.0.0.1:3000/?view=desktop&page=analytics) in the desktop app. The analyzer reads X-Plane telemetry without an aircraft whitelist. Live and historical control of the player aircraft remain limited to the stock Boeing 737-800. The controls for path synchronization are independent of flight recording.
 
+Physics flight records actual simulator telemetry alongside acknowledged route references. Open **Flight Reconstruction → Engineering review → Flight vs route** to compare horizontal distance, altitude and ground track at matched route progress. The time of arrival is free to change. Native performance and contact analysis remain enabled during verified physics runs. The archive preview and its landing estimates refer to the source flight.
+
 ## Start here
 
 1. Update the plugin and the server together. Load your chosen aircraft and start a normal simulator flight. Open **Flight Analytics** to see the live feed, installed engine channels, energy and wind. Close a recording to return to the live feed.

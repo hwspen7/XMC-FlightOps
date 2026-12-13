@@ -16,7 +16,7 @@ private:
         int array_index;
         XPLMDataRef reference = nullptr;
     };
-    static constexpr std::size_t field_count = 117;
+    static constexpr std::size_t field_count = 118;
     std::array<Field, 12> channels_{{
         {"engFlow", "sim/cockpit2/engine/indicators/fuel_flow_kg_sec", 1, -1},
         {"engEgt", "sim/flightmodel2/engines/EGT_deg_cel", 1, -1},
@@ -111,6 +111,7 @@ private:
         {"speedVnoKnots", "sim/aircraft/view/acf_Vno", 1, -1},
         {"speedVneKnots", "sim/aircraft/view/acf_Vne", 1, -1},
         {"selectedAltitudeFeet", "sim/cockpit2/autopilot/altitude_dial_ft", 1, -1},
+        {"groundTrackTrue", "sim/flightmodel/position/hpath", 1, -1},
         {"groundSpeedKnots", "sim/flightmodel/position/groundspeed", 1.943844492, -1},
         {"altitudeFeet", "sim/flightmodel/position/elevation", 3.280839895, -1},
         {"verticalSpeedFpm", "sim/flightmodel/position/vh_ind_fpm", 1, -1},

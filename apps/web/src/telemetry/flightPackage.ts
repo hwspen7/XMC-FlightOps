@@ -5,8 +5,8 @@ export interface FlightPackage { aircraft: string; source: string; samples: Flig
 export const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 function validateOrigin(sample:FlightSample) {
   const {mode,reference:r}=sample;
-  if(mode!==undefined && !['simulator','external','historical','live'].includes(mode)) throw Error('Invalid recording mode');
-  if(r!==undefined && (!r || !['live','historical'].includes(r.mode) || mode!==r.mode ||
+  if(mode!==undefined && !['simulator','external','historical','live','physics'].includes(mode)) throw Error('Invalid recording mode');
+  if(r!==undefined && (!r || !['live','historical','physics'].includes(r.mode) || mode!==r.mode ||
       typeof r.callsign!=='string'||typeof r.hex!=='string'||!Number.isSafeInteger(r.session)||
       !Number.isSafeInteger(r.issued)||r.issued!==sample.telemetry.nativePathIssuedMs||
       !r.target||!finite(r.target.at)||!finite(r.target.lat)||!finite(r.target.lon)||
@@ -75,6 +75,7 @@ export function intervalSeconds(a:FlightSample,b:FlightSample):number|null {
   return finite(u)&&finite(v)&&v>u&&v-u<=1e6?(v-u)/1e6:null;
 }
 export function isDriven(s:FlightSample) {
+  if(s.mode==='physics'&&s.telemetry.routeActive===1)return false;
   return !!s.reference || s.telemetry.nativePathIssuedMs!=null || (s.mode!=null && s.mode!=='simulator');
 }
 export interface FlightEvent { index: number; kind: 'Liftoff' | 'Touchdown'; bracketMs: number; }

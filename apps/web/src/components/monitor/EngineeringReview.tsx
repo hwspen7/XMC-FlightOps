@@ -15,7 +15,9 @@ import '../../styles/engineering.css';
 const fmt = (v: unknown, n = 2) => (finite(v) ? v.toFixed(n) : '—');
 const pct = (n: number, d: number) => (d ? fmt((n * 100) / d, 1) + '%' : '—');
 const stamp = (ms: number) =>
-  Math.abs(ms) <= 8.64e15 ? new Date(ms).toISOString().slice(0, 19).replace('T', ' ') + ' UTC' : 'Unknown time';
+  Math.abs(ms) <= 8.64e15
+    ? new Date(ms).toISOString().slice(0, 19).replace('T', ' ') + ' UTC'
+    : 'Unknown time';
 const clock = (duration: number) => {
   const seconds = Math.round(duration * 1000) / 1000;
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, Math.floor(seconds) % 60]
@@ -244,10 +246,17 @@ export function EngineeringReview({
           {r.segment ? 'Only the selected time interval is included. ' : ''}
         </p>
       )}
+      {!r.driven && r.modes.includes('physics') && (
+        <p>
+          {r.identity?.callsign} · Physics flight · {pct(q.paired, r.samples)} of samples match a route
+          reference. Flight vs route compares positions at the same route progress. Flight performance comes
+          from X-Plane.
+        </p>
+      )}
       {r.driven && (
         <p className="eng-warn">
-          {r.identity?.callsign} · Comparing acknowledged commands with simulator readback. Time between frames can
-          contribute to the error. Air data, load, fuel and landing assessments are suppressed.
+          {r.identity?.callsign} · Comparing acknowledged commands with simulator readback. Time between
+          frames can contribute to the error. Air data, load, fuel and landing assessments are suppressed.
         </p>
       )}
       <div className="eng-summary">
@@ -277,9 +286,9 @@ export function EngineeringReview({
           <span>{q.sourceIntervals.toLocaleString()} native clock intervals</span>
         </div>
         <p>
-          Position time {fmt(q.posTime, 1)} s · Longest excluded interval {fmt(q.longestGap)} s · Skipped sequence
-          numbers {q.missingPackets} (including pauses) · Position jumps {q.implausible} · Advisory coverage{' '}
-          {pct(q.flagSamples, r.samples)}
+          Position time {fmt(q.posTime, 1)} s · Longest excluded interval {fmt(q.longestGap)} s · Skipped
+          sequence numbers {q.missingPackets} (including pauses) · Position jumps {q.implausible} · Advisory
+          coverage {pct(q.flagSamples, r.samples)}
         </p>
         <small>
           A dash means insufficient evidence. Statistics use available samples. Distance and fuel are partial
@@ -358,8 +367,8 @@ export function EngineeringReview({
         )}
         {routeMode && !geometry && (
           <p>
-            Choose another continuous flight on the same route. This method accepts a simulator recording and a
-            synchronized external path. It requires complete positions over at least 1 km.
+            Choose another continuous flight on the same route. This method accepts a simulator recording and
+            a synchronized external path. It requires complete positions over at least 1 km.
           </p>
         )}
         {geometry && (
@@ -368,9 +377,13 @@ export function EngineeringReview({
               Route alignment · {geometry.sourceA} / {geometry.sourceB}
             </h3>
             <p>
-              101 stations at equal fractions of path length. Horizontal RMS {fmt(geometry.horizontalRmsM)} m ·
-              Vertical RMS {fmt(geometry.verticalRmsFt)} ft ({geometry.verticalPairs} pairs) · Largest separation{' '}
-              {jump(geometry.peak.index, fmt(geometry.peak.horizontalM) + ' m at ' + geometry.peak.percent + '%')}
+              101 stations at equal fractions of path length. Horizontal RMS {fmt(geometry.horizontalRmsM)} m
+              · Vertical RMS {fmt(geometry.verticalRmsFt)} ft ({geometry.verticalPairs} pairs) · Largest
+              separation{' '}
+              {jump(
+                geometry.peak.index,
+                fmt(geometry.peak.horizontalM) + ' m at ' + geometry.peak.percent + '%',
+              )}
             </p>
             <svg viewBox="0 0 980 120" role="img" aria-label="Horizontal separation over normalized distance">
               <path
@@ -420,8 +433,8 @@ export function EngineeringReview({
               </tbody>
             </table>
             <p>
-              Route distances A {fmt(geometry.lengthA / 1852)} NM · B {fmt(geometry.lengthB / 1852)} NM. Separation
-              at equal progress is descriptive and can include different route lengths.
+              Route distances A {fmt(geometry.lengthA / 1852)} NM · B {fmt(geometry.lengthB / 1852)} NM.
+              Separation at equal progress is descriptive and can include different route lengths.
             </p>
           </>
         )}
@@ -471,8 +484,8 @@ export function EngineeringReview({
           </tbody>
         </table>
         <small>
-          Specific energy uses true airspeed and MSL altitude. Control errors compare joystick readback with native
-          commands. Rates from successive samples are sensitive to noise.
+          Specific energy uses true airspeed and MSL altitude. Control errors compare joystick readback with
+          native commands. Rates from successive samples are sensitive to noise.
         </small>
       </article>
       <article>
@@ -514,8 +527,8 @@ export function EngineeringReview({
             <Settings value={limits} onChange={setLimits} />
             <p>
               First observed sample after each downward crossing. Review settings are adjustable simulator
-              heuristics. A missing IAS target gives a partial result. NAV1 indications require separate signal
-              validation.
+              heuristics. A missing IAS target gives a partial result. NAV1 indications require separate
+              signal validation.
             </p>
             {r.gates.length ? (
               <table>
@@ -548,7 +561,9 @@ export function EngineeringReview({
                         <td>
                           {fmt(e.navDots)} / {fmt(e.gsDots)}
                         </td>
-                        <td className={e.issues.length ? 'eng-warn' : ''}>{[e.state, ...e.issues].join(' · ')}</td>
+                        <td className={e.issues.length ? 'eng-warn' : ''}>
+                          {[e.state, ...e.issues].join(' · ')}
+                        </td>
                         <td>{e.missing.join(', ') || '—'}</td>
                       </tr>
                     )}
@@ -562,8 +577,8 @@ export function EngineeringReview({
           <article>
             <h3>Departure and touchdown · {runway?.name || 'Runway not selected'}</h3>
             <p>
-              Set runway geometry in Takeoff &amp; Landing. Distances use the aircraft reference point. Positive
-              crosswind comes from the right. Pitch onset is an estimated rotation or flare cue.
+              Set runway geometry in Takeoff &amp; Landing. Distances use the aircraft reference point.
+              Positive crosswind comes from the right. Pitch onset is an estimated rotation or flare cue.
             </p>
             {r.contacts.length ? (
               <>
@@ -677,7 +692,9 @@ export function EngineeringReview({
                 </tbody>
               </table>
             ) : (
-              <p>{q.flagSamples ? 'No active flags in available samples.' : 'Native flag data unavailable.'}</p>
+              <p>
+                {q.flagSamples ? 'No active flags in available samples.' : 'Native flag data unavailable.'}
+              </p>
             )}
           </article>
         </>

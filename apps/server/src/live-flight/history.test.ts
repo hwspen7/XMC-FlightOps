@@ -212,6 +212,62 @@ describe('Historical replay', () => {
       parseNativeTelemetry(Buffer.from('XMT1|token|armed=0|live=ready:0:1:0'), 'token')?.livePlugin,
     ).toMatchObject({ replay: true, weather: false });
   });
+  it('locks physics to its owner and stops on a stale acknowledged command', async () => {
+    const { session, owner, sim, liveFrame, tick } = await setup();
+    const segment = { ...trace, trace: [...trace.trace, fix(30, 0.03)] };
+    const [leg] = await session.history(owner, { file: gzipSync(JSON.stringify(segment)).toString('base64') });
+    const request = { id: leg.id, initialize: true };
+    expect(session.fly(owner, request)).toMatch(/ground transitions/);
+    const departure = { name: 'A', lat: 0, lon: 0, length: 3000, width: 45, course: 90, elevation: 0 };
+    leg.plan = {
+      departure,
+      arrival: { ...departure, name: 'B', lon: 0.3 },
+      first: 1,
+      last: 2,
+      distanceM: 33000,
+    };
+    Object.assign(sim.telemetry, {
+      routeCapability: 2,
+      autopilotServosOn: 0,
+      autothrottleOn: 0,
+      onGround: 1,
+      latitudeDegrees: 0,
+      longitudeDegrees: 0.0005,
+      headingDegrees: 90,
+      groundSpeedKnots: 0,
+      verticalSpeedFpm: 0,
+      altitudeFeet: 0,
+      aglFeet: 0,
+      indicatedAirspeedKnots: 0,
+      pitchDegrees: 0,
+      rollDegrees: 0,
+      pitchRateDegreesPerSecond: 0,
+      rollRateDegreesPerSecond: 0,
+      yawRateDegreesPerSecond: 0,
+      groundTrackTrue: 90,
+      flapDeployRatio: 0,
+      gearDeploy0Ratio: 1,
+      gearDeploy1Ratio: 1,
+      gearDeploy2Ratio: 1,
+    });
+    sim.lastHeartbeatAgeMs = 10;
+    expect(session.fly({}, request)).toMatch(/Select/);
+    expect(session.fly(owner, request)).toBe('');
+    const start = Date.now();
+    Object.assign(sim.livePlugin!, { session: start, state: 'tracking' });
+    Object.assign(sim.telemetry, { routeActive: 1, nativePathIssuedMs: start });
+    tick(50);
+    expect(session.status(owner).replay?.progress?.stage).toBe('Preparing');
+    expect(session.reference(sim)?.mode).toBe('physics');
+    expect(session.adjust(owner, { rate: 4 })).toMatch(/unavailable/);
+    expect(liveFrame.mock.calls[1][3]).toMatchObject({
+      initialize: true,
+      inputs: { brakes: 1, throttle: 0 },
+    });
+    tick(500);
+    expect(session.status(owner).message).toMatch(/feedback lost/);
+    expect(liveFrame).toHaveBeenLastCalledWith(start, Date.now(), null);
+  });
   it('holds for scenery and pause, checks ownership, seeks, scales time and stops at the end', async () => {
     const { session, sim, request, owner, liveFrame, tick } = await setup();
     const start = Date.now(),
