@@ -1,7 +1,7 @@
 {
   "sourceCommit": "b22f2766f427c1716f7fadc51f6c5975202dc030",
-  "nativeSourceCommit": "658110091038ee01d8d0b9d4c1264e8b223a14a4",
-  "webSourceCommit": "658110091038ee01d8d0b9d4c1264e8b223a14a4",
+  "nativeSourceCommit": "7ed8a7d7184498e40764004d3fc2500a1f6954d3",
+  "webSourceCommit": "7ed8a7d7184498e40764004d3fc2500a1f6954d3",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "serverUpdate": "Independent simulator mission planning and configuration readback with measured fuel coverage.",
@@ -327,8 +327,8 @@
     {
       "path": "plugin/64/win.xpl",
       "bytes": 233472,
-      "crc32": "75254d60",
-      "sha256": "02a7309d036601ee9f70d198b1375e09d346540d060a700243ae1caa8cdbb781"
+      "crc32": "0a9af134",
+      "sha256": "72cc46391bb8ca001e9ecbc3a6618b5f18faca3d21be80fec9703580cdea6701"
     },
     {
       "path": "plugin/BUILD-REVISION.txt",
@@ -391,54 +391,6 @@
       "sha256": "5647503a951599efb75ff81add02992982d97e0b7ea4f06c7848951900b324f6"
     },
     {
-      "path": "apps/web/dist/assets/EngineeringReview-BuQe12-T.js",
-      "bytes": 16985,
-      "crc32": "d5b0ab2d",
-      "sha256": "54f7295f61807b097a8bd91cbe960fb3eef84798b2a6bb3c57b5467ecc858f0a"
-    },
-    {
-      "path": "apps/web/dist/assets/EngineeringReview-CnvyCNTW.css",
-      "bytes": 1964,
-      "crc32": "199067f0",
-      "sha256": "fac495129c4029196e1622ad6211960a03387532367d2ec8e4869debd31bd481"
-    },
-    {
-      "path": "apps/web/dist/assets/FlightStudies-Bx_67pqS.js",
-      "bytes": 69170,
-      "crc32": "440ae650",
-      "sha256": "3be46fabe0f23ca55b09cc63e549fe53739e3c449211e050d08c02c4c7463d56"
-    },
-    {
-      "path": "apps/web/dist/assets/FlightStudies-LEdN6vrQ.css",
-      "bytes": 4156,
-      "crc32": "e537949e",
-      "sha256": "e3f160417e3c41f52ecca5d654e9ce2db8776d5e48d77d9b7ceb178e924d439d"
-    },
-    {
-      "path": "apps/web/dist/assets/index-BOmyhxgz.css",
-      "bytes": 157379,
-      "crc32": "cbe563e5",
-      "sha256": "25bd0917a84600a98388a4effcf743b420819a874cf840ae61d1c0fb118462e5"
-    },
-    {
-      "path": "apps/web/dist/assets/index-CIkdCvg2.js",
-      "bytes": 571518,
-      "crc32": "7f8e9ea7",
-      "sha256": "ebdec0be257c37267ea16d31d3748fd3a659297d7d31dda0e7cfd4e023530e9b"
-    },
-    {
-      "path": "apps/web/dist/assets/routeComparison-DbpdOkE5.js",
-      "bytes": 3055,
-      "crc32": "83a9c50c",
-      "sha256": "0f4bdba69fc4fe06ca6ee15900ead92296444ebeeb1fac11c7bce23328db6485"
-    },
-    {
-      "path": "apps/web/dist/index.html",
-      "bytes": 635,
-      "crc32": "958f94d0",
-      "sha256": "80669c0a5b866f9142405ce5041280c4892ce300c0c20bc7776931e1b2076a1c"
-    },
-    {
       "path": "apps/server/dist/live-flight/aircraft-health.js",
       "bytes": 5036,
       "crc32": "53322ca6"
@@ -447,6 +399,54 @@
       "path": "apps/server/dist/live-flight/mission.js",
       "bytes": 2864,
       "crc32": "273eeb6c"
+    },
+    {
+      "path": "apps/web/dist/assets/EngineeringReview-CnvyCNTW.css",
+      "bytes": 1964,
+      "crc32": "199067f0",
+      "sha256": "fac495129c4029196e1622ad6211960a03387532367d2ec8e4869debd31bd481"
+    },
+    {
+      "path": "apps/web/dist/assets/EngineeringReview-DzmDH7bp.js",
+      "bytes": 16985,
+      "crc32": "328442c4",
+      "sha256": "b789037c302617ae74b58f7b8bc3b7a2bd1700df6b6c8975bea6fe47ca108539"
+    },
+    {
+      "path": "apps/web/dist/assets/FlightStudies-LEdN6vrQ.css",
+      "bytes": 4156,
+      "crc32": "e537949e",
+      "sha256": "e3f160417e3c41f52ecca5d654e9ce2db8776d5e48d77d9b7ceb178e924d439d"
+    },
+    {
+      "path": "apps/web/dist/assets/FlightStudies-lI336snr.js",
+      "bytes": 69170,
+      "crc32": "b8d9b7d3",
+      "sha256": "e673b4c13c37a5a0afbb42a6c38874b8a4eeeebfb06a4736d7c401c8db89f749"
+    },
+    {
+      "path": "apps/web/dist/assets/index-BOmyhxgz.css",
+      "bytes": 157379,
+      "crc32": "cbe563e5",
+      "sha256": "25bd0917a84600a98388a4effcf743b420819a874cf840ae61d1c0fb118462e5"
+    },
+    {
+      "path": "apps/web/dist/assets/index-CR-uQINa.js",
+      "bytes": 573345,
+      "crc32": "7604f7c2",
+      "sha256": "b05477abe0fb15d72687020bf4e2a031be3641754f77177f4f942a7bbef15f2f"
+    },
+    {
+      "path": "apps/web/dist/assets/routeComparison-D1OXOkxl.js",
+      "bytes": 3055,
+      "crc32": "1fd82d8d",
+      "sha256": "a2ac7592a730c3ca42ec05b4888b40b00a905a7c8d8c38b40cda78cc97a0212f"
+    },
+    {
+      "path": "apps/web/dist/index.html",
+      "bytes": 635,
+      "crc32": "a26df825",
+      "sha256": "fb0007da4ff7e7bb50abdf6a90191ab3e55c066be502e91cdb4c7814b00c66d8"
     }
   ],
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged."
