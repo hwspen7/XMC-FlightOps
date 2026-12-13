@@ -29,27 +29,60 @@ void LiveFlight::resolve() {
             !(XPLMGetDataRefTypes(refs_[i]) & (i<3 ? xplmType_Double : xplmType_Float))) available_ = false;
     }
 }
-bool LiveFlight::player_is_b738() const {
+LiveFlight::Player LiveFlight::player() const {
     char id[8]{};
-    if (!icao_ || XPLMGetDatab(icao_,id,0,7)<4 || std::strcmp(id,"B738")!=0) return false;
+    if (!icao_ || XPLMGetDatab(icao_,id,0,7)<4 || std::strcmp(id,"B738")!=0) return {};
 
     // Third-party aircraft can report B738 too. Compare against the simulator
     // installation root without sending any local file paths over the network.
     char name[1024]{}, path[2048]{}, root[2048]{};
     XPLMGetNthAircraftModel(0,name,path);
     XPLMGetSystemPath(root);
-    const auto normalize = [](std::string value) {
-        for (char& c : value) {
-            if (c == '\\' || c == ':') c = '/';
-            else if (c >= 'A' && c <= 'Z') c = char(c-'A'+'a');
-        }
+    const auto separators = [](std::string value) {
+        for (char& c : value) if (c == '\\' || c == ':') c = '/';
         return value;
     };
-    const auto model = normalize(path);
-    auto base = normalize(root);
-    if (!base.empty() && base.back()!='/') base += '/';
-    constexpr auto stock = "aircraft/laminar research/boeing 737-800/b738.acf";
-    return model == stock || (!base.empty() && model == base + stock);
+    const auto lower = [](std::string value) {
+        for (char& c : value) if (c >= 'A' && c <= 'Z') c = char(c-'A'+'a');
+        return value;
+    };
+    std::string relative=separators(path);
+    auto base=separators(root);
+    if (!base.empty() && base.back()!='/') base+='/';
+    if (!base.empty() && lower(relative).starts_with(lower(base))) relative.erase(0,base.size());
+    const auto model=lower(relative);
+    if (model=="aircraft/laminar research/boeing 737-800/b738.acf") return {relative,false};
+    for (auto dir : {"aircraft/b737-800x/", "aircraft/extra aircraft/b737-800x/"}) {
+        if (model==std::string(dir)+"b738.acf" || model==std::string(dir)+"b738_4k.acf")
+            return {relative,true};
+    }
+    return {};
+}
+
+// CMD A, CMD B and A/T arm are provided by the loaded aircraft plugin.
+// Missing, orphaned or invalid channels are not evidence of disengagement.
+unsigned LiveFlight::automation() {
+    constexpr const char* names[]={"laminar/B738/autopilot/cmd_a_status",
+        "laminar/B738/autopilot/cmd_b_status","laminar/B738/autopilot/autothrottle_status"};
+    unsigned flags=0;
+    for (unsigned i=0;i<std::size(names);++i) {
+        const auto ref=XPLMFindDataRef(names[i]);
+        if (!ref || !XPLMIsDataRefGood(ref)) return 8;
+        const auto types=XPLMGetDataRefTypes(ref);
+        double value;
+        if (types & xplmType_Float) value=XPLMGetDataf(ref);
+        else if (types & xplmType_Int) value=XPLMGetDatai(ref);
+        else if (types & xplmType_Double) value=XPLMGetDatad(ref);
+        else return 8;
+        if (!std::isfinite(value) || value<0 || value>1) return 8;
+        if (value>0) flags|=1u<<i;
+    }
+    return flags;
+}
+bool LiveFlight::compatible(const LiveFrame& f) const {
+    // The stock FMS, servo commands and modeled indicator writes are not
+    // valid interfaces to Zibo's custom avionics.
+    return !player_.zibo || (!f.cockpit && !f.ops.count && !f.ops.engage);
 }
 int LiveFlight::override_value() const {
     int flag = -1;
@@ -71,7 +104,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     if (cmd.operation != Operation::Live || f.issued+1500 < utc || f.issued > utc+1500) return;
     if (active()) {
         if (f.session != frame_.session || f.issued <= frame_.issued) return;
-        if (armed || f.physics!=frame_.physics || (f.physics && (f.initialize!=frame_.initialize ||
+        if (armed || !compatible(f) || f.physics!=frame_.physics || (f.physics && (f.initialize!=frame_.initialize ||
             f.ops.enabled!=frame_.ops.enabled || f.ops.count!=frame_.ops.count || f.ops.ground!=frame_.ops.ground ||
             f.lat!=frame_.lat || f.lon!=frame_.lon || f.track!=frame_.track)) || f.cockpit!=frame_.cockpit || f.weather!=frame_.weather || f.pose!=frame_.pose) return stop(true);
         frame_ = f;
@@ -81,12 +114,14 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     if (f.session <= frame_.session || f.session+2000 < utc) return;
     frame_ = f;
     failed_ = true;
-    if (armed || (f.weather && !weather_.available()) || !available_ || !player_is_b738() || XPLMGetDatai(paused_) || override_value()!=0) return;
+    player_=player();
+    if (player_.path.empty() || !compatible(f) || (player_.zibo && automation())) return;
+    if (armed || (f.weather && !weather_.available()) || !available_ || XPLMGetDatai(paused_) || override_value()!=0) return;
     last_tick_ = grace_ = started_ = received_ = now;
     failed_ = false;
     placing_ = true;
     if (f.physics) {
-        if (!route_.initialize(f)) { placing_=false; failed_=true; }
+        if (!route_.initialize(f,player_.path)) { placing_=false; failed_=true; }
         return;
     }
     if (!near_target()) {
@@ -98,7 +133,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
 std::string LiveFlight::operations() const {
     const bool active=physics();
     const int flags=(override_value()==0?1:0) | route_.checks();
-    return route_.telemetry(active)+"|routeChecks="+std::to_string(flags)+
+    return route_.telemetry(active,player().zibo)+"|routeChecks="+std::to_string(flags)+
         (active && clearance_!=-9999?"|routeClearance="+std::to_string(clearance_):"");
 }
 
@@ -128,6 +163,12 @@ void LiveFlight::sample_terrain(Clock::time_point now) {
 void LiveFlight::tick(Clock::time_point now) {
     using namespace std::chrono;
     if (!active()) return;
+    const auto current=player();
+    // Initialization may unload the ACF temporarily. Never actuate a
+    // replacement aircraft, even if both report the same ICAO type.
+    if (current!=player_ && !(placing_ && frame_.initialize && current.path.empty())) return stop(true);
+    const auto flags=current.zibo ? automation() : 0;
+    if (flags && !(placing_ && frame_.initialize && flags==8)) return stop(true);
     if (frame_.physics) {
         // This branch must never reach pose application or path ownership.
         if (override_value()!=0) return stop(true);
@@ -138,18 +179,18 @@ void LiveFlight::tick(Clock::time_point now) {
             if (now-received_>seconds(3) && now>grace_) return stop(true);
             const double north=XPLMGetDatad(latitude_)-frame_.lat;
             const double east=std::remainder(XPLMGetDatad(longitude_)-frame_.lon,360.)*std::cos(rad*frame_.lat);
-            if (!player_is_b738() || XPLMGetDatai(paused_) || now-received_>milliseconds(350) ||
+            if (current!=player_ || flags || XPLMGetDatai(paused_) || now-received_>milliseconds(350) ||
                 std::hypot(north,east)>(frame_.ops.ground ? 8./111195. : .004) || !route_.aligned(frame_)) return;
             if (!route_.acquire()) return stop(true);
             owned_=true;
             placing_=false;
         }
-        if (!player_is_b738() || XPLMGetDatai(paused_) || now-received_>milliseconds(500) ||
+        if (XPLMGetDatai(paused_) || now-received_>milliseconds(500) ||
             !weather_.apply(frame_,now) || !route_.apply(frame_,now)) return stop(true);
         sample_terrain(now);
         return;
     }
-    if (!player_is_b738() || XPLMGetDatai(paused_)) return stop(true);
+    if (XPLMGetDatai(paused_)) return stop(true);
     if (placing_) {
         // Scene loading can stall callbacks. Require fresh data after a stall,
         // giving the server time to observe that telemetry has resumed.
@@ -193,7 +234,7 @@ bool LiveFlight::apply(double dt) {
         info.structSize=sizeof(info);
         if (!probe_ || XPLMProbeTerrainXYZ(probe_,float(p[0]),float(p[1]+6000),float(p[2]),&info)!=xplm_ProbeHitTerrain)
             return false;
-        // Approximate stock aircraft reference height above the runway.
+        // Approximate 737-800 reference height above the runway.
         const double offset=(info.locationY+2.5-p[1])*frame_.terrain;
         p[1]+=offset;
         q[1]+=offset;
@@ -219,8 +260,8 @@ void LiveFlight::stop(bool failed) {
     if (!active()) return;
     if (!XPLMGetDatai(paused_)) XPLMCommandOnce(pause_);
     weather_.restore();
-    if (frame_.physics) route_.release(player_is_b738());
-    else cockpit_.restore(owned_ && player_is_b738() && override_value()==1);
+    if (frame_.physics) route_.release(player()==player_);
+    else cockpit_.restore(owned_ && player()==player_ && override_value()==1);
     clearance_=-9999;sampled_={};
     if (probe_) { XPLMDestroyProbe(probe_); probe_=nullptr; }
     if (!frame_.physics && owned_ && override_value()==1) {
@@ -233,7 +274,9 @@ void LiveFlight::stop(bool failed) {
 std::string LiveFlight::telemetry() const {
     const char* state = !available_ ? "unsupported" : owned_ ? "tracking" : placing_ ? "placing" :
         override_value()!=0 ? "busy" : failed_ ? "failed" : frame_.session ? "stopped" : "ready";
+    const auto model=player();
     return std::string("|live=")+state+":"+std::to_string(frame_.session) +
-        (player_is_b738() ? ":1" : ":0") + (weather_.available()?":1":":0");
+        (model.zibo ? ":2" : model.path.empty() ? ":0" : ":1") + (weather_.available()?":1":":0") +
+        (model.zibo ? ":"+std::to_string(automation()) : "");
 }
 }

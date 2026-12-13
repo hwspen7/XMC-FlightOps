@@ -159,9 +159,9 @@ public:
         XPLMSetDataf(moment_,XPLMGetDataf(moment_)+float(o.moment));
         return true;
     }
-    std::string telemetry(bool active,bool throttle) const {
+    std::string telemetry(bool active,bool zibo,bool throttle) const {
         int leg=active && programmed_ ? XPLMGetDestinationFMSEntry():-1;
-        return "|routeFeatures="+std::to_string(1+(ready_?2:0)+(tug_?4:0))+
+        return "|routeFeatures="+std::to_string((zibo?0:1+(ready_?2:0))+(tug_?4:0))+
             "|routeLoaded="+std::to_string(active?loaded_:0)+
             "|routeDirector="+std::to_string(active?director_:0)+
             "|routeNavBits="+std::to_string(active?bits(throttle):0)+

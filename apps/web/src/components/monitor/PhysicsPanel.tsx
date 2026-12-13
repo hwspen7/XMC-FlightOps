@@ -22,7 +22,8 @@ export function PhysicsPanel({
   const caps = sim.telemetry.routeFeatures ?? 0;
   const taxi = leg.surface;
   const canTaxi = !!taxi && !!(caps & 4);
-  const canLoad = !!(caps & 1) && !!leg.fms?.length;
+  const zibo = sim.livePlugin?.ziboAutomation != null;
+  const canLoad = !zibo && !!(caps & 1) && !!leg.fms?.length;
   const t = sim.telemetry,
     plan = leg.plan;
   const initialize = t.routeCapability === 2 && setup;
@@ -90,7 +91,9 @@ export function PhysicsPanel({
                 {native ? 'LNAV, VNAV and autothrottle require simulator confirmation.' : ''}
               </p>
             )}
-            {!canLoad && <footer>Connect the updated plugin to load the FMS.</footer>}
+            {zibo ? (
+              <footer>Zibo uses experimental feedback control. Stock FMS loading and native autopilot are disabled. Verify engine, flap and brake response in X-Plane.</footer>
+            ) : !canLoad && <footer>Connect the updated plugin to load the FMS.</footer>}
             {leg.fms && (
               <details>
                 <summary>{leg.fms.length} route fixes · preview</summary>
@@ -315,7 +318,7 @@ export function FlightResult({ report: r }: { report: FlightEvidence }) {
   }
   return (
     <section className="xlf-physics xlf-report" aria-label="Last flight report">
-      <small>LAST PHYSICS FLIGHT · {r.callsign}</small>
+      <small>LAST PHYSICS FLIGHT · {r.callsign}{r.playerModel && ' · ' + r.playerModel}</small>
       <h2>
         {!r.completed
           ? 'Interrupted'

@@ -188,7 +188,7 @@ float flight_loop(float, float, int, void*) {
         const auto capture_us = std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count();
         packet += live.telemetry()+live.operations();
         packet += "|routeCapability="+std::to_string(live.route_capability())+"|routeActive="+(live.physics()?"1":"0");
-        packet += "|systemsCapability=1|systemsApplied=" + std::to_string(live.systems_applied());
+        packet += std::string("|systemsCapability=")+(live.cockpit_supported()?"1":"0")+"|systemsApplied=" + std::to_string(live.systems_applied());
         packet += "|nativeSampleTimeUs=" + std::to_string(capture_us);
         packet += "|nativeSampleSequence=" + std::to_string(++telemetry_sequence);
         packet += "|armError=";

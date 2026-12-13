@@ -338,7 +338,7 @@ export function FlightStudies({ archive, index, pick, runway, openReplay, airpor
         <header>
           <div>
             <small>
-              {r.aircraft} · {r.modes.join(' / ')} · {new Date(r.start).toISOString()} · {r.integrity}
+              {r.aircraft}{r.playerModel && ' · ' + r.playerModel} · {r.modes.join(' / ')} · {new Date(r.start).toISOString()} · {r.integrity}
             </small>
             <h2>{tool || (printing ? 'Flight engineering report' : panels[section])}</h2>
           </div>

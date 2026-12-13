@@ -557,6 +557,7 @@ export function reviewFlight(
   const reference = s.find((x) => x.reference)?.reference;
   return {
     aircraft: archive.aircraft,
+    playerModel: archive.playerModel,
     source: archive.source,
     modes,
     driven,

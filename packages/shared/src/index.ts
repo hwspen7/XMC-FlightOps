@@ -366,10 +366,30 @@ export interface LivePlugin {
   replay?: boolean;
   weather?: boolean;
   stockB738: boolean;
+  /** Zibo only. Bits 0..2 are CMD A, CMD B, A/T arm. 8 means unavailable. */
+  ziboAutomation?: number;
   session: number;
   state: 'ready' | 'busy' | 'unsupported' | 'placing' | 'tracking' | 'stopped' | 'failed';
 }
+export function playerProfile(sim: SimulatorStatus) {
+  const plugin = sim.livePlugin;
+  const status = plugin?.ziboAutomation;
+  const zibo = status != null;
+  if (sim.telemetry.aircraftIcao !== 'B738' || !plugin || plugin.stockB738 === zibo)
+    return {
+      name: 'Laminar or Zibo 737-800', zibo: false,
+      issue: 'Load a Laminar Research or Zibo 737-800 (B738) and check the installed plugin.',
+    };
+  if (!zibo) return { name: 'Laminar Research 737-800', zibo: false, issue: '' };
+  const active = ['CMD A', 'CMD B', 'A/T ARM'].filter((_, i) => status & (1 << i));
+  const issue = !Number.isInteger(status) || status < 0 || status > 7
+    ? 'Waiting for Zibo control data. Check aircraft plugin loading and version.'
+    : active.length ? 'Disengage Zibo ' + active.join(' and ') + ' before starting.' : '';
+  return { name: 'Zibo 737-800', zibo: true, issue };
+}
+
 export interface FlightEvidence {
+  playerModel?: string;
   session:number;
   callsign:string;
   departure:string;

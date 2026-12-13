@@ -85,8 +85,8 @@ public:
         return (flight_.confirmed()?2:0) | (XPLMGetDataf(inputs_[6].ref)>.95f?4:0) |
             (ownsAll()?8:0) | ((!owned_ && clear())?16:0);
     }
-    std::string telemetry(bool active) const {
-        return flight_.telemetry(active,autothrottle_ && XPLMGetDatai(autothrottle_));
+    std::string telemetry(bool active,bool zibo) const {
+        return flight_.telemetry(active,zibo,autothrottle_ && XPLMGetDatai(autothrottle_));
     }
     int capability() const { return ready_ ? (init_?2:1) : 0; }
     bool clear() const {
@@ -96,7 +96,7 @@ public:
             if (XPLMGetDatai(overrides_[i].ref)!=int(i<owned_)) return false;
         return true;
     }
-    bool initialize(const LiveFrame& f) {
+    bool initialize(const LiveFrame& f,const std::string& aircraft) {
         if(!flight_.begin(f.ops))return false;
         const auto& p=f.pilot;
         if (!clear() || !p.gear || p.throttle!=0 || p.brakes!=1 || p.roll!=0 ||
@@ -106,7 +106,8 @@ public:
         std::ostringstream json;
         json.imbue(std::locale::classic());
         json.precision(13);
-        json << R"({"aircraft":{"path":"Aircraft/Laminar Research/Boeing 737-800/b738.acf"},)"
+        // Only the local allowlisted ACF path reaches this call. No paths come from UDP.
+        json << R"({"aircraft":{"path":")" << aircraft << R"("},)"
              << R"("engine_status":{"all_engines":{"running":true}},"lle_ground_start":{"latitude":)"
              << f.lat << R"(,"longitude":)" << f.lon << R"(,"heading_true":)" << f.track << "}}";
         return init_(json.str().c_str())==0;

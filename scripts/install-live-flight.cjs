@@ -50,7 +50,7 @@ function install(root, simulator, binary) {
     throw error;
   }
   console.log('Installed',plugin,'\nBackup and restore manifest:',backup);
-  console.log('Local native output is enabled. Flight Analytics accepts X-Plane aircraft telemetry. Live and historical path control require the stock Boeing 737-800.');
+  console.log('Local native output is enabled. Flight Analytics accepts X-Plane aircraft telemetry. Live and historical path control require a Laminar Research or Zibo Boeing 737-800.');
 }
 
 async function main() {

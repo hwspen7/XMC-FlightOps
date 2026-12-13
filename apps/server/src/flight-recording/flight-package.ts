@@ -4,7 +4,7 @@ import { createGzip } from 'node:zlib';
 import { resolve } from 'node:path';
 import { settings } from '../configuration/settings';
 import { randomUUID } from 'node:crypto';
-import { archiveCrcUpdate, archiveCrcHex, type PathReference, type ControlMonitor, type SimulatorStatus } from '@xplane/shared';
+import { playerProfile, archiveCrcUpdate, archiveCrcHex, type PathReference, type ControlMonitor, type SimulatorStatus } from '@xplane/shared';
 
 // A flight package is a streaming NDJSON archive. It contains every distinct
 // telemetry snapshot seen by the gateway, not every internal simulator frame.
@@ -66,8 +66,11 @@ export class FlightPackageRecorder {
     }else if(t.receivedAt===this.lastAt)return;
     this.wasPaused=false;this.lastSequence=sequence;this.lastSourceUs=sourceUs;
     if (t.receivedAt < this.lastAt-1000) { this.finish('clock-reset'); this.preflight = []; this.preflightChars=0; this.lastAt=-1; }
-    if (this.previousAircraft && t.aircraftIcao && t.aircraftIcao !== this.previousAircraft) { this.finish('aircraft-changed'); this.preflight = []; this.preflightChars=0; }
-    this.previousAircraft = t.aircraftIcao ?? this.previousAircraft;
+    const playerModel = t.aircraftIcao === 'B738' && (plugin?.stockB738 || plugin?.ziboAutomation != null)
+      ? playerProfile(sim).name : undefined;
+    const aircraft = playerModel ?? t.aircraftIcao;
+    if (this.previousAircraft && aircraft && aircraft !== this.previousAircraft) { this.finish('aircraft-changed'); this.preflight = []; this.preflightChars=0; }
+    this.previousAircraft = aircraft ?? this.previousAircraft;
     // Archive cursor uses monotonically ordered receive-time milliseconds;
     // original receive and source clocks remain in telemetry.
     this.lastAt = Math.max(t.receivedAt,this.lastAt+1);
@@ -94,7 +97,7 @@ export class FlightPackageRecorder {
         });
         stream.on('drain', () => { if (this.stream === stream) this.blocked = false; });
         this.write({ type: 'manifest', schema: 'xmc.flight-package.v1', startedAt: this.preflight[0]?.at ?? t.receivedAt,
-          source: sim.transport ?? 'udp', aircraftIcao: t.aircraftIcao, clock: 'ordered receive epoch ms; native monotonic us retained', integrity:'crc32-jsonl',
+          source: sim.transport ?? 'udp', aircraftIcao: t.aircraftIcao, playerModel, clock: 'ordered receive epoch ms; native monotonic us retained', integrity:'crc32-jsonl',
           startReason: physics?'physics-flight':driven ? 'external-path' : t.onGround === 0 ? 'airborne-observed' : 'ground-movement', preflightSamples: this.preflight.length });
         for (const prior of this.preflight) { this.writeLine(prior.row); this.count++; }
         this.preflight = []; this.preflightChars=0;

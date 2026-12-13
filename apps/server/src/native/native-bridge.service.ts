@@ -160,7 +160,7 @@ export class NativeBridgeService implements OnModuleInit, OnModuleDestroy {
       const w=target.weather;
       if (w) fields.push(w.qnh,w.seaC,w.cloud,w.rain,...w.winds.flatMap(l=>[l.speed,l.direction]));
       const s=target.systems;
-      if(s && this.lastReport.systemsCapability===1)
+      if(s && this.livePlugin.stockB738 && this.lastReport.systemsCapability===1)
         fields.push(s.gear,s.flap,s.brake,s.spoiler,s.lights,s.throttle,s.n1,s.n2,s.thrustKN,s.flowKgS,s.iasKt);
       for (let i=3;i<fields.length;i++) fields[i]=Number(fields[i]).toFixed(i<=4?8:5);
     }

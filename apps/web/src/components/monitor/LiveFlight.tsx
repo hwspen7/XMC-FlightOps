@@ -1,7 +1,7 @@
 import {SystemsPanel} from './FlightReview';
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Radio, RefreshCw, Search, Square, Plane, CheckCircle2, Circle } from 'lucide-react';
-import type { LiveAircraft, LivePoint } from '@xplane/shared';
+import { playerProfile, type LiveAircraft, type LivePoint } from '@xplane/shared';
 import type { useControlSocket } from '../../network/useControlSocket';
 import { HistoricalFlight } from './HistoricalFlight';
 import { AviationChart } from './AviationChart';
@@ -30,10 +30,11 @@ export function LiveFlight({socket,visible}:{socket:ReturnType<typeof useControl
   const point = target ?? aircraft;
   const results = useMemo(()=>filterFlights(directory?.aircraft ?? [],query),[directory,query]);
   const tracking = live?.phase === 'tracking' || live?.phase === 'predicting';
+  const profile = playerProfile(sim);
   const checks = [
     [connected && sim.transport === 'native' && sim.telemetryFresh && !!sim.livePlugin, 'Native plugin'],
     [sim.outputEnabled,'Output enabled'],
-    [sim.telemetry.aircraftIcao === 'B738' && sim.livePlugin?.stockB738,'Laminar Research 737-800'],
+    [!profile.issue,profile.name],
     [!serverStatus.armed && sim.nativeArmed === false && sim.simPaused === false &&
       !!sim.livePlugin && !['busy','unsupported'].includes(sim.livePlugin.state), 'Controls clear'],
   ] as const;
@@ -108,6 +109,7 @@ export function LiveFlight({socket,visible}:{socket:ReturnType<typeof useControl
         <div className="xlf-heading"><h2>X-Plane 12</h2><small>{sim.livePlugin?.state.toUpperCase() ?? 'NO LIVE PLUGIN'}{sim.simPaused?' · PAUSED':''}</small></div>
         <div className="xlf-checks">{checks.map(([ok,label])=><span key={label} className={ok?'xlf-check':''}>
           {ok?<CheckCircle2 size={15}/>:<Circle size={15}/>}{label}</span>)}</div>
+        {profile.zibo && !profile.issue && <p>Zibo · CMD A, CMD B and A/T off. Cockpit estimates are display only.</p>}
         {tracking && <div className="xlf-player">
           <small>PLAYER READBACK</small>
           <p>{fmt(sim.telemetry.latitudeDegrees,5)}° / {fmt(sim.telemetry.longitudeDegrees,5)}°<br/>
@@ -121,7 +123,7 @@ export function LiveFlight({socket,visible}:{socket:ReturnType<typeof useControl
           running ? 'Keep this browser tab open. Stopping requests a simulator pause. Reload the flight before resuming.' :
           !checks[0][0] ? 'Install the updated plugin and set XPLANE_TRANSPORT=native.' :
           !sim.outputEnabled ? 'Set XPLANE_OUTPUT_ENABLED=true and restart the server.' :
-          !checks[2][0] ? 'Load the default Laminar Research Boeing 737-800. If it is loaded, update the XMC plugin.' :
+          !checks[2][0] ? profile.issue :
           sim.simPaused ? 'Simulator paused. Reload the flight before resuming. No automatic handoff.' :
           !ready ? 'Check simulator pause, motion control and other plugins using the player aircraft.' :
           'Sync moves the player aircraft. Stop requests a pause. Reload the flight before resuming.'}</p>

@@ -17,6 +17,10 @@ int paused=0, path=0, writes=0, loads=0, path_sets=0, initializations=0;
 std::string type="B738";
 const std::string stock = R"(C:\X-Plane 12\Aircraft\Laminar Research\Boeing 737-800\b738.acf)";
 std::string model=stock;
+std::string initialized;
+bool customValid=true;
+const std::string mod="Aircraft/B737-800X/b738.acf";
+const std::string mod4k="Aircraft/Extra Aircraft/B737-800X/b738_4k.acf";
 bool writable=true;
 double& position(std::string name) {return values["sim/flightmodel/position/"+name];}
 }
@@ -34,7 +38,7 @@ void XPLMGetFMSEntryInfo(int i,int*,char*,int*,int* alt,float* lat,float* lon){
 void XPLMSetDestinationFMSEntry(int i){destination=i;}
 void XPLMSetDisplayedFMSEntry(int){}
 int init_flight(const char* json){
-    assert(std::strstr(json,"lle_ground_start") && std::strstr(json,"b738.acf"));
+    initialized=json; assert(std::strstr(json,"lle_ground_start") && std::strstr(json,".acf"));
     initializations++;return 0;
 }
 void* XPLMFindSymbol(const char*){return reinterpret_cast<void*>(&init_flight);}
@@ -59,6 +63,7 @@ void XPLMSetDatavf(XPLMDataRef r,float* src,int,int n){
     assert(n==3||n==2);
     std::copy_n(src,n,weather[r].data());
 }
+int XPLMIsDataRefGood(XPLMDataRef) {return customValid;}
 int XPLMCanWriteDataRef(XPLMDataRef) {return writable;}
 int XPLMGetDataRefTypes(XPLMDataRef ref) {
     if(ref==&values["sim/cockpit2/controls/gear_handle_down"]||ref==&values["sim/cockpit2/switches/beacon_on"])return xplmType_Int;
@@ -163,7 +168,11 @@ int main(int argc,char** argv){
     };
     path=1;reject();assert(path==1);path=0;
     type="A320";reject();type="B738";
-    model="C:/X-Plane 12/Aircraft/B737-800X/b738.acf";reject();
+    model="C:/X-Plane 12/Aircraft/B737-800X/b738.acf";customValid=false;reject();customValid=true;
+    model="C:/Other/Aircraft/B737-800X/b738.acf";reject();
+    model="Aircraft/B737-800X/../other/b738.acf";reject();
+    model="Aircraft/other/b738.acf";reject();
+    model="Aircraft/B737-800X/b738.acf.bak";reject();
     model="C:/Other/Aircraft/Laminar Research/Boeing 737-800/b738.acf";reject();
     model="";reject();
     model=stock;
@@ -196,7 +205,7 @@ int main(int argc,char** argv){
     f.accept(far,false,60000,now);f.tick(now);assert(path);
     model="Aircraft/B737-800X/b738.acf";
     f.tick(now+10ms);
-    assert(!path && paused && f.telemetry()=="|live=failed:60000:0:1");
+    assert(!path && paused && f.telemetry()=="|live=failed:60000:2:1:0");
     model=stock;paused=0;
     const std::string replay="PATH|80000|80000|0|10|150|3|0|90|93|2|9|0|1";
     assert(!parse(replay+"|10") && !parse(replay+"|900|10|2|0|3|20|5|10|10|5|8|0"));
@@ -339,5 +348,40 @@ int main(int argc,char** argv){
     assert(f.physics() && f.operations().find("routeRelease=1|")!=std::string::npos);
     assert(values["sim/operation/override/override_joystick_roll"]==1);
     f.stop();
+    // Zibo retains its ACF, never writes stock cockpit channels, and
+    // cannot inherit a stock FMS transfer or a different session.
+    paused=0;
+    model="C:/X-Plane 12/"+mod;
+    LiveFlight z;z.resolve();
+    assert(z.telemetry()=="|live=ready:0:2:1:0" && !z.cockpit_supported());
+    assert(z.operations().find("|routeFeatures=4|")!=std::string::npos);
+    auto& a=values["laminar/B738/autopilot/cmd_a_status"];
+    auto& b=values["laminar/B738/autopilot/cmd_b_status"];
+    auto& at=values["laminar/B738/autopilot/autothrottle_status"];
+    a=1;b=1;at=1;
+    assert(z.telemetry()=="|live=ready:0:2:1:7");
+    z.accept(*cmd,false,10000,now);assert(!z.active());
+    a=b=at=0;
+    auto send=[&](Command c,int time){
+        c.live.session=c.live.issued=time;
+        z.accept(c,false,time,now);z.tick(now);
+    };
+    send(*cmd,120000);assert(path && z.active());
+    b=1;z.tick(now+50ms);assert(paused && !path && !z.active());b=0;paused=0;
+    send(*visual,121000);assert(!z.active() && !path && z.systems_applied()==0);
+    send(*parse(replay),122000);assert(path && z.active());
+    model=stock;z.tick(now+50ms);assert(!z.active() && paused && !path);
+    paused=0;model=mod4k;
+    send(*parse(ops),123000);assert(!z.active() && size_fms==2);
+    position("psi")=90;position("groundspeed")=0;values["sim/flightmodel/failures/onground_any"]=1;
+    values["sim/cockpit2/autopilot/servos_on"]=values["sim/cockpit2/autopilot/autothrottle_on"]=0;
+    send(*parse(pilot),124000);
+    assert(initialized.find(mod4k)!=std::string::npos && initialized.find("Laminar")==std::string::npos);
+    assert(z.physics() && !path && values["sim/operation/override/override_joystick_pitch"]);
+    at=1;z.tick(now+50ms);assert(!z.active() && paused && !values["sim/operation/override/override_joystick_pitch"]);
+    at=0;paused=0;
+    send(*parse(pilot),125000);assert(z.physics());
+    customValid=false;z.tick(now+50ms);assert(!z.active() && paused && !values["sim/operation/override/override_toe_brakes"]);
+    assert(z.telemetry()=="|live=failed:125000:2:1:8");
     std::cout<<"Live Flight lifecycle passed\n";
 }

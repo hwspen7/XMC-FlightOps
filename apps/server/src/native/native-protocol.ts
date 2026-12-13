@@ -87,9 +87,11 @@ export function parseNativeTelemetry(packet: Buffer, token: string): NativeSampl
     const key = field.slice(0, index);
     const value = field.slice(index + 1);
     if (key === 'live') {
-      const match = /^(ready|busy|unsupported|placing|tracking|stopped|failed):(0|[1-9]\d{0,12})(?::([01])(?::([01]))?)?$/.exec(value);
-      if (livePlugin || !match) return null;
+      const match = /^(ready|busy|unsupported|placing|tracking|stopped|failed):(0|[1-9]\d{0,12})(?::([012])(?::([01])(?::([0-8]))?)?)?$/.exec(value);
+      // Model 2 always includes weather and an explicit Zibo status.
+      if (livePlugin || !match || (match[3] === '2') !== (match[5] != null)) return null;
       livePlugin = { state: match[1] as NonNullable<NativeSample['livePlugin']>['state'], session: Number(match[2]), stockB738: match[3] === '1',
+        ...(match[5] != null ? {ziboAutomation: Number(match[5])} : {}),
         ...(match[4] ? {replay:true,weather:match[4]==='1'} : {}) };
       continue;
     }

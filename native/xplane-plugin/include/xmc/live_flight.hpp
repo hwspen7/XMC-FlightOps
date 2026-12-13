@@ -18,6 +18,7 @@ public:
     int route_capability() const { return route_.capability(); }
     std::string operations() const;
     bool physics() const { return active() && frame_.physics; }
+    bool cockpit_supported() const { return !player().zibo; }
     unsigned systems_applied() const { return cockpit_.applied(); }
     void accept(const Command&, bool armed, std::uint64_t utc_ms, Clock::time_point now);
     void tick(Clock::time_point now);
@@ -26,7 +27,15 @@ public:
     bool active() const { return placing_ || owned_; }
     std::string telemetry() const;
 private:
-    bool player_is_b738() const;
+    struct Player {
+        std::string path;
+        bool zibo{};
+        bool operator==(const Player&) const = default;
+    };
+    Player player_;
+    Player player() const;
+    static unsigned automation();
+    bool compatible(const LiveFrame&) const;
     int override_value() const;
     bool near_target() const;
     bool apply(double dt);

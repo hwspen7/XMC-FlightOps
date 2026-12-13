@@ -92,6 +92,20 @@ describe('Live Flight ownership and native acknowledgments',()=>{
     sim.livePlugin=null;expect(session.start(owner,row.hex)).toMatch(/plugin/);
     expect(liveFrame).not.toHaveBeenCalled();
   });
+  it('requires a ready Zibo and pins the model through buffering',async()=>{
+    const {session,owner,sim,liveFrame,advance}=harness();
+    await session.directory(owner);
+    Object.assign(sim.livePlugin!,{stockB738:false,ziboAutomation:8});
+    expect(session.start(owner,row.hex)).toContain('Waiting for Zibo');
+    sim.livePlugin!.ziboAutomation=3;
+    expect(session.start(owner,row.hex)).toContain('CMD A and CMD B');
+    sim.livePlugin!.ziboAutomation=0;
+    expect(session.start(owner,row.hex)).toBe('');
+    sim.livePlugin={stockB738:true,state:'ready',session:0};
+    await advance(1);
+    expect(session.status(owner).message).toMatch(/aircraft changed/);
+    expect(liveFrame).not.toHaveBeenCalled();
+  });
   it('buffers two positions, waits for player confirmation and stops on loss',async()=>{
     const {session,owner,sim,liveFrame,advance}=harness();
     await session.directory(owner);
@@ -127,6 +141,8 @@ describe('Live Flight ownership and native acknowledgments',()=>{
     expect(parse('tracking:123')?.livePlugin).toEqual({state:'tracking',session:123,stockB738:false});
     expect(parse('ready:0:1')?.livePlugin?.stockB738).toBe(true);
     expect(parse('ready:0:2')).toBeNull();
+    expect(parse('ready:0:2:1:0')?.livePlugin).toMatchObject({stockB738:false,ziboAutomation:0,replay:true,weather:true});
+    for(const bad of ['ready:0:2:1','ready:0:2:1:9','ready:0:1:1:0','ready:0:0:0:1'])expect(parse(bad)).toBeNull();
     expect(parse('tracking:123|live=ready:0')).toBeNull();
     expect(parse('moving:1')).toBeNull();
     expect(parse('tracking:NaN')).toBeNull();

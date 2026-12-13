@@ -1,7 +1,11 @@
 import { archiveCrcUpdate, archiveCrcHex, type FlightTelemetry, type ControlMonitor } from '@xplane/shared';
 
 export interface FlightSample { mode?:import('@xplane/shared').RecordingMode; reference?:import('@xplane/shared').PathReference; type: 'sample'; at: number; telemetry: FlightTelemetry; control: ControlMonitor; }
-export interface FlightPackage { aircraft: string; source: string; samples: FlightSample[]; complete: boolean; reason: string; integrity?: 'verified'|'legacy'|'incomplete'; totalSamples?:number; segment?:boolean; }
+function archiveModel(header:Record<string,unknown>){
+  const model=header.playerModel;
+  return header.aircraftIcao==='B738' && (model==='Laminar Research 737-800'||model==='Zibo 737-800') ? model : undefined;
+}
+export interface FlightPackage { playerModel?:string; aircraft: string; source: string; samples: FlightSample[]; complete: boolean; reason: string; integrity?: 'verified'|'legacy'|'incomplete'; totalSamples?:number; segment?:boolean; }
 export const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 function validateOrigin(sample:FlightSample) {
   const {mode,reference:r}=sample;
@@ -38,7 +42,7 @@ function parseFlightLines(lines:Iterable<string>):FlightPackage {
   }
   if(end&&header.integrity==='crc32-jsonl'&&end.crc32!==archiveCrcHex(crc))throw Error('Archive checksum mismatch');
   if (!samples.length || (end && end.samples !== samples.length)) throw Error('Missing samples or count mismatch');
-  return { aircraft: typeof header.aircraftIcao === 'string' ? header.aircraftIcao : 'UNKNOWN',
+  return { playerModel:archiveModel(header), aircraft: typeof header.aircraftIcao === 'string' ? header.aircraftIcao : 'UNKNOWN',
     source: String(header.source ?? 'unknown'), samples, complete: Boolean(end), reason: end?.reason ?? 'unfinalized',integrity:!end?'incomplete':header.integrity==='crc32-jsonl'?'verified':'legacy' };
 }
 
@@ -268,7 +272,7 @@ export async function importFlightFile(file:Blob,range?:{startMinutes:number;dur
   }
   if(end&&header?.integrity==='crc32-jsonl'&&end.crc32!==archiveCrcHex(crc))throw Error('Archive checksum mismatch');
   if(!header||!samples.length||(end&&end.samples!==totalSamples))throw Error('No samples in selected interval or archive count mismatch');
-  return {aircraft:typeof header.aircraftIcao==='string'?header.aircraftIcao:'UNKNOWN',source:String(header.source??'unknown'),samples,complete:Boolean(end),reason:end?.reason??'unfinalized',totalSamples,segment:Boolean(range),integrity:!end?'incomplete':header.integrity==='crc32-jsonl'?'verified':'legacy'};
+  return {playerModel:archiveModel(header),aircraft:typeof header.aircraftIcao==='string'?header.aircraftIcao:'UNKNOWN',source:String(header.source??'unknown'),samples,complete:Boolean(end),reason:end?.reason??'unfinalized',totalSamples,segment:Boolean(range),integrity:!end?'incomplete':header.integrity==='crc32-jsonl'?'verified':'legacy'};
 }
 export function dataQuality(s:readonly FlightSample[]){
   let gaps=0,maxGap=0,missingPosition=0,missingControl=0,covered=0;

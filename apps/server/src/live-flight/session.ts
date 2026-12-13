@@ -1,5 +1,5 @@
 import { FlightAudit, stopped, saveEvidence } from './evidence';
-import type { FlightEvidence } from '@xplane/shared';
+import { playerProfile, type FlightEvidence } from '@xplane/shared';
 import { onlineSearch, onlineTrack, type ProviderResult } from './flight-provider';
 import { RoutePilot, onRunway, initialInputs, measured, FlightRoute, delta } from './route';
 import { buildFms, RouteExecution } from './execution';
@@ -28,8 +28,8 @@ function blocked(sim: SimulatorStatus): string {
   if (sim.transport !== 'native' || !sim.outputEnabled)
     return 'Enable native transport and simulator output.';
   if (!sim.telemetryFresh || !sim.livePlugin) return 'Waiting for the Live Flight plugin.';
-  if (sim.telemetry.aircraftIcao !== 'B738' || !sim.livePlugin.stockB738)
-    return 'Load the default Laminar Research Boeing 737-800 (B738) and check the installed plugin.';
+  const profile = playerProfile(sim);
+  if (profile.issue) return profile.issue;
   if (sim.nativeArmed !== false || sim.simPaused !== false)
     return 'Disarm motion control and unpause X-Plane.';
   if (['busy', 'unsupported'].includes(sim.livePlugin.state))
@@ -145,7 +145,7 @@ export class LiveSession {
       return 'Waiting for the previous sync to stop.';
     this.message = '';
     const selected = { ...reconstruct(leg.points, at), hex, callsign, registration };
-    const run = newRun(client, selected);
+    const run = newRun(client, selected, sim);
     const path = weather
       ? leg.points.map((p) => {
           if (p.ground || p.heading != null) return p;
@@ -200,6 +200,8 @@ export class LiveSession {
       native = request.native === true,
       fms = request.fms === true,
       features = t.routeFeatures ?? 0;
+    if (playerProfile(sim).zibo && (fms || native))
+      return 'Zibo uses feedback flight only. Disable stock FMS loading and native autopilot.';
     if (ground && (!(features & 4) || !leg.info.surface))
       return 'No compatible taxi route or pushback support.';
     if (native && (!fms || !(features & 2)))
@@ -220,7 +222,7 @@ export class LiveSession {
     const pilot = new RoutePilot(leg.points, plan, native);
     if (pilot.path.points.length < 4) return 'Too few consistent airborne fixes for physics flight.';
     const selected = { ...pilot.path.sample(0), callsign, registration, hex };
-    const run = newRun(client, selected);
+    const run = newRun(client, selected, sim);
     run.source = selected;
     run.playback = { leg, path: leg.points, at: selected.at, rate: 1, paused: false, weather };
     const execution = new RouteExecution(
@@ -243,6 +245,7 @@ export class LiveSession {
       audit: new FlightAudit(execution, callsign, run.started),
       command: { start, initialize, inputs: initialInputs(), ops },
     };
+    run.route.audit.report.playerModel = playerProfile(sim).name;
     this.message = '';
     this.run = run;
     this.tick();
@@ -308,7 +311,7 @@ export class LiveSession {
     if (['tracking', 'placing'].includes(sim.livePlugin!.state))
       return 'Waiting for the previous sync to stop.';
     this.message = '';
-    this.run = newRun(client, aircraft);
+    this.run = newRun(client, aircraft, sim);
     this.tick();
     return '';
   }
@@ -421,6 +424,9 @@ export class LiveSession {
       const error =
         placing && run.route?.command.initialize && plugin?.state === 'placing' ? '' : blocked(sim);
       if (error) return this.stop(error);
+      if (plugin && (plugin.stockB738 || plugin.ziboAutomation != null) &&
+          run.zibo !== (plugin.ziboAutomation != null))
+        return this.stop('Player aircraft changed. Select the flight again.');
       if (
         plugin &&
         run.session &&
@@ -520,9 +526,10 @@ export class LiveSession {
   }
 }
 
-function newRun(owner: object, selected: LiveAircraft) {
+function newRun(owner: object, selected: LiveAircraft, sim: SimulatorStatus) {
   return {
     owner,
+    zibo: playerProfile(sim).zibo,
     selected,
     sent: new Map<number, LivePoint>(),
     endTime: 0,

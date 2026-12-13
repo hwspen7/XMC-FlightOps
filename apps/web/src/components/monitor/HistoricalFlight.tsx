@@ -3,7 +3,7 @@ import { FlightCatalog } from './FlightCatalog';
 import { FlightReview, SystemsPanel, RouteProfile } from './FlightReview';
 import { useEffect, useState, type ReactNode } from 'react';
 import { CheckCircle2, Circle, History, Pause, Play, Square } from 'lucide-react';
-import type { FlightLeg, LivePoint } from '@xplane/shared';
+import { playerProfile, type FlightLeg, type LivePoint } from '@xplane/shared';
 import type { useControlSocket } from '../../network/useControlSocket';
 import { AviationChart } from './AviationChart';
 
@@ -73,6 +73,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
         : p
           ? state(p)
           : '';
+  const profile = playerProfile(sim);
   const ready = checks.every(([ok]) => ok) && sim.livePlugin?.replay;
   const busy = pending || loading || active;
   const canControl = owner && live?.phase === 'tracking';
@@ -377,6 +378,8 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               );
             })}
           </div>
+          {sim.telemetryFresh && profile.issue && <p role="alert">{profile.issue}</p>}
+          {profile.zibo && !profile.issue && <p>Zibo · CMD A, CMD B and A/T off. Replay drives the aircraft path only.</p>}
           <div className="xlf-weather">
             <h2>Route weather</h2>
             {!active && (
@@ -412,7 +415,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
             </footer>
           </div>
           {leg && leg.route?.aircraft !== 'B738' && (
-            <p>Analysis only. Stock B738 replay requires a matching flight.</p>
+            <p>Analysis only. B738 replay requires a matching flight.</p>
           )}
           {weather && !sim.livePlugin?.weather && (
             <p role="alert">Weather controls unavailable. Check the plugin or use simulator weather.</p>
@@ -429,7 +432,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
           )}
           {!busy && leg?.route?.aircraft === 'B738' && (
             <PhysicsPanel
-              key={leg.id}
+              key={leg.id + profile.name}
               leg={leg}
               sim={sim}
               ready={!!ready && (!weather || !!sim.livePlugin?.weather)}
