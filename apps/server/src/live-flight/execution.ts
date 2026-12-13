@@ -79,14 +79,14 @@ export class RouteExecution {
   constructor(
     readonly flight: RoutePilot,
     readonly fms: RouteFix[],
-    readonly surface?: SurfacePlan,
+    readonly surface?: Partial<SurfacePlan>,
     readonly cockpitSync = false,
   ) {
     const r = flight.plan.departure;
-    this.start = surface
+    this.start = surface?.outbound
       ? { ...r, ...surface.outbound.nodes[0], course: surface.outbound.heading }
       : { ...r, ...station(r, 55) };
-    if (surface) this.driver = new SurfaceDriver(surface.outbound, true);
+    if (surface?.outbound) this.driver = new SurfaceDriver(surface.outbound, true);
     if (surface || fms.length || cockpitSync) {
       this.ops = {
         count: fms.length,
@@ -98,7 +98,7 @@ export class RouteExecution {
         tow: 0,
         moment: 0,
         park: false,
-        ground: !!surface,
+        ground: !!(surface?.outbound || surface?.inbound),
         ...(cockpitSync ? { mcp: true, headingTrue: this.start.course, verticalFpm: 0 } : {}),
       };
     }
@@ -283,7 +283,7 @@ export class RouteExecution {
                   ? 'Requesting native AP'
                   : 'Feedback control';
     }
-    if (this.surface && p.stage === 'Rollout') {
+    if (this.surface?.inbound && p.stage === 'Rollout') {
       const a = f.plan.arrival,
         speed = p.actual.speedMps;
       const station = offset(a, p.actual, a.course).along;
@@ -306,7 +306,7 @@ export class RouteExecution {
       this.exitTime += dt;
       if (this.exitTime > 360) throw Error('Runway exit tracking timed out.');
       if (!p.actual.ground) throw Error('Runway contact lost during deceleration.');
-      if (gap < -10 || (gap < 22 && speed > 8)) throw Error('Taxi exit missed. Stopping the session.');
+      if (gap < -10 || (gap < 22 && speed > 8)) throw Error('No reachable verified runway exit. Flight stopped before unsafe turn.');
       if (speed < 7) {
         this.inputs.spoiler = 0;
         this.inputs.brakes = clip((speed - 4) * 0.3, 0, 1);
@@ -316,7 +316,7 @@ export class RouteExecution {
       }
       this.progress.inputs = { ...this.inputs };
       this.progress.stage = 'Rollout · taxi exit';
-      if (gap < 16 && speed <= 6) {
+      if (gap >= -5 && gap < 8 && speed <= 4) {
         this.inbound = true;
         this.driver = new SurfaceDriver(this.chosenExit, false);
       }
@@ -324,7 +324,7 @@ export class RouteExecution {
     return target;
   }
   get gate() {
-    return this.chosenExit?.gate ?? this.surface?.inbound.gate;
+    return this.chosenExit?.gate ?? this.surface?.inbound?.gate;
   }
   update(t: FlightTelemetry, dt: number) {
     const target = this.next(t, clip(dt, 0, 0.2));

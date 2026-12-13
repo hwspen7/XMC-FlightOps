@@ -25,6 +25,7 @@ class FlightAudit {
             message: '',
             completed: false,
             ground: !!pilot.surface,
+            surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
             parking: false,
             fmsExpected: pilot.fms.length,
             verified: false,
@@ -65,6 +66,11 @@ class FlightAudit {
             r.verified = true;
         if (p.releaseReason)
             r.nativeRelease = p.releaseReason;
+        if (['Taxi in','Docking','Verifying parking brake','Parked'].includes(p.stage)) {
+            r.taxiSamples = (r.taxiSamples ?? 0) + 1;
+            r.maxTaxiSpeedKt = Math.max(r.maxTaxiSpeedKt ?? 0, t.groundSpeedKnots ?? 0);
+            r.arrivalGate = p.gate ?? r.arrivalGate;
+        }
         if (p.stage === 'Parked' && t.onGround === 1 && (t.routeChecks ?? 0) & 4)
             r.parking = true;
         if (!p.actual.ground && p.clearanceM != null) {
@@ -97,7 +103,7 @@ class FlightAudit {
             this.flag('Flight interrupted');
         if (!r.touchdown)
             this.flag('Touchdown bracket unavailable');
-        if (r.ground && !r.parking)
+        if (this.pilot.surface?.inbound && !r.parking)
             this.flag('Parking unconfirmed');
         if (r.nativeRequested && r.nativeSeconds === 0)
             this.flag('No sustained native capture');

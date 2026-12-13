@@ -177,7 +177,7 @@ class LiveSession {
             return 'Waiting for plugin stop confirmation.';
         if (this.active || this.loading.has(client))
             return 'Another request or flight is in progress.';
-        if ([request.ground, request.fms, request.native, request.initialize, request.weather].some((v) => v !== undefined && typeof v !== 'boolean'))
+        if ([request.ground, request.departureTaxi, request.arrivalTaxi, request.fms, request.native, request.initialize, request.weather].some((v) => v !== undefined && typeof v !== 'boolean'))
             return 'Invalid route options.';
         const leg = this.archives.get(client)?.find((l) => l.info.id === request.id);
         if (!leg || !this.isPaired(client) || leg.info.route?.aircraft !== 'B738')
@@ -201,15 +201,17 @@ class LiveSession {
         if (initialize && t.routeCapability !== 2)
             return 'Runway initialization unavailable. Line up at ' + plan.departure.name + '.';
         const stock = !(0, shared_1.playerProfile)(sim).zibo;
-        const ground = request.ground === true, native = request.native === true,
+        const ground = request.departureTaxi === true || (request.departureTaxi === undefined && request.ground === true),
+          arrivalTaxi = request.arrivalTaxi === true || (request.arrivalTaxi === undefined && request.ground === true), native = request.native === true,
           fms = request.fms === true || (stock && request.fms !== false && !!leg.info.fms?.length),
           features = t.routeFeatures ?? 0;
         const cockpitSync = stock && t.routeMcpReady === 1;
         if (stock && !cockpitSync) return 'Install the matching protocol 5 MCP interface for the Laminar 737-800.';
         if ((0, shared_1.playerProfile)(sim).zibo && (fms || native))
             return 'Zibo uses feedback flight only. Disable stock FMS loading and native autopilot.';
-        if (ground && (!(features & 4) || !leg.info.surface))
-            return 'No compatible taxi route or pushback support.';
+        const surface = leg.info.surfaceOptions ?? leg.info.surface;
+        if (ground && (!(features & 4) || !surface?.outbound)) return 'Departure taxi unavailable: ' + (leg.info.surfaceOptions?.departureError ?? 'No compatible route or pushback support.');
+        if (arrivalTaxi && (!(features & 4) || !surface?.inbound)) return 'Arrival taxi unavailable: ' + (leg.info.surfaceOptions?.arrivalError ?? 'No compatible arrival route.');
         if (native && (!fms || !(features & 2)))
             return 'Native guidance requires permission to load the FMS and available servos.';
         if (fms && (!(features & 1) || !leg.info.fms?.length))
@@ -234,7 +236,7 @@ class LiveSession {
         const run = newRun(client, selected, sim);
         run.source = selected;
         run.playback = { leg, path: leg.points, at: selected.at, rate: 1, paused: false, weather };
-        const execution = new execution_1.RouteExecution(pilot, fms ? leg.info.fms : [], ground ? leg.info.surface : undefined, cockpitSync);
+        const execution = new execution_1.RouteExecution(pilot, fms ? leg.info.fms : [], ground || arrivalTaxi ? { outbound: ground ? surface?.outbound : undefined, inbound: arrivalTaxi ? surface?.inbound : undefined, alternatives: arrivalTaxi ? surface?.alternatives : undefined } : undefined, cockpitSync);
         const { start, ops } = execution;
         if (ground &&
             !initialize &&
@@ -248,6 +250,8 @@ class LiveSession {
             audit: new evidence_1.FlightAudit(execution, callsign, run.started),
             command: { start, initialize, inputs: (0, route_1.initialInputs)(), ops },
         };
+        run.route.audit.report.sceneryCoverage = leg.info.sceneryCoverage;
+        run.route.audit.report.weatherSource = weather ? 'historical' : 'simulator';
         run.route.audit.report.playerModel = (0, shared_1.playerProfile)(sim).name;
         this.message = '';
         this.run = run;
@@ -475,7 +479,7 @@ class LiveSession {
                 diag.blockedCommands = sim.telemetry.routeBlockedCommands ?? 0;
                 const safeCommand = (!pilot.progress || ['Preparing','Loading FMS'].includes(pilot.progress.stage)) &&
                   command.inputs.throttle === 0 && command.inputs.brakes === 1 && command.inputs.gear === 1 &&
-                  !command.ops?.ground && !command.ops?.engage && !command.ops?.tow;
+                  !command.ops?.engage && !command.ops?.tow && !command.ops?.moment && !command.ops?.park;
                 diag.peakNativeLoopGapMs = Math.max(diag.peakNativeLoopGapMs ?? 0, sim.telemetry.routeLoopGapMs ?? 0);
                 diag.peakNativeCommandGapMs = Math.max(diag.peakNativeCommandGapMs ?? 0, sim.telemetry.routeCommandGapMs ?? 0);
                 diag.peakNativeLoopWorkUs = Math.max(diag.peakNativeLoopWorkUs ?? 0, sim.telemetry.routeLoopWorkUs ?? 0);
@@ -545,7 +549,7 @@ class LiveSession {
                   }
                   command.inputs = { ...pilot.inputs };
                   if (pilot.finished)
-                    return this.stop(pilot.surface
+                    return this.stop(pilot.surface?.inbound
                       ? 'Route complete. Parked at ' + pilot.gate + '. Reload before resuming.'
                       : 'Route complete. Aircraft stopped on runway. Reload before resuming.');
                 }

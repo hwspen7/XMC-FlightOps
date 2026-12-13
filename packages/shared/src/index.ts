@@ -374,6 +374,8 @@ export interface HistoricalWeather {
 }
 export interface FlightLeg {
   surface?:SurfacePlan;
+  surfaceOptions?: { outbound?: SurfaceLeg; inbound?: SurfaceLeg; alternatives?: SurfaceLeg[]; departureError?: string; arrivalError?: string };
+  sceneryCoverage?: { checked: number; missing: string[]; scope: string };
   surfaceError?:string;
   fms?:RouteFix[];
   plan?:RoutePlan;
@@ -465,6 +467,12 @@ export interface FlightEvidence {
   maxAckMs:number;
   ground:boolean;
   parking:boolean;
+  surfaceMode?: 'runway-to-runway' | 'runway-to-gate' | 'gate-to-runway' | 'gate-to-gate';
+  arrivalGate?: string;
+  taxiSamples?: number;
+  maxTaxiSpeedKt?: number;
+  sceneryCoverage?: FlightLeg['sceneryCoverage'];
+  weatherSource?: 'historical' | 'simulator';
   fmsExpected:number;
   verified:boolean;
   nativeRequested:boolean;

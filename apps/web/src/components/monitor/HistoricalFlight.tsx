@@ -411,7 +411,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                 Open-Meteo
               </a>{' '}
               · CC BY 4.0 · Loading sends route samples and dates. Weather replaces regional settings during
-              replay.
+              replay or physics flight. Historical weather is optional and independent of installed scenery.
             </footer>
           </div>
           {leg && leg.route?.aircraft !== 'B738' && (

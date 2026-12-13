@@ -111,37 +111,54 @@ const roots = new Map<string, Promise<string[]>>();
 export async function addSurface(info: FlightLeg, points: LivePoint[]) {
   if (!info.plan) return;
   const root = process.env.XMC_SIM_ROOT;
+  const options: NonNullable<FlightLeg['surfaceOptions']> = {};
+  info.surfaceOptions = options;
   if (!root) {
     info.surfaceError = 'Set the simulator folder with the installer to load taxi routes.';
+    options.departureError = options.arrivalError = info.surfaceError;
     return;
   }
+  const message = (e: unknown) => e instanceof Error && !('code' in e) ? e.message : 'Unable to read local airport scenery.';
   try {
     if (!roots.has(root)) roots.set(root, scenery(root));
     const files = await roots.get(root)!;
     const { departure, arrival } = info.plan;
-    const leg = async (r: RouteRunway, out: boolean) =>
-      groundPlan(await airport(r.name.split(' ')[0], files), r, out, points[out ? 0 : points.length - 1]);
-    const outbound = await leg(departure, true),
-      inbound = await leg(arrival, false);
-    info.surface = { outbound, inbound };
-    const text = await airport(arrival.name.split(' ')[0], files);
-    const alternatives: SurfaceLeg[] = [];
-    let last = inbound;
-    for (let i = 0; i < 3; i++) {
-      const start = offset(arrival, last.nodes[0], arrival.course).along + 100;
-      if (start > arrival.length - 80) break;
-      try {
-        last = groundPlan(text, arrival, false, points[points.length - 1], start);
-      } catch {
-        break;
+    try {
+      options.outbound = groundPlan(await airport(departure.name.split(' ')[0], files), departure, true, points[0]);
+    } catch (e) { options.departureError = message(e); }
+    try {
+      const text = await airport(arrival.name.split(' ')[0], files);
+      options.inbound = groundPlan(text, arrival, false, points[points.length - 1]);
+      options.alternatives = [];
+      let last = options.inbound;
+      for (let i = 0; i < 12; i++) {
+        const start = offset(arrival, last.nodes[0], arrival.course).along + 50;
+        if (start > arrival.length - 80) break;
+        try { last = groundPlan(text, arrival, false, points[points.length - 1], start); }
+        catch { break; }
+        options.alternatives.push(last);
       }
-      alternatives.push(last);
-    }
-    info.surface.alternatives = alternatives;
+    } catch (e) { options.arrivalError = message(e); }
+    if (options.outbound && options.inbound) info.surface = { outbound: options.outbound, inbound: options.inbound, alternatives: options.alternatives };
+    info.surfaceError = [options.departureError, options.arrivalError].filter(Boolean).join(' · ') || undefined;
   } catch (e) {
-    info.surfaceError =
-      e instanceof Error && !('code' in e) ? e.message : 'Unable to read local airport scenery.';
+    info.surfaceError = options.departureError = options.arrivalError = message(e);
   }
+  const tiles = new Map<string, { lat: number; lon: number }>();
+  for (const point of points) {
+    const lat = Math.floor(point.lat), lon = Math.floor(point.lon);
+    tiles.set(lat + ',' + lon, { lat, lon });
+  }
+  const signed = (x: number, width: number) => (x < 0 ? '-' : '+') + String(Math.abs(x)).padStart(width, '0');
+  const missing: string[] = [];
+  const samples = [...tiles.values()].slice(0, 512);
+  for (const {lat,lon} of samples) {
+    const tile = signed(lat,2)+signed(lon,3);
+    const folder = signed(Math.floor(lat/10)*10,2)+signed(Math.floor(lon/10)*10,3);
+    const file = join(root,'Global Scenery','X-Plane 12 Global Scenery','Earth nav data',folder,tile+'.dsf');
+    if (!(await stat(file).catch(() => null))?.isFile()) missing.push(tile);
+  }
+  info.sceneryCoverage = { checked: samples.length, missing, scope: 'Installed default base DSF samples only; ocean/custom scenery may be valid without a default file.' };
 }
 
 type Gate = SurfacePoint & { heading: number; name: string };
@@ -155,7 +172,7 @@ export function groundPlan(
   r: RouteRunway,
   out: boolean,
   record: LivePoint,
-  minimumExit = 1300,
+  minimumExit = 900,
 ): SurfaceLeg {
   const nodes = new Map<string, SurfacePoint>(),
     graph = new Map<string, Edge[]>(),

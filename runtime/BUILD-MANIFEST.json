@@ -90,13 +90,13 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 5156,
-      "zipCrc32": "92f3bde2"
+      "bytes": 5650,
+      "crc32": "25a9bfcc"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
-      "bytes": 15743,
-      "crc32": "218963e9"
+      "bytes": 15847,
+      "crc32": "f718de34"
     },
     {
       "path": "apps/server/dist/live-flight/flight-provider.js",
@@ -120,8 +120,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
-      "bytes": 32428,
-      "crc32": "a1faca37"
+      "bytes": 33336,
+      "crc32": "6762ef65"
     },
     {
       "path": "apps/server/dist/live-flight/source.js",
@@ -130,8 +130,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/surface.js",
-      "bytes": 18107,
-      "zipCrc32": "fb20daa4"
+      "bytes": 19347,
+      "crc32": "60a3a1cb"
     },
     {
       "path": "apps/server/dist/live-flight/systems.js",
@@ -295,7 +295,7 @@
   ],
   "nativeSourceCommit": "256f2811162ac5b28c2d46ba9719a5dd5e0b2823",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 5 cockpit MCP targets and verified FMS sequencing, matched Windows and web runtime required.",
+  "serverUpdate": "Independent departure/arrival taxi modes, partial scenery route diagnostics and flight evidence; matching web runtime publication required.",
   "requiredFeedbackProtocol": 5,
   "feedbackProtocol": 5,
   "webSourceCommit": "256f2811162ac5b28c2d46ba9719a5dd5e0b2823"

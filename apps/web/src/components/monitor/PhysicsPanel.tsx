@@ -13,15 +13,17 @@ export function PhysicsPanel({
   leg: FlightLeg;
   sim: SimulatorStatus;
   ready: boolean;
-  launch: (options: { initialize: boolean; ground: boolean; native: boolean; fms: boolean }) => void;
+  launch: (options: { initialize: boolean; ground: boolean; departureTaxi: boolean; arrivalTaxi: boolean; native: boolean; fms: boolean }) => void;
 }) {
   const [setup, setSetup] = useState(false);
   const [ground, setGround] = useState(false),
+    [arrivalTaxi, setArrivalTaxi] = useState(false),
     [native, setNative] = useState(false),
     [fms, setFms] = useState(true);
   const caps = sim.telemetry.routeFeatures ?? 0;
-  const taxi = leg.surface;
-  const canTaxi = !!taxi && !!(caps & 4);
+  const taxi = leg.surfaceOptions ?? leg.surface;
+  const canTaxi = !!taxi?.outbound && !!(caps & 4);
+  const canArrival = !!taxi?.inbound && !!(caps & 4);
   const zibo = sim.livePlugin?.ziboAutomation != null;
   const canLoad = !zibo && !!(caps & 1) && !!leg.fms?.length;
   const t = sim.telemetry,
@@ -116,11 +118,19 @@ export function PhysicsPanel({
                   setSetup(false);
                 }}
               />
-              Gate to gate
+              Departure taxi (gate to runway)
             </label>
-            {taxi ? (
+            <label>
+              <input type="checkbox" disabled={!canArrival} checked={arrivalTaxi && canArrival} onChange={e=>setArrivalTaxi(e.target.checked)} />
+              Arrival taxi (runway to gate)
+            </label>
+            <p>{ground ? 'Gate' : 'Runway'} to {arrivalTaxi ? 'gate' : 'runway'}</p>
+            {leg.surfaceOptions?.departureError && <footer>Departure: {leg.surfaceOptions.departureError}</footer>}
+            {leg.surfaceOptions?.arrivalError && <footer>Arrival: {leg.surfaceOptions.arrivalError}</footer>}
+            {leg.sceneryCoverage && <footer>Default scenery tiles: {leg.sceneryCoverage.checked-leg.sceneryCoverage.missing.length}/{leg.sceneryCoverage.checked} present. {leg.sceneryCoverage.scope} {leg.sceneryCoverage.missing.slice(0,12).join(' ')}</footer>}
+            {taxi?.outbound || taxi?.inbound ? (
               <div className="xlf-taxi">
-                {[taxi.outbound, taxi.inbound].map((l, i) => (
+                {[taxi.outbound, taxi.inbound].map((l, i) => l && (
                   <div key={i}>
                     <small>
                       {i ? 'PARK' : 'PUSHBACK'} · {l.gate}
@@ -141,7 +151,7 @@ export function PhysicsPanel({
           </div>
           <p>
             {ground
-              ? 'Start at ' + taxi?.outbound.gate + ' or load the gate below.'
+              ? 'Start at ' + taxi?.outbound?.gate + ' or load the gate below.'
               : 'Line up at the departure threshold or use automatic setup if available.'}
           </p>
           {t.routeCapability === 2 && (
@@ -155,10 +165,10 @@ export function PhysicsPanel({
           <button
             className="xlf-start"
             disabled={
-              !ready || !!issue || (ground && !canTaxi) || (native && !(caps & 2))
+              !ready || !!issue || (ground && !canTaxi) || (arrivalTaxi && !canArrival) || (native && !(caps & 2))
             }
             onClick={() => {
-              launch({ initialize, ground, native: native && canLoad, fms: fms && canLoad });
+              launch({ initialize, ground: false, departureTaxi: ground, arrivalTaxi, native: native && canLoad, fms: fms && canLoad });
               setSetup(false);
             }}
           >
