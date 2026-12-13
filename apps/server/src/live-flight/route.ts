@@ -503,7 +503,7 @@ export class RoutePilot {
     const wind=t.windSpeedKnots,windFrom=t.windFromTrueDegrees;
     const observedHeadwind=wind!=null&&windFrom!=null&&Number.isFinite(wind+windFrom)?wind*Math.cos((windFrom-arrival.course)*rad):NaN;
     const loss=disturbanceStep(this.windGuard,dt,ias,observedHeadwind,reference,p.climbMps,this.final&&!this.touchdown&&agl<300);
-    const verticalLoss=verticalDisturbanceStep(this.verticalDisturbance,dt,p.climbMps,-gs*Math.tan(3*rad),this.final&&!this.touchdown&&!this.flare&&agl<300&&agl>25);
+    const verticalLoss=verticalDisturbanceStep(this.verticalDisturbance,dt,p.climbMps,-gs*Math.tan(3*rad),this.final&&!this.touchdown&&agl<300&&agl>25);
     // The projected path is intentionally allowed to meet the arrival
     // runway. Treat early contact projections separately from that flare.
     const projected = t.routeClearance;
@@ -664,7 +664,7 @@ export class RoutePilot {
     const approach = !missed && (this.final || remaining < 33000);
     // Estimate the IAS demanded by the recorded ground speed using the current
     // wind and simulator TAS/IAS ratio. Never copy archived throttle or N1.
-    const headwind = (t.windSpeedKnots ?? 0) * Math.cos(((t.windFromTrueDegrees ?? course) - course) * rad);
+    const headwind = t.windSpeedKnots!=null&&Number.isFinite(t.windSpeedKnots)&&t.windSpeedKnots>=0&&t.windFromTrueDegrees!=null&&Number.isFinite(t.windFromTrueDegrees)?t.windSpeedKnots*Math.cos((t.windFromTrueDegrees-course)*rad):0;
     const ratio =
       t.trueAirspeedKnots && t.trueAirspeedKnots > 70 ? clamp(ias / t.trueAirspeedKnots, 0.35, 1.15) : 1;
     const desired = (ahead.speedMps * kt + headwind) * ratio;

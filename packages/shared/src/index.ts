@@ -536,7 +536,15 @@ export interface RunwayMeasurement {
 export interface RunwayEvidence {
  takeoff?:RunwayMeasurement; landing?:RunwayMeasurement; continuityBreaks:number; rejected:number;
 }
+export interface WeatherQuality {
+ samples:number; seconds:number; invalidSamples:number; continuityBreaks:number;
+ minHeadwindKt:number|null; maxHeadwindKt:number|null; minCrosswindKt:number|null; maxCrosswindKt:number|null;
+ maxWindVectorRateKtS:number; maxIasErrorKt:number; maxSinkFpm:number;
+ disturbance?:{triggerClock:number;minAglFt:number;positiveClimbSeconds:number;rejoined:boolean;continuousSeconds:number;gaps:number};
+ verdict:LandingQualification;
+}
 export interface FlightQuality {
+ weatherQuality?:WeatherQuality;
  runwayPerformance?:RunwayEvidence;
  performanceTrace?:PerformanceTrace;
  fuelPlan?:{initial:FuelPlan;latest:FuelPlan;observedBurnKg:number|null};

@@ -1,6 +1,7 @@
 import { screenResponse } from './gain-screening';
 import { ControlReadbackAudit } from './control-readback';
 import { HandlingAudit } from './handling-audit';
+import { WeatherAudit } from './weather-audit';
 import { PerformanceRecorder } from './performance-model';
 import { RunwayAudit } from './runway-audit';
 import { CoupledIdentifier } from './coupled-identification';
@@ -22,6 +23,7 @@ export class FlightAudit {
   private readonly responseIdentifier=new ResponseIdentifier();
   private readonly controlReadback=new ControlReadbackAudit();
   private readonly handling=new HandlingAudit();
+  private readonly weatherAudit=new WeatherAudit();
   private readonly performance=new PerformanceRecorder();
   private readonly runwayAudit=new RunwayAudit();
   private readonly coupledIdentifier=new CoupledIdentifier();
@@ -78,6 +80,7 @@ export class FlightAudit {
     this.coupledIdentifier.observe(t);
     const quality=r.flightQuality!;
     this.handling.observe(t,p);
+    this.weatherAudit.observe(t,p,this.pilot.flight.plan.arrival.course);
     this.performance.observe(t,p);
     this.runwayAudit.observe(t,p,this.pilot.flight.plan.departure,this.pilot.flight.plan.arrival);
     if(p.fuelPlan){
@@ -269,6 +272,7 @@ export class FlightAudit {
       quality.responseIdentification.gainScreening=screenResponse(quality.responseIdentification);
       quality.performanceTrace=this.performance.report;
       quality.runwayPerformance=this.runwayAudit.report;
+      quality.weatherQuality=this.weatherAudit.finish(r.completed);
       quality.handling=this.handling.finish(r.completed);
       quality.landingQualification=qualifyLanding(quality,r.completed);
       if(!quality.touchdown)quality.warnings.push('No continuous touchdown quality bracket');
