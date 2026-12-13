@@ -229,6 +229,32 @@ export function measured(t: FlightTelemetry, at: number, managed = false): LiveP
 
 // Simulator-only feedback controller. The archived flight defines a spatial
 // corridor. X-Plane supplies motion, engine response, energy and ground contact.
+export function smoothTarget(state:{value:number;rate:number}, demand:number, dt:number, rate:number, accel:number, lag:number) {
+    if (!(dt > 0)) return state.value;
+    const desired = Math.max(-rate, Math.min(rate, (demand-state.value)/lag));
+    state.rate = Math.max(state.rate-accel*dt,Math.min(state.rate+accel*dt,desired));
+    state.value += state.rate*dt;
+    return state.value;
+}
+export function controlGains(ias:number,mass:number,flap:number) {
+    const q=Math.max(.78,Math.min(1.20,Math.pow(170/Math.max(125,ias),.55)));
+    const inertia=Math.max(.9,Math.min(1.1,mass/65000));
+    return {p:q*inertia*(1-.05*flap),d:Math.sqrt(q*inertia)};
+}
+export function flareBlend(height:number,start:number) {
+    const x=Math.max(0,Math.min(1,1-height/Math.max(1,start)));
+    return x*x*(3-2*x);
+}
+export function scheduledFlap(previous:number,demand:number,ias:number,approach:boolean,missed:boolean) {
+    if(!approach || missed) return demand;
+    if(demand===previous)return previous;
+    const threshold=previous>=7?165:previous>=5?185:previous>=3?210:235;
+    if(demand<previous) return ias>threshold+3?demand:previous;
+    const next=previous<1?1:previous<3?3:previous<5?5:7;
+    const extend=next===1?235:next===3?210:next===5?185:165;
+    return ias<extend-3?Math.min(next,demand):previous;
+}
+
 export class RoutePilot {
   readonly path: FlightRoute;
   readonly inputs = initialInputs();
@@ -260,6 +286,19 @@ export class RoutePilot {
   private missedFrom?: Position;
   private terrainTime = 0;
   private bounceTime = 0;
+  private bankDemand = {value:0,rate:0};
+  private pitchDemand = {value:0,rate:0};
+  private speedDemand = {value:0,rate:0};
+  private verticalDemand = {value:0,rate:0};
+  private flareHeight = 15;
+  private flareThrust = 0;
+  private flareElapsed = 0;
+  private contactPitch = 0;
+  private contactElapsed = 0;
+  private flapDetent = 3;
+  private flapDwell = 0;
+  private lastFlapDemand = 3;
+  private gearLatched = true;
   resetPreparation() {
     if (!this.rolling) this.readyTime = 0;
   }
@@ -321,6 +360,7 @@ export class RoutePilot {
         Math.abs(arr.lateral) > arrival.width / 2
       )
         throw Error('Unexpected ground contact outside arrival runway.');
+      if(!this.touchdown){this.contactPitch=clamp(p.pitch!,0,8);this.contactElapsed=0;}
       this.touchdown = true;
     }
     if (this.touchdown && !p.ground) {
@@ -455,7 +495,12 @@ export class RoutePilot {
     const missed = this.circuit > 0 && this.circuit < 6;
     if (this.touchdown && (arr.along > arrival.length || Math.abs(arr.lateral) > arrival.width * 0.5))
       throw Error('Rollout left runway limits.');
-    if (this.final && agl < 15 && dist < 350) this.flare = true;
+    const flareEntry=clamp(9+Math.max(0,-p.climbMps)*1.4,12,19);
+    if(this.final && !this.touchdown && !this.flare && agl<flareEntry && dist<350){
+      this.flare=true;this.flareHeight=Math.max(agl,1);this.flareThrust=this.inputs.throttle;this.flareElapsed=0;
+    }
+    if(this.flare && !this.touchdown)this.flareElapsed+=dt;
+    if(this.touchdown && p.ground)this.contactElapsed+=dt;
     const initial = this.airborne && !this.final && s < 6000 && agl < 460;
     const look = clamp(gs * (this.final ? 6 : 12), 300, 4000);
     const ahead = route.sample(s + look),
@@ -528,6 +573,8 @@ export class RoutePilot {
     if (missed) targetKt = this.circuit === 1 ? reference + 30 : 205;
     if (this.final) targetKt += clamp((headwind - 10) * 0.35, 0, 10);
     if (this.touchdown) targetKt = 0;
+    if(departureRoll || this.touchdown || missed || this.speedDemand.value===0)this.speedDemand={value:targetKt,rate:0};
+    else targetKt=smoothTarget(this.speedDemand,targetKt,dt,5,4,1);
     const speedError = targetKt - ias;
     const a = (ias - (this.lastSpeed ?? ias)) / Math.max(0.02, dt);
     this.lastSpeed = ias;
@@ -537,7 +584,7 @@ export class RoutePilot {
     // Lead the turn by the measured bank while the wings level. This
     // damps overshoot when a curved approach joins a short final.
     const turnLead = this.final ? Math.atan2(2 * 9.81 * Math.tan(p.roll! * rad), Math.max(50, gs)) / rad : 0;
-    const bank =
+    let bank =
       departureRoll || this.touchdown
         ? 0
         : clamp(
@@ -545,10 +592,15 @@ export class RoutePilot {
             -bankLimit,
             bankLimit,
           );
-    const roll = clamp(0.033 * (bank - p.roll!) - 0.042 * t.rollRateDegreesPerSecond!, -0.78, 0.78);
-    const vs = missed
+    if(departureRoll || this.touchdown)this.bankDemand={value:0,rate:0};
+    else bank=clamp(smoothTarget(this.bankDemand,bank,dt,this.final?7:12,24,.5),-bankLimit,bankLimit);
+    const gains=controlGains(ias,mass,clamp(t.flapDeployRatio??0,0,1));
+    const roll=clamp(.033*gains.p*(bank-p.roll!)-.042*gains.d*t.rollRateDegreesPerSecond!,-.78,.78);
+    let vs = missed
       ? clamp(vertical / 20, -8, 14)
       : clamp(slope * gs + vertical / (this.final ? 9 : 26), -17, 18);
+    if(departureRoll || this.touchdown || missed || this.flare)this.verticalDemand={value:vs,rate:0};
+    else vs=smoothTarget(this.verticalDemand,vs,dt,this.final?4:5,10,.35);
     const managed = this.managed && (t.routeDirector === 1 || t.routeDirector === 2);
     const pitchBase = Math.atan2(vs, Math.max(gs, 55)) / rad + clamp(t.angleOfAttackDegrees ?? 3, 0, 7);
     let pitch = clamp(pitchBase + (vs - p.climbMps) * 0.38, -6, 15);
@@ -560,20 +612,22 @@ export class RoutePilot {
       pitch = Math.min(pitch, clamp(9 + (ias - targetKt) * 0.2, 0, 9));
     if (missed && this.circuit === 1 && agl < 350) pitch = clamp(10 + (ias - reference - 10) * 0.1, 6, 14);
     if (departureRoll) pitch = ias >= rotation ? 10 : 0;
-    if (this.flare) {
-      // Ease the sink rate using measured motion. A fixed nose-up attitude
-      // can float past the touchdown zone with excess energy.
-      const sink = -clamp(0.8 + 0.05 * agl, 0.8, 1.6);
-      const gamma = Math.atan2(p.climbMps, Math.max(50, gs)) / rad;
-      const aoa = clamp(t.angleOfAttackDegrees ?? p.pitch! - gamma, 1, 8);
-      pitch = clamp(aoa + Math.atan2(sink, Math.max(50, gs)) / rad + 0.65 * (sink - p.climbMps), 0.5, 8);
+    if(this.flare && !this.touchdown){
+      const blend=flareBlend(agl,this.flareHeight);
+      const sink=(1-blend)*Math.min(-.8,-Math.max(55,gs)*Math.tan(3*rad))+blend*(-.85);
+      const gamma=Math.atan2(p.climbMps,Math.max(50,gs))/rad;
+      const aoa=clamp(t.angleOfAttackDegrees??p.pitch!-gamma,1,8);
+      const flarePitch=clamp(aoa+Math.atan2(sink,Math.max(50,gs))/rad+.65*(sink-p.climbMps),.5,8);
+      pitch=(1-blend)*pitch+blend*flarePitch;
     }
-    if (this.touchdown) pitch = 0;
+    if(this.touchdown)pitch=this.contactPitch*(1-flareBlend(Math.max(0,4-this.contactElapsed),4));
+    if(departureRoll && ias<rotation)this.pitchDemand={value:0,rate:0};
+    else pitch=smoothTarget(this.pitchDemand,pitch,dt,this.touchdown?2.5:this.flare?4:7,20,.25);
     const pitchError = pitch - p.pitch!;
     if (!managed && this.airborne && !this.touchdown && !this.flare)
-      this.pitchBias = clamp(this.pitchBias + pitchError * dt * 0.007, -0.38, 0.38);
+      this.pitchBias = clamp(this.pitchBias + (Math.abs(this.inputs.pitch)<.70?pitchError:0)*dt*.007, -0.38, 0.38);
     if (!managed && this.airborne && !initial && !this.flare && !this.touchdown)
-      this.speedBias = clamp(this.speedBias + clamp(speedError, -12, 12) * dt * 0.0012, -0.28, 0.28);
+      this.speedBias = clamp(this.speedBias + (this.inputs.throttle>.025 && this.inputs.throttle<.975?clamp(speedError,-12,12):0)*dt*.0012, -0.28, 0.28);
     const power = clamp(
       0.52 +
         (vs * 0.025 + speedError * 0.022) / Math.sqrt(this.response) -
@@ -582,12 +636,7 @@ export class RoutePilot {
       0.01,
       1,
     );
-    const throttle =
-      !this.rolling || this.touchdown || this.flare
-        ? 0
-        : departureRoll || initial || (missed && agl < 300)
-          ? clamp(0.96 / Math.sqrt(this.response), 0.88, 1)
-          : power;
+    const throttle=!this.rolling||this.touchdown?0:this.flare?this.flareThrust*(1-clamp(this.flareElapsed/3,0,1)):departureRoll||initial||(missed&&agl<300)?clamp(.96/Math.sqrt(this.response),.88,1):power;
     const rudder =
       departureRoll || this.touchdown
         ? clamp(
@@ -598,7 +647,7 @@ export class RoutePilot {
             0.72,
           )
         : this.flare
-          ? clamp(0.04 * shortest(arrival.course - p.heading!), -0.5, 0.5)
+          ? clamp(flareBlend(agl,this.flareHeight)*.04*shortest(arrival.course-p.heading!)-.025*t.yawRateDegreesPerSecond!,-.5,.5)
           : clamp(-0.04 * (t.sideslipDegrees ?? 0), -0.15, 0.15);
     const gear =
       departureRoll ||
@@ -620,29 +669,34 @@ export class RoutePilot {
                   ? 5
                   : 7
           : 0;
+    if(flap!==this.lastFlapDemand){this.flapDwell=0;this.lastFlapDemand=flap;}else this.flapDwell+=dt;
+    if(departureRoll||missed||!approach||this.flapDwell>=.7||flap<this.flapDetent)this.flapDetent=departureRoll?flap:scheduledFlap(this.flapDetent,flap,ias,approach,missed);
+    if(departureRoll||missed||this.touchdown)this.gearLatched=gear;
+    else if(approach)this.gearLatched=this.gearLatched||gear;
+    else this.gearLatched=gear;
     const input = this.inputs;
     const slew = (old: number, next: number, rate: number) => clamp(next, old - rate * dt, old + rate * dt);
-    input.roll = slew(input.roll, roll, 1.5);
+    input.roll = slew(input.roll, roll, this.final?.85:1.2);
     input.pitch = slew(
       input.pitch,
       departureRoll && ias < rotation
         ? 0
         : clamp(
-            0.065 * pitchError - 0.08 * t.pitchRateDegreesPerSecond! + (this.touchdown ? 0 : this.pitchBias),
+            .065*gains.p*pitchError-.08*gains.d*t.pitchRateDegreesPerSecond!+(this.touchdown?0:this.pitchBias),
             -0.75,
             0.8,
           ),
       0.6,
     );
     input.yaw = slew(input.yaw, rudder, 1.6);
-    input.throttle = slew(input.throttle, throttle, this.flare || this.touchdown ? 1 : 0.25);
+    input.throttle = slew(input.throttle, throttle, this.touchdown?1:this.flare?.45:.25);
     input.brakes = !this.rolling
       ? 1
       : this.touchdown && p.ground
         ? clamp(gs ** 2 / (2 * Math.max(100, arrival.length - arr.along - 180)) / 4.5, 0.45, 1)
         : 0;
-    input.gear = Number(gear);
-    input.flap = flap / 8;
+    input.gear = Number(this.gearLatched);
+    input.flap = this.flapDetent / 8;
     input.spoiler = this.touchdown && p.ground ? 1 : !this.final && vs < -5 && ias > targetKt + 12 ? 0.32 : 0;
     if (managed && t.throttleRatio != null) input.throttle = clamp(t.throttleRatio, 0, 1);
     input.lights = agl < 3050 ? 15 : 7;

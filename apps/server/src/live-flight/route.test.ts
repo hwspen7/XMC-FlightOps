@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { emptyTelemetry } from '../xplane/telemetry';
 import { encodeRoute, parseNativeTelemetry } from '../native/native-protocol';
-import { FlightRoute, RoutePilot, initialInputs, measured, onRunway, planRoute, station } from './route';
+import { FlightRoute, RoutePilot, initialInputs, measured, onRunway, planRoute, station, smoothTarget, controlGains, flareBlend, scheduledFlap } from './route';
 import type { LivePoint, FlightTelemetry } from '@xplane/shared';
 import { RouteExecution, buildFms } from './execution';
 import { groundPlan, SurfaceDriver } from './surface';
@@ -153,6 +153,22 @@ function fly(wind: number) {
 }
 
 describe('Physics flight', () => {
+  it('bounds command rates through reversals and schedules gains and flap hysteresis',()=>{
+    for(const dt of [.025,.05,.1,.2]){
+      const state={value:0,rate:0};
+      for(let i=0;i<Math.round(20/dt);i++){
+        const old=state.rate;
+        smoothTarget(state,i*dt<10?20:-20,dt,8,12,.6);
+        expect(Math.abs(state.rate)).toBeLessThanOrEqual(8.000001);
+        expect(Math.abs(state.rate-old)).toBeLessThanOrEqual(12*dt+1e-8);
+      }
+      expect(state.value).toBeCloseTo(-20,0);
+    }
+    expect(controlGains(145,70000,.8).p).toBeGreaterThan(controlGains(300,60000,0).p);
+    expect(flareBlend(7.5,15)).toBe(.5);
+    expect(scheduledFlap(3,5,184,true,false)).toBe(3);
+    expect(scheduledFlap(3,5,180,true,false)).toBe(5);
+  });
   it('flies the test plant to a stop with timing dependent on the actual motion', () => {
     const calm = fly(0);
     expect(fly(7)).toBeGreaterThan(calm + 10);

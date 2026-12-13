@@ -106,3 +106,13 @@ test('ENV command preserves UTC day and seconds alongside MCP',()=>{
  const fields=encodeRoute(token,1000,1050,command).toString().split('|');assert.equal(fields[2],'ENV');assert.equal(fields.length,34);assert.deepEqual(fields.slice(-2),['345','43200']);
  assert.equal(parseNativeTelemetry(Buffer.from('XMT1|'+token+'|armed=0|routeSceneryStatus=2|routeEnvironmentReady=1|routeEnvironmentSet=1'),token).values.routeSceneryStatus,2);
 });
+
+test('adaptive flight target shaping and detent hysteresis',()=>{
+ const {smoothTarget,controlGains,flareBlend,scheduledFlap}=require('../runtime/apps/server/dist/live-flight/route.js');
+ const state={value:0,rate:0};
+ for(let i=0;i<600;i++){const old=state.rate,value=state.value;smoothTarget(state,i<300?25:-25,.05,8,12,.6);assert.ok(Math.abs(state.rate)<=8+1e-9);assert.ok(Math.abs(state.rate-old)<=.6+1e-9);assert.ok(Math.abs(state.value-value)<=.4+1e-9);}
+ assert.ok(Math.abs(state.value+25)<.1);
+ assert.ok(controlGains(130,65000,0).p>controlGains(300,65000,0).p);
+ assert.equal(flareBlend(15,15),0);assert.equal(flareBlend(0,15),1);
+ assert.equal(scheduledFlap(3,5,184,true,false),3);assert.equal(scheduledFlap(3,5,180,true,false),5);
+});

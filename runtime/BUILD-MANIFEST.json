@@ -115,8 +115,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 31209,
-      "crc32": "eaab8837"
+      "bytes": 34703,
+      "crc32": "1dbce485"
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
@@ -295,7 +295,7 @@
   ],
   "nativeSourceCommit": "8a4702109b17c29f5ad9c1200d32c41dfabae28f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 6 environment/time initialization and independent taxi modes; matched runtime required.",
+  "serverUpdate": "Adaptive flight target shaping, gain scheduling and continuous landing transitions. Protocol 6 unchanged.",
   "requiredFeedbackProtocol": 6,
   "feedbackProtocol": 6,
   "webSourceCommit": "8a4702109b17c29f5ad9c1200d32c41dfabae28f"
