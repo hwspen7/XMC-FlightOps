@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 44323,
-      "crc32": "5bdd595f"
+      "bytes": 44857,
+      "crc32": "9db4a983"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -90,8 +90,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 13612,
-      "crc32": "3ce01313"
+      "bytes": 13767,
+      "crc32": "15ec2893"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
@@ -321,11 +321,16 @@
       "path": "apps/server/dist/live-flight/coupled-identification.js",
       "bytes": 6121,
       "crc32": "e433eddf"
+    },
+    {
+      "path": "apps/server/dist/live-flight/gain-screening.js",
+      "bytes": 3149,
+      "crc32": "57be157d"
     }
   ],
   "nativeSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 7 envelope protection and coupled six-state response observation.",
+  "serverUpdate": "Protocol 7 envelope, recovery, coupled local response and offline robust gain screening.",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "webSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f"

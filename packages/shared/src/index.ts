@@ -478,7 +478,13 @@ export interface CoupledFit {
 export interface CoupledResponse {
  method:string;predictors:string[];outputs:string[];acceptedPairs:number;rejectedSamples:number;continuityBreaks:number;regimes:Record<string,CoupledFit>;
 }
+export interface GainScreen {
+ status:'unverified'|'no-robust-candidate'|'retain-baseline'|'candidate';
+ baseline:{p:number;d:number};candidate?:{p:number;d:number};cases:number;scope:string;
+ baselineScore?:{cost:number;peakRate:number;tailError:number;passed:boolean};candidateScore?:{cost:number;peakRate:number;tailError:number;passed:boolean};
+}
 export interface ResponseIdentification {
+ gainScreening?:Record<string,{pitch:GainScreen;roll:GainScreen}>;
  coupled?:CoupledResponse;
   method:string;acceptedPairs:number;rejectedSamples:number;continuityBreaks:number;
   regimes:Record<string,{pitch:ResponseFit;roll:ResponseFit;yaw:ResponseFit}>;

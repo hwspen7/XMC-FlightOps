@@ -216,3 +216,12 @@ test('coupled six-state fit requires independent excitation and holdout quality'
  assert.ok(Math.abs(m.coefficients[3][8]-13)<2);assert.ok(Math.abs(m.coefficients[3][9]-2)<1);
  assert.notEqual(coupledFixture(CoupledIdentifier,true).regimes['clean/180-250/60-72t'].status,'observed-fit');
 });
+
+test('offline gain screening rejects an unvalidated fit and bounds candidate changes',()=>{
+ const {screenGain}=require('../runtime/apps/server/dist/live-flight/gain-screening.js');
+ const m=identifyFixture(require('../runtime/apps/server/dist/live-flight/response-identification.js').ResponseIdentifier).regimes['clean/180-250/60-72t'].pitch;
+ const base={p:.065,d:.08},s=screenGain(m,base,'pitch');
+ assert.notEqual(s.status,'unverified');assert.equal(s.cases,54);
+ if(s.candidate){assert.ok(s.candidate.p>=base.p*.8&&s.candidate.p<=base.p*1.2);assert.equal(s.candidateScore.passed,true);}
+ assert.equal(screenGain({...m,status:'rejected'},base,'pitch').status,'unverified');
+});

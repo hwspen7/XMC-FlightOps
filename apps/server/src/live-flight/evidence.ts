@@ -1,3 +1,4 @@
+import { screenResponse } from './gain-screening';
 import { CoupledIdentifier } from './coupled-identification';
 import { qualifyLanding } from './landing-qualification';
 import { ResponseIdentifier } from './response-identification';
@@ -197,6 +198,7 @@ export class FlightAudit {
       const quality=r.flightQuality;
       quality.responseIdentification=this.responseIdentifier.report();
       quality.responseIdentification.coupled=this.coupledIdentifier.report();
+      quality.responseIdentification.gainScreening=screenResponse(quality.responseIdentification);
       quality.landingQualification=qualifyLanding(quality,r.completed);
       if(!quality.touchdown)quality.warnings.push('No continuous touchdown quality bracket');
       if(quality.touchdown && Math.abs(quality.touchdown.sinkFpm)>360)quality.warnings.push('Touchdown sink exceeded project target (360 fpm)');

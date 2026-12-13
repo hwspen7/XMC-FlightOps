@@ -10,6 +10,7 @@ const route_1 = require("./route");
 const {gearContact}=require("./gear-evidence");
 const {ResponseIdentifier}=require("./response-identification");
 const {CoupledIdentifier}=require("./coupled-identification");
+const {screenResponse}=require("./gain-screening");
 const {qualifyLanding}=require("./landing-qualification");
 class FlightAudit {
     pilot;
@@ -212,6 +213,7 @@ class FlightAudit {
           const quality=r.flightQuality;
           quality.responseIdentification=this.responseIdentifier.report();
           quality.responseIdentification.coupled=this.coupledIdentifier.report();
+          quality.responseIdentification.gainScreening=screenResponse(quality.responseIdentification);
           quality.landingQualification=qualifyLanding(quality,r.completed);
           if(!quality.touchdown)quality.warnings.push('No continuous touchdown quality bracket');
           if(quality.touchdown && Math.abs(quality.touchdown.sinkFpm)>360)quality.warnings.push('Touchdown sink exceeded project target (360 fpm)');

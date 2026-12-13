@@ -1,3 +1,4 @@
+import { screenGain } from './gain-screening';
 import { CoupledIdentifier } from './coupled-identification';
 import { ResponseIdentifier } from './response-identification';
 import { qualifyLanding } from './landing-qualification';
@@ -193,6 +194,18 @@ function coupledFixture(CoupledIdentifier:typeof import('./coupled-identificatio
  return id.report();
 }
 describe('Physics flight', () => {
+ it('screens bounded gain candidates only from validated response fits',()=>{
+  const m=identifyFixture(ResponseIdentifier).regimes['clean/180-250/60-72t'].pitch;
+  const base={p:.065,d:.08},screen=screenGain(m,base,'pitch');
+  expect(screen.status).not.toBe('unverified');
+  expect(screen.cases).toBe(54);
+  if(screen.candidate){
+   expect(screen.candidate.p).toBeGreaterThanOrEqual(base.p*.8);
+   expect(screen.candidate.p).toBeLessThanOrEqual(base.p*1.2);
+   expect(screen.candidateScore?.passed).toBe(true);
+  }
+  expect(screenGain({...m,status:'rejected'},base,'pitch').status).toBe('unverified');
+ });
  it('fits a coupled six-state observational response and rejects unobservable quiet data',()=>{
   const m=coupledFixture(CoupledIdentifier).regimes['clean/180-250/60-72t'];
   expect(m.status).toBe('observed-fit');expect(m.validation?.every(x=>(x.r2??0)>.85)).toBe(true);
@@ -534,8 +547,10 @@ describe('Managed route execution', () => {
     const air = {
       ...t,
       onGround: 0,
-      indicatedAirspeedKnots: 222,
-      groundSpeedKnots: 222,
+      indicatedAirspeedKnots: 240,
+      groundSpeedKnots: 240,
+      flapDeployRatio: 0,
+      gearDeploy0Ratio: 0,gearDeploy1Ratio: 0,gearDeploy2Ratio: 0,
       altitudeFeet: 2000,
       aglFeet: 2000,
     };
