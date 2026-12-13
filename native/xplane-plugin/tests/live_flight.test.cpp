@@ -20,6 +20,7 @@ const std::string stock = R"(C:\X-Plane 12\Aircraft\Laminar Research\Boeing 737-
 std::string model=stock;
 std::string initialized;
 bool writable=true;
+bool ignore_pitch_write=false;
 double& position(std::string name) {return values["sim/flightmodel/position/"+name];}
 }
 std::array<std::array<float,3>,100> fixes{};
@@ -90,6 +91,7 @@ void XPLMSetDataf(XPLMDataRef ref,float v){
         for(auto& [name,value]:values) if(&value==ref){
             assert(name.starts_with("sim/flightmodel/forces/") || name.starts_with("sim/cockpit2/autopilot/") || name.starts_with("sim/joystick/") || name.starts_with("sim/cockpit2/controls/") ||
               name=="sim/cockpit2/engine/actuators/throttle_ratio_all" || name=="sim/time/zulu_time_sec");
+            if(ignore_pitch_write && name=="sim/joystick/yoke_pitch_ratio")return;
             value=v;return;
         }
         assert(false);
@@ -318,6 +320,19 @@ int main(int argc,char** argv){
     assert(f.applied_at()==100050 && left==6 && f.operations().find("|incidentApplied=1|")!=std::string::npos);
     assert(values["sim/joystick/yoke_pitch_ratio"]==.25 && initializations==1);
     assert(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]>.89);
+    // Every owned input is read back; the SDK mock resolves only the beacon
+    // light as an integer, so the other optional light refs are unavailable.
+    assert(f.operations().find("|routeControlExpected=32767|")!=std::string::npos);
+    assert(f.operations().find("|routeControlMatched=3071|")!=std::string::npos);
+    assert(f.operations().find("|routeControlMismatch=0")!=std::string::npos);
+    ignore_pitch_write=true;
+    launch.live.pilot.pitch=.5;
+    launch.live.issued=100100;
+    f.accept(launch,false,100100,now+100ms);f.tick(now+100ms);
+    assert(f.applied_at()==100100);
+    assert(f.operations().find("|routeControlMismatch=2")!=std::string::npos);
+    ignore_pitch_write=false;
+    launch.live.pilot.pitch=.25;
     // A fresh datagram after the independent watchdog deadline cannot revive the run.
     launch.live.issued=100600;
     f.accept(launch,false,100600,now+600ms);f.tick(now+600ms);
