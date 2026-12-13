@@ -2,6 +2,7 @@ import type { FlightQuality, LandingQualification } from '@xplane/shared';
 export function qualifyLanding(q:FlightQuality, completed:boolean):LandingQualification {
   const failures:string[]=[],missing:string[]=[];
   const touchdown=q.touchdown,gear=q.gearEvidence;
+  if(!q.phases||typeof q.phases!=='object')return {status:'unverified',failures,missing:['Flight phase evidence unavailable'],scope:'Project landing-quality targets only; not flightworthiness or certification'};
   const check=(condition:boolean,reason:string)=>{if(!condition)missing.push(reason);};
   const limit=(value:number|null|undefined, predicate:(x:number)=>boolean, reason:string)=>{if(value==null||!Number.isFinite(value))missing.push(reason+' unavailable');else if(!predicate(value))failures.push(reason);};
   check(completed,'Route did not complete');
@@ -28,7 +29,7 @@ export function qualifyLanding(q:FlightQuality, completed:boolean):LandingQualif
       if(q.derotationSeconds!=null&&Number.isFinite(q.derotationSeconds)&&Math.abs(q.derotationSeconds-(nose-main))>.3)failures.push('Derotation interval inconsistent with measured contact sequence');
     }
     const layout=gear.layout;
-    check(!!layout&&[layout.nose,layout.left,layout.right].every(v=>Number.isInteger(v)&&v>=0)&&new Set([layout.nose,layout.left,layout.right]).size===3,'Independent wheel layout unavailable');
+    check(!!layout&&[layout.nose,layout.left,layout.right].every(v=>Number.isInteger(v)&&v>=0&&v<10)&&new Set([layout.nose,layout.left,layout.right]).size===3,'Independent wheel layout unavailable');
   }
   for(const [stage,seconds] of ([['Final approach',5],['Flare',.5],['Rollout',1]] as const)){
     const p=q.phases[stage];
