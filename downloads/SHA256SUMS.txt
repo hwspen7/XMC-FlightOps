@@ -1,1 +1,1 @@
-63c3c1dbdf35026876fa88b981ed361da6761f5b4733d73662ce796a2ca9ff94  XMC-LiveFlight-Windows-x64.zip
+59578fa61c9a1c66ee8e627e3d7957076642eebe26cd934f4d375a9eaef37158  XMC-LiveFlight-Windows-x64.zip
