@@ -9,7 +9,7 @@ All 19 gates below are P0. Code acceptance is separate from actual simulator qua
 | FC-01 | Hard landing and flare control | P0 | IN PROGRESS — surrogate landing tests | Independent simulator landing matrix; measured pre-contact sink, attitude, wheel order, no bounce | UNVERIFIED |
 | FC-02 | Measured control gain calibration | P0 | OPEN — calibration workflow | Independent identification, candidate comparison and closed-loop qualification | UNVERIFIED |
 | FC-03 | Complex-weather control quality | P0 | IN PROGRESS — disturbance rejection | Distinct wind matrix sessions and disturbed-flight evidence | UNVERIFIED |
-| FC-04 | Attitude continuity and control smoothness | P0 | IN PROGRESS — continuity checks | Continuous measured attitude, rates, actuator slew and phase-transition evidence; predefined limits | UNVERIFIED |
+| FC-04 | Attitude continuity and control smoothness | P0 | IMPLEMENTED AND TEST PASSED | Continuous measured attitude, rates, actuator slew and phase-transition evidence; predefined limits | UNVERIFIED |
 | SYS-01 | Active aircraft subsystem management | P0 | IN PROGRESS — subsystem management | Supported subsystem command/readback and unavailable-state handling across phases | UNVERIFIED |
 | SYS-02 | Actuator command readback | P0 | IMPLEMENTED AND TEST PASSED | Timestamped command/readback, mismatch and unavailable-state verification | UNVERIFIED |
 | SYS-03 | Fault retention during telemetry loss | P0 | IMPLEMENTED AND TEST PASSED | Confirmed fault persists across unknown/stale telemetry; simulator loss/recovery evidence | UNVERIFIED |
@@ -17,12 +17,12 @@ All 19 gates below are P0. Code acceptance is separate from actual simulator qua
 | FTC-02 | Residual control authority identification | P0 | OPEN — authority identification | Measured available authority under each supported simulator failure | UNVERIFIED |
 | FTC-03 | Fault-tolerant control-law reconfiguration | P0 | IN PROGRESS — isolated IAS fallback | Independent degraded-mode transition and outcome evidence per supported failure | UNVERIFIED |
 | PERF-01 | Mass data continuity | P0 | IMPLEMENTED AND TEST PASSED | Measured mass continuity, validity and simulator cross-check | UNVERIFIED |
-| PERF-02 | Center-of-gravity performance model | P0 | IN PROGRESS — native CG observation | Simulator-calibrated CG observations and independent validation | UNVERIFIED |
-| PERF-03 | Thrust performance model | P0 | IN PROGRESS — thrust model | Measured thrust response across tested simulator conditions and validation | UNVERIFIED |
-| PERF-04 | Complete fuel planning | P0 | IN PROGRESS — fuel continuity | Measured fuel use and independent route fuel prediction validation | UNVERIFIED |
-| PERF-05 | Takeoff and runway performance | P0 | OPEN — runway performance | Simulator-calibrated takeoff/landing and runway-condition evidence | UNVERIFIED |
-| MIS-01 | Archive-free independent route | P0 | IN PROGRESS — archive-free route generation | Archive-free route generation and completed simulator mission | UNVERIFIED |
-| MIS-02 | Complete airway and terrain planning | P0 | OPEN — airway and terrain planning | Validated navigation data, route and scenery coverage with independent simulator execution | UNVERIFIED |
+| PERF-02 | Center-of-gravity performance model | P0 | IMPLEMENTED AND TEST PASSED | Simulator-calibrated CG observations and independent validation | UNVERIFIED |
+| PERF-03 | Thrust performance model | P0 | IMPLEMENTED AND TEST PASSED | Measured thrust response across tested simulator conditions and validation | UNVERIFIED |
+| PERF-04 | Complete fuel planning | P0 | IN PROGRESS — fuel budget, alternate routing and phase models tested; independent whole-mission prediction validation pending | Measured fuel use and independent route fuel prediction validation | UNVERIFIED |
+| PERF-05 | Takeoff and runway performance | P0 | IN PROGRESS — runway measurement and calibration implemented; full CI for independent runway-model tests pending | Simulator-calibrated takeoff/landing and runway-condition evidence | UNVERIFIED |
+| MIS-01 | Archive-free independent route | P0 | IN PROGRESS — archive-free mission, alternate and route profile tested; end-to-end mission acceptance pending | Archive-free route generation and completed simulator mission | UNVERIFIED |
+| MIS-02 | Complete airway and terrain planning | P0 | IN PROGRESS — local airway graph and enroute MORA tested; terminal clearance and complete terrain planning pending | Validated navigation data, route and scenery coverage with independent simulator execution | UNVERIFIED |
 | QA-01 | Mandatory landing-quality qualification | P0 | IMPLEMENTED AND TEST PASSED | Negative-test evidence, independent report review and simulator landing matrix | UNVERIFIED |
 | QA-02 | Integrated actual simulator qualification | P0 | OPEN — integrated qualification workflow | All 19 gates on same source/runtime build, CI and actual simulator reports | UNVERIFIED |
 
@@ -52,4 +52,16 @@ Verified source: [d7eac07](https://github.com/hwspen7/XMC-FlightOps/commit/d7eac
 | PERF-01 | Mass validity, continuity rejection, accepted-mass consistency checks, and measured/last-valid/nominal provenance. | IMPLEMENTED AND TEST PASSED |
 | QA-01 | Mandatory landing outcome qualification, independent measured touchdown evidence and negative cases; completed route message and report explicitly carry PASS, FAIL or UNVERIFIED. | IMPLEMENTED AND TEST PASSED |
 
-Code gates accepted: 4/19. Actual simulator gates accepted: 0/19. Every other gate remains OPEN or IN PROGRESS until its entire software scope passes tests. In particular, the IAS voter does not close general sensor redundancy or fault-tolerant control, and native CG observations do not constitute a calibrated CG model. Independent route generation does not yet establish full integrated mission acceptance. All 19 actual simulator verdicts remain UNVERIFIED pending the maintainer's simulator sessions.
+### Subsequent software qualification
+
+Verified source: [622e05d](https://github.com/hwspen7/XMC-FlightOps/commit/622e05dff2b5e78445344b7351a613bec77b91b4). [Quality Checks](https://github.com/hwspen7/XMC-FlightOps/actions/runs/49180290918): web 145/145, server 222/222, physics-feedback 36/36; all three native platform jobs passed. [Windows runtime publication](https://github.com/hwspen7/XMC-FlightOps/actions/runs/49180290856) succeeded.
+
+| Gate | Accepted software scope | Code acceptance |
+| --- | --- | --- |
+| FC-04 | Phase-aware attitude, angular rate and acceleration, command slew, normal-load jerk and continuity audit; phase coverage, limit violations and incomplete evidence have explicit verdicts. Existing command shaping regression and 5 handling-audit tests pass. Thresholds are simulator project criteria. | IMPLEMENTED AND TEST PASSED |
+| PERF-02 | Measured CG/trim observations with configuration, mass and airspeed, independent-session regression and held-out validation, rejection of inadequate or inaccurate fits and out-of-domain predictions. Real calibration coefficients require actual simulator reports; no automatic activation. | IMPLEMENTED AND TEST PASSED |
+| PERF-03 | Measured thrust observations with throttle, density and airspeed, independent-session regression, held-out validation and out-of-domain rejection. Real calibration coefficients require actual simulator reports; no automatic activation. | IMPLEMENTED AND TEST PASSED |
+
+Additional completed components (not full gate closure): phase fuel planning and alternate input, continuous takeoff/landing roll measurements, archive-independent route generation, directed same-cycle local airway graph, enroute MORA/altitude checks. Terminal procedure/terrain clearance is explicitly unverified. [Additional runway-model tests](https://github.com/hwspen7/XMC-FlightOps/actions/runs/49180538334) passed the validate job (web 145/145, server 225/225, calibration 7/7); full CI and publication were not yet confirmed at this record.
+
+Code gates accepted: 7/19. Actual simulator gates accepted: 0/19. All actual simulator verdicts remain UNVERIFIED. FC-01/02/03, SYS-01, FTC-01/02/03, PERF-04/05, MIS-01/02 and QA-02 are not accepted as complete software gates. No surrogate or fixture data is accepted as actual X-Plane calibration.
