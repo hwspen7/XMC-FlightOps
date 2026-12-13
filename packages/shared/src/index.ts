@@ -489,6 +489,7 @@ export interface ResponseIdentification {
 export interface LandingQualification {status:'pass'|'fail'|'unverified';failures:string[];missing:string[];scope:string;}
 export interface FlightQuality {
   landingControlRevision?:'flare-response-2';
+  landingTrace?:{clock:number;stage:string;aglFt:number|null;sinkFpm:number|null;iasKt:number|null;pitchDeg:number|null;pitchRate:number|null;angleOfAttack:number|null;targetPitch:number|null;targetSinkFpm:number|null;pitchCommand:number|null;pitchReadback:number|null;throttleCommand:number|null;throttleReadback:number|null;normalG:number|null;ground:boolean}[];
  aircraftHealth?:{latest:AircraftHealth;samples:number;observedSamples:number;events:{clock:number;flags:string[]}[]};
   controllerEvidenceVersion?:string;
   disturbanceRecovery?:{triggerClock:number;triggerAglFt:number|null;minAglFt:number|null;minIasKt:number|null;maxClimbFpm:number|null;positiveClimbSeconds:number;continuousSeconds:number;continuityBreaks:number;rejoined:boolean};

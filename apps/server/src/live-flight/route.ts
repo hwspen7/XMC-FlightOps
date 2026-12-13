@@ -724,7 +724,7 @@ export class RoutePilot {
     if (departureRoll) pitch = ias >= rotation ? 10 : 0;
     if(this.flare && !this.touchdown){
       // Shape the sink target once; do not attenuate the corrective pitch a second time.
-      const sink=-.85+(this.flareEntrySink+.85)*Math.pow(Math.max(0,agl/this.flareHeight),3);
+      const sink=-.85+(this.flareEntrySink+.85)*Math.pow(clamp(agl/this.flareHeight,0,1),3);
       vs=sink; // Report the actual blended flare vertical demand.
       const gamma=Math.atan2(p.climbMps,Math.max(50,gs))/rad;
       const aoa=clamp(t.angleOfAttackDegrees??p.pitch!-gamma,1,8);

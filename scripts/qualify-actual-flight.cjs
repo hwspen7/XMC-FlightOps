@@ -8,6 +8,8 @@ function review(r){
  if(r?.incident)failures.push('Incident flights excluded from normal-flight qualification');
  const requireTrue=(v,label)=>{if(v===false)failures.push(label);else if(v!==true)missing.push(label);};
  const q=r?.flightQuality,d=r?.feedbackDiagnostics;
+ if(q?.landingControlRevision!=='flare-response-2')missing.push('Current landing-control revision unavailable');
+ if(!Number.isFinite(r?.session)||r.session<=0)missing.push('Distinct session identity unavailable');
  requireTrue(r?.completed,'Flight completion');
  requireTrue(r?.stopConfirmed,'Verified simulator stop');
  if(!Array.isArray(r?.gaps))missing.push('Route evidence gaps unavailable');else if(r.gaps.length)failures.push(...r.gaps.map(x=>'Route evidence: '+x));
@@ -34,7 +36,8 @@ function review(r){
  return {session:r?.session,model:r?.playerModel??null,status:failures.length?'FAIL':missing.length?'UNVERIFIED':'PASS',failures,missing,wind,source:'Supplied flight report; origin not independently authenticated'};
 }
 function suite(reports){
- const results=reports.map(review),eligible=results.filter(x=>x.status==='PASS'),models=[...new Set(eligible.map(x=>x.model))];
+ const seen=new Set();
+ const results=reports.map(r=>{const x=review(r);if(seen.has(x.session)){x.missing.push('Duplicate session');if(x.status==='PASS')x.status='UNVERIFIED';}seen.add(x.session);return x;}),eligible=results.filter(x=>x.status==='PASS'),models=[...new Set(eligible.map(x=>x.model))];
  const required=['calm','crosswind-positive','crosswind-negative','headwind','tailwind'];
  const modelCoverage=models.map(model=>{const group=eligible.filter(x=>x.model===model);const covered=[...new Set(group.flatMap(x=>x.wind))];return {model,covered,missing:required.filter(x=>!covered.includes(x)),sessions:new Set(group.map(x=>x.session)).size};});
  return {status:results.some(x=>x.status==='FAIL')?'FAIL':modelCoverage.some(x=>x.missing.length===0&&x.sessions>=5)?'PASS':'UNVERIFIED',results,modelCoverage,scope:'Normal landing evidence matrix only. No nonlinear model, windshear escape, gain deployment or certification verdict.'};

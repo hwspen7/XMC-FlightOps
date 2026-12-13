@@ -340,20 +340,24 @@ export function FlightResult({ report: r }: { report: FlightEvidence }) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
+  const landing=r.flightQuality?.landingQualification;
   return (
     <section className="xlf-physics xlf-report" aria-label="Last flight report">
       <small>LAST PHYSICS FLIGHT · {r.callsign}{r.playerModel && ' · ' + r.playerModel}</small>
       <h2>
         {!r.completed
           ? 'Interrupted'
-          : !r.stopConfirmed || r.gaps.length
+          : !r.stopConfirmed || r.gaps.length || landing?.status!=='pass'
             ? 'Completed · review needed'
-            : 'Completed'}
+            : 'Completed · landing qualified'}
       </h2>
       <p>
         {r.departure} → {r.arrival}
       </p>
       <p>{r.message}</p>
+      <p role={landing?.status==='fail'?'alert':undefined}>Landing quality · {landing?.status.toUpperCase()??'UNVERIFIED'}{r.flightQuality?.landingControlRevision?' · '+r.flightQuality.landingControlRevision:''}</p>
+      {!!landing?.failures.length&&<p role="alert">{landing.failures.join(' · ')}</p>
+      {!!landing?.missing.length&&<p>{landing.missing.join(' · ')}</p>
       {r.incident&&<IncidentStatus report={r.incident}/>}
       <b>{r.stopConfirmed ? 'Pause and control release verified' : 'Pause or release unconfirmed'}</b>
       <details>

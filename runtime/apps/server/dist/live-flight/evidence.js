@@ -39,7 +39,7 @@ class FlightAudit {
             ground: !!pilot.surface,
             surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
             parking: false,
-            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1' },
+            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision:'flare-response-2' },
             fmsExpected: pilot.fms.length,
             verified: false,
             nativeRequested: pilot.flight.managed,
@@ -68,8 +68,17 @@ class FlightAudit {
         this.responseIdentifier.observe(t);
         this.coupledIdentifier.observe(t);
         const quality = r.flightQuality;
-        quality.landingControlRevision='flare-response-2';
+        
         const clock = t.routeSimTimeSec, air = !p.actual.ground;
+        if(clock!=null&&Number.isFinite(clock)&&(['Final approach','Flare','Landing bounce'].includes(p.stage)||p.stage.startsWith('Rollout'))&&(air||this.contactClock==null||clock-this.contactClock<=6)){
+          const trace=quality.landingTrace??=[];
+          const last=trace.at(-1);
+          if(last==null||clock>last.clock){
+            const value=(v)=>v!=null&&Number.isFinite(v)?v:null;
+            trace.push({clock,stage:p.stage,aglFt:value(t.aglFeet),sinkFpm:value(t.verticalSpeedFpm),iasKt:value(t.indicatedAirspeedKnots),pitchDeg:value(t.pitchDegrees),pitchRate:value(t.pitchRateDegreesPerSecond),angleOfAttack:value(t.angleOfAttackDegrees),targetPitch:value(p.targetPitch),targetSinkFpm:value(p.targetVerticalFpm),pitchCommand:value(p.inputs.pitch),pitchReadback:value(t.simJoystickPitchRatio),throttleCommand:value(p.inputs.throttle),throttleReadback:value(t.throttleRatio),normalG:value(t.normalLoadG),ground:!air});
+            if(trace.length>2400)trace.splice(0,trace.length-2400);
+          }
+        }
         if(clock!=null&&Number.isFinite(clock)&&p.aircraftHealth){
           const health=p.aircraftHealth;
           const m=quality.aircraftHealth??={latest:health,samples:0,observedSamples:0,events:[]};

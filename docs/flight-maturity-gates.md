@@ -19,3 +19,5 @@ Scope: Laminar Research 737-800, X-Plane 12 only. No actual aircraft use. A comp
 - No automatic gain activation from unverified supplied reports. The offline review does not authenticate simulator provenance.
 - Record actual simulator reports and link them to the tested build. Missing evidence is UNVERIFIED, never PASS.
 - Do not infer real aircraft airworthiness or certification from any of these tests.
+
+Landing reports include a bounded measured trace for debugging. The offline landing matrix rejects missing current flare revision and duplicate session coverage; the revision label is not cryptographic build authentication.
