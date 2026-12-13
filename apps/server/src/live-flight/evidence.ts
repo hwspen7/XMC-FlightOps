@@ -1,4 +1,5 @@
 import { screenResponse } from './gain-screening';
+import { ControlReadbackAudit } from './control-readback';
 import { CoupledIdentifier } from './coupled-identification';
 import { qualifyLanding } from './landing-qualification';
 import { ResponseIdentifier } from './response-identification';
@@ -16,6 +17,7 @@ export class FlightAudit {
   private lastStage = '';
   private disturbanceClock?:number;
   private readonly responseIdentifier=new ResponseIdentifier();
+  private readonly controlReadback=new ControlReadbackAudit();
   private readonly coupledIdentifier=new CoupledIdentifier();
   private qualityPrev: { clock:number; stage:string; rates:number[]; g:number|null; axes:number[]; air:boolean; sink:number|null } | undefined;
   private contactClock?:number;
@@ -69,6 +71,8 @@ export class FlightAudit {
     this.responseIdentifier.observe(t);
     this.coupledIdentifier.observe(t);
     const quality=r.flightQuality!;
+    this.controlReadback.observe(t);
+    quality.controlReadback=this.controlReadback.report;
     const clock=t.routeSimTimeSec, air=!p.actual.ground;
     if(clock!=null&&Number.isFinite(clock)&&(['Final approach','Flare','Landing bounce'].includes(p.stage)||p.stage.startsWith('Rollout'))&&(air||this.contactClock==null||clock-this.contactClock<=6)){
       const trace=quality.landingTrace??=[];
