@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.LiveSession = void 0;
 const mission_1 = require("./mission");
+const nav_data_1 = require("./nav-data");
 const recovery_1 = require("./recovery");
 const case_route_1 = require("./case-route");
 const incidents_1 = require("./incidents");
@@ -107,7 +108,7 @@ class LiveSession {
         this.loading.add(client);
         try {
             const online = this.results.get(client)?.find((x) => x.row.key === request.catalogId);
-            const legs = request.mission != null ? [(0, mission_1.missionRoute)(request.mission)] : request.scenarioId != null ? [(0, case_route_1.caseRoute)(request.scenarioId)] : online
+            const legs = request.mission != null ? [(0, mission_1.missionRoute)(request.mission, undefined, Date.now(), request.mission.navigationMode === 'airway' ? await (0, nav_data_1.loadNavData)(process.env.XMC_SIM_ROOT) : undefined)] : request.scenarioId != null ? [(0, case_route_1.caseRoute)(request.scenarioId)] : online
                 ? await (0, flight_provider_1.onlineTrack)(online)
                 : request.catalogId != null
                     ? this.catalog().open(request.catalogId)

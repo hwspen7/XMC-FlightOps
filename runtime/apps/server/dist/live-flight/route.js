@@ -127,7 +127,7 @@ class FlightRoute {
         this.total = this.distances.at(-1);
         // Experimental mission profile derived from geometry, not archive kinematics.
         if (independentProfile && !airborneStart) {
-            const ceiling = Math.max(departure.elevation, arrival.elevation) + clamp(this.total * .034, 1100, 10500);
+            const ceiling = plan.navigation ? plan.navigation.cruiseAltitudeFt * .3048 : Math.max(departure.elevation, arrival.elevation) + clamp(this.total * .034, 1100, 10500);
             this.points.forEach((fix, i) => {
                 const s = this.distances[i], remaining = this.total - s;
                 const height = i === 0 ? departure.elevation : i === this.points.length - 1 ? arrival.elevation :
