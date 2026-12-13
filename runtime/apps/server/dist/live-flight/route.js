@@ -8,6 +8,7 @@ exports.planRoute = planRoute;
 exports.onRunway = onRunway;
 exports.measured = measured;
 const aircraft_health_1 = require("./aircraft-health");
+const air_data_1 = require("./air-data");
 const gear_evidence_1 = require("./gear-evidence");
 const guidance_shaping_1 = require("./guidance-shaping");
 var guidance_shaping_2 = require("./guidance-shaping");
@@ -252,6 +253,7 @@ class RoutePilot {
     lastSpeed;
     acceleration = 0;
     aircraftMonitor = new aircraft_health_1.AircraftMonitor();
+    airDataVoter = new air_data_1.AirDataVoter();
     noProgress = 0;
     lastDistance = 0;
     final = false;
@@ -342,8 +344,14 @@ class RoutePilot {
     update(t, dt) {
         const { departure, arrival } = this.plan;
         const route = this.path;
+        dt = Number.isFinite(dt) ? clamp(dt, 0, 0.2) : 0;
+        const airData = this.airDataVoter.observe(t, dt);
+        if (airData.armed && t.onGround === 0) {
+            if (airData.selectedKt === null)
+                throw Error('Simulator instrument airspeed consensus lost.');
+            t = { ...t, indicatedAirspeedKnots: airData.selectedKt };
+        }
         const p = measured(t, 0, this.managed);
-        dt = clamp(dt, 0, 0.2);
         this.elapsed += dt;
         const nativeActive = this.managed && (t.routeDirector === 1 || t.routeDirector === 2);
         if (this.managedWasActive && !nativeActive && !p.ground) {
@@ -742,7 +750,7 @@ class RoutePilot {
             if (this.verticalDemand.value > cap)
                 (0, guidance_shaping_1.boundTarget)(this.verticalDemand, -17, cap);
         }
-        const managed = !degraded && !aircraftHealth.flags.length && this.managed && (t.routeDirector === 1 || t.routeDirector === 2);
+        const managed = !degraded && !aircraftHealth.flags.length && !(airData.armed && airData.state !== 'consistent') && this.managed && (t.routeDirector === 1 || t.routeDirector === 2);
         const pitchBase = Math.atan2(vs, Math.max(gs, 55)) / rad + clamp(t.angleOfAttackDegrees ?? 3, 0, 7);
         let pitch = clamp(pitchBase + (vs - p.climbMps) * 0.38, -6, 15);
         if (initial) {
@@ -891,6 +899,7 @@ class RoutePilot {
             stage,
             missionProfile: this.independentProfile ? 'geometry-based' : 'historical-reference',
             aircraftHealth,
+            airData,
             propulsion: glide ? 'Unpowered glide' : direction > 0 ? 'Left engine out' : direction < 0 ? 'Right engine out' : 'Normal',
             attempts: this.circuit ? 1 : 0,
             circuitLeg: this.circuit || undefined,
