@@ -48,7 +48,15 @@ function recoveryMode(t, age, elapsed, sinceGood, problem, initial, safeCommand)
 }
 function nativeFaultName(code) {
     if (code == null) return 'unavailable';
-    return ['none','aircraft-or-automation-changed','path-override-conflict','initialization-timeout','initial-command-timeout','input-acquisition-failed','simulator-paused','command-watchdog-expired','weather-application-failed','control-application-failed','start-rejected','runway-initialization-failed','session-command-conflict'][code] ?? 'unknown';
+    return ['none','aircraft-or-automation-changed','path-override-conflict','initialization-timeout','initial-command-timeout','input-acquisition-failed','simulator-paused','command-watchdog-expired','weather-application-failed','control-application-failed','start-rejected','runway-initialization-failed','session-command-conflict','simulator-clock-lock-failed'][code] ?? 'unknown';
 }
 exports.recoveryMode = recoveryMode;
 exports.nativeFaultName = nativeFaultName;
+
+function flightClockStep(current, previous, reset) {
+    if (current == null || !Number.isFinite(current) || current < 0) throw Error('Simulator flight clock unavailable.');
+    if (previous != null && current < previous) throw Error('Simulator flight clock reset during route.');
+    if (previous == null || reset) return 0;
+    return Math.min(0.2, current - previous);
+}
+exports.flightClockStep = flightClockStep;

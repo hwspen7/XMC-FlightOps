@@ -115,13 +115,13 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 30955,
-      "crc32": "852e7e1a"
+      "bytes": 31048,
+      "crc32": "eb5edc2d"
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
-      "bytes": 29694,
-      "crc32": "0b183b13"
+      "bytes": 31388,
+      "crc32": "cd95e9e2"
     },
     {
       "path": "apps/server/dist/live-flight/source.js",
@@ -160,8 +160,8 @@
     },
     {
       "path": "apps/server/dist/native/native-protocol.js",
-      "bytes": 16578,
-      "crc32": "b75e82f4"
+      "bytes": 17168,
+      "crc32": "47c12099"
     },
     {
       "path": "apps/server/dist/transport/control-phase.js",
@@ -281,13 +281,13 @@
     },
     {
       "path": "apps/server/dist/live-flight/feedback.js",
-      "bytes": 3834,
-      "crc32": "c3707b4d"
+      "bytes": 4282,
+      "crc32": "f56c56db"
     }
   ],
   "nativeSourceCommit": "e3526be5ccbf853e3e8f7df966902e50d3c6719d",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 3 stationary keepalive, preparation continuity reset and native loop/hold diagnostics. Matched native runtime required; legacy ZIP unchanged.",
-  "requiredFeedbackProtocol": 3,
+  "serverUpdate": "Protocol 4: 1x configured clock checks, bounded native flight clock integration, rate diagnostics. Matching native runtime required.",
+  "requiredFeedbackProtocol": 4,
   "feedbackProtocol": 3
 }

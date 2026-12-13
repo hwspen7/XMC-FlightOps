@@ -47,6 +47,8 @@ class LiveSession {
                 r.feedbackDiagnostics.finalNativeFault = (0, feedback_1.nativeFaultName)(sim.telemetry.routeFault);
                 r.feedbackDiagnostics.nativeHoldCount = Math.max(r.feedbackDiagnostics.nativeHoldCount ?? 0, sim.telemetry.routeHoldCount ?? 0);
                 r.feedbackDiagnostics.nativeStaleCommands = Math.max(r.feedbackDiagnostics.nativeStaleCommands ?? 0, sim.telemetry.routeStaleCommands ?? 0);
+                r.feedbackDiagnostics.clockCorrections = Math.max(r.feedbackDiagnostics.clockCorrections ?? 0, sim.telemetry.routeClockCorrections ?? 0);
+                r.feedbackDiagnostics.blockedCommands = Math.max(r.feedbackDiagnostics.blockedCommands ?? 0, sim.telemetry.routeBlockedCommands ?? 0);
             }
         }
         else if (Date.now() - r.ended < 3500)
@@ -191,8 +193,8 @@ class LiveSession {
         const t = sim.telemetry;
         if (!t.routeCapability || !sim.livePlugin?.replay)
             return 'Install the physics flight plugin.';
-        if (t.routeChecks == null || t.routeHold == null)
-            return 'Install the matching physics feedback protocol 3 plugin.';
+        if (t.routeChecks == null || t.routeHold == null || t.routeClockReady !== 1 || t.routeSimTimeSec == null)
+            return 'Install the matching physics feedback protocol 4 plugin (clock lock required).';
         if ((t.routeChecks & 25) !== 17)
             return 'Clear path and input overrides before starting.';
         const initialize = request.initialize === true;
@@ -450,6 +452,17 @@ class LiveSession {
                 const issued = sim.telemetry.nativePathIssuedMs;
                 const diag = run.feedbackDiagnostics;
                 const age = sim.lastHeartbeatAgeMs;
+                const clock = sim.telemetry.routeSimTimeSec;
+                if (sim.telemetry.routeClockReady !== 1 || sim.telemetry.routeSimRateSet !== 1 || sim.telemetry.routeGroundRateSet !== 1)
+                  return this.stop('Simulator 1x clock lock lost.');
+                if (sim.telemetry.simRate != null && Number.isFinite(sim.telemetry.simRate)) {
+                  diag.minActualSimRate = Math.min(diag.minActualSimRate ?? sim.telemetry.simRate, sim.telemetry.simRate);
+                  diag.maxActualSimRate = Math.max(diag.maxActualSimRate ?? sim.telemetry.simRate, sim.telemetry.simRate);
+                }
+                diag.finalSimRateSet = sim.telemetry.routeSimRateSet;
+                diag.finalGroundRateSet = sim.telemetry.routeGroundRateSet;
+                diag.clockCorrections = sim.telemetry.routeClockCorrections ?? 0;
+                diag.blockedCommands = sim.telemetry.routeBlockedCommands ?? 0;
                 const safeCommand = (!pilot.progress || pilot.progress.stage === 'Preparing') &&
                   command.inputs.throttle === 0 && command.inputs.brakes === 1 && command.inputs.gear === 1 &&
                   !command.ops?.ground && !command.ops?.engage && !command.ops?.tow;
@@ -495,7 +508,12 @@ class LiveSession {
                     const recovering = !!run.recoverySince;
                     const gap = run.lastFeedback ? now - run.lastFeedback : 0;
                     if (safeCommand && (recovering || gap > 300)) pilot.flight.resetPreparation();
-                    target = pilot.update(sim.telemetry, safeCommand && (recovering || gap > 300 || !run.lastFeedback) ? 0 : run.lastFeedback && !recovering ? gap / 1000 : 0.05);
+                    const resetClock = recovering || gap > 300 || !run.lastFeedback;
+                    const dt = (0, feedback_1.flightClockStep)(clock, run.lastSimTime, resetClock);
+                    if (!resetClock && run.lastSimTime != null && clock - run.lastSimTime > 0.2) diag.clockClampedSteps = (diag.clockClampedSteps ?? 0) + 1;
+                    run.lastSimTime = clock;
+                    diag.simulatedSeconds = (diag.simulatedSeconds ?? 0) + dt;
+                    target = pilot.update(sim.telemetry, dt);
                     run.lastStamp = stamp;
                     run.lastApplied = issued;
                     run.lastFeedback = now;
@@ -593,6 +611,7 @@ function newRun(owner, selected, sim) {
         endTime: 0,
         lastStamp: -1,
         lastFeedback: 0,
+        lastSimTime: null,
         feedbackStarted: 0,
         recoverySince: 0,
         recoveryDeadline: 0,

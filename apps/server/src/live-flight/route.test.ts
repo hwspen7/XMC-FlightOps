@@ -168,7 +168,10 @@ describe('Physics flight', () => {
     expect(() => measured({ ...t, groundTrackTrue: null }, 0)).toThrow(/telemetry/);
     expect(() => measured({ ...t, autothrottleOn: 1 }, 0)).toThrow(/autothrottle/);
     expect(() => measured({ ...t, autopilotServosOn: 1 }, 0)).toThrow(/autopilot/);
-    expect(() => measured({ ...t, simRate: 4 }, 0)).toThrow(/speed/);
+    expect(() => measured({ ...t, simRate: 1.7, routeSimRateSet: 1, routeGroundRateSet: 1 }, 0)).not.toThrow();
+    expect(() => measured({ ...t, simRate: 0.4, routeSimRateSet: 1, routeGroundRateSet: 1 }, 0)).not.toThrow();
+    expect(() => measured({ ...t, routeSimRateSet: 4 }, 0)).toThrow(/speed lock/);
+    expect(() => measured({ ...t, routeGroundRateSet: 2 }, 0)).toThrow(/speed lock/);
   });
   it('waits for flap deployment and stops on sensor or ground position loss', () => {
     const pilot = new RoutePilot(path, plan),

@@ -44,7 +44,7 @@ test('native fault and rejection reason are decoded without packet contents',()=
   const packet=s=>Buffer.from('XMT1|'+token+'|armed=0|'+s);
   assert.equal(parseNativeTelemetry(packet('routeFault=7|routeActive=0'),token,x=>reasons.push(x)).values.routeFault,7);
   assert.equal(nativeFaultName(7),'command-watchdog-expired');
-  assert.equal(parseNativeTelemetry(packet('routeFault=13'),token,x=>reasons.push(x)),null);
+  assert.equal(parseNativeTelemetry(packet('routeFault=14'),token,x=>reasons.push(x)),null);
   assert.equal(parseNativeTelemetry(packet('onGround=7'),token,x=>reasons.push(x)),null);
   assert.equal(parseNativeTelemetry(packet('secretUnknownField=123'),token,x=>reasons.push(x)),null);
   assert.deepEqual(reasons,['invalid-field:routeFault','invalid-field:onGround','unknown-field']);
@@ -66,4 +66,25 @@ test('native hold diagnostics are validated',()=>{
     {routeHold:1,routeHoldCount:2,routeLoopGapMs:1430,routeCommandGapMs:563,routeLoopWorkUs:300,routeStaleCommands:3});
   assert.equal(parseNativeTelemetry(packet('routeHold=2'),token),null);
   assert.equal(parseNativeTelemetry(packet('routeLoopGapMs=-1'),token),null);
+});
+
+const {flightClockStep}=require('../runtime/apps/server/dist/live-flight/feedback.js');
+test('simulator clock integration is bounded and independent of delivery time',()=>{
+  assert.equal(flightClockStep(10,null,false),0);
+  assert.ok(Math.abs(flightClockStep(10.08,10,false)-0.08)<1e-9);
+  assert.equal(flightClockStep(10.8,10,false),0.2);
+  assert.equal(flightClockStep(11,10,true),0);
+  assert.equal(flightClockStep(11,11,false),0);
+  assert.throws(()=>flightClockStep(9,10,false),/reset/);
+  assert.throws(()=>flightClockStep(null,10,false),/unavailable/);
+});
+test('protocol 4 separates configured rate, flight clock and native correction counters',()=>{
+  const token='TestToken123456789';
+  const packet=s=>Buffer.from('XMT1|'+token+'|armed=0|'+s);
+  const v=parseNativeTelemetry(packet('routeClockReady=1|routeSimRateSet=1|routeGroundRateSet=1|routeSimTimeSec=123.25|simRate=1.6|routeClockCorrections=2|routeBlockedCommands=7|routeFault=13'),token).values;
+  assert.equal(v.routeSimRateSet,1);assert.equal(v.simRate,1.6);assert.equal(v.routeSimTimeSec,123.25);
+  assert.equal(v.routeGroundRateSet,1);assert.equal(v.routeClockCorrections,2);assert.equal(v.routeBlockedCommands,7);
+  assert.equal(nativeFaultName(13),'simulator-clock-lock-failed');
+  assert.equal(parseNativeTelemetry(packet('routeClockReady=2'),token),null);
+  assert.equal(parseNativeTelemetry(packet('routeSimTimeSec=-1'),token),null);
 });

@@ -196,6 +196,7 @@ describe('Historical replay', () => {
     const [l] = await session.history(owner, { file });
     const tick = (ms: number) => {
       vi.advanceTimersByTime(ms);
+      if (sim.telemetry.routeSimTimeSec != null) sim.telemetry.routeSimTimeSec += ms/1000;
       session.tick();
     };
     return { session, liveFrame, sim, owner, tick, request: { id: l.id, at: l.start, rate: 1 } };
@@ -238,6 +239,10 @@ describe('Historical replay', () => {
     Object.assign(sim.telemetry, {
       routeCapability: 2,
       routeHold: 0,
+      routeClockReady: 1,
+      routeSimRateSet: 1,
+      routeGroundRateSet: 1,
+      routeSimTimeSec: 0,
       routeChecks: 17,
       autopilotServosOn: 0,
       autothrottleOn: 0,

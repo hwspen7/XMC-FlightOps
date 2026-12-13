@@ -192,8 +192,8 @@ function measured(t, at, managed = false) {
     if (!(managed && (t.routeDirector === 1 || t.routeDirector === 2)) &&
         (t.autopilotServosOn !== 0 || t.autothrottleOn !== 0))
         throw Error('Disengage the simulator autopilot and autothrottle.');
-    if (t.simRate != null && t.simRate > 1.15)
-        throw Error('Use normal simulator speed.');
+    if ((t.routeSimRateSet != null && t.routeSimRateSet !== 1) || (t.routeGroundRateSet != null && t.routeGroundRateSet !== 1))
+        throw Error('Simulator speed lock lost: expected 1x.');
     return {
         lat: t.latitudeDegrees,
         lon: t.longitudeDegrees,

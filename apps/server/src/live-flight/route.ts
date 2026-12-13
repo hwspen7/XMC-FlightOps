@@ -210,7 +210,8 @@ export function measured(t: FlightTelemetry, at: number, managed = false): LiveP
     (t.autopilotServosOn !== 0 || t.autothrottleOn !== 0)
   )
     throw Error('Disengage the simulator autopilot and autothrottle.');
-  if (t.simRate != null && t.simRate > 1.15) throw Error('Use normal simulator speed.');
+  if ((t.routeSimRateSet != null && t.routeSimRateSet !== 1) || (t.routeGroundRateSet != null && t.routeGroundRateSet !== 1))
+    throw Error('Simulator speed lock lost: expected 1x.');
   return {
     lat: t.latitudeDegrees!,
     lon: t.longitudeDegrees!,
