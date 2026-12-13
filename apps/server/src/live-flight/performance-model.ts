@@ -29,7 +29,7 @@ export class PerformanceRecorder{
    this.report.rejected++;return;
   }
   if(this.report.samples.length>=21600){this.report.truncated=true;return;}
-  const row:PerformanceObservation={clock:c,stage:p.stage,massKg:t.grossWeightKg,cgMac:value(t.cgPercentMac,-20,80),iasKt:t.indicatedAirspeedKnots,altitudeFt:t.altitudeFeet,density:value(t.airDensity,.05,2),flap:t.flapDeployRatio,throttle:value(t.throttleRatio,0,1),thrustN:sum(t.engThrust0,t.engThrust1,250000),trim:value(t.elevatorTrimRatio,-1,1),fuelFlowKgS:sum(t.fuelFlowLeftKgS,t.fuelFlowRightKgS,5),groundSpeedMps:p.actual.speedMps,ground:p.actual.ground===true,distanceM:p.distanceM};
+  const row:PerformanceObservation={clock:c,stage:p.stage,massKg:t.grossWeightKg,cgMac:value(t.cgPercentMac,-20,80),iasKt:t.indicatedAirspeedKnots,altitudeFt:t.altitudeFeet,density:value(t.airDensity,.05,2),flap:t.flapDeployRatio,throttle:value(t.throttleRatio,0,1),thrustN:sum(t.engThrust0,t.engThrust1,250000),trim:value(t.elevatorTrimRatio,-1,1),fuelFlowKgS:sum(t.fuelFlowLeftKgS,t.fuelFlowRightKgS,5),groundSpeedMps:p.actual.speedMps,ground:p.actual.ground===true,distanceM:p.distanceM,pitchRateDegS:value(t.pitchRateDegreesPerSecond,-100,100),rollRateDegS:value(t.rollRateDegreesPerSecond,-100,100),verticalSpeedFpm:value(t.verticalSpeedFpm,-15000,15000),bothEnginesRunning:t.engineRunningLeft===1&&t.engineRunningRight===1};
   this.report.samples.push(row);this.lastSample=c;
  }
 }

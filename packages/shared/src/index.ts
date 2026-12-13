@@ -518,6 +518,7 @@ export interface PerformanceObservation {
  clock:number; stage:string; massKg:number; cgMac:number|null; iasKt:number; altitudeFt:number; density:number|null;
  flap:number; throttle:number|null; thrustN:number|null; trim:number|null; fuelFlowKgS:number|null;
  groundSpeedMps:number; ground:boolean; distanceM:number;
+ pitchRateDegS?:number|null; rollRateDegS?:number|null; verticalSpeedFpm?:number|null; bothEnginesRunning?:boolean;
 }
 export interface PerformanceTrace {
  version:1; samples:PerformanceObservation[]; rejected:number; gaps:number; truncated:boolean;
