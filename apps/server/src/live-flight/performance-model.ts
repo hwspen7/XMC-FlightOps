@@ -56,22 +56,18 @@ export function planFuel(q:FuelRequest):FuelPlan{
 export class FuelPlanner{
  private stats=Object.fromEntries(phases.map(k=>[k,{seconds:0,integral:0}])) as Record<Phase,{seconds:number;integral:number}>;
  private previous?:{phase:Phase;flow:number};
- private estimate?:FuelPlan;
- private age=0;
+ constructor(private readonly alternateDistanceM:number|null=null,private readonly departureTaxiMin=10,private readonly arrivalTaxiMin=8){}
  update(t:FlightTelemetry,p:RouteProgress,dt:number,totalM:number):FuelPlan{
   const phase=fuelPhase(p.stage),flow=sum(t.fuelFlowLeftKgS,t.fuelFlowRightKgS,5);
   if(valid(dt,.001,.2)&&flow!==null){
    if(this.previous?.phase===phase){const s=this.stats[phase];s.seconds+=dt;s.integral+=(this.previous.flow+flow)*.5*dt;}
-   this.previous={phase,flow};this.age+=dt;
+   this.previous={phase,flow};
   }else this.previous=undefined;
-  if(this.estimate&&this.age<1&&this.estimate.availableKg===t.fuelWeightKg)return this.estimate;
-  this.age=0;
   const rates={...initialRates};let measured=false;
   for(const k of phases){const s=this.stats[k];if(s.seconds>=30&&valid(s.integral/s.seconds,.01,10)){rates[k]=s.integral/s.seconds;measured=true;}}
   const mass=p.aircraftHealth?.performance.massKg??value(t.grossWeightKg,42000,82000)??65000;
   const remaining=value(p.remainingM,0,1e7)??totalM;
   const wind=valid(t.windSpeedKnots,0,100)&&valid(t.windFromTrueDegrees,0,360)&&valid(p.targetCourseTrue,0,360)?t.windSpeedKnots*Math.cos((t.windFromTrueDegrees-p.targetCourseTrue)*Math.PI/180):0;
-  this.estimate=planFuel({distanceM:remaining,availableKg:value(t.fuelWeightKg,0,30000),departureTaxiMin:p.actual.ground&&p.distanceM<100?10:0,arrivalTaxiMin:8,alternateDistanceM:null,massKg:mass,headwindKt:wind,...(measured?{rates}:{})});
-  return this.estimate;
+  return planFuel({distanceM:remaining,availableKg:value(t.fuelWeightKg,0,30000),departureTaxiMin:p.actual.ground&&p.distanceM<100?this.departureTaxiMin:0,arrivalTaxiMin:p.stage==='Parked'?0:this.arrivalTaxiMin,alternateDistanceM:this.alternateDistanceM,massKg:mass,headwindKt:wind,...(measured?{rates}:{})});
  }
 }

@@ -391,6 +391,7 @@ export interface HistoricalWeather {
 }
 export interface FlightLeg {
   plannedMission?:boolean;
+  missionAlternate?:{runway:string;distanceM:number};
   recorder?:{samples:number;maxGapSec:number;columns:string[]};
   scenarioId?:string;
   surface?:SurfacePlan;

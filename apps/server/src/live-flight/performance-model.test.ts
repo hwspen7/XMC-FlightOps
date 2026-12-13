@@ -33,3 +33,11 @@ describe('Simulator performance observations and fuel planning',()=>{
   const a=f.update(t,p,.1,110000);expect(a.model).toBe('observed-phase');expect(a.requiredKg).toBeNull();
  });
 });
+
+it('propagates resolved alternate and reflects progress even if fuel-flow data is absent',()=>{
+ const f=new FuelPlanner(80000,0,0);
+ const a=f.update({...t,fuelFlowLeftKgS:null},p,.1,110000);
+ const b=f.update({...t,fuelFlowLeftKgS:null},{...p,remainingM:20000},.1,110000);
+ expect(a.requiredKg).not.toBeNull();expect(a.taxiKg).toBe(0);
+ expect(b.tripKg).toBeLessThan(a.tripKg);
+});

@@ -35,7 +35,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
   const [code, setCode] = useState(''),
     [hex, setHex] = useState(initialHex);
   const [record,selectRecord]=useState(incidentCases[0]);
-  const [mission,setMission]=useState({origin:'',departureRunway:'',destination:'',arrivalRunway:''});
+  const [mission,setMission]=useState({origin:'',departureRunway:'',destination:'',arrivalRunway:'',alternate:'',alternateRunway:''});
   const [day, setDay] = useState(date(Date.now() - 86400000));
   const [pending, setPending] = useState(false),
     [loading, setLoading] = useState(false);
@@ -165,7 +165,8 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
             <details>
               <summary>Plan independent flight</summary>
               {(['origin','departureRunway','destination','arrivalRunway'] as const).map(key=><label key={key}><input aria-label={key} placeholder={{origin:'Departure ICAO',departureRunway:'Departure runway',destination:'Arrival ICAO',arrivalRunway:'Arrival runway'}[key]} value={mission[key]} maxLength={4} onChange={e=>setMission({...mission,[key]:e.target.value.toUpperCase().trim()})}/></label>)}
-              <button disabled={!pair||busy||!Object.values(mission).every(Boolean)} onClick={()=>{setError('');if(send('flight-history',{pairingCode:code.trim(),mission}))setPending(true);}}>Generate simulation mission</button>
+              {(['alternate','alternateRunway'] as const).map(key=><label key={key}><input aria-label={key} placeholder={key==='alternate'?'Optional alternate ICAO':'Alternate runway'} value={mission[key]} maxLength={4} onChange={e=>setMission({...mission,[key]:e.target.value.toUpperCase().trim()})}/></label>)}
+              <button disabled={!pair||busy||!mission.origin||!mission.departureRunway||!mission.destination||!mission.arrivalRunway||!!mission.alternate!==!!mission.alternateRunway} onClick={()=>{setError('');if(send('flight-history',{pairingCode:code.trim(),mission}))setPending(true);}}>Generate simulation mission</button>
               <p>Experimental geometry only. No ADS-B, airway clearance or terrain-safe procedure verification.</p>
             </details>
             <FlightCatalog
@@ -275,7 +276,8 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
              <p>Full sample stream for pose replay. Preview uses downsampled points. Missing ground speed, track and vertical speed are derived from positions. Validate placeholder values before use.</p>
              {p?.recorded&&<details open><summary>Nearest source sample</summary><div className="xlf-values">{Object.entries(p.recorded).map(([name,v])=><div key={name}><small>{name}</small><b>{v}</b></div>)}</div></details>}
           </div>}
-          {leg?.plannedMission&&<p role="alert">Independent simulation mission · generated geometry and estimated times · simulator weather only.</p>}
+          {leg?.plannedMission&&<p role="alert">Independent simulation mission · generated geometry and estimated times · simulator weather only. {leg.missionAlternate?'Fuel alternate: '+leg.missionAlternate.runway:'No alternate selected; total fuel budget remains unverified.'}</p>}
+          {progress?.fuelPlan&&<div className="xinc"><small>SIMULATOR FUEL BUDGET · {progress.fuelPlan.status.toUpperCase()}</small><p>Trip {Math.round(progress.fuelPlan.tripKg)} kg · reserve {Math.round(progress.fuelPlan.reserveKg)} kg · alternate {progress.fuelPlan.alternateKg==null?'unverified':Math.round(progress.fuelPlan.alternateKg)+' kg'} · total {progress.fuelPlan.requiredKg==null?'unverified':Math.round(progress.fuelPlan.requiredKg)+' kg'}. {progress.fuelPlan.scope}.</p></div>}
           {leg?.scenarioId&&<p role="alert">Synthetic route · simulated guidance and times. No recorded flight track. {leg.scenarioId==='AO-2023-007'?'Runways assumed.':'Runways from the investigation.'}</p>}
           {p ? (
             <AviationChart

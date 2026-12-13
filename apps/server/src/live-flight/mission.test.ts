@@ -24,3 +24,13 @@ it('MIS-01 rejects invalid runway coordinates, course and length',()=>{
   expect(()=>missionRoute(request,(icao)=>icao==='AAAA'?{...dep,...bad}:arr)).toThrow(/Runway geometry/);
  }
 });
+
+it('validates a distinct fuel-planning alternate and records its resolved distance',()=>{
+ const alt={...arr,name:'CCCC 09',lon:2.5};
+ const lookup=(icao:string)=>icao==='AAAA'?dep:icao==='BBBB'?arr:alt;
+ const m=missionRoute({...request,alternate:'CCCC',alternateRunway:'09'},lookup);
+ expect(m.info.missionAlternate?.runway).toBe('CCCC 09');
+ expect(m.info.missionAlternate?.distanceM).toBeGreaterThan(70000);
+ expect(()=>missionRoute({...request,alternate:'BBBB',alternateRunway:'09'},lookup)).toThrow(/distinct alternate/);
+ expect(()=>missionRoute({...request,alternate:'CCCC'},lookup)).toThrow(/alternate runway/);
+});

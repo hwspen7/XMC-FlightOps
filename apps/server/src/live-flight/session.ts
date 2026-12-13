@@ -275,6 +275,7 @@ export class LiveSession {
       fms ? buildFms(pilot.path) : [],
       ground || arrivalTaxi ? { outbound: ground ? surface?.outbound : undefined, inbound: arrivalTaxi ? surface?.inbound : undefined, alternatives: arrivalTaxi ? surface?.alternatives : undefined } : undefined,
       cockpitSync,
+      leg.info.missionAlternate?.distanceM??null,
     );
     const { start, ops } = execution;
     if (

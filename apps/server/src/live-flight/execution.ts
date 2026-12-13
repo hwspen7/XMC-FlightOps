@@ -77,7 +77,7 @@ export class RouteExecution {
   private propulsion = false;
   private engineWait = 0;
   private fuel?: number;
-  private readonly fuelPlanner=new FuelPlanner();
+  private readonly fuelPlanner:FuelPlanner;
   private deviationSeconds = 0;
   progress?: RouteProgress;
   inputs = initialInputs();
@@ -87,7 +87,9 @@ export class RouteExecution {
     readonly fms: RouteFix[],
     readonly surface?: Partial<SurfacePlan>,
     readonly cockpitSync = false,
+    alternateDistanceM:number|null=null,
   ) {
+    this.fuelPlanner=new FuelPlanner(alternateDistanceM,surface?.outbound?10:0,surface?.inbound?8:0);
     const r = flight.plan.departure;
     this.start = surface?.outbound
       ? { ...r, ...surface.outbound.nodes[0], course: surface.outbound.heading }
