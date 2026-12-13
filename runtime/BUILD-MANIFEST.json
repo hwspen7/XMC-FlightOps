@@ -155,13 +155,13 @@
     },
     {
       "path": "apps/server/dist/native/native-bridge.service.js",
-      "bytes": 14345,
-      "zipCrc32": "81594091"
+      "bytes": 15742,
+      "crc32": "531a9760"
     },
     {
       "path": "apps/server/dist/native/native-protocol.js",
-      "bytes": 15046,
-      "zipCrc32": "e7231019"
+      "bytes": 16136,
+      "crc32": "f6bbac95"
     },
     {
       "path": "apps/server/dist/transport/control-phase.js",
@@ -287,5 +287,5 @@
   ],
   "nativeSourceCommit": "da738eec96ed1e970a5b79c28374854a01eddb4f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Bounded stationary initial acknowledgement handshake and detailed feedback errors; native binary unchanged; legacy ZIP unchanged."
+  "serverUpdate": "Monotonic heartbeat and native UDP diagnostics; legacy ZIP unchanged."
 }

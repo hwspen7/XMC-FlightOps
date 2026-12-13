@@ -27,7 +27,7 @@ for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrus
         channels.push(`${key}${i}`);
 }
 exports.NATIVE_FIELDS = [
-    ...channels, 'routeChecks', 'routeVertical', 'routeRelease', 'routeClearance', 'routeFeatures', 'routeLoaded', 'routeDirector', 'routeNavBits', 'routeLeg', 'routeActive', 'routeCapability', 'groundTrackTrue', 'systemsCapability', 'systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
+    ...channels, 'routeFault', 'routeChecks', 'routeVertical', 'routeRelease', 'routeClearance', 'routeFeatures', 'routeLoaded', 'routeDirector', 'routeNavBits', 'routeLeg', 'routeActive', 'routeCapability', 'groundTrackTrue', 'systemsCapability', 'systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
     'engineCount', 'gearRetractable', 'gearSkids', 'airDensity', 'ambientPa', 'windVerticalMs', 'simRate', 'liftN', 'dragN', 'sideN', 'navLateralValid', 'navVerticalValid', 'navAidType', 'localVx', 'localAx', 'localVy', 'localAy', 'localVz', 'localAz', 'rollMomentNm', 'pitchMomentNm', 'yawMomentNm',
     'nativeSampleTimeUs', 'nativeSampleSequence', 'windSpeedKnots', 'windFromTrueDegrees', 'nativePathIssuedMs',
     'engineRunningLeft', 'engineRunningRight', 'selectedHeadingDegrees', 'selectedVerticalSpeedFpm', 'flightDirectorMode', 'autopilotHeadingMode', 'autopilotAltitudeMode', 'autopilotNavMode', 'autopilotApproachMode', 'navDeviationDots', 'glideslopeDeviationDots', 'electricalBusVolts', 'batteryVolts', 'generatorLeftOn', 'generatorRightOn', 'hydraulicPressure1Raw', 'hydraulicPressure2Raw', 'hydraulicFluid1Ratio', 'cabinAltitudeFeet', 'cabinDifferentialPsi', 'cabinVerticalSpeedFpm', 'pitotHeatOn', 'wingAntiIceOn', 'wingIceRatio', 'nativeRiskScore', 'nativeFlightPhase', 'nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk', 'nativeAlertFlags', 'nativeEventCount', 'nativeAnalysisSamples', 'nativeIasTrendKtMin', 'nativeAltitudeTrendFpm', 'nativeBankRmsDegrees',
@@ -68,12 +68,13 @@ const AUXILIARY_ACTIONS = new Set([
     'view-left', 'view-right', 'view-up', 'view-down',
     'view-center', 'view-zoom-in', 'view-zoom-out',
 ]);
-function parseNativeTelemetry(packet, token) {
+function parseNativeTelemetry(packet, token, onReject) {
+    const reject = (reason) => { onReject?.(reason); return null; };
     if (packet.length > 12288 || packet.length < token.length + 12)
-        return null;
+        return reject('packet-size');
     const fields = packet.toString('utf8').split('|');
     if (fields[0] !== 'XMT1' || fields[1] !== token || !/^armed=[01]$/.test(fields[2] ?? ''))
-        return null;
+        return reject('authentication-or-header');
     const values = {};
     let livePlugin;
     let armError = null;
@@ -83,14 +84,14 @@ function parseNativeTelemetry(packet, token) {
     for (const field of fields.slice(3)) {
         const index = field.indexOf('=');
         if (index <= 0)
-            return null;
+            return reject('malformed-field');
         const key = field.slice(0, index);
         const value = field.slice(index + 1);
         if (key === 'live') {
             const match = /^(ready|busy|unsupported|placing|tracking|stopped|failed):(0|[1-9]\d{0,12})(?::([012])(?::([01])(?::([0-8]))?)?)?$/.exec(value);
             // Model 2 always includes weather and an explicit Zibo status.
             if (livePlugin || !match || (match[3] === '2') !== (match[5] != null))
-                return null;
+                return reject('invalid-field:' + key);
             livePlugin = { state: match[1], session: Number(match[2]), stockB738: match[3] === '1',
                 ...(match[5] != null ? { ziboAutomation: Number(match[5]) } : {}),
                 ...(match[4] ? { replay: true, weather: match[4] === '1' } : {}) };
@@ -98,89 +99,90 @@ function parseNativeTelemetry(packet, token) {
         }
         if (key === 'armError') {
             if (armError !== null || !ARM_ERRORS.has(value))
-                return null;
+                return reject('invalid-field:' + key);
             armError = value;
             continue;
         }
         if (key === 'simPaused' || key === 'nativeInterrupted' || key === 'pauseOwned') {
             if (Object.prototype.hasOwnProperty.call(pauseFields, key) || !/^[01]$/.test(value))
-                return null;
+                return reject('invalid-field:' + key);
             pauseFields[key] = value === '1';
             continue;
         }
         if (Object.prototype.hasOwnProperty.call(exports.NATIVE_METRIC_FIELDS, key)) {
             const name = exports.NATIVE_METRIC_FIELDS[key];
             if (seenMetrics.has(key) || value.length > 16 || !/^(0|[1-9]\d*)$/.test(value))
-                return null;
+                return reject('invalid-field:' + key);
             const parsed = Number(value);
             if (!Number.isSafeInteger(parsed) || parsed > 1_000_000_000)
-                return null;
+                return reject('invalid-field:' + key);
             metrics[name] = parsed;
             seenMetrics.add(key);
             continue;
         }
         if (key === 'aircraftIcao') {
             if (Object.prototype.hasOwnProperty.call(values, key) || !/^[A-Za-z0-9-]{2,8}$/.test(value))
-                return null;
+                return reject('invalid-field:' + key);
             values.aircraftIcao = value.toUpperCase();
             continue;
         }
-        if (!KEYS.has(key) || Object.prototype.hasOwnProperty.call(values, key) || value.length > 32 || value.trim() === '')
-            return null;
+        if (!KEYS.has(key)) return reject('unknown-field');
+        if (Object.prototype.hasOwnProperty.call(values, key) || value.length > 32 || value.trim() === '') return reject('invalid-field:' + key);
         const parsed = Number(value);
         if (!Number.isFinite(parsed))
-            return null;
+            return reject('invalid-field:' + key);
         if ((key === 'nativeSampleTimeUs' || key === 'nativeSampleSequence' || key === 'nativePathIssuedMs') && (!Number.isSafeInteger(parsed) || parsed < 0))
-            return null;
+            return reject('invalid-field:' + key);
         if ((NORMALIZED_CONTROL_FIELDS.has(key) && (parsed < -1.01 || parsed > 1.01)) ||
             ((key === 'rollOverrideState' || key === 'pitchOverrideState' || key === 'rudderOverrideState' ||
                 key === 'reverseActive' || key === 'onGround' || key === 'autothrottleOn' || key === 'mouseYokeActive' ||
                 key === 'mouseYokeHideAvailable') && parsed !== 0 && parsed !== 1))
-            return null;
+            return reject('invalid-field:' + key);
         if (key === 'routeClearance' && (!Number.isInteger(parsed) || parsed < -9000 || parsed > 30000))
-            return null;
+            return reject('invalid-field:' + key);
         if (key === 'routeChecks' || key === 'routeVertical' || key === 'routeRelease' || key === 'routeFeatures' || key === 'routeLoaded' || key === 'routeDirector' || key === 'routeNavBits' || key === 'routeLeg') {
             const max = { routeChecks: 31, routeVertical: 3, routeRelease: 4, routeFeatures: 7, routeLoaded: 96, routeDirector: 4, routeNavBits: 7, routeLeg: 100 }[key];
             if (!Number.isInteger(parsed) || parsed < 0 || parsed > max)
-                return null;
+                return reject('invalid-field:' + key);
         }
+        if (key === 'routeFault' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 12)) return reject('invalid-field:routeFault');
         if (key === 'routeActive' && parsed !== 0 && parsed !== 1)
-            return null;
+            return reject('invalid-field:' + key);
         if (key === 'routeCapability' && ![0, 1, 2].includes(parsed))
-            return null;
+            return reject('invalid-field:' + key);
         if (key === 'engineCount' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 16))
-            return null;
+            return reject('invalid-field:' + key);
         if ((key.startsWith('wheelGround') || ['gearRetractable', 'gearSkids', 'navVerticalValid', 'navLateralValid'].includes(key)) && parsed !== 0 && parsed !== 1)
-            return null;
+            return reject('invalid-field:' + key);
         if (key === 'flapDetentCount' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 10))
-            return null;
+            return reject('invalid-field:' + key);
         if (key === 'nativeFlightPhase' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 12))
-            return null;
+            return reject('invalid-field:' + key);
         if (key === 'windSpeedKnots' && (parsed < 0 || parsed > 600))
-            return null;
+            return reject('invalid-field:' + key);
         if (key === 'windFromTrueDegrees' && (parsed < 0 || parsed > 360))
-            return null;
+            return reject('invalid-field:' + key);
         if (['nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk'].includes(key) && (!Number.isInteger(parsed) || parsed < 0 || parsed > 100))
-            return null;
+            return reject('invalid-field:' + key);
         if (key === 'nativeRiskScore' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 100))
-            return null;
+            return reject('invalid-field:' + key);
         if (key === 'nativeAlertFlags' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 2047))
-            return null;
+            return reject('invalid-field:' + key);
         if ((key === 'nativeEventCount' || key === 'nativeAnalysisSamples') && (!Number.isInteger(parsed) || parsed < 0 || parsed > 1000000))
-            return null;
+            return reject('invalid-field:' + key);
         if (key === 'hydraulicFluid1Ratio' && (parsed < 0 || parsed > 1.01))
-            return null;
+            return reject('invalid-field:' + key);
         if ((key === 'engineRunningLeft' || key === 'engineRunningRight' || key === 'generatorLeftOn' || key === 'generatorRightOn') && parsed !== 0 && parsed !== 1)
-            return null;
+            return reject('invalid-field:' + key);
         values[key] = parsed;
     }
     if (fields[2] === 'armed=1' && armError !== null && armError !== 'none')
-        return null;
+        return reject('inconsistent-arm-state');
     const pauseCount = Object.keys(pauseFields).length;
     if (pauseCount !== 0 && pauseCount !== 3)
-        return null;
+        return reject('incomplete-pause-state');
     if (pauseCount === 3 && pauseFields.pauseOwned && (!pauseFields.nativeInterrupted || !pauseFields.simPaused))
-        return null;
+        return reject('inconsistent-pause-state');
     return {
         ...(livePlugin && { livePlugin }),
         armed: fields[2] === 'armed=1', armError, values,

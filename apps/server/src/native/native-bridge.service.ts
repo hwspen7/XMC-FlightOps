@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { createSocket, type Socket } from 'node:dgram';
-import type { AuxiliaryAction, FlightAdvisoryEvent, FlightTelemetry, NativeArmError, NativeControlDiagnostics, SimulatorStatus } from '@xplane/shared';
+import type { AuxiliaryAction, FlightAdvisoryEvent, FlightTelemetry, NativeArmError, NativeControlDiagnostics, NativeLinkDiagnostics, SimulatorStatus } from '@xplane/shared';
 import { settings } from '../configuration/settings';
 import { emptyTelemetry } from '../xplane/telemetry';
 import {
@@ -14,7 +14,9 @@ export class NativeBridgeService implements OnModuleInit, OnModuleDestroy {
   private readonly socket: Socket = createSocket('udp4');
   private livePlugin: SimulatorStatus['livePlugin'];
   private started = false;
-  private lastTelemetryAt = 0;
+  private lastTelemetryMono = 0;
+  private readonly link: NativeLinkDiagnostics = { received:0, accepted:0, rejected:0, outOfOrder:0, sequenceGaps:0, foreign:0, sendErrors:0, maxArrivalGapMs:0, maxSourceGapMs:0, lastRejectReason:null, lastRejectAt:null };
+  private lastRejectLog = 0;
   private lastReport: FlightTelemetry = emptyTelemetry();
   private latestFields = 0;
   private armedReported = false;
@@ -42,16 +44,35 @@ export class NativeBridgeService implements OnModuleInit, OnModuleDestroy {
     }
     this.socket.on('error', (error) => this.logger.warn(`Native UDP socket: ${error.message}`));
     this.socket.on('message', (packet, source) => {
-      if (source.address !== settings.xplaneHost || source.port !== settings.nativePluginPort) return;
-      const decoded = parseNativeTelemetry(packet, settings.nativeToken);
+      if (source.address !== settings.xplaneHost || source.port !== settings.nativePluginPort) { this.link.foreign++; return; }
+      this.link.received++;
+      const decoded = parseNativeTelemetry(packet, settings.nativeToken, reason => {
+        this.link.rejected++;
+        this.link.lastRejectReason = reason;
+        this.link.lastRejectAt = Date.now();
+        if (this.link.lastRejectAt - this.lastRejectLog >= 2000) {
+          this.lastRejectLog = this.link.lastRejectAt;
+          this.logger.warn('Rejected native telemetry: ' + reason + ' (total ' + this.link.rejected + ')');
+        }
+      });
       if (!decoded) return;
-      const now = Date.now();
-      const seq=decoded.values.nativeSampleSequence,prevSeq=this.lastReport.nativeSampleSequence;
-      const sourceAt=decoded.values.nativeSampleTimeUs,prevSource=this.lastReport.nativeSampleTimeUs;
-      // Within a live stream, reject delayed/repeated datagrams. Permit a new
-      // native process after loss of heartbeat; the archive marks a restart.
-      if(now-this.lastTelemetryAt<2000 && seq!=null && prevSeq!=null && sourceAt!=null && prevSource!=null && (seq<=prevSeq || sourceAt<=prevSource))return;
-      this.lastTelemetryAt = now;
+      const now = Date.now(), mono = Number(process.hrtime.bigint() / 1000000n);
+      const seq = decoded.values.nativeSampleSequence, prevSeq = this.lastReport.nativeSampleSequence;
+      const sourceAt = decoded.values.nativeSampleTimeUs, prevSource = this.lastReport.nativeSampleTimeUs;
+      const arrivalGap = this.lastTelemetryMono ? mono - this.lastTelemetryMono : 0;
+      const sameStream = this.lastTelemetryMono > 0 && arrivalGap < 2000;
+      if (sameStream && seq != null && prevSeq != null && sourceAt != null && prevSource != null && (seq <= prevSeq || sourceAt <= prevSource)) {
+        this.link.outOfOrder++;
+        return;
+      }
+      if (sameStream) {
+        this.link.maxArrivalGapMs = Math.max(this.link.maxArrivalGapMs, arrivalGap);
+        if (seq != null && prevSeq != null && seq > prevSeq) this.link.sequenceGaps += Math.max(0, seq - prevSeq - 1);
+        if (sourceAt != null && prevSource != null && sourceAt > prevSource)
+          this.link.maxSourceGapMs = Math.max(this.link.maxSourceGapMs, (sourceAt - prevSource) / 1000);
+      }
+      this.link.accepted++;
+      this.lastTelemetryMono = mono;
       this.livePlugin = decoded.livePlugin;
       this.armedReported = decoded.armed;
       this.armErrorReported = decoded.armError;
@@ -118,11 +139,12 @@ export class NativeBridgeService implements OnModuleInit, OnModuleDestroy {
 
   status(): SimulatorStatus {
     const now = Date.now();
-    const age = this.lastTelemetryAt ? now - this.lastTelemetryAt : null;
+    const age = this.lastTelemetryMono ? Math.max(0, Number(process.hrtime.bigint() / 1000000n) - this.lastTelemetryMono) : null;
     const reachable = age !== null && age < 2000;
     return {
       reachable,
       transport: 'native',
+      nativeLinkDiagnostics: { ...this.link },
       advisoryEvents: this.advisoryEvents,
       livePlugin: reachable ? this.livePlugin : null,
       nativeArmed: reachable ? this.armedReported : null,
@@ -240,7 +262,7 @@ export class NativeBridgeService implements OnModuleInit, OnModuleDestroy {
 
   private send(buffer: Buffer): void {
     if (!this.started) return;
-    this.socket.send(buffer, settings.nativePluginPort, settings.xplaneHost);
+    this.socket.send(buffer, settings.nativePluginPort, settings.xplaneHost, error => { if (error) this.link.sendErrors++; });
   }
 
   onModuleDestroy(): void {

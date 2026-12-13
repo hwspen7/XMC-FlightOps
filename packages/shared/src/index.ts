@@ -59,6 +59,7 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   routeFeatures?:number|null;
   routeLoaded?:number|null;
   routeChecks?: number | null;
+  routeFault?: number | null;
   routeVertical?: number | null;
   routeRelease?: number | null;
   routeClearance?: number | null;
@@ -218,7 +219,32 @@ export interface FlightAdvisoryEvent {
   event: 'raised' | 'cleared';
 }
 
+export interface NativeLinkDiagnostics {
+  received: number;
+  accepted: number;
+  rejected: number;
+  outOfOrder: number;
+  sequenceGaps: number;
+  foreign: number;
+  sendErrors: number;
+  maxArrivalGapMs: number;
+  maxSourceGapMs: number;
+  lastRejectReason: string | null;
+  lastRejectAt: number | null;
+}
+export interface PhysicsFeedbackDiagnostics {
+  peakHeartbeatAgeMs: number;
+  peakAckAgeMs: number;
+  maxFeedbackGapMs: number;
+  degradedTicks: number;
+  recoveries: number;
+  events: { atMs: number; state: string; detail: string }[];
+  nativeLinkStart?: NativeLinkDiagnostics;
+  nativeLinkEnd?: NativeLinkDiagnostics;
+  finalNativeFault?: string;
+}
 export interface SimulatorStatus {
+  nativeLinkDiagnostics?: NativeLinkDiagnostics;
   livePlugin?: LivePlugin | null;
   transport?: 'udp' | 'native';
   nativeArmed?: boolean | null;
@@ -389,6 +415,7 @@ export function playerProfile(sim: SimulatorStatus) {
 }
 
 export interface FlightEvidence {
+  feedbackDiagnostics?: PhysicsFeedbackDiagnostics;
   playerModel?: string;
   session:number;
   callsign:string;
