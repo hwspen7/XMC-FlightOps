@@ -181,3 +181,12 @@ test('speed envelope, energy priority and landing reserve',()=>{
  assert.equal(energyAllocation(0,1,-15,.8,true).vertical,-4);
  assert.ok(landingReserve(1000,1500,70)<0);assert.ok(landingReserve(400,3500,70)>0);
 });
+
+test('go-around configuration is gated by climb, airspeed and actual deployment',()=>{
+ const {goAroundFlap,speedEnvelope}=require('../runtime/apps/server/dist/live-flight/guidance-shaping.js');
+ assert.equal(goAroundFlap(7,3,.875,-1,20,160),7);
+ assert.equal(goAroundFlap(7,3,.875,2,20,160),5);
+ assert.equal(goAroundFlap(5,3,.875,2,20,160),5);
+ assert.equal(goAroundFlap(5,3,.625,2,20,160),3);
+ assert.equal(speedEnvelope(170,.25,100,.875,1,null,null).ceiling,162);
+});

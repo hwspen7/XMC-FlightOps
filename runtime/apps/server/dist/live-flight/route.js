@@ -210,7 +210,7 @@ function measured(t, at, managed = false) {
 }
 // Simulator-only feedback controller. The archived flight defines a spatial
 // corridor. X-Plane supplies motion, engine response, energy and ground contact.
-const {smoothTarget,controlGains,flareBlend,scheduledFlap,energyGuard,crosswindBlend,speedEnvelope,limitSpeedTarget,landingReserve,energyAllocation}=require("./guidance-shaping");
+const {smoothTarget,controlGains,flareBlend,scheduledFlap,energyGuard,crosswindBlend,speedEnvelope,limitSpeedTarget,landingReserve,energyAllocation,goAroundFlap}=require("./guidance-shaping");
 const {gearContact}=require("./gear-evidence");
 exports.smoothTarget=smoothTarget;exports.controlGains=controlGains;exports.flareBlend=flareBlend;exports.scheduledFlap=scheduledFlap;
 class RoutePilot {
@@ -429,6 +429,7 @@ class RoutePilot {
             if (this.terrainTime >= 0.4)
                 checks.push('Projected terrain conflict');
             if(arr.along>0 && this.flare && (landingReserve(arr.along,arrival.length,gs)<0 || this.flareElapsed>12))checks.push('Landing distance / flare time margin');
+          if(this.flare && (ias<reference-24 || ias>reference+40 || p.climbMps < -10))checks.push('Flare energy / sink margin');
           const unsafe = !!checks.length;
             if (dist > 350 && dist < 1800) {
                 if (ias < reference - 16 || ias > reference + 30)
@@ -646,7 +647,7 @@ class RoutePilot {
                 ? clamp(flareBlend(agl,this.flareHeight)*.04*(0, trajectory_1.shortest)(arrival.course-p.heading)-.025*t.yawRateDegreesPerSecond,-.5,.5)
                 : clamp(-0.04 * (t.sideslipDegrees ?? 0)+yawDamping, -0.15, 0.15);
         const gear = departureRoll ||
-            (missed && (agl < 45 || (p.climbMps < 0 && this.circuit === 1))) ||
+            (missed && (agl < 45 || (p.climbMps < 0.5 && this.circuit === 1))) ||
             (initial && agl < 40) ||
             (approach && remaining < 15000 && ias < 245) ||
             this.touchdown;
@@ -664,7 +665,7 @@ class RoutePilot {
                                 : 7
                 : 0;
         if(flap!==this.lastFlapDemand){this.flapDwell=0;this.lastFlapDemand=flap;}else this.flapDwell+=dt;
-        if(!this.touchdown && (departureRoll||missed||!approach||this.flapDwell>=.7||flap<this.flapDetent))this.flapDetent=departureRoll?flap:scheduledFlap(this.flapDetent,flap,ias,approach,missed);
+        if(!this.touchdown && (departureRoll||missed||!approach||this.flapDwell>=.7||flap<this.flapDetent))this.flapDetent=departureRoll?flap:missed?goAroundFlap(this.flapDetent,flap,t.flapDeployRatio,p.climbMps,agl,ias):scheduledFlap(this.flapDetent,flap,ias,approach,missed);
         if(!departureRoll && !this.touchdown && this.flapDetent/8>t.flapDeployRatio+.13 && ias>envelope.flapLimit-3)
           this.flapDetent=Math.max(0,Math.floor(t.flapDeployRatio*8+.1));
         if(departureRoll||missed||this.touchdown)this.gearLatched=gear;

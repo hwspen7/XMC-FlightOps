@@ -73,7 +73,7 @@ class FlightAudit {
           m.verifiedWrites=Math.max(m.verifiedWrites,t.routeTrimWrites??0);m.fault ||= t.routeTrimState===4;
         }
         // Collect contact evidence only near arrival, never during departure or taxi.
-        if(clock!=null && Number.isFinite(clock) && (['Final approach','Flare'].includes(p.stage)||p.stage.startsWith('Rollout'))){
+        if(clock!=null && Number.isFinite(clock) && (['Final approach','Flare','Landing bounce'].includes(p.stage)||p.stage.startsWith('Rollout'))){
           const contact=gearContact(t), prevWheel=this.wheelPrev;
           if(contact){
             const m=quality.gearEvidence??={layout:contact.layout,bounces:0,continuityBreaks:0,noseFirst:false};
@@ -126,7 +126,7 @@ class FlightAudit {
                 if(g!=null && previous.g!=null && Number.isFinite(g)) m.maxNormalJerkGPerSec=Math.max(m.maxNormalJerkGPerSec??0,Math.abs(g-previous.g)/dt);
                 m.controlReversals+=axes.filter((v,i)=>v*previous.axes[i]<0 && Math.abs(v)>0.04 && Math.abs(previous.axes[i])>0.04).length;
               }
-              if(previous.air && !air && stage==='Rollout' && !quality.touchdown) {
+              if(previous.air && !air && stage==='Rollout' && !quality.touchdown && previous.sink!=null && Number.isFinite(previous.sink)) {
                 quality.touchdown={pitchDeg:p.actual.pitch??0,bankDeg:p.actual.roll??0,headingErrorDeg:Math.abs(((p.actual.heading??0)-this.pilot.flight.plan.arrival.course+540)%360-180),sinkFpm:previous.sink,normalG:g!=null && Number.isFinite(g)?g:null};
                 this.contactClock=clock;
               }
@@ -136,8 +136,12 @@ class FlightAudit {
             quality.derotationSeconds=clock-this.contactClock;quality.derotationSource='pitch proxy';
           }
           if(air && this.contactClock!=null && quality.derotationSeconds==null)this.contactClock=undefined;
-          this.qualityPrev={clock,stage,rates:rr,g:g!=null && Number.isFinite(g)?g:null,axes,air,sink:t.verticalSpeedFpm??0};
-        } else this.qualityPrev=undefined;
+          this.qualityPrev={clock,stage,rates:rr,g:g!=null && Number.isFinite(g)?g:null,axes,air,sink:t.verticalSpeedFpm!=null&&Number.isFinite(t.verticalSpeedFpm)?t.verticalSpeedFpm:null};
+        } else {
+          const phase=quality.phases[p.stage.startsWith('Rollout')?'Rollout':p.stage];
+          if(phase)phase.continuityBreaks++;
+          this.qualityPrev=undefined;
+        }
         r.maxAckMs = Math.max(r.maxAckMs, now - issued);
         if (p.stage !== this.lastStage) {
             if (r.stages.length < 256)

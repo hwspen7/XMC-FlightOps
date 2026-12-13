@@ -261,7 +261,7 @@ export class RouteExecution {
         t.aglFeet! > 1700 &&
         p.remainingM > 42000 &&
         !p.attempts &&
-        p.stage !== 'Route rejoin';
+        p.stage !== 'Route rejoin' && p.energyPriority !== 'low' && p.energyPriority !== 'high';
       if (this.deviationSeconds > 2) this.released ||= 'Sustained tracking deviation';
       if (this.hadAP && !window) this.released ||= 'End of native guidance window';
       o.engage = !this.released && window && (!outside || coupled);

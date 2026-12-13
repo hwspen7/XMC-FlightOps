@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 43032,
-      "crc32": "e1badcaa"
+      "bytes": 43705,
+      "crc32": "4c5c7296"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -90,13 +90,13 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 13085,
-      "crc32": "beaba333"
+      "bytes": 13377,
+      "crc32": "c5673cf3"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
-      "bytes": 16396,
-      "crc32": "e8cda62a"
+      "bytes": 16457,
+      "crc32": "77067dd2"
     },
     {
       "path": "apps/server/dist/live-flight/flight-provider.js",
@@ -115,8 +115,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 37343,
-      "crc32": "f9b82eb0"
+      "bytes": 37566,
+      "crc32": "f0216308"
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
@@ -246,8 +246,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/guidance-shaping.js",
-      "bytes": 3878,
-      "crc32": "f21669b2"
+      "bytes": 4334,
+      "crc32": "ac990e5e"
     },
     {
       "path": "apps/server/dist/live-flight/gear-evidence.js",
@@ -314,13 +314,13 @@
     },
     {
       "path": "apps/server/dist/live-flight/landing-qualification.js",
-      "bytes": 2211,
-      "crc32": "0ea913aa"
+      "bytes": 2489,
+      "crc32": "d7d6b8f7"
     }
   ],
   "nativeSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 7 speed envelope, coordinated energy priority, flare recovery and brief bounce taxi inhibition.",
+  "serverUpdate": "Protocol 7 envelope coordination, staged go-around configuration and stricter landing evidence.",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "webSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f"

@@ -10,7 +10,7 @@ import { RouteExecution, buildFms } from './execution';
 import { groundPlan, SurfaceDriver } from './surface';
 import { FlightAudit } from './evidence';
 import { gearContact } from './gear-evidence';
-import { energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation } from './guidance-shaping';
+import { energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap } from './guidance-shaping';
 
 const runway = { lat: 0, lon: 0, course: 90, length: 3500, width: 50, elevation: 0, name: 'A' };
 const plan = {
@@ -174,6 +174,27 @@ function landingFixture():FlightQuality{
  return {phases:{'Final approach':{...p},Flare:{...p},Rollout:{...p}},warnings:[],touchdown:{pitchDeg:4,bankDeg:1,headingErrorDeg:1,sinkFpm:-180,normalG:1.2},derotationSource:'wheel contact',derotationSeconds:3,gearEvidence:{layout:{nose:0,left:1,right:2},mainContactSeconds:10,bothMainContactSeconds:10.1,noseContactSeconds:13,bounces:0,continuityBreaks:0,noseFirst:false}};
 }
 describe('Physics flight', () => {
+  it('holds go-around configuration until positive climb and verified deployment, then retracts one modeled detent at a time',()=>{
+    expect(goAroundFlap(7,3,.875,-1,20,160)).toBe(7);
+    expect(goAroundFlap(7,3,.875,2,5,160)).toBe(7);
+    expect(goAroundFlap(7,3,.875,2,20,160)).toBe(5);
+    expect(goAroundFlap(5,3,.875,2,20,160)).toBe(5);
+    expect(goAroundFlap(5,3,.625,2,20,160)).toBe(3);
+    expect(goAroundFlap(3,0,.375,2,100,190)).toBe(1);
+    expect(goAroundFlap(1,0,.125,2,100,189)).toBe(1);
+    expect(goAroundFlap(1,0,.125,2,100,190)).toBe(0);
+  });
+  it('keeps bounce evidence and rejects an absent measured sink bracket',()=>{
+    const audit=new FlightAudit(new RouteExecution(new RoutePilot(path,plan),[]),'BOUNCE',1000);
+    const t={...telemetry(),routeSimTimeSec:10,verticalSpeedFpm:null};
+    const p={stage:'Flare',distanceM:60000,remainingM:350,lateralM:0,verticalM:0,targetKt:150,targetBank:0,targetPitch:4,actual:{...path[0],ground:false,pitch:4,roll:0,heading:90},inputs:initialInputs(),elapsed:0};
+    audit.record(t,p,1000,950);
+    const rollout={...p,stage:'Rollout',actual:{...p.actual,ground:true}};
+    audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
+    expect(audit.report.flightQuality?.touchdown).toBeUndefined();
+    audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
+    expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
+  });
   it('enforces the last speed ceiling after shaping and gives low energy priority',()=>{
     const state={value:300,rate:5};
     const e=speedEnvelope(240,.8,10000,.375,1,210,340);

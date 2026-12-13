@@ -47,7 +47,7 @@ export function speedEnvelope(ias:number,mach:number|null|undefined,altitudeM:nu
   if(configuredGear)ceiling=Math.min(ceiling,245);
   // Single simulator Vfe is advisory, not a certified detent table.
   const flapLimit=valid(vfe,100,270)?vfe:235;
-  if(configuredFlap)ceiling=Math.min(ceiling,flapLimit-3);
+  if(configuredFlap){const detent=flap*8;const modeled=detent>5.1?165:detent>3.1?185:detent>1.1?210:235;ceiling=Math.min(ceiling,flapLimit-3,modeled-3);}
   ceiling=Math.max(60,ceiling);
   const high=Math.max(0,Math.min(1,(ias-ceiling-3)/18));
   return {ceiling,high,flapLimit,configuredFlap,configuredGear};
@@ -68,4 +68,11 @@ export function energyAllocation(low:number,high:number,vs:number,power:number,a
   // Never command a descent solely because of overspeed.
   const vertical=low>0?Math.min(vs,18-22*low):high>0&&allowDescent?Math.max(vs,-17+13*high):vs;
   return {vertical,throttle:low>0?Math.max(power,.78*low):Math.min(power,1-.92*high)};
+}
+
+export function goAroundFlap(previous:number,demand:number,actual:number,climb:number,agl:number,ias:number){
+  if(demand>=previous||climb<=.5||agl<10||Math.abs(previous-actual*8)>.4)return previous;
+  const next=previous>=7?5:previous>=5?3:previous>=3?1:0;
+  const minimum=next===5?135:next===3?145:next===1?175:190;
+  return ias>=minimum?Math.max(next,demand):previous;
 }

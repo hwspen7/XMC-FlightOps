@@ -19,6 +19,7 @@ function qualifyLanding(q, completed) {
   if(gear){
     if(gear.noseFirst)failures.push('Nose contact before or simultaneous with observed main contact');
     if(gear.bounces>0)failures.push('Main-wheel bounce observed');
+    if(gear.mainContactSeconds!=null&&gear.noseContactSeconds!=null && gear.noseContactSeconds<=gear.mainContactSeconds)failures.push('Invalid observed contact order');
     if(gear.continuityBreaks>0)missing.push('Wheel contact sampling gaps');
   }
   for(const [stage,seconds] of [['Final approach',5],['Flare',.5],['Rollout',1]]){
@@ -26,6 +27,7 @@ function qualifyLanding(q, completed) {
     if(!p||p.seconds<seconds||p.samples<5)missing.push(stage+' coverage insufficient');
     else if(p.continuityBreaks>0)missing.push(stage+' sampling gaps');
   }
+  if((q.phases['Landing bounce']?.samples??0)>0)failures.push('Airborne interval after touchdown observed');
   if(q.trim?.fault)failures.push('Trim controller inhibited by readback conflict');
   return {status:failures.length?'fail':missing.length?'unverified':'pass',failures,missing,scope:'Project landing-quality targets only; not flightworthiness or certification'};
 }

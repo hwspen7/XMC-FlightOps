@@ -1,5 +1,5 @@
 import { gearContact } from './gear-evidence';
-import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation } from './guidance-shaping';
+import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap } from './guidance-shaping';
 export { smoothTarget, controlGains, flareBlend, scheduledFlap } from './guidance-shaping';
 import type {
   FlightTelemetry,
@@ -439,6 +439,7 @@ export class RoutePilot {
       }
       if (this.terrainTime >= 0.4) checks.push('Projected terrain conflict');
       if(arr.along>0 && this.flare && (landingReserve(arr.along,arrival.length,gs)<0 || this.flareElapsed>12))checks.push('Landing distance / flare time margin');
+      if(this.flare && (ias<reference-24 || ias>reference+40 || p.climbMps < -10))checks.push('Flare energy / sink margin');
       const unsafe = !!checks.length;
       if (dist > 350 && dist < 1800) {
         if (ias < reference - 16 || ias > reference + 30) checks.push('Speed');
@@ -666,7 +667,7 @@ export class RoutePilot {
           : clamp(-0.04 * (t.sideslipDegrees ?? 0)+yawDamping, -0.15, 0.15);
     const gear =
       departureRoll ||
-      (missed && (agl < 45 || (p.climbMps < 0 && this.circuit === 1))) ||
+      (missed && (agl < 45 || (p.climbMps < 0.5 && this.circuit === 1))) ||
       (initial && agl < 40) ||
       (approach && remaining < 15000 && ias < 245) ||
       this.touchdown;
@@ -685,7 +686,7 @@ export class RoutePilot {
                   : 7
           : 0;
     if(flap!==this.lastFlapDemand){this.flapDwell=0;this.lastFlapDemand=flap;}else this.flapDwell+=dt;
-    if(!this.touchdown && (departureRoll||missed||!approach||this.flapDwell>=.7||flap<this.flapDetent))this.flapDetent=departureRoll?flap:scheduledFlap(this.flapDetent,flap,ias,approach,missed);
+    if(!this.touchdown && (departureRoll||missed||!approach||this.flapDwell>=.7||flap<this.flapDetent))this.flapDetent=departureRoll?flap:missed?goAroundFlap(this.flapDetent,flap,t.flapDeployRatio!,p.climbMps,agl,ias):scheduledFlap(this.flapDetent,flap,ias,approach,missed);
     if(!departureRoll && !this.touchdown && this.flapDetent/8>t.flapDeployRatio!+.13 && ias>envelope.flapLimit-3)
       this.flapDetent=Math.max(0,Math.floor(t.flapDeployRatio!*8+.1));
     if(departureRoll||missed||this.touchdown)this.gearLatched=gear;
