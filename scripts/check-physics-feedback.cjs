@@ -108,7 +108,7 @@ test('ENV command preserves UTC day and seconds alongside MCP',()=>{
 });
 
 test('adaptive flight target shaping and detent hysteresis',()=>{
- const {smoothTarget,controlGains,flareBlend,scheduledFlap}=require('../runtime/apps/server/dist/live-flight/route.js');
+ const {smoothTarget,controlGains,flareBlend,scheduledFlap}=require('../runtime/apps/server/dist/live-flight/guidance-shaping.js');
  const state={value:0,rate:0};
  for(let i=0;i<600;i++){const old=state.rate,value=state.value;smoothTarget(state,i<300?25:-25,.05,8,12,.6);assert.ok(Math.abs(state.rate)<=8+1e-9);assert.ok(Math.abs(state.rate-old)<=.6+1e-9);assert.ok(Math.abs(state.value-value)<=.4+1e-9);}
  assert.ok(Math.abs(state.value+25)<.1);

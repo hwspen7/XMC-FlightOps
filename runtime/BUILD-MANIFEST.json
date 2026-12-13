@@ -115,8 +115,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 34703,
-      "crc32": "1dbce485"
+      "bytes": 33643,
+      "crc32": "513af7c9"
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
@@ -291,6 +291,11 @@
       "bytes": 647,
       "crc32": "0101c3d4",
       "sha256": "2b1add70931809606c5d593cdf93513b04d8df6d9cd8be6c4cfcc792e957e99c"
+    },
+    {
+      "path": "apps/server/dist/live-flight/guidance-shaping.js",
+      "bytes": 1356,
+      "crc32": "0650f892"
     }
   ],
   "nativeSourceCommit": "8a4702109b17c29f5ad9c1200d32c41dfabae28f",
