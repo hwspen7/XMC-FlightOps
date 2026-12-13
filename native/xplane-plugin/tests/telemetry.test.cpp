@@ -10,7 +10,7 @@
 
 namespace {
 float raw_roll = 0.2f;
-float pilot_ias=155, copilot_ias=154, standby_ias=156, cg_mac=25;
+float pilot_ias=155, copilot_ias=154, standby_ias=156, cg_mac=25, runway_friction=2;
 float pilot_roll = 0.15f;
 float total_roll = 0.45f;
 int engines=4;
@@ -33,6 +33,7 @@ XPLMDataRef XPLMFindDataRef(const char* name) {
     if (!std::strcmp(name,"sim/cockpit2/gauges/indicators/airspeed_kts_copilot"))return &copilot_ias;
     if (!std::strcmp(name,"sim/cockpit2/gauges/indicators/airspeed_kts_stby"))return &standby_ias;
     if (!std::strcmp(name,"sim/flightmodel2/misc/cg_offset_z_mac"))return &cg_mac;
+    if (!std::strcmp(name,"sim/weather/region/runway_friction"))return &runway_friction;
     if (!std::strcmp(name, "sim/aircraft/engine/acf_num_engines")) return &engines;
     if (!std::strcmp(name, "sim/cockpit2/engine/indicators/thrust_n")) return thrust;
     if (std::strcmp(name, "sim/aircraft/view/acf_Vs") == 0) return &speed_vs;
@@ -75,6 +76,7 @@ int main() {
     assert(snapshot.find("|copilotIasKt=154")!=std::string::npos);
     assert(snapshot.find("|standbyIasKt=156")!=std::string::npos);
     assert(snapshot.find("|cgPercentMac=25")!=std::string::npos);
+    assert(snapshot.find("|regionRunwayFrictionCode=2")!=std::string::npos);
     assert(snapshot.find("|generatorLeftOn=1") != std::string::npos);
     assert(snapshot.find("|generatorRightOn=0") != std::string::npos);
     assert(snapshot.find("|hydraulicFluid1Ratio=0.08") != std::string::npos);

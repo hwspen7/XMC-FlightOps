@@ -112,6 +112,7 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   copilotIasKt?:number|null;
   standbyIasKt?:number|null;
   cgPercentMac?:number|null;
+  regionRunwayFrictionCode?:number|null;
   speedVsoKnots: number | null;
   speedVsKnots: number | null;
   speedVfeKnots: number | null;
@@ -526,7 +527,16 @@ export interface FuelPlan {
  taxiKg:number; tripKg:number; contingencyKg:number; alternateKg:number|null; reserveKg:number; requiredKg:number|null;
  availableKg:number|null; estimatedArrivalKg:number|null; model:'experimental-default'|'observed-phase';
 }
+export interface RunwayMeasurement {
+  runway:string; runwayLengthM:number; massKg:number|null; density:number|null;
+  regionFrictionCode:number|null; headwindKt:number|null; startSpeedMps:number; endSpeedMps:number;
+  distanceM:number; elapsedSeconds:number; startClock:number; endClock:number;
+}
+export interface RunwayEvidence {
+ takeoff?:RunwayMeasurement; landing?:RunwayMeasurement; continuityBreaks:number; rejected:number;
+}
 export interface FlightQuality {
+ runwayPerformance?:RunwayEvidence;
  performanceTrace?:PerformanceTrace;
  fuelPlan?:{initial:FuelPlan;latest:FuelPlan;observedBurnKg:number|null};
   handling?:HandlingEvidence;
