@@ -221,7 +221,7 @@ describe('Historical replay', () => {
     expect(session.active).toBe(false);
     expect(session.status(owner).message).toContain('A/T ARM');
   });
-  it.each([false,true])('locks physics to its owner and stops on a stale command, Zibo %s', async (zibo) => {
+  it.each([false,true])('locks physics to its owner, recovers stationary feedback, and stops at the hard deadline, Zibo %s', async (zibo) => {
     const { session, owner, sim, liveFrame, tick } = await setup();
     const segment = { ...trace, trace: [...trace.trace, fix(30, 0.03)] };
     const [leg] = await session.history(owner, { file: gzipSync(JSON.stringify(segment)).toString('base64') });
@@ -281,8 +281,33 @@ describe('Historical replay', () => {
       inputs: { brakes: 1, throttle: 0 },
     });
     tick(500);
-    expect(session.status(owner).message).toMatch(/feedback lost/);
-    expect(session.status(owner).evidence).toMatchObject({completed:false,stopConfirmed:false,samples:1});
+    expect(session.active).toBe(true);
+    expect(session.status(owner).message).toMatch(/recovering \(brake-hold\)/);
+    expect(liveFrame.mock.calls.at(-1)![3]).toMatchObject({inputs:{brakes:1,throttle:0}});
+    sim.telemetry.nativePathIssuedMs = Date.now();
+    tick(50);
+    expect(session.status(owner).replay?.progress?.stage).toBe('Preparing');
+    expect(session.status(owner).message).toBe('');
+    sim.lastHeartbeatAgeMs = 314;
+    tick(314);
+    expect(session.active).toBe(true);
+    expect(session.status(owner).message).toContain('Heartbeat stale (314 ms)');
+    expect(liveFrame.mock.calls.at(-1)![3]).toMatchObject({inputs:{brakes:1,throttle:0}});
+    sim.lastHeartbeatAgeMs = 10;
+    sim.telemetry.nativePathIssuedMs = Date.now();
+    tick(50);
+    expect(session.status(owner).message).toBe('');
+    // Enter another bounded hold, then deliver a fresh acknowledgement only
+    // after its deadline: late recovery must not advance the controller.
+    sim.lastHeartbeatAgeMs = 314;
+    tick(314);
+    expect(session.active).toBe(true);
+    sim.lastHeartbeatAgeMs = 10;
+    sim.telemetry.nativePathIssuedMs = Date.now();
+    tick(500);
+    expect(session.status(owner).message).toMatch(/feedback lost: recovery deadline expired/);
+    expect(session.status(owner).evidence).toMatchObject({completed:false,stopConfirmed:false,samples:3,
+      feedbackDiagnostics:{peakHeartbeatAgeMs:314,recoveries:2,degradedTicks:3}});
     expect(session.status(owner).evidence?.playerModel).toBe(zibo ? 'Zibo 737-800' : 'Laminar Research 737-800');
     expect(session.status({}).evidence).toBeUndefined();
     expect(liveFrame).toHaveBeenLastCalledWith(start, Date.now(), null);

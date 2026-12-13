@@ -5,6 +5,7 @@ exports.startupMayWait = startupMayWait;
 function feedbackIssue(t, now, age, sent, lastStamp) {
     if (t.routeActive !== 1) return 'Native physics state not active';
     if (!t.routeCapability) return 'Native physics capability unavailable';
+    if ((t.routeFault ?? 0) !== 0) return 'Native physics fault: ' + nativeFaultName(t.routeFault);
     if (age == null || !Number.isFinite(age) || age < 0 || age > 300) return 'Heartbeat stale (' + String(age) + ' ms)';
     const issued = t.nativePathIssuedMs;
     if (issued == null) return 'Command acknowledgement missing';
@@ -40,7 +41,8 @@ function recoveryMode(t, age, elapsed, sinceGood, problem, initial, safeCommand)
         return 'brake-hold';
     // No new command is transmitted during a moving-aircraft recovery.
     const flags = (t.routeChecks ?? 0) & 25;
-    if (!initial && transient && (flags === 9 || flags === 17) && age <= 450 && sinceGood < 450 && elapsed < 450) return 'observe-only';
+    const coupled = t.routeDirector === 1 || t.routeDirector === 2;
+    if (!initial && transient && (coupled ? flags === 17 : flags === 9) && age <= 450 && sinceGood < 450 && elapsed < 450) return 'observe-only';
     return 'stop';
 }
 function nativeFaultName(code) {

@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 32851,
-      "crc32": "f927a506"
+      "bytes": 34222,
+      "crc32": "8fb1de83"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -120,8 +120,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
-      "bytes": 27544,
-      "crc32": "3e2eab7e"
+      "bytes": 28097,
+      "crc32": "50ce2437"
     },
     {
       "path": "apps/server/dist/live-flight/source.js",
@@ -281,11 +281,11 @@
     },
     {
       "path": "apps/server/dist/live-flight/feedback.js",
-      "bytes": 3487,
-      "crc32": "33b60667"
+      "bytes": 3664,
+      "crc32": "9cad5fae"
     }
   ],
   "nativeSourceCommit": "dd12f896bc0c874e7c93fae4fecea18ea6e0a87b",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Bounded stationary recovery and moving observe-only mode; native link and flight diagnostics; legacy ZIP unchanged."
+  "serverUpdate": "Physics feedback protocol 2: monotonic heartbeat, bounded stationary recovery, no stale moving commands, recovery deadlines, native link and applied-command fault diagnostics. Legacy ZIP unchanged."
 }

@@ -454,6 +454,8 @@ class LiveSession {
                 const problem = issued != null && issued < run.lastApplied ? 'Regressed command acknowledgement' :
                   (0, feedback_1.feedbackIssue)(sim.telemetry, now, age, run.sent, run.lastStamp);
                 if (!run.lastFeedback && !run.feedbackStarted) run.feedbackStarted = now;
+                if (run.recoveryDeadline && now >= run.recoveryDeadline)
+                  return this.stop('Physics feedback lost: recovery deadline expired' + (problem ? ' (' + problem + ')' : ' before fresh feedback') + '.');
                 if (problem) {
                   const initial = !run.lastFeedback;
                   if (!run.recoverySince) {
@@ -466,6 +468,8 @@ class LiveSession {
                     !command.ops?.ground && !command.ops?.engage && !command.ops?.tow;
                   const mode = (0, feedback_1.recoveryMode)(sim.telemetry, age, now - (initial ? run.feedbackStarted : run.recoverySince), initial ? 0 : now - run.lastFeedback, problem, initial, safeCommand);
                   if (mode === 'stop') return this.stop('Physics feedback lost: ' + problem + '.');
+                  const deadline = initial ? run.feedbackStarted + 2500 : run.lastFeedback + (mode === 'brake-hold' ? 800 : 450);
+                  run.recoveryDeadline = run.recoveryDeadline ? Math.min(run.recoveryDeadline, deadline) : deadline;
                   run.warning = 'Physics feedback recovering (' + mode + '): ' + problem + '.';
                   // In motion, no stale command can refresh the independent native watchdog.
                   if (mode === 'observe-only') return;
@@ -483,6 +487,7 @@ class LiveSession {
                       diag.recoveries++;
                       if (diag.events.length < 64) diag.events.push({ atMs: now - run.started, state: 'recovered', detail: 'Fresh authenticated feedback' });
                       run.recoverySince = 0;
+                      run.recoveryDeadline = 0;
                     }
                     run.warning = '';
                     run.route.audit.record(sim.telemetry, pilot.progress, now, issued);
@@ -572,6 +577,7 @@ function newRun(owner, selected, sim) {
         lastFeedback: 0,
         feedbackStarted: 0,
         recoverySince: 0,
+        recoveryDeadline: 0,
         lastApplied: 0,
         feedbackDiagnostics: { peakHeartbeatAgeMs: 0, peakAckAgeMs: 0, maxFeedbackGapMs: 0, degradedTicks: 0, recoveries: 0, events: [], nativeLinkStart: sim.nativeLinkDiagnostics },
         route: null,
