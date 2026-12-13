@@ -70,7 +70,8 @@ export class AircraftMonitor{
   const flow=valid(t.fuelFlowLeftKgS,0,5)&&valid(t.fuelFlowRightKgS,0,5)?t.fuelFlowLeftKgS+t.fuelFlowRightKgS:null;
   if(step>0&&flow!==null&&this.lastFlow!==undefined){this.flowBurn+=(flow+this.lastFlow)*.5*step;this.flowSeconds+=step;}
   else if(this.flowSeconds>0&&(step===0||flow===null||this.lastFlow===undefined))this.flowGaps++;
-  this.lastFlow=flow??undefined;
+  // Do not integrate across an invalid simulator time interval.
+  this.lastFlow=step>0?(flow??undefined):undefined;
   const gear=compareReadback(this.gearReadback,command?.gear,[t.gearDeploy0Ratio,t.gearDeploy1Ratio,t.gearDeploy2Ratio],step,18,.12);
   const flap=compareReadback(this.flapReadback,command?.flap,[t.flapDeployRatio],step,25,.08);
   const performance:AircraftPerformance={massKg:mass,massSource,massDiscontinuity,flowIntegratedKg:this.flowBurn,flowObservedSeconds:this.flowSeconds,flowGapSamples:this.flowGaps,fuelKg:fuel,fuelFlowKgS:flow,fuelUsedKg:fuel!==null&&this.fuelStart!==undefined&&fuel<=this.fuelStart?this.fuelStart-fuel:null,instantEnduranceMin:fuel!==null&&flow!==null&&flow>.05?fuel/flow/60:null};
