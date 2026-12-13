@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import type {FlightQuality} from '@xplane/shared';
-import {qualifyLanding} from './landing-qualification';
+import {qualifyLanding,landingCompletionMessage} from './landing-qualification';
 
 function fixture():FlightQuality {
   const phase={samples:100,seconds:10,continuityBreaks:0};
@@ -32,4 +32,13 @@ describe('QA-01 landing evidence qualification',()=>{
     const q=fixture();q.gearEvidence!.noseContactSeconds=99;
     expect(qualifyLanding(q,true).status).toBe('fail');
   });
+});
+
+it('QA-01 never represents a completed route as an unqualified landing success',()=>{
+  const msg='Route complete. Aircraft stopped.';
+  expect(landingCompletionMessage(msg,true,qualifyLanding(fixture(),true))).toContain('Landing quality: PASS');
+  const hard=fixture();hard.touchdown!.sinkFpm=-500;
+  expect(landingCompletionMessage(msg,true,qualifyLanding(hard,true))).toContain('Landing quality: FAIL');
+  expect(landingCompletionMessage(msg,true)).toContain('Landing quality: UNVERIFIED');
+  expect(landingCompletionMessage('Interrupted',false)).toBe('Interrupted');
 });
