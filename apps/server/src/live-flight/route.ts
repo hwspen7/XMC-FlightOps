@@ -616,6 +616,7 @@ export class RoutePilot {
     if(this.flare && !this.touchdown){
       const blend=flareBlend(agl,this.flareHeight);
       const sink=(1-blend)*Math.min(-.8,-Math.max(55,gs)*Math.tan(3*rad))+blend*(-.85);
+      vs=sink; // Report the actual blended flare vertical demand.
       const gamma=Math.atan2(p.climbMps,Math.max(50,gs))/rad;
       const aoa=clamp(t.angleOfAttackDegrees??p.pitch!-gamma,1,8);
       const flarePitch=clamp(aoa+Math.atan2(sink,Math.max(50,gs))/rad+.65*(sink-p.climbMps),.5,8);

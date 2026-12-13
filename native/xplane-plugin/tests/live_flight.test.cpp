@@ -390,7 +390,32 @@ int main(int argc,char** argv){
         assert(values["sim/cockpit2/autopilot/heading_dial_deg_mag_pilot"]==95);
         assert(values["sim/cockpit2/autopilot/vvi_dial_fpm"]==1500);
         assert(!values["sim/cockpit2/autopilot/servos_on"]);
+        // Real RouteControls integration: a stable, clean mock airframe
+        // unloads pitch demand through the actual trim DataRef.
+        values["sim/flightmodel/failures/onground_any"]=0;
+        position("y_agl")=800;position("indicated_airspeed")=240;
+        position("Q")=0;position("phi")=0;position("theta")=3;
+        values["sim/cockpit2/controls/elevator_trim"]=.15;
+        c.live.pilot.gear=0;c.live.pilot.flap=0;c.live.pilot.brakes=0;
+        c.live.pilot.pitch=.25;c.live.pilot.throttle=.5;
+        for(int i=1;i<=140;i++){
+            values["sim/time/total_flight_time_sec"]=20+i*.05;
+            c.live.issued=109150+i*50;
+            m.accept(c,false,c.live.issued,now+9150ms+std::chrono::milliseconds(i*50));
+            m.tick(now+9150ms+std::chrono::milliseconds(i*50));
+            assert(m.active());
+        }
+        const auto trimmed=values["sim/cockpit2/controls/elevator_trim"];
+        assert(trimmed>.151 && trimmed<.17 && m.operations().find("|routeTrimState=2|")!=std::string::npos);
+        c.live.pilot.flap=.375;c.live.issued+=50;
+        values["sim/time/total_flight_time_sec"]+=.05;
+        m.accept(c,false,c.live.issued,now+16200ms);m.tick(now+16200ms);
+        assert(values["sim/cockpit2/controls/elevator_trim"]==trimmed);
         m.stop();assert(values["sim/time/use_system_time"]==1);paused=0;
+        values["sim/flightmodel/failures/onground_any"]=1;
+        position("y_agl")=position("indicated_airspeed")=position("theta")=0;
+        values["sim/cockpit2/controls/elevator_trim"]=0;
+        values["sim/time/total_flight_time_sec"]=17.5;
         while(size_fms)XPLMClearFMSEntry(size_fms-1);
     }
     const std::string ops="OPS|110000|110000|0|10|90|0|0|0|0|0|1|1|0.375|0|15|2|0|0|10|0|0|0|0|0|0|0|1";
@@ -427,7 +452,15 @@ int main(int argc,char** argv){
     advance(180);
     assert(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]==0 && values["sim/joystick/yoke_pitch_ratio"]==0);
     values["sim/cockpit2/autopilot/gpss_status"]=0;
+    values["sim/joystick/servo_pitch_ratio"]=.18;
+    values["sim/cockpit2/engine/actuators/throttle_ratio_all"]=.55;
     advance(250);
+    assert(std::abs(values["sim/joystick/yoke_pitch_ratio"]-.18)<.0001);
+    assert(std::abs(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]-.55)<.0001);
+    values["sim/time/total_flight_time_sec"]+=.05;advance(300);
+    assert(std::abs(values["sim/joystick/yoke_pitch_ratio"]-.22)<.001);
+    assert(std::abs(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]-.57)<.001);
+    values["sim/joystick/servo_pitch_ratio"]=0;
     assert(f.operations().find("routeRelease=2|")!=std::string::npos);
     assert(f.operations().find("routeClearance=66")!=std::string::npos);
     assert(f.operations().find("routeDirector=3|")!=std::string::npos && values["sim/operation/override/override_joystick_pitch"]==1);

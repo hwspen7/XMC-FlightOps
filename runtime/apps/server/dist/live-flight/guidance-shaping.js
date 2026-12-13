@@ -38,6 +38,6 @@ function crosswindBlend(wind, fromTrue, courseTrue, blend) {
   const cross=wind*Math.sin((fromTrue-courseTrue)*Math.PI/180);
   // Small, bounded bank feedforward only during decrab. Ground-track
   // feedback still provides the primary correction.
-  return Math.max(-2.5,Math.min(2.5,cross*.12))*Math.max(0,Math.min(1,blend));
+  return (Math.max(-2.5,Math.min(2.5,cross*.12))*Math.max(0,Math.min(1,blend))) || 0;
 }
 exports.energyGuard=energyGuard;exports.crosswindBlend=crosswindBlend;

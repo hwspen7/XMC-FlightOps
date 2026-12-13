@@ -56,6 +56,10 @@ class RouteControls {
     Input trim_ref_{"sim/cockpit2/controls/elevator_trim"};
     std::array<XPLMDataRef,7> trim_sensors_{};
     bool trim_ready_{};
+    std::array<XPLMDataRef,3> servo_refs_{};
+    std::array<double,4> handoff_{};
+    double handoff_clock_{};
+    bool handoff_active_{};
     void update_trim(const LiveFrame& f,bool ground){
         if(!trim_ready_)return;
         const bool owns=f.ops.mcp && !f.ops.engage && !flight_.coupled() && ownsAll() &&
@@ -64,7 +68,7 @@ class RouteControls {
         for(unsigned i=0;i<s.size();i++)s[i]=XPLMGetDataf(trim_sensors_[i]);
         const bool finite=std::all_of(s.begin(),s.end(),[](double x){return std::isfinite(x);});
         const auto& p=f.pilot;
-        const bool eligible=finite && !ground && s[1]>500 && s[2]>170 && s[2]<330 &&
+        const bool eligible=finite && !handoff_active_ && !ground && s[1]>500 && s[2]>170 && s[2]<330 &&
             std::abs(s[3])<1.2 && std::abs(s[4])<12 && std::abs(s[5])<12 && s[6]<0.03 &&
             p.gear==0 && p.flap==0 && p.spoiler==0 && std::abs(p.roll)<0.20 && p.throttle>0.1 && p.throttle<0.95;
         if(const auto next=trim_.step(s[0],owns,eligible,XPLMGetDataf(trim_ref_.ref),p.pitch)){
@@ -99,6 +103,11 @@ public:
             "sim/flightmodel/position/indicated_airspeed","sim/flightmodel/position/Q",
             "sim/flightmodel/position/phi","sim/flightmodel/position/theta","sim/cockpit2/controls/flap_system_deploy_ratio"};
         trim_ready_=trim_ref_.resolve();
+        const char* servo_names[]={"sim/joystick/servo_roll_ratio","sim/joystick/servo_pitch_ratio","sim/joystick/servo_heading_ratio"};
+        for(unsigned i=0;i<servo_refs_.size();i++){
+            auto ref=XPLMFindDataRef(servo_names[i]);
+            if(ref && (XPLMGetDataRefTypes(ref)&xplmType_Float))servo_refs_[i]=ref;
+        }
         for(unsigned i=0;i<trim_sensors_.size();i++){
             trim_sensors_[i]=XPLMFindDataRef(names[i]);
             if(!trim_sensors_[i] || !(XPLMGetDataRefTypes(trim_sensors_[i])&xplmType_Float))trim_ready_=false;
@@ -130,6 +139,7 @@ public:
     }
     bool initialize(const LiveFrame& f,const std::string& aircraft) {
         trim_.reset();
+        handoff_active_=false;
         if(!flight_.begin(f.ops))return false;
         const auto& p=f.pilot;
         if (!clear() || !p.gear || p.throttle!=0 || p.brakes!=1 || p.roll!=0 ||
@@ -180,6 +190,15 @@ public:
         const auto speed=XPLMGetDataf(speed_);
         if(!flight_.load(f.ops,ground && speed<2.1f && p.brakes==1 && p.throttle==0))return false;
         if(!flight_.sync_mcp(f.ops))return false;
+        const bool was_coupled=flight_.coupled();
+        std::array<double,4> before{};
+        if(was_coupled){
+            for(unsigned i=0;i<4;i++){
+                before[i]=XPLMGetDataf(inputs_[i].ref);
+                if(i<3 && servo_refs_[i])before[i]+=XPLMGetDataf(servo_refs_[i]);
+                before[i]=std::clamp(before[i],i==3?0.:-1.,1.);
+            }
+        }
         if(flight_.requestable(f.ops,ground)){
             if(owned_){
                 for(unsigned i=0;i<3;i++)XPLMSetDataf(inputs_[i].ref,0);
@@ -192,8 +211,29 @@ public:
         if(f.ops.park && (!ground || speed>1))return false;
         if(f.ops.ground && ground && flight_.attached())return false;
         const double brakes=ground?p.brakes:0;
-        const double values[]={p.roll,p.pitch,p.yaw,p.throttle,brakes,brakes,double(f.ops.park),p.flap,
+        double values[]={p.roll,p.pitch,p.yaw,p.throttle,brakes,brakes,double(f.ops.park),p.flap,
                             ground?p.spoiler:std::min(.5,p.spoiler)};
+        // Capture the actual user/servo and throttle requests before releasing AP.
+        // Blend only after exclusive input ownership is reacquired.
+        const double clock=trim_sensors_[0] ? XPLMGetDataf(trim_sensors_[0]) : NAN;
+        if(ground || flight_.coupled())handoff_active_=false;
+        else if(was_coupled && ownsAll() && std::isfinite(clock) &&
+                std::all_of(before.begin(),before.end(),[](double x){return std::isfinite(x);})){
+            handoff_=before;handoff_clock_=clock;handoff_active_=true;
+        }
+        if(handoff_active_){
+            if(!ownsAll() || !std::isfinite(clock) || clock<handoff_clock_)return false;
+            const double dt=std::clamp(clock-handoff_clock_,0.,0.2);
+            handoff_clock_=clock;
+            const double rate[]={1.2,0.8,1.6,0.4};
+            bool complete=true;
+            for(unsigned i=0;i<4;i++){
+                handoff_[i]+=std::clamp(values[i]-handoff_[i],-rate[i]*dt,rate[i]*dt);
+                complete=complete&&std::abs(values[i]-handoff_[i])<1e-6;
+                values[i]=handoff_[i];
+            }
+            handoff_active_=!complete;
+        }
         for (unsigned i=flight_.coupled()?7:0;i<std::size(values);i++) XPLMSetDataf(inputs_[i].ref,float(values[i]));
         XPLMSetDatai(inputs_[9].ref,ground?1:int(p.gear));
         update_trim(f,ground);
@@ -210,6 +250,7 @@ public:
             for (unsigned i=0;i<6;i++) XPLMSetDataf(inputs_[i].ref,0);
             if (XPLMGetDatai(ground_) && XPLMGetDataf(speed_)<2) XPLMSetDataf(inputs_[6].ref,1);
         }
+        handoff_active_=false;
         free_axes();
     }
 };

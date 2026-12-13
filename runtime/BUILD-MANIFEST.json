@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 40100,
-      "crc32": "54cfd20b"
+      "bytes": 40659,
+      "crc32": "08db484a"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -115,8 +115,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 35723,
-      "crc32": "fa4812ae"
+      "bytes": 35796,
+      "crc32": "5de60822"
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
@@ -293,8 +293,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/guidance-shaping.js",
-      "bytes": 2138,
-      "crc32": "f2fa8672"
+      "bytes": 2145,
+      "crc32": "96efab45"
     },
     {
       "path": "apps/server/dist/live-flight/gear-evidence.js",
@@ -309,7 +309,7 @@
   ],
   "nativeSourceCommit": "8a4702109b17c29f5ad9c1200d32c41dfabae28f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 7 guarded native trim, measured feedback handoff, independent wheel contact evidence and cockpit quality panel.",
+  "serverUpdate": "Protocol 7 guarded trim, native release continuity, wheel evidence and six lateral surrogate scenarios.",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 6,
   "webSourceCommit": "8a4702109b17c29f5ad9c1200d32c41dfabae28f"

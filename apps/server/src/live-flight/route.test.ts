@@ -156,6 +156,28 @@ function fly(wind: number) {
 }
 
 describe('Physics flight', () => {
+  it.each([-10,0,10].flatMap(wind=>[-80,80].map(offset=>[wind,offset] as const)))(
+    'rejects cross-track disturbance with wind %s m/s and initial offset %s m in the lateral surrogate',(wind,offset)=>{
+      const step=.05,rad=Math.PI/180,pilot=new RoutePilot(path,plan),t=telemetry();
+      for(let i=0;i<60;i++)pilot.update(t,step);
+      let x=55,y=offset,bank=0,rate=0,heading=90,maxBank=0,maxRate=0,tailMax=0;
+      for(let i=0;i<1800;i++){
+        const v=100,ve=v*Math.sin(heading*rad),vn=v*Math.cos(heading*rad)+wind,gs=Math.hypot(ve,vn);
+        Object.assign(t,{latitudeDegrees:y/111195,longitudeDegrees:x/111195,groundSpeedKnots:gs*kt,
+          indicatedAirspeedKnots:v*kt,trueAirspeedKnots:v*kt,altitudeFeet:2000,aglFeet:2000,
+          headingDegrees:heading,rollDegrees:bank,rollRateDegreesPerSecond:rate,
+          groundTrackTrue:((Math.atan2(ve,vn)/rad)%360+360)%360,onGround:0,
+          flapDeployRatio:pilot.inputs.flap,gearDeploy0Ratio:pilot.inputs.gear,gearDeploy1Ratio:pilot.inputs.gear,gearDeploy2Ratio:pilot.inputs.gear,
+          windSpeedKnots:Math.abs(wind)*kt,windFromTrueDegrees:wind>0?180:0});
+        pilot.update(t,step);
+        rate+=step*(35*pilot.inputs.roll-1.5*rate-.08*bank);
+        bank+=step*rate;heading=((heading+step*(9.81*Math.tan(bank*rad)/v/rad))%360+360)%360;
+        x+=ve*step;y+=vn*step;maxBank=Math.max(maxBank,Math.abs(bank));maxRate=Math.max(maxRate,Math.abs(rate));
+        if(i>=1600)tailMax=Math.max(tailMax,Math.abs(y));
+      }
+      expect(tailMax).toBeLessThan(1);expect(maxBank).toBeLessThan(15);expect(maxRate).toBeLessThan(6);
+      expect(Math.abs(heading-(90+Math.asin(wind/100)/rad))).toBeLessThan(.15);
+    });
   it('seeds feedback at the measured authority release without a target or throttle step',()=>{
     const pilot=new RoutePilot(path,plan,true),t=telemetry();
     for(let i=0;i<30;i++)pilot.update(t,dt);

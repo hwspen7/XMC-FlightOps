@@ -131,3 +131,13 @@ test('trim telemetry is bounded and validated',()=>{
  assert.equal(parseNativeTelemetry(Buffer.from(prefix+'routeTrimReady=1|routeTrimState=2|routeTrimWrites=30'),token).values.routeTrimWrites,30);
  for(const x of ['routeTrimReady=2','routeTrimState=5','routeTrimWrites=-1','routeTrimWrites=1.5'])assert.equal(parseNativeTelemetry(Buffer.from(prefix+x),token),null);
 });
+
+test('gear geometry must be unambiguous and contact telemetry complete',()=>{
+ const {gearContact}=require('../runtime/apps/server/dist/live-flight/gear-evidence.js');
+ const t={};for(let i=0;i<10;i++){t['wheelRadius'+i]=0;t['wheelDeploy'+i]=0;t['wheelGround'+i]=0;t['wheelX'+i]=0;}
+ for(const [i,x] of [[2,4],[5,0],[8,-4]]){t['wheelRadius'+i]=.5;t['wheelDeploy'+i]=1;t['wheelX'+i]=x;}
+ assert.deepEqual(gearContact(t).layout,{nose:5,left:8,right:2});
+ assert.equal(gearContact({...t,wheelGround8:1}).left,true);
+ assert.equal(gearContact({...t,wheelGround5:null}),undefined);
+ assert.equal(gearContact({...t,wheelX5:3}),undefined);
+});
