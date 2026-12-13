@@ -1,0 +1,35 @@
+import {describe,expect,it} from 'vitest';
+import type {FlightQuality} from '@xplane/shared';
+import {qualifyLanding} from './landing-qualification';
+
+function fixture():FlightQuality {
+  const phase={samples:100,seconds:10,continuityBreaks:0};
+  return {touchdown:{sinkFpm:-180,pitchDeg:3,bankDeg:1,headingErrorDeg:2,normalG:1.2},
+    phases:{'Final approach':{...phase},Flare:{...phase},Rollout:{...phase}},
+    derotationSource:'wheel contact',derotationSeconds:2,
+    gearEvidence:{layout:{nose:0,left:1,right:2},bounces:0,continuityBreaks:0,noseFirst:false,mainContactSeconds:100,bothMainContactSeconds:100.1,noseContactSeconds:102},
+    warnings:[]} as FlightQuality;
+}
+describe('QA-01 landing evidence qualification',()=>{
+  it('accepts a complete synthetic fixture',()=>expect(qualifyLanding(fixture(),true).status).toBe('pass'));
+  it('rejects hard touchdown',()=>{
+    const q=fixture();q.touchdown!.sinkFpm=-361;
+    expect(qualifyLanding(q,true).status).toBe('fail');
+  });
+  it('rejects bounce',()=>{
+    const q=fixture();q.gearEvidence!.bounces=1;
+    expect(qualifyLanding(q,true).status).toBe('fail');
+  });
+  it('rejects nonexistent wheel array index',()=>{
+    const q=fixture();q.gearEvidence!.layout.nose=10;
+    expect(qualifyLanding(q,true).status).toBe('unverified');
+  });
+  it('requires phase evidence',()=>{
+    const q=fixture();delete (q as Partial<FlightQuality>).phases;
+    expect(qualifyLanding(q,true).status).toBe('unverified');
+  });
+  it('rejects reversed wheel sequence',()=>{
+    const q=fixture();q.gearEvidence!.noseContactSeconds=99;
+    expect(qualifyLanding(q,true).status).toBe('fail');
+  });
+});
