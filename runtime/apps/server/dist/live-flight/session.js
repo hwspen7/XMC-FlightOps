@@ -211,7 +211,7 @@ class LiveSession {
             return 'Zibo uses feedback flight only. Disable stock FMS loading and native autopilot.';
         const surface = leg.info.surfaceOptions ?? leg.info.surface;
         if (ground && (!(features & 4) || !surface?.outbound)) return 'Departure taxi unavailable: ' + (leg.info.surfaceOptions?.departureError ?? 'No compatible route or pushback support.');
-        if (arrivalTaxi && (!(features & 4) || !surface?.inbound)) return 'Arrival taxi unavailable: ' + (leg.info.surfaceOptions?.arrivalError ?? 'No compatible arrival route.');
+        if (arrivalTaxi && !surface?.inbound) return 'Arrival taxi unavailable: ' + (leg.info.surfaceOptions?.arrivalError ?? 'No compatible arrival route.');
         if (native && (!fms || !(features & 2)))
             return 'Native guidance requires permission to load the FMS and available servos.';
         if (fms && (!(features & 1) || !leg.info.fms?.length))

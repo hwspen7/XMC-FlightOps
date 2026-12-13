@@ -20,3 +20,5 @@ The current tracked Windows plugin includes the native stationary command lease 
 **Current version: protocol 4.** Pull the published protocol 4 native runtime, close the simulator and server, rerun Install.cmd. 1x clock lock and targeted flight command guards are active only during autonomous physics flight. See Live-Flight.md. The older ZIP is unchanged.
 
 **Current version: protocol 5.** Reinstall after the matching Windows and web publication. MCP targets and geographic FMS sequencing are available on the stock B738; actual native mode capture remains optional and must be verified in the simulator.
+
+**Protocol 6:** Arrival taxi can be requested independently of departure pushback capability. Select Arrival taxi for runway-to-gate, and optionally Historical departure date / UTC daylight and separately loaded historical weather. A missing local airport route disables the associated taxi option. Default DSF checks are advisory, not a scenery installer. When no verified exit is reachable, the controller attempts a runway stop and reports incomplete taxi. Actual traffic and gate occupancy are not yet verified. Install the matching published version 6 runtime.

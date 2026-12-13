@@ -450,7 +450,7 @@ describe('Simulator verification and interruptions', () => {
     expect(e.start.lon).toBeCloseTo(station(plan.departure,55).lon,8);
     expect(e.gate).toBe('Arrival');
     expect(e.ops?.ground).toBe(true);
-    e.update({...telemetry(),routeFeatures:4},dt);
+    e.update({...telemetry(),routeFeatures:0},dt);
     expect(e.progress?.stage).toBe('Preparing');
     const g = new RouteExecution(new RoutePilot(path,plan),[],{outbound});
     expect(g.start.lon).toBeCloseTo(outbound.nodes[0].lon,8);

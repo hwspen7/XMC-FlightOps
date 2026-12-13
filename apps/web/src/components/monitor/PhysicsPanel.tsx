@@ -24,7 +24,7 @@ export function PhysicsPanel({
   const caps = sim.telemetry.routeFeatures ?? 0;
   const taxi = leg.surfaceOptions ?? leg.surface;
   const canTaxi = !!taxi?.outbound && !!(caps & 4);
-  const canArrival = !!taxi?.inbound && !!(caps & 4);
+  const canArrival = !!taxi?.inbound && !!sim.telemetry.routeCapability;
   const zibo = sim.livePlugin?.ziboAutomation != null;
   const canLoad = !zibo && !!(caps & 1) && !!leg.fms?.length;
   const t = sim.telemetry,

@@ -149,7 +149,7 @@ export class RouteExecution {
       throw Error('Simulator input ownership mismatch.');
     if (o) {
       const features = t.routeFeatures ?? 0;
-      if ((o.count && !(features & 1)) || (o.ground && !(features & 4)) || (f.managed && !(features & 2)))
+      if ((o.count && !(features & 1)) || (this.surface?.outbound && !(features & 4)) || (f.managed && !(features & 2)))
         throw Error('Required native capabilities lost.');
       if (t.routeDirector === 4) throw Error('Simulator rejected the flight plan.');
       if (o.count) {

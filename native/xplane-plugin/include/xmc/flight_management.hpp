@@ -62,7 +62,7 @@ public:
     bool begin(const LiveFrame::Operations& o) {
         loaded_=director_=reason_=audit_=0;
         programmed_=false; mcp_status_=0;
-        return (!o.mcp || mcp_ready_) && !o.engage && !o.index && !o.tow && !o.moment && !o.park && (!o.ground || tug_);
+        return (!o.mcp || mcp_ready_) && !o.engage && !o.index && !o.tow && !o.moment && !o.park;
     }
     bool load(const LiveFrame::Operations& o,bool stationary){
         if(!o.count) return true;
