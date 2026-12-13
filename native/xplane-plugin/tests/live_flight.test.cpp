@@ -334,8 +334,8 @@ int main(int argc,char** argv){
     ignore_pitch_write=false;
     launch.live.pilot.pitch=.25;
     // A fresh datagram after the independent watchdog deadline cannot revive the run.
-    launch.live.issued=100600;
-    f.accept(launch,false,100600,now+600ms);f.tick(now+600ms);
+    launch.live.issued=100650;
+    f.accept(launch,false,100650,now+650ms);f.tick(now+650ms);
     assert(!f.active() && paused && !values["sim/operation/override/override_joystick_pitch"]);
     assert(f.operations().find("|routeFault=7")!=std::string::npos && f.applied_at()==0);
     assert(path_sets==prior && writes==prior_writes && prior_loads==loads && !path);
