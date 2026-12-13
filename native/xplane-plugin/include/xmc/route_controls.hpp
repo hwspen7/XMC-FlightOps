@@ -1,5 +1,5 @@
 #pragma once
-#include "xmc/protocol.hpp"
+#include "xmc/flight_management.hpp"
 #include "XPLMDataAccess.h"
 #include "XPLMUtilities.h"
 #include <algorithm>
@@ -9,8 +9,8 @@
 #include <sstream>
 
 namespace xmc {
-// Exclusive control of pilot axes only. No motion, engine state or gauge
-// DataRef is writable through this interface.
+// Manage pilot inputs separately from FMS, servo and virtual tug requests.
+// The aircraft position, velocity and engine indications are read-only.
 class RouteControls {
     using Init = int (*)(const char*);
     Init init_{};
@@ -50,10 +50,18 @@ class RouteControls {
         {"sim/cockpit2/switches/taxi_light_on",xplmType_Int}
     }};
     XPLMDataRef servos_{},autothrottle_{},global_{},power_{},ground_{},speed_{},heading_{};
+    FlightManagement flight_;
+    void free_axes() {
+        while(owned_) {
+            auto ref=overrides_[--owned_].ref;
+            if(XPLMGetDatai(ref)==1)XPLMSetDatai(ref,0);
+        }
+    }
     bool ready_{};
     unsigned owned_{};
 public:
     void resolve() {
+        flight_.resolve();
         init_=reinterpret_cast<Init>(XPLMFindSymbol("XPLMInitFlight"));
         servos_=XPLMFindDataRef("sim/cockpit2/autopilot/servos_on");
         autothrottle_=XPLMFindDataRef("sim/cockpit2/autopilot/autothrottle_on");
@@ -67,15 +75,19 @@ public:
         for (auto& c:inputs_) if (!c.resolve()) ready_=false;
         for (auto& c:lights_) c.resolve();
     }
+    std::string telemetry(bool active) const {
+        return flight_.telemetry(active,autothrottle_ && XPLMGetDatai(autothrottle_));
+    }
     int capability() const { return ready_ ? (init_?2:1) : 0; }
     bool clear() const {
-        if (!ready_ || XPLMGetDatai(servos_) || XPLMGetDatai(autothrottle_) ||
+        if (!ready_ || (!flight_.coupled() && (XPLMGetDatai(servos_) || XPLMGetDatai(autothrottle_))) ||
             XPLMGetDatai(global_) || XPLMGetDatai(power_)) return false;
         for (unsigned i=0;i<overrides_.size();i++)
             if (XPLMGetDatai(overrides_[i].ref)!=int(i<owned_)) return false;
         return true;
     }
-    bool initialize(const LiveFrame& f) const {
+    bool initialize(const LiveFrame& f) {
+        if(!flight_.begin(f.ops))return false;
         const auto& p=f.pilot;
         if (!clear() || !p.gear || p.throttle!=0 || p.brakes!=1 || p.roll!=0 ||
             p.pitch!=0 || p.yaw!=0 || p.spoiler!=0) return false;
@@ -102,30 +114,41 @@ public:
         }
         return clear();
     }
-    bool apply(const LiveFrame& f) const {
-        if (owned_!=overrides_.size() || !clear()) return false;
+    bool apply(const LiveFrame& f,std::chrono::steady_clock::time_point now) {
+        if (!clear()) return false;
         const auto& p=f.pilot;
         const bool ground=XPLMGetDatai(ground_)!=0;
+        const auto speed=XPLMGetDataf(speed_);
+        if(!flight_.load(f.ops,ground && speed<2.1f && p.brakes==1 && p.throttle==0))return false;
+        if(flight_.requestable(f.ops,ground)){
+            if(owned_){
+                for(unsigned i=0;i<3;i++)XPLMSetDataf(inputs_[i].ref,0);
+                free_axes();
+            }
+            flight_.guide(f.ops,now,XPLMGetDatai(servos_),XPLMGetDatai(autothrottle_));
+        } else flight_.disconnect(f.ops.engage);
+        if(!flight_.coupled() && !owned_ && !acquire())return false;
+        if(!clear() || !flight_.tow(f.ops,ground,speed))return false;
+        if(f.ops.park && (!ground || speed>1))return false;
         const double brakes=ground?p.brakes:0;
-        const double values[]={p.roll,p.pitch,p.yaw,p.throttle,brakes,brakes,0,p.flap,
+        const double values[]={p.roll,p.pitch,p.yaw,p.throttle,brakes,brakes,double(f.ops.park),p.flap,
                             ground?p.spoiler:std::min(.5,p.spoiler)};
-        for (unsigned i=0;i<std::size(values);i++) XPLMSetDataf(inputs_[i].ref,float(values[i]));
+        for (unsigned i=flight_.coupled()?7:0;i<std::size(values);i++) XPLMSetDataf(inputs_[i].ref,float(values[i]));
         XPLMSetDatai(inputs_[9].ref,ground?1:int(p.gear));
         for (unsigned i=0;i<lights_.size();i++)
             if (lights_[i].ref) XPLMSetDatai(lights_[i].ref,(int(p.lights)>>i)&1);
         return true;
     }
     void release(bool same_aircraft) {
+        if(same_aircraft)flight_.disconnect(false);
+        else flight_.forget();
         if (same_aircraft && owned_==overrides_.size() && clear()) {
             // Request pause before release. Never transfer the last power or
             // steering demand to a later session.
             for (unsigned i=0;i<6;i++) XPLMSetDataf(inputs_[i].ref,0);
             if (XPLMGetDatai(ground_) && XPLMGetDataf(speed_)<2) XPLMSetDataf(inputs_[6].ref,1);
         }
-        while (owned_) {
-            auto ref=overrides_[--owned_].ref;
-            if (XPLMGetDatai(ref)==1) XPLMSetDatai(ref,0);
-        }
+        free_axes();
     }
 };
 }

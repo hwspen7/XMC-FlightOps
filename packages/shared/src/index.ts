@@ -56,6 +56,11 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
 
   windSpeedKnots?: number | null;
   windFromTrueDegrees?: number | null;
+  routeFeatures?:number|null;
+  routeLoaded?:number|null;
+  routeDirector?:number|null;
+  routeNavBits?:number|null;
+  routeLeg?:number|null;
   routeCapability?:number|null;
   routeActive?:number|null;
   groundTrackTrue?:number|null;
@@ -302,6 +307,9 @@ export interface HistoricalWeather {
   winds: {speed:number; direction:number}[];
 }
 export interface FlightLeg {
+  surface?:SurfacePlan;
+  surfaceError?:string;
+  fms?:RouteFix[];
   plan?:RoutePlan;
   planError?:string;
   route?:FlightRoute;
@@ -429,12 +437,30 @@ export interface PilotInputs {
   spoiler: number;
   lights: number;
 }
+export interface SurfacePoint { lat:number; lon:number }
+export interface SurfaceLeg { gate:string; heading:number; nodes:SurfacePoint[]; via:string[] }
+export interface SurfacePlan { outbound:SurfaceLeg; inbound:SurfaceLeg }
+export interface RouteFix extends SurfacePoint { altitude:number; distance:number }
+export interface RouteOperations {
+ count:number; index:number; fix?:RouteFix; engage:boolean; knots:number; selected:number;
+ tow:number; moment:number; park:boolean; ground:boolean;
+}
 export interface RouteCommand {
+  ops?:RouteOperations;
   start: RouteRunway;
   initialize: boolean;
   inputs: PilotInputs;
 }
 export interface RouteProgress {
+  guidance?:string;
+  attempts?:number;
+  recovery?:string;
+  maxThrust?:number;
+  response?:number;
+  gate?:string;
+  fmsCount?:number;
+  apRequested?:boolean;
+  surfaceRemaining?:number;
   stage: string;
   distanceM: number;
   remainingM: number;

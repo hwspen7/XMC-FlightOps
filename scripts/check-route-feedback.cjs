@@ -16,18 +16,62 @@ if (!Number.isSafeInteger(offsetRows) || offsetRows < 0) throw Error('Pass a non
 const rows = db
   .prepare("select key from legs where aircraft='B738' and complete=1 order by key limit ? offset ?")
   .all(count, offsetRows);
+const { RouteExecution, buildFms } = require('../apps/server/dist/live-flight/execution');
+const { groundPlan } = require('../apps/server/dist/live-flight/surface');
+// Local airport fixtures are relative to the actual thresholds. They model
+// one-way links and a jet gate and make no claims about installed scenery.
+function apron(r, out, point) {
+  const local = (x, y) => station({ ...r, ...station(r, x), course: r.course + 90 }, y);
+  const x = out ? 100 : Math.min(1850, r.length - 120);
+  const nodes = out
+    ? [
+        [0, -200],
+        [x, -200],
+        [x, 0],
+        [x + 300, 0],
+      ]
+    : [
+        [x, 0],
+        [x, -200],
+        [x + 160, -200],
+        [x + 300, 0],
+      ];
+  const gate = out ? local(0, -250) : local(x + 210, -200);
+  const heading = (r.course + (out ? 270 : 0)) % 360;
+  const rows = nodes.map(([x, y], i) => {
+    const p = local(x, y);
+    return '1201 ' + p.lat + ' ' + p.lon + ' both ' + i;
+  });
+  rows.push(
+    '1202 0 1 oneway taxiway_c A',
+    '1202 1 2 oneway taxiway_d B',
+    '1202 ' + (out ? '2' : '0') + ' 3 twoway runway X',
+    '1300 ' + gate.lat + ' ' + gate.lon + ' ' + heading + ' gate jets G1',
+    '1301 C airline',
+  );
+  return groundPlan(rows.join('\n'), r, out, point);
+}
 const rad = Math.PI / 180,
   dt = 0.1,
   kt = 1.94384449;
 function simulate({ points, info }) {
   const plan = info.plan;
   if (!plan) return;
-  const pilot = new RoutePilot(points, plan);
-  const start = station(plan.departure, 55);
+  const flight = new RoutePilot(points, plan);
+  const surface =
+    process.env.TEST_SURFACE === '1'
+      ? {
+          outbound: apron(plan.departure, true, points[0]),
+          inbound: apron(plan.arrival, false, points.at(-1)),
+        }
+      : undefined;
+  const pilot = new RouteExecution(flight, buildFms(flight.path), surface);
+  const start = pilot.start;
+  const stages = new Set();
   const range = (r) =>
     Math.hypot((lat - r.lat) * 111195, (((lon - r.lon + 540) % 360) - 180) * 111195 * Math.cos(lat * rad));
   let { lat, lon } = start;
-  let psi = plan.departure.course,
+  let psi = start.course,
     v = 0,
     alt = plan.departure.elevation,
     vs = 0,
@@ -39,7 +83,8 @@ function simulate({ points, info }) {
     bank = 0,
     r = 0,
     yaw = 0;
-  let largest = 0;
+  let largest = 0,
+    requested = false;
   const log = (i, p) =>
     console.log(
       info.callsign,
@@ -65,9 +110,13 @@ function simulate({ points, info }) {
     const t = {
       latitudeDegrees: lat,
       longitudeDegrees: lon,
-      groundSpeedKnots: v * kt,
-      indicatedAirspeedKnots: ias,
-      trueAirspeedKnots: v * kt,
+      groundSpeedKnots: Math.abs(v) * kt,
+      routeFeatures: 7,
+      routeLoaded: Math.min(i, pilot.fms.length),
+      routeDirector: 0,
+      grossWeightKg: 65000,
+      indicatedAirspeedKnots: Math.max(0, ias),
+      trueAirspeedKnots: Math.abs(v) * kt,
       altitudeFeet: alt / 0.3048,
       aglFeet:
         (alt -
@@ -80,7 +129,7 @@ function simulate({ points, info }) {
       pitchRateDegreesPerSecond: q,
       rollRateDegreesPerSecond: r,
       yawRateDegreesPerSecond: yaw,
-      groundTrackTrue: psi,
+      groundTrackTrue: v < 0 ? (psi + 180) % 360 : psi,
       onGround: Number(!air),
       flapDeployRatio: pilot.inputs.flap,
       gearDeploy0Ratio: pilot.inputs.gear,
@@ -92,6 +141,14 @@ function simulate({ points, info }) {
       autothrottleOn: 0,
     };
     try {
+      if (
+        process.env.GO_AROUND === '1' &&
+        !requested &&
+        pilot.progress?.stage === 'Final approach' &&
+        range(plan.arrival) < 2500
+      ) {
+        requested = flight.goAround();
+      }
       pilot.update(t, dt);
     } catch (e) {
       if (pilot.progress) log(i, pilot.progress);
@@ -99,6 +156,7 @@ function simulate({ points, info }) {
     }
     const u = pilot.inputs,
       p = pilot.progress;
+    stages.add(p.stage);
     largest = Math.max(largest, Math.abs(p.lateralM));
     if (process.env.DETAIL && (p.stage !== previous || i % 2000 === 0)) log(i, p);
     previous = p.stage;
@@ -112,7 +170,17 @@ function simulate({ points, info }) {
         v >= 1
       )
         throw Error('Invalid final state');
-      return { elapsed: i * dt, touch, largest };
+      if (process.env.GO_AROUND === '1' && (!requested || !flight.progress?.attempts))
+        throw Error('Expected a completed circuit');
+      if (
+        surface &&
+        (!pilot.ops.park ||
+          ['Pushback', 'Taxi out', 'Line up', 'Taxi in', 'Docking', 'Parked'].some(
+            (stage) => !stages.has(stage),
+          ))
+      )
+        throw Error('Missing gate evidence');
+      return { elapsed: i * dt, touch, largest, retries: flight.progress?.attempts, parked: pilot.ops.park };
     }
     q += dt * (12 * u.pitch - 2 * q - 0.05 * theta);
     theta += dt * q;
@@ -129,18 +197,25 @@ function simulate({ points, info }) {
         air = false;
       }
     }
-    v = Math.max(
-      0,
-      v +
-        dt *
-          (4 * u.throttle -
-            (air ? 1.6 : 0.3) -
-            0.00002 * v * v -
-            (9.81 * vs) / Math.max(45, v) -
-            u.brakes * 5 -
-            u.spoiler * 1.6),
-    );
-    yaw = air ? (9.81 * Math.tan(bank * rad)) / Math.max(v, 10) / rad : 10 * u.yaw;
+    if (p.stage === 'Pushback') {
+      const drag = 0.16 + u.brakes * 4.5;
+      const moving = v - (dt * pilot.ops.tow) / 65000;
+      v = Math.sign(moving) * Math.max(0, Math.abs(moving) - dt * drag);
+      yaw += dt * (pilot.ops.moment / 45000 - 1.5 * yaw);
+    } else {
+      v = Math.max(
+        0,
+        v +
+          dt *
+            (4 * u.throttle -
+              (air ? 1.6 : 0.3) -
+              0.00002 * v * v -
+              (9.81 * vs) / Math.max(45, v) -
+              u.brakes * 5 -
+              u.spoiler * 1.6),
+      );
+      yaw = air ? (9.81 * Math.tan(bank * rad)) / Math.max(v, 10) / rad : Math.min(v * 2.8, 18) * u.yaw;
+    }
     psi = (psi + dt * yaw + 360) % 360;
     lat += (dt * v * Math.cos(psi * rad)) / 111195;
     lon = ((lon + (dt * v * Math.sin(psi * rad)) / 111195 / Math.cos(lat * rad) + 540) % 360) - 180;

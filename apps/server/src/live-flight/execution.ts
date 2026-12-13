@@ -1,0 +1,245 @@
+import type {
+  FlightTelemetry,
+  LivePoint,
+  RouteFix,
+  RouteOperations,
+  SurfacePlan,
+  RouteProgress,
+  RouteRunway,
+} from '@xplane/shared';
+import { FlightRoute, RoutePilot, measured, delta, offset, station, initialInputs } from './route';
+import { SurfaceDriver } from './surface';
+import { shortest } from './trajectory';
+
+// Split the most poorly represented segment first. Include vertical error so
+// top of climb and descent remain represented even on straight routes.
+export function buildFms(route: FlightRoute): RouteFix[] {
+  const fixes = route.points,
+    dist = route.distances;
+  function segment(first: number, last: number) {
+    let score = 1,
+      index = -1;
+    const a = fixes[first],
+      b = fixes[last];
+    for (let i = first + 1; i < last; i++) {
+      if (Math.min(dist[i] - dist[first], dist[last] - dist[i]) < 700) continue;
+      const f = (dist[i] - dist[first]) / (dist[last] - dist[first]);
+      const point = { lat: a.lat + (b.lat - a.lat) * f, lon: a.lon + shortest(b.lon - a.lon) * f };
+      const error = Math.max(
+        delta(point, fixes[i]).distance / 350,
+        Math.abs(a.mslM + f * (b.mslM - a.mslM) - fixes[i].mslM) / 90,
+      );
+      if (error > score) {
+        score = error;
+        index = i;
+      }
+    }
+    return { first, last, index, score };
+  }
+  const indices = [0, fixes.length - 1],
+    queue = [segment(0, fixes.length - 1)];
+  while (indices.length < 96) {
+    const best = queue.sort((a, b) => b.score - a.score).shift();
+    if (!best || best.index < 0) break;
+    indices.push(best.index);
+    queue.push(segment(best.first, best.index), segment(best.index, best.last));
+  }
+  return indices
+    .sort((a, b) => a - b)
+    .map((i) => ({
+      lat: fixes[i].lat,
+      lon: fixes[i].lon,
+      altitude: Math.round(fixes[i].mslM / 0.3048),
+      distance: dist[i],
+    }));
+}
+const clip = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+export class RouteExecution {
+  readonly ops?: RouteOperations;
+  readonly start: RouteRunway;
+  private driver?: SurfaceDriver;
+  private elapsed = 0;
+  private loading = true;
+  private released = false;
+  private hadAP = false;
+  private inbound = false;
+  private propulsion = false;
+  private fuel?: number;
+  private deviationSeconds = 0;
+  progress?: RouteProgress;
+  inputs = initialInputs();
+  finished = false;
+  constructor(
+    readonly flight: RoutePilot,
+    readonly fms: RouteFix[],
+    readonly surface?: SurfacePlan,
+  ) {
+    const r = flight.plan.departure;
+    this.start = surface
+      ? { ...r, ...surface.outbound.nodes[0], course: surface.outbound.heading }
+      : { ...r, ...station(r, 55) };
+    if (surface) this.driver = new SurfaceDriver(surface.outbound, true);
+    if (surface || fms.length) {
+      this.ops = {
+        count: fms.length,
+        index: 0,
+        fix: fms[0],
+        engage: false,
+        knots: 0,
+        selected: 0,
+        tow: 0,
+        moment: 0,
+        park: false,
+        ground: !!surface,
+      };
+    }
+  }
+  private onGround(p: LivePoint, stage: string, goal: Pick<LivePoint, 'lat' | 'lon'>, course: number) {
+    const plan = this.flight.plan;
+    const landing = this.inbound;
+    p.at = this.flight.path.sample(landing ? this.flight.path.total : 0).at;
+    this.progress = {
+      stage,
+      actual: p,
+      distanceM: landing ? this.flight.path.total : 0,
+      remainingM: landing ? 0 : this.flight.path.total,
+      lateralM: offset(goal, p, course).lateral,
+      verticalM: 0,
+      targetKt: 0,
+      targetBank: 0,
+      targetPitch: 0,
+      elapsed: this.elapsed,
+      inputs: { ...this.inputs },
+      fmsCount: this.fms.length,
+      gate: this.driver?.leg.gate,
+      surfaceRemaining: this.driver?.remaining,
+      guidance: this.driver ? 'Surface controls' : 'Preparing',
+    };
+    return {
+      at: p.at,
+      lat: goal.lat,
+      lon: goal.lon,
+      mslM: (landing ? plan.arrival : plan.departure).elevation,
+      track: course,
+      speedMps: 0,
+      climbMps: 0,
+      ground: true,
+    };
+  }
+  private next(t: FlightTelemetry, dt: number): LivePoint {
+    this.elapsed += dt;
+    const o = this.ops,
+      f = this.flight;
+    if (o) {
+      const features = t.routeFeatures ?? 0;
+      if ((o.count && !(features & 1)) || (o.ground && !(features & 4)) || (f.managed && !(features & 2)))
+        throw Error('Required native capabilities lost.');
+      if (t.routeDirector === 4) throw Error('Simulator rejected the flight plan.');
+      if (o.count) {
+        const loaded = t.routeLoaded;
+        if (loaded == null || loaded < 0 || loaded > o.count || (!this.loading && loaded !== o.count))
+          throw Error('FMS acknowledgement lost.');
+        if (loaded < o.count) {
+          if (this.elapsed > 35 || t.onGround !== 1 || (t.groundSpeedKnots ?? 9) > 4)
+            throw Error('FMS transfer interrupted.');
+          o.index = loaded;
+          o.fix = this.fms[loaded];
+          return this.onGround(measured(t, 0), 'Loading FMS', this.start, this.start.course);
+        }
+      }
+      this.loading = false;
+      o.tow = o.moment = 0;
+      if (this.driver?.done) {
+        if (this.inbound) throw Error('Surface run already complete.');
+        this.driver = undefined;
+      }
+      const d = this.driver;
+      if (d) {
+        const actual = measured(t, 0);
+        if (t.engineRunningLeft !== 1 || t.engineRunningRight !== 1) {
+          if (this.propulsion || this.elapsed > 65) throw Error('Ground engine confirmation lost.');
+          return this.onGround(actual, 'Waiting for engines', this.start, this.start.course);
+        }
+        this.propulsion = true;
+        const goal = d.step(t, actual, dt);
+        this.inputs = { ...d.input };
+        o.tow = d.tow;
+        o.moment = d.moment;
+        o.park = d.park;
+        this.finished = d.done && this.inbound;
+        return this.onGround(actual, d.stage, goal, delta(d.leg.nodes[d.index - 1], goal).course);
+      }
+    }
+    const target = f.update(t, dt);
+    const p = f.progress!;
+    this.inputs = { ...f.inputs };
+    this.progress = { ...p, elapsed: this.elapsed, guidance: 'Feedback control', fmsCount: this.fms.length };
+    if (o && f.managed) {
+      const coupled = t.routeDirector === 1 || t.routeDirector === 2;
+      if (coupled && !o.engage && !this.hadAP) throw Error('Unexpected autopilot authority.');
+      if (coupled) this.hadAP = true;
+      if (coupled && (t.routeLeg == null || t.routeLeg < 1 || t.routeLeg > o.count)) this.released = true;
+      const outside =
+        Math.abs(p.lateralM) > 900 ||
+        Math.abs(p.verticalM) > 450 ||
+        Math.abs(p.targetKt - t.indicatedAirspeedKnots!) > 38 ||
+        Math.abs(p.actual.roll!) > 35;
+      this.deviationSeconds = coupled && outside ? this.deviationSeconds + dt : 0;
+      const window =
+        !p.actual.ground &&
+        p.distanceM > 6500 &&
+        t.aglFeet! > 1700 &&
+        p.remainingM > 42000 &&
+        !p.attempts &&
+        p.stage !== 'Route rejoin';
+      if (t.routeDirector === 3 || this.deviationSeconds > 2 || (this.hadAP && !window)) this.released = true;
+      o.engage = !this.released && window && (!outside || coupled);
+      o.index = this.fms.findIndex((fix) => fix.distance > p.distanceM + 450);
+      if (o.index < 1) o.index = o.count - 1;
+      o.fix = this.fms[o.index];
+      o.knots = clip(p.targetKt, 120, 340);
+      const next = f.path.sample(p.distanceM + Math.max(10000, p.actual.speedMps * 100));
+      o.selected = clip(Math.round(next.mslM / 0.3048 / 100) * 100, 0, 45000);
+      this.progress.apRequested = o.engage;
+      this.progress.guidance =
+        t.routeDirector === 2
+          ? 'Native autopilot'
+          : t.routeDirector === 1
+            ? 'Awaiting capture'
+            : this.released
+              ? 'Feedback control · AP released'
+              : o.engage
+                ? 'Requesting native AP'
+                : 'Feedback control';
+    }
+    if (this.surface && p.stage === 'Rollout') {
+      const exit = this.surface.inbound.nodes[0],
+        a = f.plan.arrival;
+      const gap = offset(a, exit, a.course).along - offset(a, p.actual, a.course).along;
+      const speed = p.actual.speedMps;
+      if (gap < -10 || (gap < 22 && speed > 8)) throw Error('Taxi exit missed. Stopping the session.');
+      if (speed < 7) {
+        this.inputs.spoiler = 0;
+        this.inputs.brakes = clip((speed - 4) * 0.3, 0, 1);
+        this.inputs.throttle = clip((4 - speed) * 0.06, 0, 0.2);
+      } else {
+        this.inputs.brakes = clip((speed * speed - 16) / (9 * Math.max(20, gap - 60)), 0.12, 1);
+      }
+      this.progress.inputs = { ...this.inputs };
+      this.progress.stage = 'Rollout · taxi exit';
+      if (gap < 16 && speed <= 6) {
+        this.inbound = true;
+        this.driver = new SurfaceDriver(this.surface.inbound, false);
+      }
+    } else this.finished = f.finished;
+    return target;
+  }
+  update(t: FlightTelemetry, dt: number) {
+    const target = this.next(t, clip(dt, 0, 0.2));
+    if (t.fuelWeightKg != null) {
+      this.fuel ??= t.fuelWeightKg;
+      this.progress!.fuelUsed = this.fuel - t.fuelWeightKg;
+    }
+    return target;
+  }
+}

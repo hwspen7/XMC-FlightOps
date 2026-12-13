@@ -72,6 +72,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     if (active()) {
         if (f.session != frame_.session || f.issued <= frame_.issued) return;
         if (armed || f.physics!=frame_.physics || (f.physics && (f.initialize!=frame_.initialize ||
+            f.ops.enabled!=frame_.ops.enabled || f.ops.count!=frame_.ops.count || f.ops.ground!=frame_.ops.ground ||
             f.lat!=frame_.lat || f.lon!=frame_.lon || f.track!=frame_.track)) || f.cockpit!=frame_.cockpit || f.weather!=frame_.weather || f.pose!=frame_.pose) return stop(true);
         frame_ = f;
         received_ = now;
@@ -114,7 +115,7 @@ void LiveFlight::tick(Clock::time_point now) {
             placing_=false;
         }
         if (!player_is_b738() || XPLMGetDatai(paused_) || now-received_>milliseconds(500) ||
-            !weather_.apply(frame_,now) || !route_.apply(frame_)) stop(true);
+            !weather_.apply(frame_,now) || !route_.apply(frame_,now)) stop(true);
         return;
     }
     if (!player_is_b738() || XPLMGetDatai(paused_)) return stop(true);

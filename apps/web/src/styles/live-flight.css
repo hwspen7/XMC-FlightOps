@@ -107,3 +107,11 @@
 .xlf-physics p,.xlf-physics footer{margin:10px 0 0}
 .xlf-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:10px;margin-top:12px}
 .xlf-pair small{letter-spacing:0}
+.xlf-options details{color:#82cfe1;font-size:12px;margin-top:10px}
+.xlf-options summary{cursor:pointer}
+.xlf-options ol{padding-left:24px;max-height:155px;overflow:auto;line-height:1.8}
+.xlf-options label:has(input:disabled){opacity:.65;cursor:default}
+.xlf-taxi>div{margin-top:10px;font-size:12px;line-height:1.65;overflow-wrap:anywhere}
+.xlf-authority{display:flex;gap:8px 18px;flex-wrap:wrap;align-items:center;font-size:12px;color:#92bace;margin-bottom:10px}
+.xlf-authority b{color:#72dfc9}
+.xlf button.xlf-goaround{width:100%;color:#ffce8e;border:1px solid #996b32;margin-top:14px}

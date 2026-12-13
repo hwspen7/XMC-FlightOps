@@ -186,7 +186,7 @@ float flight_loop(float, float, int, void*) {
         std::string packet = telemetry.packet(config->token, control.armed());
         // Timestamp the actual native snapshot, independent of network arrival jitter.
         const auto capture_us = std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count();
-        packet += live.telemetry();
+        packet += live.telemetry()+live.operations();
         packet += "|routeCapability="+std::to_string(live.route_capability())+"|routeActive="+(live.physics()?"1":"0");
         packet += "|systemsCapability=1|systemsApplied=" + std::to_string(live.systems_applied());
         packet += "|nativeSampleTimeUs=" + std::to_string(capture_us);

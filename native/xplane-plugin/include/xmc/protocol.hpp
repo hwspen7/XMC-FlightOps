@@ -12,6 +12,11 @@ struct LiveFrame {
     struct {
         double roll{},pitch{},yaw{},throttle{},brakes{},gear{},flap{},spoiler{},lights{};
     } pilot;
+    struct Operations {
+        bool enabled{}, ground{}, park{}, engage{};
+        int count{}, index{}, altitude{}, selected{};
+        double lat{},lon{},knots{},tow{},moment{};
+    } ops;
     bool pose=false, weather=false, cockpit=false;
     struct {
         double gear{},flap{},brake{},spoiler{},lights{},throttle{},n1{},n2{},thrust{},flow{},ias{};

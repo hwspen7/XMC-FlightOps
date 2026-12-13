@@ -4,6 +4,8 @@ Open [Flight Analytics](http://127.0.0.1:3000/?view=desktop&page=analytics) in t
 
 Physics flight records actual simulator telemetry alongside acknowledged route references. Open **Flight Reconstruction → Engineering review → Flight vs route** to compare horizontal distance, altitude and ground track at matched route progress. The time of arrival is free to change. Native performance and contact analysis remain enabled during verified physics runs. The archive preview and its landing estimates refer to the source flight.
 
+For a gate departure, confirm pushback and lineup from the simulator ground track and wheel speeds. At arrival, distinguish the runway exit from the final stop. Ground targets refer to estimated taxi nodes. During a go-around the reference points toward a generated circuit waypoint. Keep those intervals separate from comparisons with the original airborne track. Inspect the actual servo, navigation and throttle telemetry before attributing a deviation to the native autopilot. A requested mode alone gives no evidence of capture.
+
 ## Start here
 
 1. Update the plugin and the server together. Load your chosen aircraft and start a normal simulator flight. Open **Flight Analytics** to see the live feed, installed engine channels, energy and wind. Close a recording to return to the live feed.

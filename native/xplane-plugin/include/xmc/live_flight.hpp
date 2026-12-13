@@ -16,6 +16,7 @@ public:
     using Clock = std::chrono::steady_clock;
     void resolve();
     int route_capability() const { return route_.capability(); }
+    std::string operations() const { return route_.telemetry(physics()); }
     bool physics() const { return active() && frame_.physics; }
     unsigned systems_applied() const { return cockpit_.applied(); }
     void accept(const Command&, bool armed, std::uint64_t utc_ms, Clock::time_point now);

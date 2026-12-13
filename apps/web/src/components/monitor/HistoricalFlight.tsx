@@ -432,7 +432,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               leg={leg}
               sim={sim}
               ready={!!ready && (!weather || !!sim.livePlugin?.weather)}
-              launch={(initialize) => send('route-start', { id: leg.id, weather, initialize })}
+              launch={(options) => send('route-start', { id: leg.id, weather, ...options })}
             />
           )}
           <p>
@@ -444,6 +444,11 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                 ? 'Waiting for scenery and native tracking…'
                 : 'Replay moves the player aircraft. Stop or completion requests a pause. Reload the flight before resuming.'}
           </p>
+          {physics && owner && progress?.stage === 'Final approach' && !progress.attempts && (
+            <button className="xlf-goaround" onClick={() => send('route-go-around')}>
+              Go around
+            </button>
+          )}
           {active ? (
             <button className="xlf-stop" disabled={!owner} onClick={() => send('live-stop')}>
               <Square size={14} />

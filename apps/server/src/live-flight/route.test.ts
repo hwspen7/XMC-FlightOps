@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { emptyTelemetry } from '../xplane/telemetry';
-import { encodeRoute } from '../native/native-protocol';
+import { encodeRoute, parseNativeTelemetry } from '../native/native-protocol';
 import { FlightRoute, RoutePilot, initialInputs, measured, onRunway, planRoute, station } from './route';
 import type { LivePoint, FlightTelemetry } from '@xplane/shared';
+import { RouteExecution, buildFms } from './execution';
+import { groundPlan, SurfaceDriver } from './surface';
 
 const runway = { lat: 0, lon: 0, course: 90, length: 3500, width: 50, elevation: 0, name: 'A' };
 const plan = {
@@ -234,5 +236,139 @@ describe('Physics flight', () => {
     expect(next).toHaveLength(30);
     expect(next.slice(5, 9)).toEqual(p.slice(5, 9));
     expect(Number(next[10])).toBe(0.25);
+  });
+});
+
+describe('Managed route execution', () => {
+  const apt = [
+    '1201 0 0.001 both 0',
+    '1201 0.0018 0.001 both 1',
+    '1201 0.0018 0 both 2',
+    '1201 0 0.008 both 3',
+    '1202 2 1 oneway taxiway_c Alpha',
+    '1202 1 0 oneway taxiway_d Bravo',
+    '1202 0 3 twoway runway 09/27',
+    '1300 0.00225 0 0 gate heavy|jets Stand A3',
+    '1301 C airline',
+  ].join('\n');
+  it('preserves direction and excludes undersized taxiways, ramps and disconnected routes', () => {
+    const leg = groundPlan(apt, runway, true, path[0]);
+    expect(leg.via).toEqual(['Alpha', 'Bravo']);
+    expect(leg.gate).toBe('Stand A3');
+    for (const bad of [
+      apt.replace('1301 C', '1301 A'),
+      apt.replace('taxiway_c', 'taxiway_b'),
+      apt.replace('2 1 oneway', '1 2 oneway'),
+      apt.replace('gate heavy|jets', 'gate props'),
+    ])
+      expect(() => groundPlan(bad, runway, true, path[0])).toThrow();
+    const tug = new SurfaceDriver(leg, true);
+    const actual = { ...path[0], ...leg.nodes[0], heading: 0, speedMps: 0, ground: true };
+    const misplaced = new SurfaceDriver(leg, true);
+    expect(() => misplaced.step(telemetry(), { ...actual, lat: actual.lat - 0.0002 }, 0.1)).toThrow(/gate/);
+    expect(() => misplaced.step(telemetry(), { ...actual, heading: 30 }, 0.1)).toThrow(/gate/);
+    tug.step(telemetry(), actual, 0.1);
+    expect(tug.tow).toBeGreaterThan(0);
+    expect(tug.input.throttle).toBe(0);
+    expect(() => tug.step(telemetry(), { ...actual, ground: false }, 0.1)).toThrow();
+  });
+  it('retains the top of climb, limits route size and holds the brakes for a verified FMS', () => {
+    const f = new RoutePilot(path, plan, true),
+      fixes = buildFms(f.path);
+    expect(fixes.length).toBeLessThanOrEqual(96);
+    expect(fixes.at(-1)?.distance).toBe(f.path.total);
+    expect(Math.max(...fixes.map((x) => x.altitude))).toBe(
+      Math.round(Math.max(...path.map((x) => x.mslM)) / 0.3048),
+    );
+    const e = new RouteExecution(f, fixes);
+    const t = { ...telemetry(), routeFeatures: 3, routeLoaded: 0, routeDirector: 0 };
+    for (let i = 0; i < fixes.length; i++) {
+      t.routeLoaded = i;
+      e.update(t, dt);
+      expect(e.ops!.index).toBe(i);
+      expect(e.inputs.brakes).toBe(1);
+      expect(e.progress!.stage).toBe('Loading FMS');
+    }
+    const packet = encodeRoute('token', 1, 2, {
+      initialize: true,
+      inputs: e.inputs,
+      start: e.start,
+      ops: e.ops,
+    })
+      .toString()
+      .split('|');
+    expect(packet[2]).toBe('OPS');
+    expect(packet).toHaveLength(30);
+    t.routeLoaded = fixes.length;
+    e.update(t, dt);
+    expect(e.progress!.stage).toBe('Preparing');
+    t.routeLoaded = 0;
+    expect(() => e.update(t, dt)).toThrow(/acknowledgement/);
+  });
+  it('requires actual authority and releases a divergent native flight', () => {
+    const pilot = new RoutePilot(path, plan, true),
+      fixes = buildFms(pilot.path);
+    const e = new RouteExecution(pilot, fixes);
+    const t = { ...telemetry(), routeFeatures: 3, routeLoaded: fixes.length, routeDirector: 0, routeLeg: 2 };
+    for (let i = 0; i < 30; i++) e.update(t, dt);
+    const air = {
+      ...t,
+      onGround: 0,
+      indicatedAirspeedKnots: 222,
+      groundSpeedKnots: 222,
+      altitudeFeet: 2000,
+      aglFeet: 2000,
+    };
+    for (let i = 0; i < 750; i++) {
+      air.longitudeDegrees = (60 + 11 * i) / 111195;
+      e.update(air, dt);
+    }
+    expect(e.ops!.engage).toBe(true);
+    Object.assign(air, { autopilotServosOn: 1, autothrottleOn: 1, routeDirector: 2, routeNavBits: 7 });
+    e.update(air, dt);
+    expect(e.progress!.guidance).toBe('Native autopilot');
+    air.altitudeFeet = 4000;
+    for (let i = 0; i < 25; i++) e.update(air, dt);
+    expect(e.ops!.engage).toBe(false);
+    expect(() => e.update({ ...air, routeDirector: 0 }, dt)).toThrow(/autopilot/);
+  });
+  it('keeps the virtual tug and simulator state separate from malformed messages', () => {
+    const prefix =
+      'XMT1|token|armed=0|routeFeatures=7|routeLoaded=41|routeDirector=2|routeLeg=4|routeNavBits=';
+    expect(parseNativeTelemetry(Buffer.from(prefix + '7'), 'token')?.values.routeNavBits).toBe(7);
+    expect(parseNativeTelemetry(Buffer.from(prefix + '8'), 'token')).toBeNull();
+    expect(parseNativeTelemetry(Buffer.from(prefix + '2.1'), 'token')).toBeNull();
+  });
+  it('changes power based on measured thrust and limits a missed approach to one circuit', () => {
+    const weak = new RoutePilot(path, plan),
+      strong = new RoutePilot(path, plan);
+    for (const pilot of [weak, strong]) {
+      const t = telemetry();
+      for (let i = 0; i < 100; i++)
+        pilot.update(
+          { ...t, engThrust0: pilot === weak ? 40000 : 140000, engThrust1: pilot === weak ? 40000 : 140000 },
+          dt,
+        );
+    }
+    expect(weak.progress!.response!).toBeLessThan(strong.progress!.response!);
+    expect(weak.inputs.throttle).toBeGreaterThan(strong.inputs.throttle);
+    expect(weak.goAround()).toBe(false);
+    const t = {
+      ...telemetry(),
+      onGround: 0,
+      altitudeFeet: 1000,
+      aglFeet: 1000,
+      indicatedAirspeedKnots: 151,
+      groundSpeedKnots: 151,
+    };
+    for (let i = 0; i < 7000; i++) {
+      t.longitudeDegrees = (55 + i * 8) / 111195;
+      weak.update(t, dt);
+    }
+    expect(weak.goAround()).toBe(true);
+    weak.update(t, dt);
+    expect(weak.progress!.stage).toBe('Go-around');
+    expect(weak.goAround()).toBe(false);
+    expect(weak.inputs.spoiler).toBe(0);
   });
 });

@@ -1,0 +1,142 @@
+#pragma once
+#include "xmc/protocol.hpp"
+#include "XPLMDataAccess.h"
+#include "XPLMUtilities.h"
+#include "XPLMNavigation.h"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <string>
+
+namespace xmc {
+// The flight loop is the sole writer. Store a whole, acknowledged plan before
+// replacing the active FMS. Never append an incomplete network transfer.
+class FlightManagement {
+    using Clock=std::chrono::steady_clock;
+    struct Waypoint {float lat,lon;int feet;};
+    std::array<Waypoint,96> fixes_{};
+    int loaded_{}, director_{};
+    bool ready_{}, tug_{}, programmed_{};
+    Clock::time_point requested_{};
+    XPLMCommandRef gpss_{};
+    XPLMDataRef fd_{},at_{},dial_{},speed_{},vnav_{},gps_{},vs_{},path_{},hold_{},force_{},moment_{},attached_{},agl_{};
+    static XPLMDataRef writable(const char* name,int type) {
+        auto ref=XPLMFindDataRef(name);
+        return ref && (XPLMGetDataRefTypes(ref)&type) && XPLMCanWriteDataRef(ref)?ref:nullptr;
+    }
+    bool matches(int i) const {
+        const auto& f=fixes_[i];
+        int alt=-100000;
+        float lat=1000,lon=1000;
+        XPLMGetFMSEntryInfo(i,nullptr,nullptr,nullptr,&alt,&lat,&lon);
+        return std::abs(alt-f.feet)<=1 && std::abs(lat-f.lat)<.0001f && std::abs(lon-f.lon)<.0001f;
+    }
+public:
+    void resolve() {
+        fd_=writable("sim/cockpit2/autopilot/flight_director_mode",xplmType_Int);
+        at_=writable("sim/cockpit2/autopilot/autothrottle_enabled",xplmType_Int);
+        dial_=writable("sim/cockpit2/autopilot/altitude_dial_ft",xplmType_Float);
+        speed_=writable("sim/cockpit2/autopilot/airspeed_dial_kts",xplmType_Float);
+        vnav_=writable("sim/cockpit2/autopilot/fms_vnav",xplmType_Int);
+        gps_=XPLMFindDataRef("sim/cockpit2/autopilot/gpss_status");
+        vs_=XPLMFindDataRef("sim/cockpit2/autopilot/vnav_speed_status");
+        path_=XPLMFindDataRef("sim/cockpit2/autopilot/vnav_status");
+        hold_=XPLMFindDataRef("sim/cockpit2/autopilot/altitude_hold_status");
+        agl_=XPLMFindDataRef("sim/flightmodel/position/y_agl");
+        gpss_=XPLMFindCommand("sim/autopilot/gpss");
+        ready_=fd_ && at_ && dial_ && speed_ && vnav_ && gps_ && vs_ && path_ && gpss_ && agl_;
+        force_=writable("sim/flightmodel/forces/faxil_plug_acf",xplmType_Float);
+        moment_=writable("sim/flightmodel/forces/N_plug_acf",xplmType_Float);
+        attached_=XPLMFindDataRef("sim/aircraft/overflow/pushback_attached");
+        tug_=force_ && moment_ && attached_;
+    }
+    bool begin(const LiveFrame::Operations& o) {
+        loaded_=director_=0;
+        programmed_=false;
+        return !o.engage && !o.index && !o.tow && !o.moment && !o.park && (!o.ground || tug_);
+    }
+    bool load(const LiveFrame::Operations& o,bool stationary){
+        if(!o.count || programmed_) return true;
+        if(!stationary || o.engage || o.tow || o.moment) return false;
+        if(o.index!=loaded_) return o.index<loaded_;
+        fixes_[loaded_++]={float(o.lat),float(o.lon),o.altitude};
+        if(loaded_<o.count) return true;
+        const auto original=XPLMCountFMSEntries();
+        if(original<0 || original>100)return false;
+        for(int i=original-1;i>=0;--i)XPLMClearFMSEntry(i);
+        for(int i=0;i<loaded_;++i){
+            const auto& p=fixes_[i];
+            XPLMSetFMSEntryLatLon(i,p.lat,p.lon,p.feet);
+        }
+        programmed_=XPLMCountFMSEntries()==loaded_;
+        for(int i=0;i<loaded_ && programmed_;++i)programmed_=matches(i);
+        if(!programmed_){director_=4;return false;}
+        XPLMSetDisplayedFMSEntry(1);
+        XPLMSetDestinationFMSEntry(1);
+        return true;
+    }
+    bool coupled() const {return director_==1 || director_==2;}
+    int bits(bool throttle) const {
+        if(!ready_)return 0;
+        return (XPLMGetDatai(gps_)==2?1:0) |
+            (XPLMGetDatai(vnav_) && (XPLMGetDatai(vs_)==2 || XPLMGetDatai(path_)==2 || (hold_ && XPLMGetDatai(hold_)==2))?2:0) |
+            (throttle?4:0);
+    }
+    void forget() {
+        programmed_=false;loaded_=director_=0;
+    }
+    void disconnect(bool failed) {
+        if(!coupled())return;
+        XPLMSetDatai(vnav_,0);
+        XPLMSetDatai(fd_,0);
+        XPLMSetDatai(at_,-1);
+        director_=failed?3:0;
+    }
+    bool requestable(const LiveFrame::Operations& o,bool ground) const {
+        return ready_ && programmed_ && director_!=3 && o.engage && !ground && XPLMGetDataf(agl_)>350;
+    }
+    // Roll, pitch and throttle are released before engaging the native modes.
+    void guide(const LiveFrame::Operations& o,Clock::time_point now,bool servos,bool throttle) {
+        // Ground roll and initial climb can pass multiple archived fixes
+        // before the native flight director is requested.
+        if(!coupled() && o.index>0 && o.index<loaded_ && XPLMCountFMSEntries()==loaded_ && matches(o.index)){
+            XPLMSetDestinationFMSEntry(o.index);
+            XPLMSetDisplayedFMSEntry(o.index);
+        }
+        const auto leg=XPLMGetDestinationFMSEntry();
+        if(leg<0 || leg>=loaded_ || (!coupled() && leg!=o.index) || XPLMCountFMSEntries()!=loaded_ || !matches(leg)){
+            if(coupled())disconnect(true);
+            director_=3;return;
+        }
+        XPLMSetDataf(dial_,float(o.selected));
+        XPLMSetDataf(speed_,float(o.knots));
+        if(!coupled()){
+            requested_=now;director_=1;
+            XPLMSetDatai(fd_,1);
+            XPLMSetDatai(at_,1);
+            if(!XPLMGetDatai(gps_))XPLMCommandOnce(gpss_);
+            XPLMSetDatai(vnav_,1);
+            XPLMSetDatai(fd_,2);
+            return;
+        }
+        if(servos && bits(throttle)==7)director_=2;
+        else if(director_==2 || now-requested_>std::chrono::seconds(4))disconnect(true);
+    }
+    bool tow(const LiveFrame::Operations& o,bool ground,float speed) const {
+        if(!o.tow && !o.moment)return true;
+        if(!tug_ || !ground || speed>3.5f || XPLMGetDatai(attached_))return false;
+        XPLMSetDataf(force_,XPLMGetDataf(force_)+float(o.tow));
+        XPLMSetDataf(moment_,XPLMGetDataf(moment_)+float(o.moment));
+        return true;
+    }
+    std::string telemetry(bool active,bool throttle) const {
+        int leg=active && programmed_ ? XPLMGetDestinationFMSEntry():-1;
+        return "|routeFeatures="+std::to_string(1+(ready_?2:0)+(tug_?4:0))+
+            "|routeLoaded="+std::to_string(active?loaded_:0)+
+            "|routeDirector="+std::to_string(active?director_:0)+
+            "|routeNavBits="+std::to_string(active?bits(throttle):0)+
+            "|routeLeg="+std::to_string(leg>=0 && leg<loaded_?leg+1:0);
+    }
+};
+}

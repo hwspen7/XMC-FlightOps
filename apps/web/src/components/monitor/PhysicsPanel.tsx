@@ -13,9 +13,16 @@ export function PhysicsPanel({
   leg: FlightLeg;
   sim: SimulatorStatus;
   ready: boolean;
-  launch: (initialize: boolean) => void;
+  launch: (options: { initialize: boolean; ground: boolean; native: boolean; fms: boolean }) => void;
 }) {
   const [setup, setSetup] = useState(false);
+  const [ground, setGround] = useState(false),
+    [native, setNative] = useState(false),
+    [fms, setFms] = useState(false);
+  const caps = sim.telemetry.routeFeatures ?? 0;
+  const taxi = leg.surface;
+  const canTaxi = !!taxi && !!(caps & 4);
+  const canLoad = !!(caps & 1) && !!leg.fms?.length;
   const t = sim.telemetry,
     plan = leg.plan;
   const initialize = t.routeCapability === 2 && setup;
@@ -44,23 +51,101 @@ export function PhysicsPanel({
               </div>
             ))}
           </div>
+          <p>Normal speed · Engines running · Autopilot and autothrottle off at launch.</p>
+          <div className="xlf-options">
+            <label>
+              <input
+                type="checkbox"
+                disabled={!canLoad}
+                checked={fms}
+                onChange={(e) => {
+                  setFms(e.target.checked);
+                  if (!e.target.checked) setNative(false);
+                }}
+              />
+              Load FMS route
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                disabled={!canLoad || !(caps & 2)}
+                checked={native}
+                onChange={(e) => {
+                  setNative(e.target.checked);
+                  if (e.target.checked) setFms(true);
+                }}
+              />
+              Use native autopilot
+            </label>
+            {fms && (
+              <p role="alert">
+                This replaces the active flight plan.{' '}
+                {native ? 'LNAV, VNAV and autothrottle require simulator confirmation.' : ''}
+              </p>
+            )}
+            {!canLoad && <footer>Connect the updated plugin to load the FMS.</footer>}
+            {leg.fms && (
+              <details>
+                <summary>{leg.fms.length} route fixes · preview</summary>
+                <ol>
+                  {leg.fms.map((fix, i) => (
+                    <li key={i}>
+                      {n(fix.lat, 3)}°, {n(fix.lon, 3)}° · {fix.altitude} ft
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            )}
+            <label>
+              <input
+                type="checkbox"
+                disabled={!canTaxi}
+                checked={ground}
+                onChange={(e) => {
+                  setGround(e.target.checked);
+                  setSetup(false);
+                }}
+              />
+              Gate to gate
+            </label>
+            {taxi ? (
+              <div className="xlf-taxi">
+                {[taxi.outbound, taxi.inbound].map((l, i) => (
+                  <div key={i}>
+                    <small>
+                      {i ? 'PARK' : 'PUSHBACK'} · {l.gate}
+                    </small>
+                    <span>{l.via.join(' → ') || 'Unnamed taxiways'}</span>
+                  </div>
+                ))}
+                <footer>
+                  Estimated gates from local scenery. Check taxi paths and clear traffic before starting.
+                </footer>
+              </div>
+            ) : (
+              <footer>{leg.surfaceError ?? 'No connected taxi route.'}</footer>
+            )}
+          </div>
           <p>
-            X-Plane flies the route at normal speed. Start at the runway threshold with engines running,
-            autopilot and autothrottle off.
+            {ground
+              ? 'Start at ' + taxi?.outbound.gate + ' or load the gate below.'
+              : 'Line up at the departure threshold or use automatic setup if available.'}
           </p>
           {t.routeCapability === 2 && (
             <label>
               <input type="checkbox" checked={setup} onChange={(e) => setSetup(e.target.checked)} />
-              Load departure runway
+              {ground ? 'Load departure gate' : 'Load departure runway'}
             </label>
           )}
           {initialize && <p role="alert">Starting replaces your current simulator flight.</p>}
           {issue && <p role="alert">{issue}</p>}
           <button
             className="xlf-start"
-            disabled={!ready || !!issue}
+            disabled={
+              !ready || !!issue || (ground && !canTaxi) || (fms && !canLoad) || (native && !(caps & 2))
+            }
             onClick={() => {
-              launch(initialize);
+              launch({ initialize, ground, native, fms });
               setSetup(false);
             }}
           >
@@ -78,6 +163,9 @@ export function PhysicsPanel({
 export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; sim: SimulatorStatus }) {
   const t = sim.telemetry,
     u = p.inputs;
+  const bits = t.routeNavBits ?? 0;
+  const coupled = t.routeDirector === 2 || t.routeDirector === 1;
+  const mode = (bit: number) => (bits & bit ? 'Captured' : p.apRequested ? 'Requested' : 'Off');
   return (
     <div className="xlf-physics">
       <div className="xlf-heading">
@@ -87,9 +175,34 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
           {String(Math.floor(p.elapsed % 60)).padStart(2, '0')} S
         </small>
       </div>
+      <div className="xlf-authority">
+        <b>{p.guidance}</b>
+        {p.gate && (
+          <span>
+            {p.gate} · {n(p.surfaceRemaining)} m remaining
+          </span>
+        )}
+        {!!p.fmsCount && (
+          <span>
+            FMS · {t.routeLoaded ?? 0}/{p.fmsCount} fixes · Active leg {t.routeLeg || '—'}
+          </span>
+        )}
+        {p.recovery && <span role="alert">Approach retry · {p.recovery}</span>}
+      </div>
       <progress aria-label="Route progress" max={p.distanceM + p.remainingM} value={p.distanceM} />
       {(
         [
+          [
+            'Flight control',
+            [
+              ['LNAV', mode(1)],
+              ['VNAV', mode(2)],
+              ['Autothrottle', bits & 4 ? 'Active' : mode(4)],
+              ['AP servos', t.autopilotServosOn === 1 ? 'On' : 'Off'],
+              ['Peak thrust · kN', n(p.maxThrust, 1)],
+              ['Thrust response', p.maxThrust ? n(p.response, 2) + '×' : '—'],
+            ],
+          ],
           [
             'Route guidance',
             [
@@ -122,7 +235,7 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
             ],
           ],
           [
-            'Commanded inputs',
+            coupled ? 'Feedback targets · axes and throttle released to X-Plane' : 'Commanded inputs',
             [
               ['Pitch', percent(u.pitch)],
               ['Roll', percent(u.roll)],

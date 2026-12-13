@@ -20,6 +20,19 @@ std::string model=stock;
 bool writable=true;
 double& position(std::string name) {return values["sim/flightmodel/position/"+name];}
 }
+std::array<std::array<float,3>,100> fixes{};
+int size_fms=0,destination=-1;
+int XPLMCountFMSEntries(){return size_fms;}
+int XPLMGetDestinationFMSEntry(){return destination;}
+void XPLMClearFMSEntry(int i){assert(i==size_fms-1);--size_fms;}
+void XPLMSetFMSEntryLatLon(int i,float lat,float lon,int altitude){
+    assert(i==size_fms);fixes[size_fms++]={lat,lon,float(altitude)};
+}
+void XPLMGetFMSEntryInfo(int i,int*,char*,int*,int* alt,float* lat,float* lon){
+    *alt=int(fixes[i][2]);*lat=fixes[i][0];*lon=fixes[i][1];
+}
+void XPLMSetDestinationFMSEntry(int i){destination=i;}
+void XPLMSetDisplayedFMSEntry(int){}
 int init_flight(const char* json){
     assert(std::strstr(json,"lle_ground_start") && std::strstr(json,"b738.acf"));
     initializations++;return 0;
@@ -32,7 +45,10 @@ int probes=0;
 XPLMProbeRef XPLMCreateProbe(int){probes++;return &probes;}
 void XPLMDestroyProbe(XPLMProbeRef){probes--;}
 int XPLMProbeTerrainXYZ(XPLMProbeRef,float,float,float,XPLMProbeInfo_t* p){p->locationY=90;return 0;}
-void XPLMSetDatai(XPLMDataRef r,int v){*static_cast<double*>(r)=v;}
+void XPLMSetDatai(XPLMDataRef r,int v){
+    if(r==&values["sim/cockpit2/autopilot/flight_director_mode"]) values["sim/cockpit2/autopilot/servos_on"]=v==2;
+    if(r==&values["sim/cockpit2/autopilot/autothrottle_enabled"]) values["sim/cockpit2/autopilot/autothrottle_on"]=v>0;
+    *static_cast<double*>(r)=v;}
 int XPLMGetDatavf(XPLMDataRef r,float* dst,int,int n){
     if (!dst) return 3;
     assert(n==3||n==2);
@@ -47,6 +63,8 @@ int XPLMCanWriteDataRef(XPLMDataRef) {return writable;}
 int XPLMGetDataRefTypes(XPLMDataRef ref) {
     if(ref==&values["sim/cockpit2/controls/gear_handle_down"]||ref==&values["sim/cockpit2/switches/beacon_on"])return xplmType_Int;
     if(ref==&values["sim/cockpit2/engine/indicators/N1_percent"]||ref==&values["sim/aircraft/parts/acf_gear_deploy"])return xplmType_FloatArray;
+    for(auto key:{"flight_director_mode","autothrottle_enabled","fms_vnav"})
+        if(ref==&values[std::string("sim/cockpit2/autopilot/")+key])return xplmType_Int;
     for (auto key:{"override_joystick_roll","override_joystick_pitch","override_joystick_heading","override_toe_brakes"})
         if(ref==&values[std::string("sim/operation/override/")+key])return xplmType_Int;
     if(ref==&region("change_mode") || ref==&region("update_immediately"))return xplmType_Int;
@@ -65,7 +83,7 @@ void XPLMSetDatad(XPLMDataRef ref,double v){assert(path==1);*static_cast<double*
 void XPLMSetDataf(XPLMDataRef ref,float v){
     if(path==0){
         for(auto& [name,value]:values) if(&value==ref){
-            assert(name.starts_with("sim/joystick/") || name.starts_with("sim/cockpit2/controls/") ||
+            assert(name.starts_with("sim/flightmodel/forces/") || name.starts_with("sim/cockpit2/autopilot/") || name.starts_with("sim/joystick/") || name.starts_with("sim/cockpit2/controls/") ||
               name=="sim/cockpit2/engine/actuators/throttle_ratio_all");
             value=v;return;
         }
@@ -73,8 +91,11 @@ void XPLMSetDataf(XPLMDataRef ref,float v){
     }
     XPLMSetDatad(ref,v);
 }
-XPLMCommandRef XPLMFindCommand(const char*){return &paused;}
-void XPLMCommandOnce(XPLMCommandRef){assert(!paused);paused=1;}
+int gpss=0;
+XPLMCommandRef XPLMFindCommand(const char* name){return !std::strcmp(name,"sim/autopilot/gpss")?&gpss:&paused;}
+void XPLMCommandOnce(XPLMCommandRef cmd){
+    if(cmd==&gpss){values["sim/cockpit2/autopilot/gpss_status"]=2;return;}
+    assert(!paused);paused=1;}
 void XPLMGetSystemPath(char* out){std::strcpy(out,"C:/X-Plane 12/");}
 void XPLMGetNthAircraftModel(int index,char* name,char* out){
     assert(index==0);
@@ -214,5 +235,44 @@ int main(){
     f.accept(launch,false,103050,now+3050ms);
     assert(!f.active() && paused && !values["sim/operation/override/override_joystick_roll"]);
     assert(path_sets==prior && writes==prior_writes && prior_loads==loads && !path);
+    paused=0;
+    const std::string ops="OPS|110000|110000|0|10|90|0|0|0|0|0|1|1|0.375|0|15|2|0|0|10|0|0|0|0|0|0|0|1";
+    assert(!parse(ops+"|0"));
+    assert(parse(ops+"|1013|15|0|0|0|0|0|0|0|0|0|0")->live.weather);
+    auto op=*parse(ops);
+    f.accept(op,false,110000,now+10s);f.tick(now+10s);
+    assert(f.physics() && size_fms==0 && f.operations().find("routeLoaded=1|")!=std::string::npos);
+    auto advance=[&](int ms){
+        op.live.issued=110000+ms;
+        f.accept(op,false,op.live.issued,now+10s+std::chrono::milliseconds(ms));
+        f.tick(now+10s+std::chrono::milliseconds(ms));
+    };
+    advance(30);
+    assert(size_fms==0);
+    op.live.ops.index=1;op.live.ops.lon=11;op.live.ops.altitude=10000;
+    advance(60);
+    assert(size_fms==2 && destination==1 && fixes[1][2]==10000);
+    op.live.ops.tow=20000;op.live.pilot.brakes=0;
+    advance(90);assert(values["sim/flightmodel/forces/faxil_plug_acf"]==20000);
+    op.live.ops.tow=0;op.live.ops.engage=true;op.live.ops.knots=240;op.live.ops.selected=10000;
+    values["sim/flightmodel/failures/onground_any"]=0;position("y_agl")=2100;
+    values["sim/cockpit2/autopilot/vnav_speed_status"]=2;
+    advance(120);advance(150);
+    assert(f.operations().find("routeDirector=2|routeNavBits=7")!=std::string::npos);
+    assert(!values["sim/operation/override/override_joystick_pitch"]);
+    op.live.pilot.throttle=.8;op.live.pilot.pitch=.5;
+    advance(180);
+    assert(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]==0 && values["sim/joystick/yoke_pitch_ratio"]==0);
+    values["sim/cockpit2/autopilot/gpss_status"]=0;
+    advance(210);
+    assert(f.operations().find("routeDirector=3|")!=std::string::npos && values["sim/operation/override/override_joystick_pitch"]==1);
+    f.stop();
+    assert(path_sets==prior && writes==prior_writes && !path && paused);
+    // Disconnect during transfer leaves the existing plan intact.
+    paused=0;values["sim/flightmodel/failures/onground_any"]=1;
+    op=*parse(ops);op.live.session=op.live.issued=111000;
+    f.accept(op,false,111000,now+11s);f.tick(now+11s);
+    f.tick(now+12s);
+    assert(paused && size_fms==2 && fixes[1][2]==10000 && !path);
     std::cout<<"Live Flight lifecycle passed\n";
 }

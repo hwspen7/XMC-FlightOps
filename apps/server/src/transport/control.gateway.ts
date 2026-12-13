@@ -109,6 +109,13 @@ export class ControlGateway implements OnGatewayConnection, OnGatewayDisconnect,
     } catch (e) { this.send(client,'flight-weather',{id,error:e instanceof Error?e.message:'Weather unavailable.'}); }
   }
 
+  @SubscribeMessage('route-go-around')
+  goAround(@ConnectedSocket() client: WebSocket) {
+    const error=this.live.goAround(client);
+    if(error)this.notice(client,error,'error');
+    this.broadcastStatus();
+  }
+
   @SubscribeMessage('route-start')
   routeStart(@ConnectedSocket() client:WebSocket, @MessageBody() data:unknown) {
     const error=this.control.isArmed()?'Disarm the mobile controller first.':

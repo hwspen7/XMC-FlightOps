@@ -18,7 +18,7 @@ function install(root, simulator, binary) {
   const env = path.join(root,'.env');
   const previous = fs.existsSync(env) ? fs.readFileSync(env,'utf8') : '';
   const token = randomBytes(32).toString('hex');
-  const values = { HOST:'127.0.0.1',PORT:'3000',TLS_CERT_FILE:'',TLS_KEY_FILE:'',
+  const values = { XMC_SIM_ROOT:JSON.stringify(simulator.replaceAll('\\','/')), HOST:'127.0.0.1',PORT:'3000',TLS_CERT_FILE:'',TLS_KEY_FILE:'',
     XPLANE_HOST:'127.0.0.1', XPLANE_TRANSPORT:'native',XPLANE_OUTPUT_ENABLED:'true',
     NATIVE_LISTEN_HOST:'127.0.0.1',NATIVE_LISTEN_PORT:'49052',NATIVE_PLUGIN_PORT:'49051',
     NATIVE_SHARED_TOKEN:token };

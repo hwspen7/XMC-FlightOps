@@ -14,7 +14,7 @@ const rad = Math.PI / 180,
   ft = 0.3048;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 type Position = { lat: number; lon: number };
-function delta(a: Position, b: Position) {
+export function delta(a: Position, b: Position) {
   const east = shortest(b.lon - a.lon) * 111195 * Math.cos(a.lat * rad);
   const north = (b.lat - a.lat) * 111195;
   return { east, north, course: wrap(Math.atan2(east, north) / rad), distance: Math.hypot(east, north) };
@@ -172,7 +172,7 @@ export class FlightRoute {
   }
 }
 
-export function measured(t: FlightTelemetry, at: number): LivePoint {
+export function measured(t: FlightTelemetry, at: number, managed = false): LivePoint {
   const required = [
     t.latitudeDegrees,
     t.longitudeDegrees,
@@ -205,7 +205,10 @@ export function measured(t: FlightTelemetry, at: number): LivePoint {
     t.indicatedAirspeedKnots! > 500
   )
     throw Error('Required flight telemetry is missing or invalid.');
-  if (t.autopilotServosOn !== 0 || t.autothrottleOn !== 0)
+  if (
+    !(managed && (t.routeDirector === 1 || t.routeDirector === 2)) &&
+    (t.autopilotServosOn !== 0 || t.autothrottleOn !== 0)
+  )
     throw Error('Disengage the simulator autopilot and autothrottle.');
   if (t.simRate != null && t.simRate > 1.15) throw Error('Use normal simulator speed.');
   return {
@@ -244,9 +247,33 @@ export class RoutePilot {
   private lastDistance = 0;
   private final = false;
   private flare = false;
+  private reason = '';
+  private circuit = 0;
+  private circuitTime = 0;
+  private requested = false;
+  private rejoin = 0;
+  private availableThrust = 0;
+  private response = 1;
+  private bleedSeconds = 0;
+  private side = 1;
+  goAround() {
+    if (!this.final || this.touchdown || this.flare || this.circuit || this.requested) return false;
+    this.requested = true;
+    return true;
+  }
+  private retry(reason: string, p: LivePoint) {
+    if (this.circuit || this.touchdown || p.ground) throw Error('Approach retry exhausted. ' + reason);
+    this.reason = reason;
+    this.requested = false;
+    this.side = offset(this.plan.arrival, p, this.plan.arrival.course).lateral < 0 ? -1 : 1;
+    this.circuit = 1;
+    this.final = this.flare = false;
+    this.pitchBias = this.speedBias = this.noProgress = 0;
+  }
   constructor(
     path: LivePoint[],
     readonly plan: RoutePlan,
+    readonly managed = false,
   ) {
     this.path = new FlightRoute(path, plan);
   }
@@ -256,7 +283,7 @@ export class RoutePilot {
   update(t: FlightTelemetry, dt: number): LivePoint {
     const { departure, arrival } = this.plan;
     const route = this.path;
-    const p = measured(t, 0);
+    const p = measured(t, 0, this.managed);
     dt = clamp(dt, 0, 0.2);
     this.elapsed += dt;
     const agl = t.aglFeet! * ft,
@@ -293,27 +320,45 @@ export class RoutePilot {
       (dep.along > departure.length - 120 || Math.abs(dep.lateral) > departure.width * 0.45)
     )
       throw Error('Departure runway margin exhausted.');
-    const separation = route.advance(p, gs, dt);
-    const s = route.distance,
+    const separation = this.circuit ? 0 : route.advance(p, gs, dt);
+    let s = route.distance,
       remaining = route.total - s;
-    if (this.rolling && !this.touchdown) {
+    if (this.rolling && !this.touchdown && !this.circuit) {
       if (s - this.lastDistance > 20) {
         this.lastDistance = s;
         this.noProgress = 0;
       } else this.noProgress += dt;
-      if (this.noProgress > 45 || separation > 5500) throw Error('Route tracking lost.');
+      if (this.airborne && !this.final && separation > 700 && agl > 350 && remaining > 22000)
+        this.rejoin += dt;
+      else this.rejoin = 0;
+      if (this.noProgress > 45 || separation > 5500 || this.rejoin > 110) throw Error('Route tracking lost.');
     }
-    const target = route.sample(s);
+    let target = route.sample(s);
     p.at = target.at;
     const mass = clamp(t.grossWeightKg ?? 65000, 42000, 82000);
-    const rotation = clamp(144 * Math.sqrt(mass / 65000), 128, 161);
-    const reference = clamp(143 * Math.sqrt(mass / 65000), 127, 158);
+    // Simulator airframe speeds are reference values. Scale for the
+    // current mass and learn net propulsion response from both engines.
+    const vs0 = t.speedVsoKnots,
+      clean = t.speedVsKnots;
+    const refSpeed = vs0 && vs0 > 85 && vs0 < 140 ? 1.29 * vs0 : 143;
+    const rotateSpeed = clean && clean > 100 && clean < 165 ? 1.1 * clean : 144;
+    const reference = clamp(refSpeed * Math.sqrt(mass / 65000), 127, 158);
+    const rotation = clamp(rotateSpeed * Math.sqrt(mass / 65000), 128, 161);
+    if (t.engThrust0 != null && t.engThrust1 != null && t.engThrust0 > 0 && t.engThrust1 > 0) {
+      const thrust = t.engThrust0 + t.engThrust1;
+      this.availableThrust = Math.max(this.availableThrust, thrust);
+      if (this.inputs.throttle > 0.4 && !this.touchdown && t.routeDirector !== 2) {
+        const relative = clamp(thrust / (mass * 3.3 * this.inputs.throttle), 0.55, 1.45);
+        this.response += (dt / (6 + dt)) * (relative - this.response);
+      }
+    }
     const dist = -arr.along;
     if (this.airborne && !this.touchdown && ias < reference * 0.72)
       throw Error('Airspeed outside the flight envelope.');
     if (
       this.airborne &&
       !this.final &&
+      !this.circuit &&
       remaining < 20000 &&
       dist > 0 &&
       dist < 17000 &&
@@ -321,14 +366,72 @@ export class RoutePilot {
       Math.abs(shortest(arrival.course - p.track)) < 42
     )
       this.final = true;
-    if (!this.final && this.airborne && remaining < 1000) throw Error('No aligned final approach.');
-    if (
-      this.final &&
-      !this.touchdown &&
-      (arr.along > arrival.length * 0.45 ||
-        Math.abs(arr.lateral) > Math.max(arrival.width * 0.48, dist * 0.32))
-    )
-      throw Error('Final approach exceeded runway corridor.');
+    if (!this.final && this.airborne && !this.circuit && remaining < 1000)
+      this.retry('No aligned final approach.', p);
+    if (this.final && !this.touchdown) {
+      const corridor = Math.max(arrival.width * 0.48, dist * 0.32);
+      const unsafe =
+        dist < 600 &&
+        (!gearDown ||
+          t.flapDeployRatio! < 0.6 ||
+          Math.abs(arr.lateral) > Math.max(18, dist * 0.09) ||
+          Math.abs(p.roll!) > 14);
+      const unstable =
+        dist > 350 &&
+        dist < 1800 &&
+        (ias < reference - 16 ||
+          ias > reference + 30 ||
+          p.climbMps < -9 ||
+          Math.abs(p.mslM - arrival.elevation - 15 - dist * 0.0524) > 80);
+      this.bleedSeconds = unstable ? this.bleedSeconds + dt : 0;
+      if (
+        this.requested ||
+        Math.abs(arr.lateral) > corridor ||
+        arr.along > arrival.length * 0.45 ||
+        unsafe ||
+        this.bleedSeconds > 2
+      ) {
+        this.retry(
+          this.requested
+            ? 'Console request'
+            : unsafe
+              ? 'Landing configuration or alignment'
+              : 'Unstable approach',
+          p,
+        );
+      }
+    }
+    // A single simulated circuit uses runway-relative geometry. No position
+    // reset or clock seek is performed. The aircraft must fly each leg.
+    if (this.circuit) {
+      this.circuitTime += dt;
+      if (this.circuitTime > 1150 || Math.hypot(arr.along, arr.lateral) > 43000)
+        throw Error('Unable to rejoin final approach.');
+      if (this.circuit === 1 && arr.along > 5500 && agl > 410) this.circuit++;
+      if (this.circuit === 2 && arr.lateral * this.side > 8000) this.circuit++;
+      if (this.circuit === 3 && dist > 18600) this.circuit++;
+      if (this.circuit === 4 && arr.lateral * this.side < 2600) this.circuit++;
+      if (
+        this.circuit === 5 &&
+        Math.abs(arr.lateral) < 650 &&
+        Math.abs(shortest(arrival.course - p.track)) < 25 &&
+        dist > 11000
+      ) {
+        this.circuit = 6;
+        this.final = true;
+        this.bleedSeconds = 0;
+      }
+      remaining = Math.max(0, dist + 350);
+      s = Math.max(0, route.total - remaining);
+      target = {
+        ...route.sample(s),
+        ...station(arrival, arr.along),
+        track: arrival.course,
+        ground: this.touchdown,
+      };
+      p.at = target.at;
+    }
+    const missed = this.circuit > 0 && this.circuit < 6;
     if (this.touchdown && (arr.along > arrival.length || Math.abs(arr.lateral) > arrival.width * 0.5))
       throw Error('Rollout left runway limits.');
     if (this.final && agl < 15 && dist < 350) this.flare = true;
@@ -339,6 +442,7 @@ export class RoutePilot {
     const pathCourse = delta(behind, ahead).course;
     let lateral = offset(target, p, pathCourse).lateral;
     let course = delta(p, ahead).course;
+    if (this.rejoin > 0) course = delta(p, route.sample(s + Math.max(look, separation * 1.4))).course;
     let aimAltitude = target.mslM;
     let slope =
       (ahead.mslM - behind.mslM) / Math.max(100, Math.min(look, remaining) + Math.min(s, look * 0.45));
@@ -352,18 +456,28 @@ export class RoutePilot {
       course = arrival.course - clamp(Math.atan2(lateral, Math.max(180, gs * 12)) / rad, -21, 21);
       slope = -Math.tan(3 * rad);
       aimAltitude = arrival.elevation + Math.max(2.5, 15.24 - dist * slope);
-      if (
-        !this.touchdown &&
-        dist < 600 &&
-        (!gearDown ||
-          t.flapDeployRatio! < 0.6 ||
-          Math.abs(lateral) > Math.max(18, dist * 0.09) ||
-          Math.abs(p.roll!) > 14)
-      )
-        throw Error('Landing configuration or alignment outside limits.');
     }
+    if (missed) {
+      const points = [
+        [8500, 0],
+        [8000, 11500],
+        [-22000, 11000],
+        [-20700, 0],
+        [-11500, 0],
+      ];
+      const [along, cross] = points[this.circuit - 1];
+      const aim = station(
+        { ...arrival, ...station(arrival, along), course: arrival.course + 90 },
+        cross * this.side,
+      );
+      course = delta(p, aim).course;
+      lateral = arr.lateral;
+      aimAltitude = arrival.elevation + 985;
+      slope = 0;
+      target = { ...target, ...aim, mslM: aimAltitude, track: course, ground: false };
+    } else if (this.circuit) target.mslM = aimAltitude;
     const vertical = aimAltitude - p.mslM;
-    const approach = this.final || remaining < 33000;
+    const approach = !missed && (this.final || remaining < 33000);
     // Estimate the IAS demanded by the recorded ground speed using the current
     // wind and simulator TAS/IAS ratio. Never copy archived throttle or N1.
     const headwind = (t.windSpeedKnots ?? 0) * Math.cos(((t.windFromTrueDegrees ?? course) - course) * rad);
@@ -374,13 +488,15 @@ export class RoutePilot {
     if ((t.machNumber ?? 0) > 0.01) targetKt = Math.min(targetKt, (ias * 0.79) / t.machNumber!);
     if (approach) targetKt = clamp(reference + 5 + (remaining - 6000) * 0.0035, reference + 5, 220);
     if (departureRoll || initial) targetKt = rotation + 18 + clamp((agl - 120) / 4, 0, 48);
+    if (missed) targetKt = this.circuit === 1 ? reference + 30 : 205;
+    if (this.final) targetKt += clamp((headwind - 10) * 0.35, 0, 10);
     if (this.touchdown) targetKt = 0;
     const speedError = targetKt - ias;
     const a = (ias - (this.lastSpeed ?? ias)) / Math.max(0.02, dt);
     this.lastSpeed = ias;
     this.acceleration += (dt / (1.8 + dt)) * (clamp(a, -12, 12) - this.acceleration);
     const courseError = clamp(shortest(course - p.track), -85, 85);
-    const bankLimit = this.final ? clamp(agl * 0.16, 3, 20) : initial ? 15 : 27;
+    const bankLimit = this.final ? clamp(agl * 0.16, 3, 20) : initial || (missed && agl < 150) ? 15 : 27;
     // Lead the turn by the measured bank while the wings level. This
     // damps overshoot when a curved approach joins a short final.
     const turnLead = this.final ? Math.atan2(2 * 9.81 * Math.tan(p.roll! * rad), Math.max(50, gs)) / rad : 0;
@@ -393,7 +509,10 @@ export class RoutePilot {
             bankLimit,
           );
     const roll = clamp(0.033 * (bank - p.roll!) - 0.042 * t.rollRateDegreesPerSecond!, -0.78, 0.78);
-    const vs = clamp(slope * gs + vertical / (this.final ? 9 : 26), -17, 18);
+    const vs = missed
+      ? clamp(vertical / 20, -8, 14)
+      : clamp(slope * gs + vertical / (this.final ? 9 : 26), -17, 18);
+    const managed = this.managed && (t.routeDirector === 1 || t.routeDirector === 2);
     const pitchBase = Math.atan2(vs, Math.max(gs, 55)) / rad + clamp(t.angleOfAttackDegrees ?? 3, 0, 7);
     let pitch = clamp(pitchBase + (vs - p.climbMps) * 0.38, -6, 15);
     if (initial) {
@@ -402,6 +521,7 @@ export class RoutePilot {
     }
     if (this.airborne && ias < targetKt - 12 && !this.final)
       pitch = Math.min(pitch, clamp(9 + (ias - targetKt) * 0.2, 0, 9));
+    if (missed && this.circuit === 1 && agl < 350) pitch = clamp(10 + (ias - reference - 10) * 0.1, 6, 14);
     if (departureRoll) pitch = ias >= rotation ? 10 : 0;
     if (this.flare) {
       // Ease the sink rate using measured motion. A fixed nose-up attitude
@@ -413,17 +533,24 @@ export class RoutePilot {
     }
     if (this.touchdown) pitch = 0;
     const pitchError = pitch - p.pitch!;
-    if (this.airborne && !this.touchdown && !this.flare)
+    if (!managed && this.airborne && !this.touchdown && !this.flare)
       this.pitchBias = clamp(this.pitchBias + pitchError * dt * 0.007, -0.38, 0.38);
-    if (this.airborne && !initial && !this.flare && !this.touchdown)
+    if (!managed && this.airborne && !initial && !this.flare && !this.touchdown)
       this.speedBias = clamp(this.speedBias + clamp(speedError, -12, 12) * dt * 0.0012, -0.28, 0.28);
     const power = clamp(
-      0.52 + vs * 0.025 + speedError * 0.022 - 0.065 * this.acceleration + this.speedBias,
+      0.52 +
+        (vs * 0.025 + speedError * 0.022) / Math.sqrt(this.response) -
+        0.065 * this.acceleration +
+        this.speedBias,
       0.01,
       1,
     );
     const throttle =
-      !this.rolling || this.touchdown || this.flare ? 0 : departureRoll || initial ? 0.96 : power;
+      !this.rolling || this.touchdown || this.flare
+        ? 0
+        : departureRoll || initial || (missed && agl < 300)
+          ? clamp(0.96 / Math.sqrt(this.response), 0.88, 1)
+          : power;
     const rudder =
       departureRoll || this.touchdown
         ? clamp(
@@ -438,11 +565,12 @@ export class RoutePilot {
           : clamp(-0.04 * (t.sideslipDegrees ?? 0), -0.15, 0.15);
     const gear =
       departureRoll ||
+      (missed && (agl < 45 || (p.climbMps < 0 && this.circuit === 1))) ||
       (initial && agl < 40) ||
       (approach && remaining < 15000 && ias < 245) ||
       this.touchdown;
     const flap =
-      departureRoll || (initial && ias < 190)
+      departureRoll || (initial && ias < 190) || (missed && ias < 190)
         ? 3
         : approach
           ? ias > 235
@@ -479,31 +607,40 @@ export class RoutePilot {
     input.gear = Number(gear);
     input.flap = flap / 8;
     input.spoiler = this.touchdown && p.ground ? 1 : !this.final && vs < -5 && ias > targetKt + 12 ? 0.32 : 0;
+    if (managed && t.throttleRatio != null) input.throttle = clamp(t.throttleRatio, 0, 1);
     input.lights = agl < 3050 ? 15 : 7;
     if (this.touchdown) this.stopped = p.ground && gs < 1 ? this.stopped + dt : 0;
-    const stage = !this.rolling
-      ? 'Preparing'
-      : departureRoll
-        ? ias < rotation
-          ? 'Takeoff roll'
-          : 'Rotation'
-        : this.touchdown
-          ? 'Rollout'
-          : this.flare
-            ? 'Flare'
-            : this.final
-              ? 'Final approach'
-              : initial
-                ? 'Initial climb'
-                : approach
-                  ? 'Approach'
-                  : vs > 1.5
-                    ? 'Climb'
-                    : vs < -1.5
-                      ? 'Descent'
-                      : 'Cruise';
+    const stage = missed
+      ? ['', 'Go-around', 'Crosswind', 'Downwind', 'Base', 'Final intercept'][this.circuit]
+      : this.rejoin > 0
+        ? 'Route rejoin'
+        : !this.rolling
+          ? 'Preparing'
+          : departureRoll
+            ? ias < rotation
+              ? 'Takeoff roll'
+              : 'Rotation'
+            : this.touchdown
+              ? 'Rollout'
+              : this.flare
+                ? 'Flare'
+                : this.final
+                  ? 'Final approach'
+                  : initial
+                    ? 'Initial climb'
+                    : approach
+                      ? 'Approach'
+                      : vs > 1.5
+                        ? 'Climb'
+                        : vs < -1.5
+                          ? 'Descent'
+                          : 'Cruise';
     this.progress = {
       stage,
+      attempts: this.circuit ? 1 : 0,
+      recovery: this.reason || undefined,
+      maxThrust: this.availableThrust ? this.availableThrust / 1000 : undefined,
+      response: this.response,
       distanceM: s,
       remainingM: remaining,
       lateralM: lateral,

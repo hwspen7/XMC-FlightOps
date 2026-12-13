@@ -19,7 +19,7 @@ for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrus
   for (let i=0;i<(key.startsWith('eng')?16:10);i++) channels.push(`${key}${i}`);
 }
 export const NATIVE_FIELDS = [
-  ...channels, 'routeActive','routeCapability','groundTrackTrue','systemsCapability','systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
+  ...channels, 'routeFeatures','routeLoaded','routeDirector','routeNavBits','routeLeg','routeActive','routeCapability','groundTrackTrue','systemsCapability','systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
   'engineCount', 'gearRetractable', 'gearSkids', 'airDensity', 'ambientPa', 'windVerticalMs', 'simRate', 'liftN', 'dragN', 'sideN', 'navLateralValid', 'navVerticalValid', 'navAidType', 'localVx', 'localAx', 'localVy', 'localAy', 'localVz', 'localAz', 'rollMomentNm', 'pitchMomentNm', 'yawMomentNm',
   'nativeSampleTimeUs', 'nativeSampleSequence', 'windSpeedKnots', 'windFromTrueDegrees', 'nativePathIssuedMs',
   'engineRunningLeft', 'engineRunningRight', 'selectedHeadingDegrees', 'selectedVerticalSpeedFpm', 'flightDirectorMode', 'autopilotHeadingMode', 'autopilotAltitudeMode', 'autopilotNavMode', 'autopilotApproachMode', 'navDeviationDots', 'glideslopeDeviationDots', 'electricalBusVolts', 'batteryVolts', 'generatorLeftOn', 'generatorRightOn', 'hydraulicPressure1Raw', 'hydraulicPressure2Raw', 'hydraulicFluid1Ratio', 'cabinAltitudeFeet', 'cabinDifferentialPsi', 'cabinVerticalSpeedFpm', 'pitotHeatOn', 'wingAntiIceOn', 'wingIceRatio', 'nativeRiskScore', 'nativeFlightPhase', 'nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk', 'nativeAlertFlags', 'nativeEventCount', 'nativeAnalysisSamples', 'nativeIasTrendKtMin', 'nativeAltitudeTrendFpm', 'nativeBankRmsDegrees',
@@ -125,6 +125,10 @@ export function parseNativeTelemetry(packet: Buffer, token: string): NativeSampl
         ((key === 'rollOverrideState' || key === 'pitchOverrideState' || key === 'rudderOverrideState' ||
           key === 'reverseActive' || key === 'onGround' || key === 'autothrottleOn' || key === 'mouseYokeActive' ||
           key === 'mouseYokeHideAvailable') && parsed !== 0 && parsed !== 1)) return null;
+    if(key==='routeFeatures'||key==='routeLoaded'||key==='routeDirector'||key==='routeNavBits'||key==='routeLeg'){
+      const max={routeFeatures:7,routeLoaded:96,routeDirector:4,routeNavBits:7,routeLeg:100}[key];
+      if(!Number.isInteger(parsed)||parsed<0||parsed>max)return null;
+    }
     if(key==='routeActive' && parsed!==0 && parsed!==1)return null;
     if(key==='routeCapability' && ![0,1,2].includes(parsed))return null;
     if (key === 'engineCount' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 16)) return null;
@@ -206,6 +210,12 @@ export function encodeRoute(token:string,session:number,at:number,command:import
   const {start,initialize,inputs:p}=command;
   const fields=['XMC1',token,'FLY',session,at,start.lat.toFixed(8),start.lon.toFixed(8),start.course.toFixed(5),Number(initialize),
     ...[p.roll,p.pitch,p.yaw,p.throttle,p.brakes,p.gear,p.flap,p.spoiler,p.lights].map(v=>v.toFixed(6))];
+  const o=command.ops;
+  if(o){
+    fields[2]='OPS';
+    fields.push(o.count,o.index,(o.fix?.lat??0).toFixed(7),(o.fix?.lon??0).toFixed(7),o.fix?.altitude??0,
+      Number(o.engage),o.knots.toFixed(2),o.selected,Math.round(o.tow),Math.round(o.moment),Number(o.park),Number(o.ground));
+  }
   if(weather)fields.push(...[weather.qnh,weather.seaC,weather.cloud,weather.rain,...weather.winds.flatMap(w=>[w.speed,w.direction])].map(v=>v.toFixed(5)));
   return Buffer.from(fields.join('|'),'ascii');
 }

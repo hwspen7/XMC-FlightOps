@@ -1,5 +1,7 @@
 import { onlineSearch, onlineTrack, type ProviderResult } from './flight-provider';
-import { RoutePilot, onRunway, initialInputs, measured, station } from './route';
+import { RoutePilot, onRunway, initialInputs, measured, FlightRoute, delta } from './route';
+import { buildFms, RouteExecution } from './execution';
+import { addSurface } from './surface';
 import type { RouteCommand } from '@xplane/shared';
 import { Catalog } from './catalog';
 import { estimate } from './systems';
@@ -13,7 +15,7 @@ import type {
   SimulatorStatus,
 } from '@xplane/shared';
 import { AdsbSource, ConnectionError, FRESH_MS, POLL_MS } from './source';
-import { DELAY_MS, reconstruct, separationM, Trajectory } from './trajectory';
+import { DELAY_MS, reconstruct, separationM, shortest, Trajectory } from './trajectory';
 
 interface Bridge {
   status(): SimulatorStatus;
@@ -75,6 +77,11 @@ export class LiveSession {
         : request.catalogId != null
           ? this.catalog().open(request.catalogId)
           : await loadHistory(request, (...args) => this.catalog().save(...args));
+      for (const { info, points } of legs) {
+        if (!info.plan) continue;
+        info.fms = buildFms(new FlightRoute(points, info.plan));
+        await addSurface(info, points);
+      }
       this.archives.set(client, legs);
       return legs.map((l) => l.info);
     } finally {
@@ -137,8 +144,24 @@ export class LiveSession {
     return '';
   }
 
-  fly(client: object, request: { id?: unknown; initialize?: unknown; weather?: unknown }) {
+  fly(
+    client: object,
+    request: {
+      id?: unknown;
+      initialize?: unknown;
+      weather?: unknown;
+      fms?: unknown;
+      native?: unknown;
+      ground?: unknown;
+    },
+  ) {
     if (this.active || this.loading.has(client)) return 'Another request or flight is in progress.';
+    if (
+      [request.ground, request.fms, request.native, request.initialize, request.weather].some(
+        (v) => v !== undefined && typeof v !== 'boolean',
+      )
+    )
+      return 'Invalid route options.';
     const leg = this.archives.get(client)?.find((l) => l.info.id === request.id);
     if (!leg || !this.isPaired(client) || leg.info.route?.aircraft !== 'B738')
       return 'Select a B738 flight first.';
@@ -154,7 +177,16 @@ export class LiveSession {
     const initialize = request.initialize === true;
     if (initialize && t.routeCapability !== 2)
       return 'Runway initialization unavailable. Line up at ' + plan.departure.name + '.';
-    if (!initialize && !onRunway(plan.departure, t))
+    const ground = request.ground === true,
+      native = request.native === true,
+      fms = request.fms === true,
+      features = t.routeFeatures ?? 0;
+    if (ground && (!(features & 4) || !leg.info.surface))
+      return 'No compatible taxi route or pushback support.';
+    if (native && (!fms || !(features & 2)))
+      return 'Native guidance requires permission to load the FMS and available servos.';
+    if (fms && (!(features & 1) || !leg.info.fms?.length)) return 'Flight plan unavailable.';
+    if (!ground && !initialize && !onRunway(plan.departure, t))
       return 'Line up stationary at ' + plan.departure.name + ' or select automatic runway setup.';
     if (t.rollOverrideState || t.pitchOverrideState || t.rudderOverrideState)
       return 'Another controller owns the flight controls.';
@@ -166,17 +198,37 @@ export class LiveSession {
     const weather = request.weather === true ? this.weather.get(leg) : undefined;
     if (request.weather === true && (!weather || !sim.livePlugin.weather))
       return 'Load route weather or use simulator weather.';
-    const pilot = new RoutePilot(leg.points, plan);
+    const pilot = new RoutePilot(leg.points, plan, native);
     if (pilot.path.points.length < 4) return 'Too few consistent airborne fixes for physics flight.';
     const selected = { ...pilot.path.sample(0), callsign, registration, hex };
     const run = newRun(client, selected);
     run.source = selected;
     run.playback = { leg, path: leg.points, at: selected.at, rate: 1, paused: false, weather };
-    const start = { ...plan.departure, ...station(plan.departure, 55) };
-    run.route = { pilot, command: { start, initialize, inputs: initialInputs() } };
+    const execution = new RouteExecution(
+      pilot,
+      fms ? leg.info.fms! : [],
+      ground ? leg.info.surface : undefined,
+    );
+    const { start, ops } = execution;
+    if (
+      ground &&
+      !initialize &&
+      (delta(start, { lat: t.latitudeDegrees!, lon: t.longitudeDegrees! }).distance > 6 ||
+        Math.abs(shortest(t.headingDegrees! - start.course)) > 10 ||
+        t.onGround !== 1 ||
+        t.groundSpeedKnots! > 1)
+    )
+      return 'Start stationary at the selected departure gate or enable automatic setup.';
+    run.route = { pilot: execution, command: { start, initialize, inputs: initialInputs(), ops } };
     this.message = '';
     this.run = run;
     this.tick();
+    return '';
+  }
+
+  goAround(client: object) {
+    if (!this.isOwner(client) || this.run?.phase !== 'tracking' || !this.run.route?.pilot.flight.goAround())
+      return 'Go-around unavailable outside the first final approach.';
     return '';
   }
 
@@ -355,7 +407,7 @@ export class LiveSession {
     const playback = run.playback;
     if (run.route && playback) {
       const { pilot, command } = run.route;
-      target = pilot.path.sample(0);
+      target = pilot.flight.path.sample(0);
       if (plugin?.session === run.session && plugin.state === 'tracking') {
         const issued = sim.telemetry.nativePathIssuedMs;
         if (
@@ -374,7 +426,11 @@ export class LiveSession {
         }
         command.inputs = { ...pilot.inputs };
         if (pilot.finished)
-          return this.stop('Route complete. Aircraft stopped on runway. Reload before resuming.');
+          return this.stop(
+            pilot.surface
+              ? 'Route complete. Parked at ' + pilot.surface.inbound.gate + '. Reload before resuming.'
+              : 'Route complete. Aircraft stopped on runway. Reload before resuming.',
+          );
       }
       playback.at = target.at;
       if (playback.weather) target.weather = weatherAt(playback.weather, target.at);
@@ -434,7 +490,7 @@ function newRun(owner: object, selected: LiveAircraft) {
     selected,
     sent: new Map<number, LivePoint>(),
     endTime: 0,
-    route: null as { pilot: RoutePilot; command: RouteCommand } | null,
+    route: null as { pilot: RouteExecution; command: RouteCommand } | null,
     playback: null as {
       leg: Leg;
       path: LivePoint[];

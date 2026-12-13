@@ -1,0 +1,364 @@
+import { createReadStream } from 'node:fs';
+import { open, readFile, stat } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import type {
+  FlightLeg,
+  FlightTelemetry,
+  LivePoint,
+  RouteRunway,
+  SurfaceLeg,
+  SurfacePoint,
+  PilotInputs,
+} from '@xplane/shared';
+import { delta, offset, station, initialInputs } from './route';
+import { shortest } from './trajectory';
+
+type Location = { file: string; start: number; size: number };
+// Keep byte offsets only. Parsing every taxiway in Global Airports would
+// consume the memory needed by the live sampling loop.
+async function indexAirports(file: string) {
+  const entries = new Map<string, Location>();
+  let pos = 0,
+    fragment = Buffer.alloc(0),
+    current: Location | undefined;
+  function line(text: string, start: number) {
+    const h = /^(?:1|16|17)\s+\S+\s+\S+\s+\S+\s+(\S+)/.exec(text);
+    if (h) {
+      if (current) current.size = start - current.start;
+      current = { file, start, size: 0 };
+      if (/^1\s/.test(text)) entries.set(h[1].toUpperCase(), current);
+    } else if (current) {
+      const code = /^1302\s+icao_code\s+(\S+)/.exec(text)?.[1];
+      if (code) entries.set(code.toUpperCase(), current);
+    }
+  }
+  for await (const chunk of createReadStream(file, { highWaterMark: 512 * 1024 })) {
+    const block = Buffer.concat([fragment, chunk]);
+    let start = 0;
+    for (;;) {
+      const end = block.indexOf(10, start);
+      if (end < 0) break;
+      if (
+        block[start] === 49 &&
+        (block[start + 1] === 32 ||
+          block[start + 1] === 9 ||
+          block[start + 1] === 51 ||
+          block[start + 1] === 54 ||
+          block[start + 1] === 55)
+      )
+        line(block.toString('utf8', start, end).trim(), pos + start);
+      start = end + 1;
+    }
+    fragment = block.subarray(start);
+    if (fragment.length > 65536) throw Error('Invalid airport data.');
+    pos += start;
+  }
+  if (current) current.size = pos + fragment.length - current.start;
+  return entries;
+}
+const cache = new Map<string, Promise<Map<string, Location>>>();
+async function scenery(root: string) {
+  const files: string[] = [];
+  const custom = join(root, 'Custom Scenery');
+  const ini = await readFile(join(custom, 'scenery_packs.ini'), 'utf8').catch(() => '');
+  const global = join(root, 'Global Scenery', 'Global Airports', 'Earth nav data', 'apt.dat');
+  for (const line of ini.split(/\r?\n/)) {
+    const m = /^SCENERY_PACK\s+(.+?)\s*$/.exec(line);
+    if (!m) continue;
+    if (m[1] === '*GLOBAL_AIRPORTS*') {
+      files.push(global);
+      continue;
+    }
+    files.push(resolve(root, m[1], 'Earth nav data', 'apt.dat'));
+  }
+  const sources: string[] = [];
+  for (const file of new Set([
+    ...files,
+    global,
+    join(custom, 'Global Airports', 'Earth nav data', 'apt.dat'),
+  ])) {
+    if ((await stat(file).catch(() => null))?.isFile()) sources.push(file);
+  }
+  return sources;
+}
+async function airport(code: string, files: string[]) {
+  for (const file of files) {
+    let data = cache.get(file);
+    if (!data) {
+      data = indexAirports(file);
+      cache.set(file, data);
+    }
+    const entry = (await data).get(code);
+    if (!entry) continue;
+    if (entry.size <= 0 || entry.size > 24 * 1024 * 1024) throw Error('Invalid airport record.');
+    const fd = await open(entry.file, 'r');
+    try {
+      const buffer = Buffer.alloc(entry.size);
+      let i = 0;
+      while (i < entry.size) {
+        const { bytesRead } = await fd.read(buffer, i, entry.size - i, entry.start + i);
+        if (!bytesRead) throw Error('Airport data changed. Restart the server.');
+        i += bytesRead;
+      }
+      return buffer.toString('utf8');
+    } finally {
+      await fd.close();
+    }
+  }
+  throw Error('Missing scenery for ' + code + '.');
+}
+const roots = new Map<string, Promise<string[]>>();
+export async function addSurface(info: FlightLeg, points: LivePoint[]) {
+  if (!info.plan) return;
+  const root = process.env.XMC_SIM_ROOT;
+  if (!root) {
+    info.surfaceError = 'Set the simulator folder with the installer to load taxi routes.';
+    return;
+  }
+  try {
+    if (!roots.has(root)) roots.set(root, scenery(root));
+    const files = await roots.get(root)!;
+    const { departure, arrival } = info.plan;
+    const leg = async (r: RouteRunway, out: boolean) =>
+      groundPlan(await airport(r.name.split(' ')[0], files), r, out, points[out ? 0 : points.length - 1]);
+    const outbound = await leg(departure, true),
+      inbound = await leg(arrival, false);
+    info.surface = { outbound, inbound };
+  } catch (e) {
+    info.surfaceError =
+      e instanceof Error && !('code' in e) ? e.message : 'Unable to read local airport scenery.';
+  }
+}
+
+type Gate = SurfacePoint & { heading: number; name: string };
+type Edge = { to: string; via: string };
+const valid = (p: SurfacePoint) =>
+  Number.isFinite(p.lat + p.lon) && Math.abs(p.lat) < 86 && Math.abs(p.lon) <= 180;
+// Start the search at each legal runway access. Reverse the directed network
+// for outbound searches. Never use the runway itself as a taxi shortcut.
+export function groundPlan(text: string, r: RouteRunway, out: boolean, record: LivePoint): SurfaceLeg {
+  const nodes = new Map<string, SurfacePoint>(),
+    graph = new Map<string, Edge[]>(),
+    runways = new Set<string>();
+  const gates: Gate[] = [];
+  let gateAdded = false;
+  for (const row of text.split(/\r?\n/)) {
+    const f = row.trim().split(/\s+/);
+    const p = { lat: Number(f[1]), lon: Number(f[2]) };
+    if (f[0] === '1201' && valid(p) && f[4]) nodes.set(f[4], p);
+    if (f[0] === '1300') {
+      gateAdded =
+        valid(p) && f[4] === 'gate' && /(?:^|\|)(all|jets)(?:$|\|)/.test(f[5]) && Number.isFinite(+f[3]);
+      if (gateAdded)
+        gates.push({
+          ...p,
+          heading: ((+f[3] % 360) + 360) % 360,
+          name: f.slice(6).join(' ').slice(0, 60) || 'Gate',
+        });
+    }
+    if (f[0] === '1301' && gateAdded) {
+      if (/^[AB]$/i.test(f[1])) gates.pop();
+      gateAdded = false;
+    }
+    if (f[0] !== '1202') continue;
+    if (f[4] === 'runway') {
+      runways.add(f[1]);
+      runways.add(f[2]);
+      continue;
+    }
+    if (!/^taxiway(?:_[c-f])?$/i.test(f[4]) || !['twoway', 'oneway'].includes(f[3])) continue;
+    const edge = (a: string, b: string) => {
+      if (!graph.has(a)) graph.set(a, []);
+      graph.get(a)!.push({ to: b, via: f[5] || '' });
+    };
+    edge(out ? f[2] : f[1], out ? f[1] : f[2]);
+    if (f[3] === 'twoway') edge(out ? f[1] : f[2], out ? f[2] : f[1]);
+  }
+  if (!gates.length || !nodes.size || nodes.size > 30000)
+    throw Error('No compatible jet gates or taxi graph at ' + r.name + '.');
+  const costs = new Map<string, number>(),
+    prev = new Map<string, Edge>(),
+    pending = new Set<string>();
+  for (const id of runways) {
+    const p = nodes.get(id);
+    if (!p) continue;
+    const d = offset(r, p, r.course);
+    if (Math.abs(d.lateral) > Math.min(13, r.width * 0.3)) continue;
+    if (out ? d.along < -100 || d.along > 215 : d.along < 1300 || d.along > r.length - 80) continue;
+    pending.add(id);
+    costs.set(id, out ? Math.abs(d.along) : Math.abs(d.along - 1850) * 0.6);
+  }
+  while (pending.size) {
+    let id = '',
+      best = Infinity;
+    for (const key of pending)
+      if (costs.get(key)! < best) {
+        id = key;
+        best = costs.get(key)!;
+      }
+    pending.delete(id);
+    for (const edge of graph.get(id) ?? []) {
+      const p = nodes.get(edge.to);
+      if (!p || runways.has(edge.to)) continue;
+      const distance = delta(nodes.get(id)!, p).distance;
+      if (distance > 1500 || best + distance >= (costs.get(edge.to) ?? Infinity)) continue;
+      costs.set(edge.to, best + distance);
+      prev.set(edge.to, { to: id, via: edge.via });
+      pending.add(edge.to);
+    }
+  }
+  let selected: { id: string; gate: Gate; score: number } | undefined;
+  for (const gate of gates) {
+    const reported = record.ground && record.speedMps < 4 ? delta(gate, record).distance : 0;
+    const behind = station({ ...r, ...gate, course: gate.heading }, -48);
+    for (const [id, cost] of costs) {
+      if (!prev.has(id)) continue;
+      const node = nodes.get(id)!;
+      if (Math.abs(node.lat - behind.lat) > 0.0015) continue;
+      const d = offset(gate, node, gate.heading);
+      if (d.along > -23 || d.along < -145 || Math.abs(d.lateral) > Math.min(36, -d.along * 0.6)) continue;
+      const next = nodes.get(prev.get(id)!.to)!;
+      const angle = Math.abs(shortest((out ? delta(node, next) : delta(next, node)).course - gate.heading));
+      if (angle > (out ? 145 : 155)) continue;
+      const score = cost * 0.05 + reported + delta(behind, node).distance * 2 + angle * 0.15;
+      if (!selected || score < selected.score) selected = { id, gate, score };
+    }
+  }
+  if (!selected) throw Error('No connected gate and usable runway access at ' + r.name + '.');
+  const { gate } = selected,
+    via: string[] = [],
+    path: SurfacePoint[] = [{ lat: gate.lat, lon: gate.lon }];
+  let id = selected.id;
+  for (;;) {
+    const p = nodes.get(id)!;
+    if (delta(path.at(-1)!, p).distance > 1) path.push(p);
+    const e = prev.get(id);
+    if (!e) break;
+    if (e.via && via.at(-1) !== e.via) via.push(e.via);
+    id = e.to;
+  }
+  if (path.length < 3 || path.length > 800) throw Error('Unsupported taxi path at ' + r.name + '.');
+  if (out) path.push(station(r, Math.min(325, offset(r, path.at(-1)!, r.course).along + 100)));
+  else {
+    path.reverse();
+    via.reverse();
+  }
+  return { gate: gate.name, heading: gate.heading, nodes: path, via };
+}
+
+const clip = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+export class SurfaceDriver {
+  index = 1;
+  done = false;
+  private wait = 0;
+  private best = Infinity;
+  private starting = true;
+  private pushing: boolean;
+  private stopped = 0;
+  private turning = false;
+  readonly input: PilotInputs = initialInputs();
+  tow = 0;
+  moment = 0;
+  park = false;
+  remaining = 0;
+  stage = '';
+  constructor(
+    readonly leg: SurfaceLeg,
+    readonly outbound: boolean,
+  ) {
+    this.pushing = outbound;
+  }
+  step(t: FlightTelemetry, p: LivePoint, dt: number) {
+    if (!p.ground || p.speedMps > 13) throw Error('Unexpected ground motion.');
+    const points = this.leg.nodes,
+      u = this.input;
+    if (
+      this.starting &&
+      this.outbound &&
+      (delta(p, points[0]).distance > 8 ||
+        Math.abs(shortest(p.heading! - this.leg.heading)) > 10 ||
+        p.speedMps > 0.55)
+    )
+      throw Error('Verify the starting gate position, heading and speed before pushback.');
+    this.starting = false;
+    let goal = points[this.index],
+      d = delta(p, goal);
+    this.tow = this.moment = 0;
+    Object.assign(u, initialInputs(), { flap: 0, lights: 19 });
+    if (!this.pushing && this.index < points.length - 1 && d.distance < clip(p.speedMps * 2.6, 6, 18)) {
+      this.index++;
+      this.best = Infinity;
+      this.wait = 0;
+      goal = points[this.index];
+      d = delta(p, goal);
+    }
+    const last = this.index === points.length - 1;
+    this.remaining = d.distance;
+    for (let i = this.index + 1; i < points.length; i++)
+      this.remaining += delta(points[i - 1], points[i]).distance;
+    if (d.distance < this.best - 0.5) {
+      this.best = d.distance;
+      this.wait = 0;
+    } else this.wait += dt;
+    if (
+      this.wait > 55 ||
+      Math.abs(offset(points[this.index - 1], p, delta(points[this.index - 1], goal).course).lateral) > 30
+    )
+      throw Error('Surface path lost. Check airport scenery and ground controls.');
+    if (this.pushing) {
+      this.stage = 'Pushback';
+      const along = offset(points[0], p, this.leg.heading).along;
+      if (along > 6 || p.speedMps > 3.2) throw Error('Unexpected pushback motion.');
+      if (d.distance < 4) this.turning = true;
+      const heading = this.turning ? delta(goal, points[2]).course : shortest(d.course + 180);
+      const err = shortest(heading - p.heading!);
+      if (!this.turning) {
+        const desired = clip((d.distance - 2) * 0.26, 0.4, 1.65);
+        const signed = p.speedMps * Math.cos((shortest(t.groundTrackTrue! - p.heading!) * Math.PI) / 180);
+        this.tow = clip((desired + signed) * 0.45 * (t.grossWeightKg ?? 65000) + 13000, -30000, 60000);
+        u.brakes = clip((p.speedMps - desired) * 0.6, 0, 0.5);
+      } else u.brakes = p.speedMps > 0.3 ? 0.6 : 0.02;
+      this.moment = clip(22000 * err - 70000 * t.yawRateDegreesPerSecond!, -450000, 450000);
+      if (this.turning && Math.abs(err) < 7 && p.speedMps < 0.5) {
+        this.pushing = false;
+        this.index++;
+        this.wait = 0;
+        this.best = Infinity;
+        this.moment = 0;
+      }
+    } else {
+      this.stage = this.outbound ? (last ? 'Line up' : 'Taxi out') : last ? 'Docking' : 'Taxi in';
+      const axis = delta(points[this.index - 1], goal).course;
+      const aim =
+        last && d.distance < 60
+          ? (this.outbound ? axis : this.leg.heading) -
+            clip(offset(goal, p, this.outbound ? axis : this.leg.heading).lateral * 1.8, -18, 18)
+          : d.course;
+      const angle = shortest(aim - p.heading!);
+      const speed = last
+        ? clip((d.distance - 1) * 0.22, 0.45, 3.5)
+        : clip(6.5 - Math.abs(angle) * 0.08, 1.6, 6.5);
+      u.yaw = clip(angle * 0.035 - t.yawRateDegreesPerSecond! * 0.055, -0.93, 0.93);
+      u.throttle = clip((speed - p.speedMps) * 0.065 + 0.035, 0, 0.25);
+      u.brakes = clip((p.speedMps - speed) * 0.25, 0, 0.8);
+      if (u.brakes > 0) u.throttle = 0;
+      if (last && (d.distance < 3 || this.stopped)) {
+        u.throttle = 0;
+        u.yaw = 0;
+        u.brakes = 1;
+        if (d.distance > 7) throw Error('Missed surface stop.');
+        if (p.speedMps < 0.35) this.stopped += dt;
+        if (!this.outbound && this.stopped > 0.5) {
+          this.park = true;
+          this.stage = 'Parked';
+        }
+        if (this.stopped > 2) {
+          if (!this.outbound && Math.abs(shortest(this.leg.heading - p.heading!)) > 28)
+            throw Error('Gate alignment outside limits.');
+          this.done = true;
+        }
+      }
+    }
+    return goal;
+  }
+}
