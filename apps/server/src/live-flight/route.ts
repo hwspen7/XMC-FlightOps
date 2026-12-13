@@ -1,5 +1,5 @@
 import { gearContact } from './gear-evidence';
-import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap } from './guidance-shaping';
+import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable } from './guidance-shaping';
 export { smoothTarget, controlGains, flareBlend, scheduledFlap } from './guidance-shaping';
 import type {
   FlightTelemetry,
@@ -263,6 +263,8 @@ export class RoutePilot {
   private missedFrom?: Position;
   private terrainTime = 0;
   private bounceTime = 0;
+  private windGuard:{ias?:number;wind?:number;iasRate:number;windRate:number;seconds:number}={iasRate:0,windRate:0,seconds:0};
+  private rolloutState:{speed?:number;decel:number}={decel:0};
   private bankDemand = {value:0,rate:0};
   private pitchDemand = {value:0,rate:0};
   private speedDemand = {value:0,rate:0};
@@ -362,7 +364,7 @@ export class RoutePilot {
     }
     if (this.touchdown && !p.ground) {
       this.bounceTime += dt;
-      if (this.bounceTime > 0.45 || agl > 4) throw Error('Sustained bounce after touchdown.');
+
     } else this.bounceTime = 0;
     const departureRoll = !this.airborne;
     if (
@@ -403,6 +405,13 @@ export class RoutePilot {
       }
     }
     const dist = -arr.along;
+    if(this.touchdown&&!p.ground&&(this.bounceTime>.45||agl>4)){
+      const wheels=gearContact(t);
+      const canRecover=!!wheels&&!wheels.nose&&!wheels.left&&!wheels.right&&bounceRecoverable(ias,reference,agl,p.climbMps,arrival.length-arr.along,gs,p.roll!,p.pitch!,t.speedbrakeRatio??NaN,this.noseContactLatched,this.circuit,gearDown,shortest(arrival.course-p.heading!),arr.lateral,arrival.width);
+      if(!canRecover)throw Error('Sustained bounce after touchdown: recovery conditions unverified.');
+      this.touchdown=false;this.contactElapsed=this.bounceTime=this.stopped=0;
+      this.rolloutState={decel:0};this.retry('Sustained bounce · conditional recovery',p);
+    }
     if (this.airborne && !this.touchdown && ias < reference * 0.72)
       throw Error('Airspeed outside the flight envelope.');
     if (
@@ -419,6 +428,9 @@ export class RoutePilot {
     if (!this.final && this.airborne && !this.circuit && remaining < 1000)
       this.retry('No aligned final approach.', p);
     const checks: string[] = [];
+    const wind=t.windSpeedKnots,windFrom=t.windFromTrueDegrees;
+    const observedHeadwind=wind!=null&&windFrom!=null&&Number.isFinite(wind+windFrom)?wind*Math.cos((windFrom-arrival.course)*rad):NaN;
+    const loss=disturbanceStep(this.windGuard,dt,ias,observedHeadwind,reference,p.climbMps,this.final&&!this.touchdown&&agl<300);
     // The projected path is intentionally allowed to meet the arrival
     // runway. Treat early contact projections separately from that flare.
     const projected = t.routeClearance;
@@ -438,6 +450,7 @@ export class RoutePilot {
         if (Math.abs(p.roll!) > 14) checks.push('Bank');
       }
       if (this.terrainTime >= 0.4) checks.push('Projected terrain conflict');
+      if(loss)checks.push('Observed rapid wind / airspeed loss');
       if(arr.along>0 && this.flare && (landingReserve(arr.along,arrival.length,gs)<0 || this.flareElapsed>12))checks.push('Landing distance / flare time margin');
       if(this.flare && (ias<reference-24 || ias>reference+40 || p.climbMps < -10))checks.push('Flare energy / sink margin');
       const unsafe = !!checks.length;
@@ -707,12 +720,13 @@ export class RoutePilot {
       0.6,
     );
     input.yaw = slew(input.yaw, rudder, 1.6);
-    input.throttle = slew(input.throttle, throttle, this.touchdown?1:this.flare?.45:.25);
+    input.throttle = slew(input.throttle, throttle, this.touchdown?1:this.flare?.45:missed&&this.circuit===1?.55:.25);
     input.brakes = !this.rolling
       ? 1
       : this.touchdown && p.ground
-        ? clamp(gs ** 2 / (2 * Math.max(100, arrival.length - arr.along - 180)) / 4.5, 0.45, 1)
+        ? rolloutBrake(this.rolloutState,gs,arrival.length-arr.along,input.brakes,dt,true)
         : 0;
+    if(!p.ground){this.rolloutState={decel:0};}
     input.gear = Number(this.gearLatched);
     input.flap = this.flapDetent / 8;
     input.spoiler = this.touchdown && p.ground ? 1 : !this.final && vs < -5 && ias > targetKt + 12 ? 0.32 : 0;

@@ -12,7 +12,7 @@ import { RouteExecution, buildFms } from './execution';
 import { groundPlan, SurfaceDriver } from './surface';
 import { FlightAudit } from './evidence';
 import { gearContact } from './gear-evidence';
-import { energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap } from './guidance-shaping';
+import { energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable } from './guidance-shaping';
 
 const runway = { lat: 0, lon: 0, course: 90, length: 3500, width: 50, elevation: 0, name: 'A' };
 const plan = {
@@ -194,6 +194,29 @@ function coupledFixture(CoupledIdentifier:typeof import('./coupled-identificatio
  return id.report();
 }
 describe('Physics flight', () => {
+ it('detects sustained measured wind and airspeed loss without tripping on a constant headwind',()=>{
+  const state={iasRate:0,windRate:0,seconds:0};
+  for(let i=0;i<30;i++)expect(disturbanceStep(state,.1,150,20,143,-3,true)).toBe(false);
+  let loss=false;
+  for(let i=0;i<30;i++)loss ||= disturbanceStep(state,.1,150-i*.8,20-i*.75,143,-6.5,true);
+  expect(loss).toBe(true);
+  expect(disturbanceStep(state,.1,140,NaN,143,-6,true)).toBe(false);
+ });
+ it('smooths ordinary rollout brake buildup but prioritizes a short runway reserve',()=>{
+  const s={decel:0};
+  let brake=0;
+  for(let i=0;i<10;i++){const next=rolloutBrake(s,65-i*.2,2500-i*6,brake,.1,true);expect(next-brake).toBeLessThanOrEqual(.080001);brake=next;}
+  expect(brake).toBeGreaterThan(0);
+  expect(rolloutBrake(s,65,400,brake,.1,true)).toBe(1);
+  expect(rolloutBrake(s,65,400,1,.1,false)).toBe(0);
+ });
+ it('requires positive evidence and runway margin before a bounded rejected-landing recovery',()=>{
+  expect(bounceRecoverable(148,143,5,1,2200,70,2,5,0,false,0,true,1,0,50)).toBe(true);
+  expect(bounceRecoverable(148,143,5,1,700,70,2,5,0,false,0,true,1,0,50)).toBe(false);
+  expect(bounceRecoverable(148,143,5,1,2200,70,2,5,NaN,false,0,true,1,0,50)).toBe(false);
+  expect(bounceRecoverable(148,143,5,1,2200,70,2,5,0,true,0,true,1,0,50)).toBe(false);
+  expect(bounceRecoverable(148,143,5,1,2200,70,2,5,0,false,1,true,1,0,50)).toBe(false);
+ });
  it('screens bounded gain candidates only from validated response fits',()=>{
   const m=identifyFixture(ResponseIdentifier).regimes['clean/180-250/60-72t'].pitch;
   const base={p:.065,d:.08},screen=screenGain(m,base,'pitch');

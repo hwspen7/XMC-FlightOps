@@ -76,3 +76,30 @@ export function goAroundFlap(previous:number,demand:number,actual:number,climb:n
   const minimum=next===5?135:next===3?145:next===1?175:190;
   return ias>=minimum?Math.max(next,demand):previous;
 }
+
+export function disturbanceStep(s:{ias?:number;wind?:number;iasRate:number;windRate:number;seconds:number},dt:number,ias:number,headwind:number,reference:number,climb:number,active:boolean){
+  if(!active||!Number.isFinite(headwind)||dt<=0||dt>.2){s.ias=undefined;s.wind=undefined;s.iasRate=s.windRate=s.seconds=0;return false;}
+  if(s.ias===undefined||s.wind===undefined){s.ias=ias;s.wind=headwind;return false;}
+  const a=dt/(.65+dt);
+  s.iasRate+=a*((ias-s.ias)/dt-s.iasRate);
+  s.windRate+=a*((headwind-s.wind)/dt-s.windRate);
+  s.ias=ias;s.wind=headwind;
+  const loss=s.iasRate<-4&&s.windRate<-3&&(ias<reference+8||climb<-6);
+  s.seconds=loss?s.seconds+dt:Math.max(0,s.seconds-2*dt);
+  return s.seconds>=.75;
+}
+export function rolloutBrake(s:{speed?:number;decel:number},gs:number,remaining:number,old:number,dt:number,ground:boolean){
+  if(!ground||dt<=0||dt>.2){s.speed=undefined;s.decel=0;return 0;}
+  if(s.speed!==undefined){const measured=Math.max(-2,Math.min(8,(s.speed-gs)/dt));s.decel+=dt/(.65+dt)*(measured-s.decel);}
+  s.speed=gs;
+  const available=Math.max(1,remaining-180);
+  if(gs<1)return 1;
+  const required=gs*gs/(2*available),goal=Math.max(1.7,Math.min(4.5,required+.35));
+  const demand=Math.max(.25,Math.min(1,goal/4.5+.12*(goal-s.decel)));
+  if(required>=4.0)return 1;
+  return Math.max(0,Math.min(1,old+Math.max(-.55*dt,Math.min(.8*dt,demand-old))));
+}
+export function bounceRecoverable(ias:number,reference:number,agl:number,climb:number,remaining:number,gs:number,bank:number,pitch:number,spoiler:number,nose:boolean,circuit:number,gear:boolean,headingError:number,lateral:number,width:number){
+  return !nose&&!circuit&&gear&&Number.isFinite(spoiler)&&spoiler<=.05&&ias>=reference-5&&ias<=reference+30&&agl>=2&&agl<=12&&climb>=-.5&&
+   Math.abs(bank)<=6&&pitch>=0&&pitch<=10&&Math.abs(headingError)<=8&&Math.abs(lateral)<width*.35&&remaining>Math.max(1200,gs*12);
+}

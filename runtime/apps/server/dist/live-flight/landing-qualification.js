@@ -28,6 +28,7 @@ function qualifyLanding(q, completed) {
     else if(p.continuityBreaks>0)missing.push(stage+' sampling gaps');
   }
   if((q.phases['Landing bounce']?.samples??0)>0)failures.push('Airborne interval after touchdown observed');
+  if(q.bounceRecovery)failures.push('Rejected landing after sustained bounce');
   if(q.trim?.fault)failures.push('Trim controller inhibited by readback conflict');
   return {status:failures.length?'fail':missing.length?'unverified':'pass',failures,missing,scope:'Project landing-quality targets only; not flightworthiness or certification'};
 }

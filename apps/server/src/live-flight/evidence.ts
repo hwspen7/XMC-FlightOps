@@ -69,6 +69,7 @@ export class FlightAudit {
     this.coupledIdentifier.observe(t);
     const quality=r.flightQuality!;
     const clock=t.routeSimTimeSec, air=!p.actual.ground;
+    if(p.recovery?.startsWith('Sustained bounce'))quality.bounceRecovery=true;
     const rates=[t.pitchRateDegreesPerSecond,t.rollRateDegreesPerSecond,t.yawRateDegreesPerSecond];
     const g=t.normalLoadG, axes=[p.inputs.pitch,p.inputs.roll,p.inputs.yaw];
     const trim=t.elevatorTrimRatio;

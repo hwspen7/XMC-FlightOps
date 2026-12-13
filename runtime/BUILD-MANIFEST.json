@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 44857,
-      "crc32": "9db4a983"
+      "bytes": 45633,
+      "crc32": "399e7001"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -90,8 +90,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 13767,
-      "crc32": "15ec2893"
+      "bytes": 13850,
+      "crc32": "1fbb8be6"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
@@ -115,8 +115,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 37566,
-      "crc32": "f0216308"
+      "bytes": 38769,
+      "crc32": "24f8a315"
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
@@ -246,8 +246,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/guidance-shaping.js",
-      "bytes": 4334,
-      "crc32": "ac990e5e"
+      "bytes": 6039,
+      "crc32": "0fe01dbd"
     },
     {
       "path": "apps/server/dist/live-flight/gear-evidence.js",
@@ -314,8 +314,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/landing-qualification.js",
-      "bytes": 2489,
-      "crc32": "d7d6b8f7"
+      "bytes": 2569,
+      "crc32": "b7b70860"
     },
     {
       "path": "apps/server/dist/live-flight/coupled-identification.js",
@@ -330,7 +330,7 @@
   ],
   "nativeSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 7 envelope, recovery, coupled local response and offline robust gain screening.",
+  "serverUpdate": "Protocol 7 coordinated flight protection, coupled identification, gain screening, wind loss and conditional bounce recovery.",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "webSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f"

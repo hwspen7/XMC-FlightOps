@@ -491,6 +491,7 @@ export interface ResponseIdentification {
 }
 export interface LandingQualification {status:'pass'|'fail'|'unverified';failures:string[];missing:string[];scope:string;}
 export interface FlightQuality {
+  bounceRecovery?:boolean;
   landingQualification?:LandingQualification;
   responseIdentification?:ResponseIdentification;
   phases:Record<string,FlightQualityPhase>;
