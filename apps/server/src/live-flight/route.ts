@@ -1,7 +1,7 @@
 import { AircraftMonitor } from './aircraft-health';
 import { AirDataVoter } from './air-data';
 import { gearContact } from './gear-evidence';
-import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep } from './guidance-shaping';
+import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower } from './guidance-shaping';
 export { smoothTarget, controlGains, flareBlend, scheduledFlap } from './guidance-shaping';
 import type {
   FlightTelemetry,
@@ -581,8 +581,8 @@ export class RoutePilot {
     const missed = this.circuit > 0 && this.circuit < 6;
     if (this.touchdown && (arr.along > arrival.length || Math.abs(arr.lateral) > arrival.width * 0.5))
       throw Error('Rollout left runway limits.');
-    const flareEntry=clamp(12+Math.max(0,-p.climbMps)*1.4,12,28);
-    if(this.final && !this.touchdown && !this.flare && agl<flareEntry && dist<350){
+    const flareEntry=flareEntryHeight(p.climbMps,agl);
+    if(this.final && !this.touchdown && !this.flare && flareEntry!==null && agl<flareEntry && dist<350){
       this.flare=true;this.flareHeight=Math.max(agl,1);this.flareThrust=this.inputs.throttle;this.flareElapsed=0;
       this.flareEntrySink=clamp(this.verticalDemand.value,-7,-1.2);
     }
@@ -731,7 +731,7 @@ export class RoutePilot {
     if (departureRoll) pitch = ias >= rotation ? 10 : 0;
     if(this.flare && !this.touchdown){
       // Shape the sink target once; do not attenuate the corrective pitch a second time.
-      const sink=-.85+(this.flareEntrySink+.85)*Math.pow(clamp(agl/this.flareHeight,0,1),3);
+      const sink=flareSinkTarget(agl,this.flareHeight,this.flareEntrySink,p.climbMps);
       vs=sink; // Report the actual blended flare vertical demand.
       const gamma=Math.atan2(p.climbMps,Math.max(50,gs))/rad;
       const aoa=clamp(t.angleOfAttackDegrees??p.pitch!-gamma,1,8);
@@ -755,7 +755,7 @@ export class RoutePilot {
       0.01,
       1,
     );
-    let throttle=!this.rolling||this.touchdown?0:this.flare?this.flareThrust*(1-clamp(this.flareElapsed/3,0,1)):departureRoll||initial||(missed&&agl<300)?clamp(.96/Math.sqrt(this.response),.88,1):energyAllocation(energy.low,envelope.high,vs,power,!this.final).throttle;
+    let throttle=!this.rolling||this.touchdown?0:this.flare?flarePower(this.flareThrust,this.flareElapsed,vs,p.climbMps,ias,reference):departureRoll||initial||(missed&&agl<300)?clamp(.96/Math.sqrt(this.response),.88,1):energyAllocation(energy.low,envelope.high,vs,power,!this.final).throttle;
     if(glide)throttle=0;
     else if(degraded&&!this.flare&&!this.touchdown)throttle=clamp(throttle*1.65,0,1);
     const yawReference=Math.sin(p.roll!*rad)*9.81/Math.max(50,(t.trueAirspeedKnots??gs*kt)/kt)/rad;

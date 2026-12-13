@@ -146,3 +146,27 @@ export function verticalDisturbanceStep(s:{filtered?:number;seconds:number},dt:n
  s.seconds=abnormal?s.seconds+dt:Math.max(0,s.seconds-2*dt);
  return s.seconds>=1;
 }
+
+// X-Plane-only flare shaping. Maintain the same nominal descent profile while
+// adapting to a faster measured entry sink; never use archived vertical speed.
+export function flareEntryHeight(sinkMps:number,aglM:number){
+ if(!Number.isFinite(sinkMps)||!Number.isFinite(aglM)||aglM<0)return null;
+ return Math.max(12,Math.min(28,12+Math.max(0,-sinkMps)*1.4));
+}
+export function flareSinkTarget(height:number,entryHeight:number,entrySink:number,measuredSink:number){
+ if(![height,entryHeight,entrySink,measuredSink].every(Number.isFinite)||entryHeight<=0)throw Error('Flare measurement unavailable.');
+ const f=Math.max(0,Math.min(1,height/entryHeight));
+ const nominal=-.85+(Math.max(-7,Math.min(-1.2,entrySink))+.85)*f**3;
+ // Extra sink feedback only outside nominal tracking tolerance. The
+ // correction is continuous at the threshold and vanishes at flare entry.
+ const correction=Math.max(0,Math.min(.45,(nominal-measuredSink-1.2)*.18))*(1-f);
+ return Math.min(-.4,nominal+correction);
+}
+export function flarePower(entry:number,elapsed:number,targetSink:number,actualSink:number,ias:number,reference:number){
+ if(![entry,elapsed,targetSink,actualSink,ias,reference].every(Number.isFinite))throw Error('Flare energy measurement unavailable.');
+ const taper=Math.max(0,Math.min(1,entry))*(1-Math.max(0,Math.min(1,elapsed/3)));
+ // Bounded energy assistance, not a replayed throttle or a force injection.
+ const sinkSupport=Math.max(0,Math.min(.15,(targetSink-actualSink-1.2)*.035));
+ const speedSupport=Math.max(0,Math.min(.15,(reference-ias-4)*.012));
+ return Math.max(taper,Math.min(.35,sinkSupport+speedSupport));
+}

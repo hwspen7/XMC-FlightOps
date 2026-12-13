@@ -1,5 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {smoothTarget,disturbanceStep,verticalDisturbanceStep} from './guidance-shaping';
+import {flareEntryHeight,flareSinkTarget,flarePower} from './guidance-shaping';
 
 describe('FC-03 / FC-04 invalid sample regression',()=>{
   it('keeps guidance finite across invalid and discontinuous samples',()=>{
@@ -26,4 +27,27 @@ describe('FC-03 / FC-04 invalid sample regression',()=>{
     expect(h.seconds).toBe(0);
     expect(v.seconds).toBe(0);
   });
+});
+
+describe('FC-01 simulator flare vertical and energy response',()=>{
+ it('raises flare entry with measured descent rate and rejects invalid observations',()=>{
+  expect(flareEntryHeight(-6,30)!).toBeGreaterThan(flareEntryHeight(-3,30)!);
+  expect(flareEntryHeight(-20,30)).toBe(28);
+  expect(flareEntryHeight(NaN,30)).toBeNull();
+ });
+ it('preserves continuous entry and bounded terminal sink, with additional response to excessive descent',()=>{
+  expect(flareSinkTarget(20,20,-4,-4)).toBeCloseTo(-4);
+  const nominal=flareSinkTarget(5,20,-4,-1.0);
+  expect(flareSinkTarget(5,20,-4,-5)).toBeGreaterThan(nominal);
+  expect(flareSinkTarget(0,20,-4,-8)).toBeCloseTo(-.4);
+  expect(flareSinkTarget(0,20,-4,-.85)).toBeCloseTo(-.85);
+  expect(()=>flareSinkTarget(NaN,20,-4,-4)).toThrow();
+ });
+ it('retains nominal throttle taper but responds to measured energy deficit',()=>{
+  expect(flarePower(.6,0,-4,-4,150,143)).toBeCloseTo(.6);
+  expect(flarePower(.6,3,-.85,-.85,150,143)).toBe(0);
+  expect(flarePower(.6,3,-.85,-6,132,143)).toBeGreaterThan(0);
+  expect(flarePower(.6,5,-.85,-20,80,143)).toBeLessThanOrEqual(.35);
+  expect(()=>flarePower(.6,NaN,-1,-1,150,143)).toThrow();
+ });
 });
