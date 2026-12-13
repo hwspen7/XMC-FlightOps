@@ -16,7 +16,7 @@ public:
     using Clock = std::chrono::steady_clock;
     void resolve();
     int route_capability() const { return route_.capability(); }
-    std::string operations() const { return route_.telemetry(physics()); }
+    std::string operations() const;
     bool physics() const { return active() && frame_.physics; }
     unsigned systems_applied() const { return cockpit_.applied(); }
     void accept(const Command&, bool armed, std::uint64_t utc_ms, Clock::time_point now);
@@ -39,6 +39,9 @@ private:
     Cockpit cockpit_;
     RouteControls route_;
     XPLMProbeRef probe_{};
+    void sample_terrain(Clock::time_point);
+    Clock::time_point sampled_{};
+    int clearance_{-9999};
     Clock::time_point received_{}, started_{}, last_tick_{}, grace_{};
 };
 }

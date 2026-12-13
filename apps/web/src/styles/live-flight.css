@@ -115,3 +115,9 @@
 .xlf-authority{display:flex;gap:8px 18px;flex-wrap:wrap;align-items:center;font-size:12px;color:#92bace;margin-bottom:10px}
 .xlf-authority b{color:#72dfc9}
 .xlf button.xlf-goaround{width:100%;color:#ffce8e;border:1px solid #996b32;margin-top:14px}
+
+.xlf-report{overflow-wrap:anywhere}
+.xlf-report summary{cursor:pointer;color:#9eddec;margin:12px 0}
+.xlf-report ol{font:12px/1.7 monospace;max-height:180px;overflow:auto;padding-left:28px}
+.xlf-report button{margin-top:12px}
+.xlf-physics [role=alert]{color:#ffcb84}

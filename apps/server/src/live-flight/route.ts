@@ -256,6 +256,9 @@ export class RoutePilot {
   private response = 1;
   private bleedSeconds = 0;
   private side = 1;
+  private missedFrom?: Position;
+  private terrainTime = 0;
+  private bounceTime = 0;
   goAround() {
     if (!this.final || this.touchdown || this.flare || this.circuit || this.requested) return false;
     this.requested = true;
@@ -267,6 +270,8 @@ export class RoutePilot {
     this.requested = false;
     this.side = offset(this.plan.arrival, p, this.plan.arrival.course).lateral < 0 ? -1 : 1;
     this.circuit = 1;
+    this.missedFrom = p;
+    this.terrainTime = 0;
     this.final = this.flare = false;
     this.pitchBias = this.speedBias = this.noProgress = 0;
   }
@@ -314,6 +319,10 @@ export class RoutePilot {
         throw Error('Unexpected ground contact outside arrival runway.');
       this.touchdown = true;
     }
+    if (this.touchdown && !p.ground) {
+      this.bounceTime += dt;
+      if (this.bounceTime > 0.45 || agl > 4) throw Error('Sustained bounce after touchdown.');
+    } else this.bounceTime = 0;
     const departureRoll = !this.airborne;
     if (
       departureRoll &&
@@ -347,7 +356,7 @@ export class RoutePilot {
     if (t.engThrust0 != null && t.engThrust1 != null && t.engThrust0 > 0 && t.engThrust1 > 0) {
       const thrust = t.engThrust0 + t.engThrust1;
       this.availableThrust = Math.max(this.availableThrust, thrust);
-      if (this.inputs.throttle > 0.4 && !this.touchdown && t.routeDirector !== 2) {
+      if (this.inputs.throttle > 0.4 && !this.touchdown && t.routeDirector !== 2 && t.routeDirector !== 1) {
         const relative = clamp(thrust / (mass * 3.3 * this.inputs.throttle), 0.55, 1.45);
         this.response += (dt / (6 + dt)) * (relative - this.response);
       }
@@ -368,21 +377,33 @@ export class RoutePilot {
       this.final = true;
     if (!this.final && this.airborne && !this.circuit && remaining < 1000)
       this.retry('No aligned final approach.', p);
+    const checks: string[] = [];
+    // The projected path is intentionally allowed to meet the arrival
+    // runway. Treat early contact projections separately from that flare.
+    const projected = t.routeClearance;
+    const protectedFinal = this.final && dist < Math.max(400, gs * 12 + 180);
+    this.terrainTime =
+      this.airborne && !this.touchdown && !protectedFinal && agl > 35 && projected != null && projected < 12
+        ? this.terrainTime + dt
+        : 0;
+    if (this.terrainTime >= 0.4 && !this.final)
+      throw Error('Projected terrain conflict. Check scenery before resuming.');
     if (this.final && !this.touchdown) {
       const corridor = Math.max(arrival.width * 0.48, dist * 0.32);
-      const unsafe =
-        dist < 600 &&
-        (!gearDown ||
-          t.flapDeployRatio! < 0.6 ||
-          Math.abs(arr.lateral) > Math.max(18, dist * 0.09) ||
-          Math.abs(p.roll!) > 14);
-      const unstable =
-        dist > 350 &&
-        dist < 1800 &&
-        (ias < reference - 16 ||
-          ias > reference + 30 ||
-          p.climbMps < -9 ||
-          Math.abs(p.mslM - arrival.elevation - 15 - dist * 0.0524) > 80);
+      if (dist < 600) {
+        if (!gearDown) checks.push('Gear');
+        if (t.flapDeployRatio! < 0.6) checks.push('Flaps');
+        if (Math.abs(arr.lateral) > Math.max(18, dist * 0.09)) checks.push('Alignment');
+        if (Math.abs(p.roll!) > 14) checks.push('Bank');
+      }
+      if (this.terrainTime >= 0.4) checks.push('Projected terrain conflict');
+      const unsafe = !!checks.length;
+      if (dist > 350 && dist < 1800) {
+        if (ias < reference - 16 || ias > reference + 30) checks.push('Speed');
+        if (p.climbMps < -9) checks.push('Sink rate');
+        if (Math.abs(p.mslM - arrival.elevation - 15 - dist * 0.0524) > 80) checks.push('Vertical path');
+      }
+      const unstable = checks.length > 0;
       this.bleedSeconds = unstable ? this.bleedSeconds + dt : 0;
       if (
         this.requested ||
@@ -392,11 +413,7 @@ export class RoutePilot {
         this.bleedSeconds > 2
       ) {
         this.retry(
-          this.requested
-            ? 'Console request'
-            : unsafe
-              ? 'Landing configuration or alignment'
-              : 'Unstable approach',
+          this.requested ? 'Console request' : checks.length ? checks.join(', ') : 'Final approach corridor',
           p,
         );
       }
@@ -465,16 +482,32 @@ export class RoutePilot {
         [-20700, 0],
         [-11500, 0],
       ];
-      const [along, cross] = points[this.circuit - 1];
-      const aim = station(
-        { ...arrival, ...station(arrival, along), course: arrival.course + 90 },
-        cross * this.side,
-      );
+      const fix = (i: number) => {
+        const [along, cross] = points[i];
+        return station(
+          { ...arrival, ...station(arrival, along), course: arrival.course + 90 },
+          cross * this.side,
+        );
+      };
+      const aim = fix(this.circuit - 1);
+      const from = this.circuit === 1 ? this.missedFrom! : fix(this.circuit - 2);
+      const axis = delta(from, aim),
+        projection = offset(from, p, axis.course);
       course = delta(p, aim).course;
-      lateral = arr.lateral;
+      lateral = projection.lateral;
       aimAltitude = arrival.elevation + 985;
       slope = 0;
-      target = { ...target, ...aim, mslM: aimAltitude, track: course, ground: false };
+      // Measure against the active leg, never the distant turn waypoint.
+      target = {
+        ...target,
+        ...station({ ...arrival, ...from, course: axis.course }, clamp(projection.along, 0, axis.distance)),
+        mslM: aimAltitude,
+        track: axis.course,
+        ground: false,
+      };
+      remaining = delta(p, aim).distance;
+      for (let i = this.circuit; i < points.length; i++) remaining += delta(fix(i - 1), fix(i)).distance;
+      remaining += 11500 + 350;
     } else if (this.circuit) target.mslM = aimAltitude;
     const vertical = aimAltitude - p.mslM;
     const approach = !missed && (this.final || remaining < 33000);
@@ -638,6 +671,8 @@ export class RoutePilot {
     this.progress = {
       stage,
       attempts: this.circuit ? 1 : 0,
+      circuitLeg: this.circuit || undefined,
+      approachChecks: checks.length ? checks : undefined,
       recovery: this.reason || undefined,
       maxThrust: this.availableThrust ? this.availableThrust / 1000 : undefined,
       response: this.response,

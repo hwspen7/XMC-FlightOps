@@ -19,7 +19,7 @@ for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrus
   for (let i=0;i<(key.startsWith('eng')?16:10);i++) channels.push(`${key}${i}`);
 }
 export const NATIVE_FIELDS = [
-  ...channels, 'routeFeatures','routeLoaded','routeDirector','routeNavBits','routeLeg','routeActive','routeCapability','groundTrackTrue','systemsCapability','systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
+  ...channels, 'routeChecks','routeVertical','routeRelease','routeClearance','routeFeatures','routeLoaded','routeDirector','routeNavBits','routeLeg','routeActive','routeCapability','groundTrackTrue','systemsCapability','systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
   'engineCount', 'gearRetractable', 'gearSkids', 'airDensity', 'ambientPa', 'windVerticalMs', 'simRate', 'liftN', 'dragN', 'sideN', 'navLateralValid', 'navVerticalValid', 'navAidType', 'localVx', 'localAx', 'localVy', 'localAy', 'localVz', 'localAz', 'rollMomentNm', 'pitchMomentNm', 'yawMomentNm',
   'nativeSampleTimeUs', 'nativeSampleSequence', 'windSpeedKnots', 'windFromTrueDegrees', 'nativePathIssuedMs',
   'engineRunningLeft', 'engineRunningRight', 'selectedHeadingDegrees', 'selectedVerticalSpeedFpm', 'flightDirectorMode', 'autopilotHeadingMode', 'autopilotAltitudeMode', 'autopilotNavMode', 'autopilotApproachMode', 'navDeviationDots', 'glideslopeDeviationDots', 'electricalBusVolts', 'batteryVolts', 'generatorLeftOn', 'generatorRightOn', 'hydraulicPressure1Raw', 'hydraulicPressure2Raw', 'hydraulicFluid1Ratio', 'cabinAltitudeFeet', 'cabinDifferentialPsi', 'cabinVerticalSpeedFpm', 'pitotHeatOn', 'wingAntiIceOn', 'wingIceRatio', 'nativeRiskScore', 'nativeFlightPhase', 'nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk', 'nativeAlertFlags', 'nativeEventCount', 'nativeAnalysisSamples', 'nativeIasTrendKtMin', 'nativeAltitudeTrendFpm', 'nativeBankRmsDegrees',
@@ -125,8 +125,9 @@ export function parseNativeTelemetry(packet: Buffer, token: string): NativeSampl
         ((key === 'rollOverrideState' || key === 'pitchOverrideState' || key === 'rudderOverrideState' ||
           key === 'reverseActive' || key === 'onGround' || key === 'autothrottleOn' || key === 'mouseYokeActive' ||
           key === 'mouseYokeHideAvailable') && parsed !== 0 && parsed !== 1)) return null;
-    if(key==='routeFeatures'||key==='routeLoaded'||key==='routeDirector'||key==='routeNavBits'||key==='routeLeg'){
-      const max={routeFeatures:7,routeLoaded:96,routeDirector:4,routeNavBits:7,routeLeg:100}[key];
+    if(key==='routeClearance' && (!Number.isInteger(parsed)||parsed< -9000||parsed>30000))return null;
+    if(key==='routeChecks'||key==='routeVertical'||key==='routeRelease'||key==='routeFeatures'||key==='routeLoaded'||key==='routeDirector'||key==='routeNavBits'||key==='routeLeg'){
+      const max={routeChecks:31,routeVertical:3,routeRelease:4,routeFeatures:7,routeLoaded:96,routeDirector:4,routeNavBits:7,routeLeg:100}[key];
       if(!Number.isInteger(parsed)||parsed<0||parsed>max)return null;
     }
     if(key==='routeActive' && parsed!==0 && parsed!==1)return null;

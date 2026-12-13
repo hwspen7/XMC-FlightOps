@@ -58,6 +58,10 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   windFromTrueDegrees?: number | null;
   routeFeatures?:number|null;
   routeLoaded?:number|null;
+  routeChecks?: number | null;
+  routeVertical?: number | null;
+  routeRelease?: number | null;
+  routeClearance?: number | null;
   routeDirector?:number|null;
   routeNavBits?:number|null;
   routeLeg?:number|null;
@@ -365,7 +369,34 @@ export interface LivePlugin {
   session: number;
   state: 'ready' | 'busy' | 'unsupported' | 'placing' | 'tracking' | 'stopped' | 'failed';
 }
+export interface FlightEvidence {
+  session:number;
+  callsign:string;
+  departure:string;
+  arrival:string;
+  started:number;
+  ended:number;
+  message:string;
+  completed:boolean;
+  samples:number;
+  maxAckMs:number;
+  ground:boolean;
+  parking:boolean;
+  fmsExpected:number;
+  verified:boolean;
+  nativeRequested:boolean;
+  nativeSeconds:number;
+  nativeRelease?:string;
+  approachCount:number;
+  touchdown?:{along:number; lateral:number; intervalMs:number; sinkFpm:number};
+  terrainSamples:number;
+  minProjectedM?:number;
+  stages:{name:string; time:number}[];
+  gaps:string[];
+  stopConfirmed:boolean;
+}
 export interface LiveFlightStatus {
+  evidence?:FlightEvidence;
   replay?: ReplayStatus;
   phase: 'idle' | 'buffering' | 'positioning' | 'tracking' | 'predicting' | 'stopped';
   owner: boolean;
@@ -439,7 +470,7 @@ export interface PilotInputs {
 }
 export interface SurfacePoint { lat:number; lon:number }
 export interface SurfaceLeg { gate:string; heading:number; nodes:SurfacePoint[]; via:string[] }
-export interface SurfacePlan { outbound:SurfaceLeg; inbound:SurfaceLeg }
+export interface SurfacePlan { outbound:SurfaceLeg; inbound:SurfaceLeg; alternatives?:SurfaceLeg[] }
 export interface RouteFix extends SurfacePoint { altitude:number; distance:number }
 export interface RouteOperations {
  count:number; index:number; fix?:RouteFix; engage:boolean; knots:number; selected:number;
@@ -452,6 +483,14 @@ export interface RouteCommand {
   inputs: PilotInputs;
 }
 export interface RouteProgress {
+  releaseReason?:string;
+  approachChecks?:string[];
+  clearanceM?:number;
+  nextTaxi?:string;
+  brakingMargin?:number;
+  targetGroundKt?:number;
+  exitChange?:string;
+  circuitLeg?:number;
   guidance?:string;
   attempts?:number;
   recovery?:string;

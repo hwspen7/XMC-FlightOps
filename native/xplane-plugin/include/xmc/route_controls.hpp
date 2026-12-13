@@ -75,6 +75,16 @@ public:
         for (auto& c:inputs_) if (!c.resolve()) ready_=false;
         for (auto& c:lights_) c.resolve();
     }
+    bool ownsAll() const {
+        if(!ready_ || owned_!=overrides_.size())return false;
+        for(const auto& item:overrides_)if(XPLMGetDatai(item.ref)!=1)return false;
+        return true;
+    }
+    int checks() const {
+        if(!ready_)return 0;
+        return (flight_.confirmed()?2:0) | (XPLMGetDataf(inputs_[6].ref)>.95f?4:0) |
+            (ownsAll()?8:0) | ((!owned_ && clear())?16:0);
+    }
     std::string telemetry(bool active) const {
         return flight_.telemetry(active,autothrottle_ && XPLMGetDatai(autothrottle_));
     }
@@ -130,6 +140,7 @@ public:
         if(!flight_.coupled() && !owned_ && !acquire())return false;
         if(!clear() || !flight_.tow(f.ops,ground,speed))return false;
         if(f.ops.park && (!ground || speed>1))return false;
+        if(f.ops.ground && ground && flight_.attached())return false;
         const double brakes=ground?p.brakes:0;
         const double values[]={p.roll,p.pitch,p.yaw,p.throttle,brakes,brakes,double(f.ops.park),p.flap,
                             ground?p.spoiler:std::min(.5,p.spoiler)};

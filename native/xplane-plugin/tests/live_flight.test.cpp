@@ -108,7 +108,44 @@ void XPLMPlaceUserAtLocation(double lat,double lon,float,float,float){
 void XPLMWorldToLocal(double lat,double lon,double alt,double* x,double* y,double* z){
     *x=lon*111320;*y=alt;*z=-lat*110574;
 }
-int main(){
+// Feed the production decoder and control loop with archived server commands.
+// SDK state comes from the test plant. This verifies the wire boundary only.
+int replay_stream(){
+    LiveFlight f; f.resolve();
+    std::string packet;
+    double speed, heading;
+    int ground, rows=0;
+    bool air=false,landed=false;
+    const auto start=LiveFlight::Clock::now();
+    while(std::cin>>ground>>speed>>heading>>packet){
+        const auto c=parse_command(packet,"OfflineRouteCheck123");
+        if(!c || !c->live.physics){std::cerr<<"Invalid packet "<<rows;return 1;}
+        const auto& v=c->live;
+        if(!rows){position("latitude")=v.lat; position("longitude")=v.lon;}
+        position("psi")=heading;position("groundspeed")=speed;
+        values["sim/flightmodel/failures/onground_any"]=ground;
+        values["sim/flightmodel/forces/faxil_plug_acf"]=0;
+        values["sim/flightmodel/forces/N_plug_acf"]=0;
+        const auto now=start+std::chrono::milliseconds(v.issued-v.session);
+        f.accept(*c,false,v.issued,now);
+        f.tick(now);
+        if(!f.physics() || f.applied_at()!=v.issued || path || writes || path_sets ||
+           (v.ops.park && values["sim/cockpit2/controls/parking_brake_ratio"]<.95) ||
+           std::abs(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]-v.pilot.throttle)>.00001){
+             std::cerr<<"Native tracking failed on sample "<<rows;
+             return 2;
+        }
+        if(!ground)air=true;
+        if(ground && air)landed=true;
+        ++rows;
+    }
+    f.stop();
+    if(!landed || !paused || path || values["sim/operation/override/override_joystick_roll"])return 3;
+    std::cout<<rows;
+    return 0;
+}
+int main(int argc,char** argv){
+    if(argc==2 && std::string(argv[1])=="--route-stream")return replay_stream();
     const std::string token="A_ValidPrivateToken123";
     auto parse=[&](std::string s){return parse_command("XMC1|"+token+"|"+s,token);};
     const auto packet="LIVE|10000|10000|0|0|9000|230|5|90";
@@ -257,14 +294,22 @@ int main(){
     op.live.ops.tow=0;op.live.ops.engage=true;op.live.ops.knots=240;op.live.ops.selected=10000;
     values["sim/flightmodel/failures/onground_any"]=0;position("y_agl")=2100;
     values["sim/cockpit2/autopilot/vnav_speed_status"]=2;
+    values["sim/cockpit2/autopilot/vnav_speed_status"]=0;
+    values["sim/cockpit2/autopilot/altitude_hold_status"]=2;
+    position("local_vx")=120;position("local_y")=180;position("local_vy")=-2;
     advance(120);advance(150);
+    assert(f.operations().find("routeDirector=1|routeNavBits=5|routeVertical=3")!=std::string::npos);
+    values["sim/cockpit2/autopilot/vnav_speed_status"]=2;
+    advance(160);
     assert(f.operations().find("routeDirector=2|routeNavBits=7")!=std::string::npos);
     assert(!values["sim/operation/override/override_joystick_pitch"]);
     op.live.pilot.throttle=.8;op.live.pilot.pitch=.5;
     advance(180);
     assert(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]==0 && values["sim/joystick/yoke_pitch_ratio"]==0);
     values["sim/cockpit2/autopilot/gpss_status"]=0;
-    advance(210);
+    advance(250);
+    assert(f.operations().find("routeRelease=2|")!=std::string::npos);
+    assert(f.operations().find("routeClearance=66")!=std::string::npos);
     assert(f.operations().find("routeDirector=3|")!=std::string::npos && values["sim/operation/override/override_joystick_pitch"]==1);
     f.stop();
     assert(path_sets==prior && writes==prior_writes && !path && paused);
@@ -274,5 +319,25 @@ int main(){
     f.accept(op,false,111000,now+11s);f.tick(now+11s);
     f.tick(now+12s);
     assert(paused && size_fms==2 && fixes[1][2]==10000 && !path);
+    paused=0;
+    op=*parse(ops);op.live.session=op.live.issued=113000;
+    f.accept(op,false,113000,now+13s);f.tick(now+13s);
+    op.live.ops.index=1;op.live.ops.lon=12;op.live.issued=113050;
+    f.accept(op,false,113050,now+13050ms);f.tick(now+13050ms);
+    assert(f.physics() && f.operations().find("routeChecks=11")!=std::string::npos);
+    fixes[1][1]=13;
+    f.tick(now+13100ms);f.tick(now+13150ms);
+    assert(!f.active() && paused && !path);
+    // A hold without VNAV must expire and return the axes to feedback control.
+    paused=0;op=*parse(ops);op.live.session=op.live.issued=115000;
+    f.accept(op,false,115000,now+15s);f.tick(now+15s);
+    op.live.ops.index=1;op.live.ops.lon=11;advance(5050);
+    values["sim/flightmodel/failures/onground_any"]=0;
+    values["sim/cockpit2/autopilot/vnav_speed_status"]=0;
+    op.live.ops.engage=true;op.live.ops.knots=240;op.live.ops.selected=10000;
+    for(int ms=5100;ms<=9300;ms+=100)advance(ms);
+    assert(f.physics() && f.operations().find("routeRelease=1|")!=std::string::npos);
+    assert(values["sim/operation/override/override_joystick_roll"]==1);
+    f.stop();
     std::cout<<"Live Flight lifecycle passed\n";
 }

@@ -4,7 +4,7 @@ Open [Flight Analytics](http://127.0.0.1:3000/?view=desktop&page=analytics) in t
 
 Physics flight records actual simulator telemetry alongside acknowledged route references. Open **Flight Reconstruction → Engineering review → Flight vs route** to compare horizontal distance, altitude and ground track at matched route progress. The time of arrival is free to change. Native performance and contact analysis remain enabled during verified physics runs. The archive preview and its landing estimates refer to the source flight.
 
-For a gate departure, confirm pushback and lineup from the simulator ground track and wheel speeds. At arrival, distinguish the runway exit from the final stop. Ground targets refer to estimated taxi nodes. During a go-around the reference points toward a generated circuit waypoint. Keep those intervals separate from comparisons with the original airborne track. Inspect the actual servo, navigation and throttle telemetry before attributing a deviation to the native autopilot. A requested mode alone gives no evidence of capture.
+For a gate departure, confirm pushback and lineup from the simulator ground track and wheel speeds. At arrival, distinguish the runway exit from the final stop. Ground targets refer to estimated taxi nodes. During a go-around the reference follows the projection onto the current generated circuit leg. Keep those intervals separate from comparisons with the original airborne track. Inspect the actual servo, navigation and throttle telemetry before attributing a deviation to the native autopilot. A requested mode alone gives no evidence of capture.
 
 ## Start here
 
@@ -86,6 +86,8 @@ When the player aircraft follows an external path, the review compares simulator
 - The review interpolates each path at 101 fractions of its own horizontal length, including both endpoints. It reports horizontal separation, signed altitude difference, RMS values and the location of maximum separation. Vertical RMS uses only valid pairs. Equal progress may correspond to different times and locations on differing routes. This is a geometric comparison, independent of speed and schedule.
 
 ## Simulator acceptance checklist
+
+For physics sessions retain the [flight report](live-flight.md#verification-and-flight-reports) alongside the original archive. Check the flight origin and simulator log independently. Native guidance duration requires matching mode readback and consecutive accepted telemetry. Confirm the pause, input release, last airborne sample, parking indication and any coverage gaps before interpreting a successful stop.
 
 - In a test flight, check the native clock, wind and engine channels, then verify taxi, takeoff, airborne segments, approach, landing and rollout against the recorded timeline. Compare the displayed contact bracket with replay.
 - Repeat with a pause and a go-around. Check for a continuity break and the new approach crossings. Inspect a recording with missing channels to confirm that unavailable values stay blank.

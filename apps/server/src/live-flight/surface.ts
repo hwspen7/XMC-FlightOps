@@ -124,6 +124,20 @@ export async function addSurface(info: FlightLeg, points: LivePoint[]) {
     const outbound = await leg(departure, true),
       inbound = await leg(arrival, false);
     info.surface = { outbound, inbound };
+    const text = await airport(arrival.name.split(' ')[0], files);
+    const alternatives: SurfaceLeg[] = [];
+    let last = inbound;
+    for (let i = 0; i < 3; i++) {
+      const start = offset(arrival, last.nodes[0], arrival.course).along + 100;
+      if (start > arrival.length - 80) break;
+      try {
+        last = groundPlan(text, arrival, false, points[points.length - 1], start);
+      } catch {
+        break;
+      }
+      alternatives.push(last);
+    }
+    info.surface.alternatives = alternatives;
   } catch (e) {
     info.surfaceError =
       e instanceof Error && !('code' in e) ? e.message : 'Unable to read local airport scenery.';
@@ -136,7 +150,13 @@ const valid = (p: SurfacePoint) =>
   Number.isFinite(p.lat + p.lon) && Math.abs(p.lat) < 86 && Math.abs(p.lon) <= 180;
 // Start the search at each legal runway access. Reverse the directed network
 // for outbound searches. Never use the runway itself as a taxi shortcut.
-export function groundPlan(text: string, r: RouteRunway, out: boolean, record: LivePoint): SurfaceLeg {
+export function groundPlan(
+  text: string,
+  r: RouteRunway,
+  out: boolean,
+  record: LivePoint,
+  minimumExit = 1300,
+): SurfaceLeg {
   const nodes = new Map<string, SurfacePoint>(),
     graph = new Map<string, Edge[]>(),
     runways = new Set<string>();
@@ -184,7 +204,7 @@ export function groundPlan(text: string, r: RouteRunway, out: boolean, record: L
     if (!p) continue;
     const d = offset(r, p, r.course);
     if (Math.abs(d.lateral) > Math.min(13, r.width * 0.3)) continue;
-    if (out ? d.along < -100 || d.along > 215 : d.along < 1300 || d.along > r.length - 80) continue;
+    if (out ? d.along < -100 || d.along > 215 : d.along < minimumExit || d.along > r.length - 80) continue;
     pending.add(id);
     costs.set(id, out ? Math.abs(d.along) : Math.abs(d.along - 1850) * 0.6);
   }
@@ -261,6 +281,9 @@ export class SurfaceDriver {
   moment = 0;
   park = false;
   remaining = 0;
+  speed = 0;
+  private brakeTime = 0;
+  private stoppedAtGoal = false;
   stage = '';
   constructor(
     readonly leg: SurfaceLeg,
@@ -281,11 +304,20 @@ export class SurfaceDriver {
     )
       throw Error('Verify the starting gate position, heading and speed before pushback.');
     this.starting = false;
+    if (![t.gearDeploy0Ratio, t.gearDeploy1Ratio, t.gearDeploy2Ratio].every((x) => x != null && x >= 0.95))
+      throw Error('Gear deployment lost on the ground.');
+    this.speed = 0;
     let goal = points[this.index],
       d = delta(p, goal);
     this.tow = this.moment = 0;
     Object.assign(u, initialInputs(), { flap: 0, lights: 19 });
-    if (!this.pushing && this.index < points.length - 1 && d.distance < clip(p.speedMps * 2.6, 6, 18)) {
+    const next = points[this.index + 1];
+    const turn = next
+      ? Math.abs(shortest(delta(goal, next).course - delta(points[this.index - 1], goal).course))
+      : 0;
+    // Steering radius depends on geometry even at low taxi speed.
+    const lead = clip(17 * Math.tan((Math.min(90, turn) * Math.PI) / 360), 5, 17);
+    if (!this.pushing && next && d.distance < lead) {
       this.index++;
       this.best = Infinity;
       this.wait = 0;
@@ -314,6 +346,7 @@ export class SurfaceDriver {
       const err = shortest(heading - p.heading!);
       if (!this.turning) {
         const desired = clip((d.distance - 2) * 0.26, 0.4, 1.65);
+        this.speed = -desired;
         const signed = p.speedMps * Math.cos((shortest(t.groundTrackTrue! - p.heading!) * Math.PI) / 180);
         this.tow = clip((desired + signed) * 0.45 * (t.grossWeightKg ?? 65000) + 13000, -30000, 60000);
         u.brakes = clip((p.speedMps - desired) * 0.6, 0, 0.5);
@@ -335,22 +368,34 @@ export class SurfaceDriver {
             clip(offset(goal, p, this.outbound ? axis : this.leg.heading).lateral * 1.8, -18, 18)
           : d.course;
       const angle = shortest(aim - p.heading!);
-      const speed = last
-        ? clip((d.distance - 1) * 0.22, 0.45, 3.5)
+      let speed = last
+        ? clip((d.distance - 1) * 0.22, 0.85, 3.5)
         : clip(6.5 - Math.abs(angle) * 0.08, 1.6, 6.5);
+      if (!last) {
+        const upcoming = Math.abs(shortest(delta(goal, points[this.index + 1]).course - axis));
+        const limit = clip(6.5 - upcoming * 0.045, 2, 6.5);
+        speed = Math.min(speed, Math.sqrt(limit * limit + 1.4 * Math.max(0, d.distance - 13)));
+      }
+      this.speed = speed;
       u.yaw = clip(angle * 0.035 - t.yawRateDegreesPerSecond! * 0.055, -0.93, 0.93);
       u.throttle = clip((speed - p.speedMps) * 0.065 + 0.035, 0, 0.25);
       u.brakes = clip((p.speedMps - speed) * 0.25, 0, 0.8);
       if (u.brakes > 0) u.throttle = 0;
-      if (last && (d.distance < 3 || this.stopped)) {
+      if (last && (d.distance < 3 || this.stoppedAtGoal)) {
+        this.stoppedAtGoal = true;
+        this.speed = 0;
         u.throttle = 0;
         u.yaw = 0;
         u.brakes = 1;
         if (d.distance > 7) throw Error('Missed surface stop.');
-        if (p.speedMps < 0.35) this.stopped += dt;
+        this.stopped = p.speedMps < 0.35 ? this.stopped + dt : 0;
+        if (this.park && p.speedMps >= 0.35) throw Error('Aircraft moved after docking.');
         if (!this.outbound && this.stopped > 0.5) {
           this.park = true;
-          this.stage = 'Parked';
+          this.brakeTime = (t.routeChecks ?? 0) & 4 ? this.brakeTime + dt : 0;
+          this.stage = this.brakeTime >= 0.75 ? 'Parked' : 'Verifying parking brake';
+          if (this.stopped > 6 && this.brakeTime < 0.75) throw Error('Parking brake did not remain set.');
+          if (this.brakeTime < 0.75) return goal;
         }
         if (this.stopped > 2) {
           if (!this.outbound && Math.abs(shortest(this.leg.heading - p.heading!)) > 28)

@@ -1,3 +1,5 @@
+import { FlightAudit, stopped, saveEvidence } from './evidence';
+import type { FlightEvidence } from '@xplane/shared';
 import { onlineSearch, onlineTrack, type ProviderResult } from './flight-provider';
 import { RoutePilot, onRunway, initialInputs, measured, FlightRoute, delta } from './route';
 import { buildFms, RouteExecution } from './execution';
@@ -38,6 +40,19 @@ function blocked(sim: SimulatorStatus): string {
 export class LiveSession {
   private run: ReturnType<typeof newRun> | null = null;
   private message = '';
+  private last?: FlightEvidence;
+  private pendingStop?: FlightEvidence;
+  private checkStop() {
+    const r = this.pendingStop;
+    if (!r) return;
+    if (stopped(r, this.bridge.status())) r.stopConfirmed = true;
+    else if (Date.now() - r.ended < 3500) return;
+    else r.gaps.push('Pause or input release unconfirmed');
+    this.pendingStop = undefined;
+    void saveEvidence(r).catch(() => {
+      r.gaps.push('Automatic save failed. Download this report.');
+    });
+  }
   private readonly paired = new WeakSet<object>();
   private readonly selected = new WeakMap<object, LiveAircraft[]>();
   private readonly searching = new WeakSet<object>();
@@ -155,6 +170,8 @@ export class LiveSession {
       ground?: unknown;
     },
   ) {
+    this.checkStop();
+    if (this.pendingStop) return 'Waiting for plugin stop confirmation.';
     if (this.active || this.loading.has(client)) return 'Another request or flight is in progress.';
     if (
       [request.ground, request.fms, request.native, request.initialize, request.weather].some(
@@ -174,6 +191,8 @@ export class LiveSession {
       return 'Wait for the previous flight to stop.';
     const t = sim.telemetry;
     if (!t.routeCapability || !sim.livePlugin?.replay) return 'Install the physics flight plugin.';
+    if (t.routeChecks == null) return 'Install the matching flight verification plugin.';
+    if ((t.routeChecks & 25) !== 17) return 'Clear path and input overrides before starting.';
     const initialize = request.initialize === true;
     if (initialize && t.routeCapability !== 2)
       return 'Runway initialization unavailable. Line up at ' + plan.departure.name + '.';
@@ -219,7 +238,11 @@ export class LiveSession {
         t.groundSpeedKnots! > 1)
     )
       return 'Start stationary at the selected departure gate or enable automatic setup.';
-    run.route = { pilot: execution, command: { start, initialize, inputs: initialInputs(), ops } };
+    run.route = {
+      pilot: execution,
+      audit: new FlightAudit(execution, callsign, run.started),
+      command: { start, initialize, inputs: initialInputs(), ops },
+    };
     this.message = '';
     this.run = run;
     this.tick();
@@ -316,6 +339,7 @@ export class LiveSession {
     const run = this.run;
     const playback = run?.playback;
     return {
+      evidence: this.isPaired(client) && !run && this.last?.message === this.message ? this.last : undefined,
       replay: playback
         ? {
             physics: !!run?.route,
@@ -342,6 +366,11 @@ export class LiveSession {
   stop(message: string) {
     const run = this.run;
     if (!run) return;
+    if (run.route) {
+      const report = run.route.audit.end(Date.now(), message);
+      report.session = run.session || run.started;
+      this.last = this.pendingStop = report;
+    }
     this.run = null;
     this.message = message;
     if (run.session) {
@@ -373,6 +402,7 @@ export class LiveSession {
   }
 
   tick() {
+    this.checkStop();
     const run = this.run;
     if (!run) return;
     const now = Date.now(),
@@ -420,7 +450,13 @@ export class LiveSession {
         )
           return this.stop('Physics feedback lost.');
         try {
-          target = pilot.update(sim.telemetry, elapsed / 1000);
+          const stamp = sim.telemetry.nativeSampleSequence ?? issued;
+          if (run.lastStamp === stamp) return;
+          if (stamp < run.lastStamp || now < issued) throw Error('Out-of-order flight feedback.');
+          run.lastStamp = stamp;
+          target = pilot.update(sim.telemetry, (now - (run.lastFeedback || run.lastTick - elapsed)) / 1000);
+          run.lastFeedback = now;
+          run.route.audit.record(sim.telemetry, pilot.progress!, now, issued);
         } catch (e) {
           return this.stop((e as Error).message);
         }
@@ -428,7 +464,7 @@ export class LiveSession {
         if (pilot.finished)
           return this.stop(
             pilot.surface
-              ? 'Route complete. Parked at ' + pilot.surface.inbound.gate + '. Reload before resuming.'
+              ? 'Route complete. Parked at ' + pilot.gate + '. Reload before resuming.'
               : 'Route complete. Aircraft stopped on runway. Reload before resuming.',
           );
       }
@@ -490,7 +526,9 @@ function newRun(owner: object, selected: LiveAircraft) {
     selected,
     sent: new Map<number, LivePoint>(),
     endTime: 0,
-    route: null as { pilot: RouteExecution; command: RouteCommand } | null,
+    lastStamp: -1,
+    lastFeedback: 0,
+    route: null as { audit: FlightAudit; pilot: RouteExecution; command: RouteCommand } | null,
     playback: null as {
       leg: Leg;
       path: LivePoint[];

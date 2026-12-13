@@ -60,7 +60,14 @@ export class RouteExecution {
   private driver?: SurfaceDriver;
   private elapsed = 0;
   private loading = true;
-  private released = false;
+  private released = '';
+  private waiting = 0;
+  private releasing = 0;
+  private lastLeg = 0;
+  private previousAck = 0;
+  private chosenExit?: SurfacePlan['inbound'];
+  private exitChange?: string;
+  private exitTime = 0;
   private hadAP = false;
   private inbound = false;
   private propulsion = false;
@@ -130,6 +137,12 @@ export class RouteExecution {
     this.elapsed += dt;
     const o = this.ops,
       f = this.flight;
+    const flags = t.routeChecks ?? 0;
+    if (!(flags & 1)) throw Error('Player path override is active or unverified.');
+    const coupled = t.routeDirector === 1 || t.routeDirector === 2;
+    if (coupled && !f.managed) throw Error('Unexpected autopilot authority.');
+    if (coupled ? !!(flags & 8) || !(flags & 16) : !(flags & 8) || !!(flags & 16))
+      throw Error('Simulator input ownership mismatch.');
     if (o) {
       const features = t.routeFeatures ?? 0;
       if ((o.count && !(features & 1)) || (o.ground && !(features & 4)) || (f.managed && !(features & 2)))
@@ -137,8 +150,15 @@ export class RouteExecution {
       if (t.routeDirector === 4) throw Error('Simulator rejected the flight plan.');
       if (o.count) {
         const loaded = t.routeLoaded;
-        if (loaded == null || loaded < 0 || loaded > o.count || (!this.loading && loaded !== o.count))
+        if (
+          loaded == null ||
+          loaded < this.previousAck ||
+          loaded > o.count ||
+          (!this.loading && loaded !== o.count)
+        )
           throw Error('FMS acknowledgement lost.');
+        this.previousAck = loaded;
+        if (loaded === o.count && !(flags & 2)) throw Error('FMS readback verification lost.');
         if (loaded < o.count) {
           if (this.elapsed > 35 || t.onGround !== 1 || (t.groundSpeedKnots ?? 9) > 4)
             throw Error('FMS transfer interrupted.');
@@ -175,10 +195,42 @@ export class RouteExecution {
     this.inputs = { ...f.inputs };
     this.progress = { ...p, elapsed: this.elapsed, guidance: 'Feedback control', fmsCount: this.fms.length };
     if (o && f.managed) {
-      const coupled = t.routeDirector === 1 || t.routeDirector === 2;
+      const confirmed =
+        t.routeDirector === 2 &&
+        t.autopilotServosOn === 1 &&
+        t.autothrottleOn === 1 &&
+        t.routeNavBits === 7 &&
+        (t.routeVertical === 1 || t.routeVertical === 2);
+      if (t.routeDirector == null) throw Error('Native guidance feedback missing.');
+      if (t.routeDirector === 3)
+        this.released ||= [
+          'Native guidance unavailable',
+          'Capture timed out',
+          'Mode capture lost',
+          'Active FMS fix changed',
+          'Native guidance window closed',
+        ][t.routeRelease ?? 0];
+      if (t.routeDirector === 2 && !confirmed) this.released ||= 'Conflicting guidance readback';
+      if (coupled && this.hadAP && t.routeLeg != null && t.routeLeg < this.lastLeg)
+        this.released ||= 'Active leg reversed';
+      if (coupled) this.lastLeg = t.routeLeg ?? 0;
+      this.waiting = o.engage && !confirmed ? this.waiting + dt : 0;
+      if (this.waiting > 5) this.released ||= 'No native capture acknowledgement';
+      if (this.hadAP && !coupled && o.engage) this.released ||= 'Director released by simulator';
+      this.releasing = coupled && !o.engage ? this.releasing + dt : 0;
+      if (this.releasing > 0.65) throw Error('Native autopilot did not release. Check simulator controls.');
       if (coupled && !o.engage && !this.hadAP) throw Error('Unexpected autopilot authority.');
       if (coupled) this.hadAP = true;
-      if (coupled && (t.routeLeg == null || t.routeLeg < 1 || t.routeLeg > o.count)) this.released = true;
+      if (coupled && (t.routeLeg == null || t.routeLeg < 2 || t.routeLeg > o.count))
+        this.released ||= 'Invalid active FMS leg';
+      if (
+        coupled &&
+        t.routeLeg &&
+        this.fms[t.routeLeg - 1] &&
+        (this.fms[t.routeLeg - 1].distance < p.distanceM - 1500 ||
+          (this.fms[t.routeLeg - 2]?.distance ?? 0) > p.distanceM + 4500)
+      )
+        this.released ||= 'Active leg outside the route corridor';
       const outside =
         Math.abs(p.lateralM) > 900 ||
         Math.abs(p.verticalM) > 450 ||
@@ -192,7 +244,8 @@ export class RouteExecution {
         p.remainingM > 42000 &&
         !p.attempts &&
         p.stage !== 'Route rejoin';
-      if (t.routeDirector === 3 || this.deviationSeconds > 2 || (this.hadAP && !window)) this.released = true;
+      if (this.deviationSeconds > 2) this.released ||= 'Sustained tracking deviation';
+      if (this.hadAP && !window) this.released ||= 'End of native guidance window';
       o.engage = !this.released && window && (!outside || coupled);
       o.index = this.fms.findIndex((fix) => fix.distance > p.distanceM + 450);
       if (o.index < 1) o.index = o.count - 1;
@@ -201,22 +254,43 @@ export class RouteExecution {
       const next = f.path.sample(p.distanceM + Math.max(10000, p.actual.speedMps * 100));
       o.selected = clip(Math.round(next.mslM / 0.3048 / 100) * 100, 0, 45000);
       this.progress.apRequested = o.engage;
+      this.progress.releaseReason = this.released || undefined;
       this.progress.guidance =
-        t.routeDirector === 2
-          ? 'Native autopilot'
-          : t.routeDirector === 1
-            ? 'Awaiting capture'
-            : this.released
-              ? 'Feedback control · AP released'
-              : o.engage
-                ? 'Requesting native AP'
-                : 'Feedback control';
+        coupled && this.released
+          ? 'Releasing native autopilot'
+          : confirmed
+            ? 'Native autopilot'
+            : t.routeDirector === 1
+              ? 'Awaiting capture'
+              : this.released
+                ? 'Feedback control · AP released'
+                : o.engage
+                  ? 'Requesting native AP'
+                  : 'Feedback control';
     }
     if (this.surface && p.stage === 'Rollout') {
-      const exit = this.surface.inbound.nodes[0],
-        a = f.plan.arrival;
-      const gap = offset(a, exit, a.course).along - offset(a, p.actual, a.course).along;
-      const speed = p.actual.speedMps;
+      const a = f.plan.arrival,
+        speed = p.actual.speedMps;
+      const station = offset(a, p.actual, a.course).along;
+      const distanceTo = (leg: SurfacePlan['inbound']) => offset(a, leg.nodes[0], a.course).along - station;
+      this.chosenExit ??= this.surface.inbound;
+      let gap = distanceTo(this.chosenExit);
+      // Reserve wheel braking distance and a turn-in margin before committing.
+      const braking = Math.max(0, (speed * speed - 16) / 8) + (speed > 8 ? 20 : 0);
+      if ((gap < -10 || (speed > 8 && gap < braking)) && this.surface.alternatives) {
+        const later = this.surface.alternatives.find(
+          (leg) => distanceTo(leg) > Math.max(gap + 20, braking + 30),
+        );
+        if (later) {
+          this.chosenExit = later;
+          gap = distanceTo(later);
+          this.exitChange = 'Later exit · ' + (later.via[0] || 'unnamed') + ' → ' + later.gate;
+        }
+      }
+      this.progress.brakingMargin = gap - braking;
+      this.exitTime += dt;
+      if (this.exitTime > 360) throw Error('Runway exit tracking timed out.');
+      if (!p.actual.ground) throw Error('Runway contact lost during deceleration.');
       if (gap < -10 || (gap < 22 && speed > 8)) throw Error('Taxi exit missed. Stopping the session.');
       if (speed < 7) {
         this.inputs.spoiler = 0;
@@ -229,13 +303,22 @@ export class RouteExecution {
       this.progress.stage = 'Rollout · taxi exit';
       if (gap < 16 && speed <= 6) {
         this.inbound = true;
-        this.driver = new SurfaceDriver(this.surface.inbound, false);
+        this.driver = new SurfaceDriver(this.chosenExit, false);
       }
     } else this.finished = f.finished;
     return target;
   }
+  get gate() {
+    return this.chosenExit?.gate ?? this.surface?.inbound.gate;
+  }
   update(t: FlightTelemetry, dt: number) {
     const target = this.next(t, clip(dt, 0, 0.2));
+    this.progress!.clearanceM = t.routeClearance ?? undefined;
+    this.progress!.exitChange = this.exitChange;
+    if (this.driver) {
+      this.progress!.targetGroundKt = this.driver.speed * 1.94384449;
+      this.progress!.nextTaxi = 'Node ' + (this.driver.index + 1) + ' / ' + this.driver.leg.nodes.length;
+    }
     if (t.fuelWeightKg != null) {
       this.fuel ??= t.fuelWeightKg;
       this.progress!.fuelUsed = this.fuel - t.fuelWeightKg;

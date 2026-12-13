@@ -228,6 +228,7 @@ describe('Historical replay', () => {
     };
     Object.assign(sim.telemetry, {
       routeCapability: 2,
+      routeChecks: 17,
       autopilotServosOn: 0,
       autothrottleOn: 0,
       onGround: 1,
@@ -255,7 +256,7 @@ describe('Historical replay', () => {
     expect(session.fly(owner, request)).toBe('');
     const start = Date.now();
     Object.assign(sim.livePlugin!, { session: start, state: 'tracking' });
-    Object.assign(sim.telemetry, { routeActive: 1, nativePathIssuedMs: start });
+    Object.assign(sim.telemetry, { routeActive: 1, routeChecks:9, nativePathIssuedMs: start });
     tick(50);
     expect(session.status(owner).replay?.progress?.stage).toBe('Preparing');
     expect(session.reference(sim)?.mode).toBe('physics');
@@ -266,6 +267,8 @@ describe('Historical replay', () => {
     });
     tick(500);
     expect(session.status(owner).message).toMatch(/feedback lost/);
+    expect(session.status(owner).evidence).toMatchObject({completed:false,stopConfirmed:false,samples:1});
+    expect(session.status({}).evidence).toBeUndefined();
     expect(liveFrame).toHaveBeenLastCalledWith(start, Date.now(), null);
   });
   it('holds for scenery and pause, checks ownership, seeks, scales time and stops at the end', async () => {

@@ -2,6 +2,9 @@
 // This is a deliberately simple point-mass test plant with lagged pitch and
 // roll. It ignores terrain, trim, systems logic and real aircraft performance.
 // The plant reads controls only. No simulator connection or flight path writes.
+const { spawnSync } = require('node:child_process');
+const { FlightAudit } = require('../apps/server/dist/live-flight/evidence');
+const { encodeRoute } = require('../apps/server/dist/native/native-protocol');
 const { join } = require('node:path');
 const folder = process.env.XMC_HISTORY_DIR || join(__dirname, '../flight-history');
 const { RoutePilot, station, offset } = require('../apps/server/dist/live-flight/route');
@@ -66,7 +69,9 @@ function simulate({ points, info }) {
         }
       : undefined;
   const pilot = new RouteExecution(flight, buildFms(flight.path), surface);
+  const audit = new FlightAudit(pilot, info.callsign, 100000);
   const start = pilot.start;
+  const frames = [];
   const stages = new Set();
   const range = (r) =>
     Math.hypot((lat - r.lat) * 111195, (((lon - r.lon + 540) % 360) - 180) * 111195 * Math.cos(lat * rad));
@@ -114,6 +119,7 @@ function simulate({ points, info }) {
       routeFeatures: 7,
       routeLoaded: Math.min(i, pilot.fms.length),
       routeDirector: 0,
+      routeChecks: 9 | (i >= pilot.fms.length ? 2 : 0) | (pilot.ops.park ? 4 : 0),
       grossWeightKg: 65000,
       indicatedAirspeedKnots: Math.max(0, ias),
       trueAirspeedKnots: Math.abs(v) * kt,
@@ -150,17 +156,40 @@ function simulate({ points, info }) {
         requested = flight.goAround();
       }
       pilot.update(t, dt);
+      audit.record(t, pilot.progress, 100000 + i * 100, 100000 + i * 100);
     } catch (e) {
       if (pilot.progress) log(i, pilot.progress);
       throw e;
     }
     const u = pilot.inputs,
       p = pilot.progress;
+    if (process.env.NATIVE_ROUTE_TEST) {
+      const packet = encodeRoute('OfflineRouteCheck123', 100000, 100000 + i * 100, {
+        start,
+        initialize: false,
+        inputs: u,
+        ops: pilot.ops,
+      });
+      frames.push([t.onGround, Math.abs(v), psi, packet.toString()].join(' '));
+    }
     stages.add(p.stage);
     largest = Math.max(largest, Math.abs(p.lateralM));
     if (process.env.DETAIL && (p.stage !== previous || i % 2000 === 0)) log(i, p);
     previous = p.stage;
     if (pilot.finished) {
+      const report = audit.end(100000 + i * 100, 'Offline test');
+      if (
+        !report.completed ||
+        !report.touchdown ||
+        !report.verified ||
+        report.stopConfirmed ||
+        report.parking !== !!surface ||
+        report.nativeSeconds !== 0 ||
+        report.touchdown.intervalMs !== 100 ||
+        !report.gaps.includes('No airborne scenery probes') ||
+        (process.env.GO_AROUND === '1' && report.approachCount < 2)
+      )
+        throw Error('Incomplete or incorrectly credited flight evidence');
       if (
         !touch ||
         touch.along < 0 ||
@@ -170,7 +199,14 @@ function simulate({ points, info }) {
         v >= 1
       )
         throw Error('Invalid final state');
-      if (process.env.GO_AROUND === '1' && (!requested || !flight.progress?.attempts))
+      if (
+        process.env.GO_AROUND === '1' &&
+        (!requested ||
+          !flight.progress?.attempts ||
+          ['Go-around', 'Crosswind', 'Downwind', 'Base', 'Final intercept', 'Flare', 'Rollout'].some(
+            (s) => !stages.has(s) && !(s === 'Rollout' && stages.has('Rollout · taxi exit')),
+          ))
+      )
         throw Error('Expected a completed circuit');
       if (
         surface &&
@@ -180,7 +216,25 @@ function simulate({ points, info }) {
           ))
       )
         throw Error('Missing gate evidence');
-      return { elapsed: i * dt, touch, largest, retries: flight.progress?.attempts, parked: pilot.ops.park };
+      if (process.env.NATIVE_ROUTE_TEST) {
+        const run = spawnSync(process.env.NATIVE_ROUTE_TEST, ['--route-stream'], {
+          input: frames.join('\n') + '\n',
+          encoding: 'utf8',
+          timeout: 120000,
+        });
+        if (run.status !== 0 || Number(run.stdout) !== frames.length)
+          throw Error(
+            'Native command replay failed. ' + (run.error?.message || run.stderr || run.signal || run.status),
+          );
+      }
+      return {
+        nativeFrames: frames.length || undefined,
+        elapsed: i * dt,
+        touch,
+        largest,
+        retries: flight.progress?.attempts,
+        parked: pilot.ops.park,
+      };
     }
     q += dt * (12 * u.pitch - 2 * q - 0.05 * theta);
     theta += dt * q;

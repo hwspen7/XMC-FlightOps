@@ -36,6 +36,7 @@ const dt = 0.1,
 function telemetry(): FlightTelemetry {
   return {
     ...emptyTelemetry(),
+    routeChecks: 9,
     latitudeDegrees: 0,
     longitudeDegrees: 55 / 111195,
     groundSpeedKnots: 0,
@@ -300,6 +301,7 @@ describe('Managed route execution', () => {
     expect(packet[2]).toBe('OPS');
     expect(packet).toHaveLength(30);
     t.routeLoaded = fixes.length;
+    t.routeChecks = 11;
     e.update(t, dt);
     expect(e.progress!.stage).toBe('Preparing');
     t.routeLoaded = 0;
@@ -309,7 +311,14 @@ describe('Managed route execution', () => {
     const pilot = new RoutePilot(path, plan, true),
       fixes = buildFms(pilot.path);
     const e = new RouteExecution(pilot, fixes);
-    const t = { ...telemetry(), routeFeatures: 3, routeLoaded: fixes.length, routeDirector: 0, routeLeg: 2 };
+    const t = {
+      ...telemetry(),
+      routeFeatures: 3,
+      routeLoaded: fixes.length,
+      routeChecks: 11,
+      routeDirector: 0,
+      routeLeg: 2,
+    };
     for (let i = 0; i < 30; i++) e.update(t, dt);
     const air = {
       ...t,
@@ -322,15 +331,24 @@ describe('Managed route execution', () => {
     for (let i = 0; i < 750; i++) {
       air.longitudeDegrees = (60 + 11 * i) / 111195;
       e.update(air, dt);
+      if (e.ops!.engage) break;
     }
     expect(e.ops!.engage).toBe(true);
-    Object.assign(air, { autopilotServosOn: 1, autothrottleOn: 1, routeDirector: 2, routeNavBits: 7 });
+    Object.assign(air, {
+      autopilotServosOn: 1,
+      autothrottleOn: 1,
+      routeDirector: 2,
+      routeNavBits: 7,
+      routeVertical: 1,
+      routeChecks: 19,
+      routeLeg: e.ops!.index + 1,
+    });
     e.update(air, dt);
     expect(e.progress!.guidance).toBe('Native autopilot');
     air.altitudeFeet = 4000;
-    for (let i = 0; i < 25; i++) e.update(air, dt);
+    for (let i = 0; i < 22; i++) e.update(air, dt);
     expect(e.ops!.engage).toBe(false);
-    expect(() => e.update({ ...air, routeDirector: 0 }, dt)).toThrow(/autopilot/);
+    expect(() => e.update({ ...air, routeDirector: 0, routeChecks: 11 }, dt)).toThrow(/autopilot/);
   });
   it('keeps the virtual tug and simulator state separate from malformed messages', () => {
     const prefix =
@@ -370,5 +388,122 @@ describe('Managed route execution', () => {
     expect(weak.progress!.stage).toBe('Go-around');
     expect(weak.goAround()).toBe(false);
     expect(weak.inputs.spoiler).toBe(0);
+  });
+});
+
+describe('Simulator verification and interruptions', () => {
+  it('requires consistent path ownership, FMS readback and monotone transfer', () => {
+    const flight = new RoutePilot(path, plan);
+    const fixes = buildFms(flight.path);
+    const e = new RouteExecution(flight, fixes);
+    const t = { ...telemetry(), routeFeatures: 7, routeLoaded: 1 };
+    expect(() => e.update({ ...t, routeChecks: 8 }, dt)).toThrow(/path override/);
+    expect(() => e.update({ ...t, routeChecks: 25 }, dt)).toThrow(/ownership/);
+    e.update(t, dt);
+    expect(() => e.update({ ...t, routeLoaded: 0 }, dt)).toThrow(/acknowledgement/);
+    expect(() => e.update({ ...t, routeLoaded: fixes.length }, dt)).toThrow(/readback/);
+  });
+  it('rejects malformed verification and terrain fields', () => {
+    const prefix = 'XMT1|token|armed=0|';
+    for (const field of [
+      'routeVertical=4',
+      'routeChecks=32',
+      'routeClearance=-9999',
+      'routeRelease=5',
+      'routeChecks=3.1',
+    ]) {
+      expect(parseNativeTelemetry(Buffer.from(prefix + field), 'token')).toBeNull();
+    }
+    expect(
+      parseNativeTelemetry(
+        Buffer.from(prefix + 'routeVertical=3|routeChecks=11|routeClearance=-25|routeRelease=2'),
+        'token',
+      )?.values.routeClearance,
+    ).toBe(-25);
+  });
+  it('requires a sustained parking brake readback before parking', () => {
+    const leg = { nodes: [station(runway, 0), station(runway, 20)], heading: 90, gate: 'Test', via: [] };
+    const atGate = { ...path[0], ...leg.nodes[1], speedMps: 0, heading: 90 };
+    for (const brake of [false, true]) {
+      const d = new SurfaceDriver(leg, false);
+      for (let i = 0; i < 20; i++) d.step(telemetry(), atGate, dt);
+      expect(d.done).toBe(false);
+      expect(d.park).toBe(true);
+      if (!brake) {
+        expect(() => {
+          for (let i = 0; i < 50; i++) d.step(telemetry(), atGate, dt);
+        }).toThrow(/Parking brake/);
+      } else {
+        for (let i = 0; i < 8; i++) d.step({ ...telemetry(), routeChecks: 13 }, atGate, dt);
+        expect(d.done).toBe(true);
+        expect(d.stage).toBe('Parked');
+      }
+    }
+  });
+  it('uses later directed exits when the first exit cannot be reached at taxi speed', () => {
+    const a = plan.arrival;
+    const inbound = (x: number) => ({
+      gate: 'A' + x,
+      heading: 90,
+      nodes: [station(a, x), station(a, x + 55)],
+      via: ['Alpha'],
+    });
+    const surface = { inbound: inbound(1400), outbound: inbound(0), alternatives: [inbound(2190)] };
+    const f = new RoutePilot(path, plan);
+    // Enter the rollout transition with an already completed outbound taxi.
+    const e = new RouteExecution(f, [], surface);
+    Object.assign(e, { driver: undefined });
+    const p = { ...path[0], ...station(a, 1290), speedMps: 45 };
+    Object.assign(f, { update: () => p, progress: { stage: 'Rollout', actual: p } });
+    e.update({ ...telemetry(), routeFeatures: 4 }, dt);
+    expect(e.gate).toBe('A2190');
+    expect(e.progress?.exitChange).toContain('Alpha');
+    expect(e.progress?.brakingMargin).toBeGreaterThan(400);
+  });
+  function climbing() {
+    const f = new RoutePilot(path, plan);
+    const t = telemetry();
+    for (let i = 0; i < 35; i++) f.update(t, dt);
+    Object.assign(t, {
+      onGround: 0,
+      altitudeFeet: 550,
+      aglFeet: 550,
+      indicatedAirspeedKnots: 155,
+      groundSpeedKnots: 155,
+    });
+    return { f, t };
+  }
+  it('rejects a sustained projected terrain conflict outside final', () => {
+    const { f, t } = climbing();
+    f.update({ ...t, routeClearance: 4 }, dt);
+    f.update({ ...t, routeClearance: null }, dt);
+    expect(() => {
+      for (let i = 0; i < 5; i++) f.update({ ...t, routeClearance: -8 }, dt);
+    }).toThrow(/terrain/);
+  });
+  it('commands recovery for an early terrain intersection on final', () => {
+    const { f, t } = climbing();
+    for (let i = 0; i < 6800; i++) {
+      t.longitudeDegrees = (55 + i * 8) / 111195;
+      f.update(t, dt);
+    }
+    expect(f.progress!.stage).toBe('Final approach');
+    for (let i = 0; i < 4; i++) f.update({ ...t, routeClearance: 0 }, dt);
+    expect(f.progress!.recovery).toMatch(/terrain/);
+    expect(f.progress!.stage).toBe('Go-around');
+    expect(f.progress!.remainingM).toBeGreaterThan(50000);
+    expect(f.goAround()).toBe(false);
+  });
+  it('orders automatic recovery when landing configuration is absent', () => {
+    const { f, t } = climbing();
+    t.flapDeployRatio = 0;
+    for (let i = 0; i < 7500 && !f.progress?.attempts; i++) {
+      const x = 55 + i * 8;
+      t.longitudeDegrees = x / 111195;
+      t.altitudeFeet = t.aglFeet = (15 + (60000 - x) * 0.0524) / 0.3048;
+      f.update(t, dt);
+    }
+    expect(f.progress?.recovery).toContain('Flaps');
+    expect(f.progress?.stage).toBe('Go-around');
   });
 });

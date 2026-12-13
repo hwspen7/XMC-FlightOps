@@ -95,6 +95,36 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
         XPLMPlaceUserAtLocation(f.lat,f.lon,float(f.msl),float(f.track),float(f.speed));
     }
 }
+std::string LiveFlight::operations() const {
+    const bool active=physics();
+    const int flags=(override_value()==0?1:0) | route_.checks();
+    return route_.telemetry(active)+"|routeChecks="+std::to_string(flags)+
+        (active && clearance_!=-9999?"|routeClearance="+std::to_string(clearance_):"");
+}
+
+// Sparse scenery probes along the current velocity vector. Never write the
+// position. A missing sample invalidates the entire look-ahead interval.
+void LiveFlight::sample_terrain(Clock::time_point now) {
+    if(now-sampled_<std::chrono::milliseconds(200))return;
+    sampled_=now;
+    clearance_=-9999;
+    const double vx=XPLMGetDataf(refs_[3]),vy=XPLMGetDataf(refs_[4]),vz=XPLMGetDataf(refs_[5]);
+    if(!std::isfinite(vx+vy+vz) || std::hypot(vx,vz)<35)return;
+    if(!probe_)probe_=XPLMCreateProbe(xplm_ProbeY);
+    if(!probe_)return;
+    const double x=XPLMGetDatad(refs_[0]),y=XPLMGetDatad(refs_[1]),z=XPLMGetDatad(refs_[2]);
+    if(!std::isfinite(x+y+z))return;
+    double lowest=30000;
+    for(int seconds=2;seconds<=12;seconds+=2){
+        XPLMProbeInfo_t info{};
+        info.structSize=sizeof(info);
+        if(XPLMProbeTerrainXYZ(probe_,float(x+seconds*vx),float(y+6000),float(z+seconds*vz),&info)
+           !=xplm_ProbeHitTerrain || !std::isfinite(info.locationY))return;
+        lowest=std::min(lowest,y+seconds*vy-info.locationY);
+    }
+    clearance_=int(std::floor(std::clamp(lowest,-9000.,30000.)));
+}
+
 void LiveFlight::tick(Clock::time_point now) {
     using namespace std::chrono;
     if (!active()) return;
@@ -109,13 +139,14 @@ void LiveFlight::tick(Clock::time_point now) {
             const double north=XPLMGetDatad(latitude_)-frame_.lat;
             const double east=std::remainder(XPLMGetDatad(longitude_)-frame_.lon,360.)*std::cos(rad*frame_.lat);
             if (!player_is_b738() || XPLMGetDatai(paused_) || now-received_>milliseconds(350) ||
-                std::hypot(north,east)>.004 || !route_.aligned(frame_)) return;
+                std::hypot(north,east)>(frame_.ops.ground ? 8./111195. : .004) || !route_.aligned(frame_)) return;
             if (!route_.acquire()) return stop(true);
             owned_=true;
             placing_=false;
         }
         if (!player_is_b738() || XPLMGetDatai(paused_) || now-received_>milliseconds(500) ||
-            !weather_.apply(frame_,now) || !route_.apply(frame_,now)) stop(true);
+            !weather_.apply(frame_,now) || !route_.apply(frame_,now)) return stop(true);
+        sample_terrain(now);
         return;
     }
     if (!player_is_b738() || XPLMGetDatai(paused_)) return stop(true);
@@ -190,6 +221,7 @@ void LiveFlight::stop(bool failed) {
     weather_.restore();
     if (frame_.physics) route_.release(player_is_b738());
     else cockpit_.restore(owned_ && player_is_b738() && override_value()==1);
+    clearance_=-9999;sampled_={};
     if (probe_) { XPLMDestroyProbe(probe_); probe_=nullptr; }
     if (!frame_.physics && owned_ && override_value()==1) {
         int zero=0;

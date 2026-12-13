@@ -1,4 +1,4 @@
-import { PhysicsPanel, PhysicsReadout } from './PhysicsPanel';
+import { FlightResult, PhysicsPanel, PhysicsReadout } from './PhysicsPanel';
 import { FlightCatalog } from './FlightCatalog';
 import { FlightReview, SystemsPanel, RouteProfile } from './FlightReview';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -417,7 +417,8 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
           {weather && !sim.livePlugin?.weather && (
             <p role="alert">Weather controls unavailable. Check the plugin or use simulator weather.</p>
           )}
-          {live?.message && <p role="alert">{live.message}</p>}
+          {live?.evidence && !busy && <FlightResult report={live.evidence} />}
+          {!live?.evidence && live?.message && <p role="alert">{live.message}</p>}
           {notice && <p role="alert">{notice.message}</p>}
           {active && (
             <p>

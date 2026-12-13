@@ -16,7 +16,7 @@ class FlightManagement {
     using Clock=std::chrono::steady_clock;
     struct Waypoint {float lat,lon;int feet;};
     std::array<Waypoint,96> fixes_{};
-    int loaded_{}, director_{};
+    int loaded_{}, director_{}, reason_{}, audit_{};
     bool ready_{}, tug_{}, programmed_{};
     Clock::time_point requested_{};
     XPLMCommandRef gpss_{};
@@ -52,14 +52,27 @@ public:
         tug_=force_ && moment_ && attached_;
     }
     bool begin(const LiveFrame::Operations& o) {
-        loaded_=director_=0;
+        loaded_=director_=reason_=audit_=0;
         programmed_=false;
         return !o.engage && !o.index && !o.tow && !o.moment && !o.park && (!o.ground || tug_);
     }
     bool load(const LiveFrame::Operations& o,bool stationary){
-        if(!o.count || programmed_) return true;
+        if(!o.count) return true;
+        if(programmed_){
+            // Audit every entry in rotation, including the route ahead of the active leg.
+            if(XPLMCountFMSEntries()!=loaded_ || !matches(audit_)){
+                disconnect(true);
+                programmed_=false; director_=4; return false;
+            }
+            audit_=(audit_+1)%loaded_;
+            return true;
+        }
         if(!stationary || o.engage || o.tow || o.moment) return false;
-        if(o.index!=loaded_) return o.index<loaded_;
+        if(o.index!=loaded_){
+            if(o.index<0 || o.index>=loaded_)return false;
+            const auto& seen=fixes_[o.index];
+            return seen.lat==float(o.lat) && seen.lon==float(o.lon) && seen.feet==o.altitude;
+        }
         fixes_[loaded_++]={float(o.lat),float(o.lon),o.altitude};
         if(loaded_<o.count) return true;
         const auto original=XPLMCountFMSEntries();
@@ -74,23 +87,34 @@ public:
         if(!programmed_){director_=4;return false;}
         XPLMSetDisplayedFMSEntry(1);
         XPLMSetDestinationFMSEntry(1);
+        if(XPLMGetDestinationFMSEntry()!=1){programmed_=false;director_=4;return false;}
         return true;
+    }
+    bool confirmed() const { return programmed_; }
+    int vertical() const {
+        if(!ready_)return 0;
+        if(XPLMGetDatai(vnav_)){
+            if(XPLMGetDatai(path_)==2)return 1;
+            if(XPLMGetDatai(vs_)==2)return 2;
+        }
+        return hold_ && XPLMGetDatai(hold_)==2 ? 3 : 0;
     }
     bool coupled() const {return director_==1 || director_==2;}
     int bits(bool throttle) const {
         if(!ready_)return 0;
         return (XPLMGetDatai(gps_)==2?1:0) |
-            (XPLMGetDatai(vnav_) && (XPLMGetDatai(vs_)==2 || XPLMGetDatai(path_)==2 || (hold_ && XPLMGetDatai(hold_)==2))?2:0) |
+            ((vertical()==1 || vertical()==2)?2:0) |
             (throttle?4:0);
     }
     void forget() {
-        programmed_=false;loaded_=director_=0;
+        programmed_=false;loaded_=director_=reason_=audit_=0;
     }
     void disconnect(bool failed) {
         if(!coupled())return;
         XPLMSetDatai(vnav_,0);
         XPLMSetDatai(fd_,0);
         XPLMSetDatai(at_,-1);
+        if(failed && !reason_)reason_=4;
         director_=failed?3:0;
     }
     bool requestable(const LiveFrame::Operations& o,bool ground) const {
@@ -106,6 +130,7 @@ public:
         }
         const auto leg=XPLMGetDestinationFMSEntry();
         if(leg<0 || leg>=loaded_ || (!coupled() && leg!=o.index) || XPLMCountFMSEntries()!=loaded_ || !matches(leg)){
+            reason_=3;
             if(coupled())disconnect(true);
             director_=3;return;
         }
@@ -121,8 +146,12 @@ public:
             return;
         }
         if(servos && bits(throttle)==7)director_=2;
-        else if(director_==2 || now-requested_>std::chrono::seconds(4))disconnect(true);
+        else if(director_==2 || now-requested_>std::chrono::seconds(4)){
+            reason_=director_==2 ? 2 : 1;
+            disconnect(true);
+        }
     }
+    bool attached() const {return attached_ && XPLMGetDatai(attached_);}
     bool tow(const LiveFrame::Operations& o,bool ground,float speed) const {
         if(!o.tow && !o.moment)return true;
         if(!tug_ || !ground || speed>3.5f || XPLMGetDatai(attached_))return false;
@@ -136,6 +165,8 @@ public:
             "|routeLoaded="+std::to_string(active?loaded_:0)+
             "|routeDirector="+std::to_string(active?director_:0)+
             "|routeNavBits="+std::to_string(active?bits(throttle):0)+
+            "|routeVertical="+std::to_string(active?vertical():0)+
+            "|routeRelease="+std::to_string(active?reason_:0)+
             "|routeLeg="+std::to_string(leg>=0 && leg<loaded_?leg+1:0);
     }
 };

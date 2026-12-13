@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { PlaneTakeoff } from 'lucide-react';
-import type { FlightLeg, SimulatorStatus, RouteProgress } from '@xplane/shared';
+import type { FlightEvidence, FlightLeg, SimulatorStatus, RouteProgress } from '@xplane/shared';
 
 const n = (v?: number | null, digits = 0) => (v == null ? '—' : v.toFixed(digits));
 const percent = (v?: number | null) => (v == null ? '—' : n(v * 100) + '%');
@@ -26,13 +26,20 @@ export function PhysicsPanel({
   const t = sim.telemetry,
     plan = leg.plan;
   const initialize = t.routeCapability === 2 && setup;
-  const issue = !t.routeCapability
-    ? 'Install the current plugin and connect X-Plane.'
-    : t.autopilotServosOn !== 0 || t.autothrottleOn !== 0
-      ? 'Check telemetry. Turn off autopilot and autothrottle.'
-      : !initialize && (t.onGround !== 1 || (t.groundSpeedKnots ?? 4) >= 4)
-        ? 'Stop on the departure runway.'
-        : '';
+  const issue =
+    t.routeChecks == null
+      ? 'Update the simulator plugin to enable flight verification.'
+      : (t.routeChecks & 25) !== 17
+        ? 'Check simulator input and flight path overrides.'
+        : !t.routeCapability
+          ? 'Install the current plugin and connect X-Plane.'
+          : t.autopilotServosOn !== 0 || t.autothrottleOn !== 0
+            ? 'Check telemetry. Turn off autopilot and autothrottle.'
+            : !initialize && (t.onGround !== 1 || (t.groundSpeedKnots ?? 4) >= 4)
+              ? ground
+                ? 'Stop at the departure gate.'
+                : 'Stop on the departure runway.'
+              : '';
   return (
     <div className="xlf-physics">
       <h2>Physics flight</h2>
@@ -119,6 +126,9 @@ export function PhysicsPanel({
                   </div>
                 ))}
                 <footer>
+                  {taxi.alternatives?.length
+                    ? taxi.alternatives.length + ' later exit options. '
+                    : 'No alternate exit found. '}
                   Estimated gates from local scenery. Check taxi paths and clear traffic before starting.
                 </footer>
               </div>
@@ -187,6 +197,15 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
             FMS · {t.routeLoaded ?? 0}/{p.fmsCount} fixes · Active leg {t.routeLeg || '—'}
           </span>
         )}
+        {p.approachChecks && <span role="alert">Approach · {p.approachChecks.join(' · ')}</span>}
+        {p.releaseReason && <span>AP release · {p.releaseReason}</span>}
+        {p.exitChange && <span>{p.exitChange}</span>}
+        {p.nextTaxi && (
+          <span>
+            {p.nextTaxi} · Target {n(p.targetGroundKt, 1)} kt
+          </span>
+        )}
+        {p.brakingMargin != null && <span>Exit braking margin · {n(p.brakingMargin)} m</span>}
         {p.recovery && <span role="alert">Approach retry · {p.recovery}</span>}
       </div>
       <progress aria-label="Route progress" max={p.distanceM + p.remainingM} value={p.distanceM} />
@@ -196,7 +215,22 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
             'Flight control',
             [
               ['LNAV', mode(1)],
-              ['VNAV', mode(2)],
+              [
+                'Vertical mode',
+                t.routeVertical === 3
+                  ? 'Altitude hold'
+                  : t.routeVertical === 1
+                    ? 'VNAV path'
+                    : t.routeVertical === 2
+                      ? 'VNAV speed'
+                      : p.apRequested
+                        ? 'Requested'
+                        : 'Off',
+              ],
+              ['FMS verified', !p.fmsCount ? '—' : (t.routeChecks ?? 0) & 2 ? 'Yes' : 'Pending'],
+              ['Path override', t.routeChecks == null ? '—' : t.routeChecks & 1 ? 'Off' : 'Conflict'],
+              ['Parking brake', t.routeChecks == null ? '—' : t.routeChecks & 4 ? 'Set' : 'Released'],
+              ['Projected clearance · m', n(p.clearanceM)],
               ['Autothrottle', bits & 4 ? 'Active' : mode(4)],
               ['AP servos', t.autopilotServosOn === 1 ? 'On' : 'Off'],
               ['Peak thrust · kN', n(p.maxThrust, 1)],
@@ -262,9 +296,72 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
         </div>
       ))}
       <footer>
-        Positive cross track is right of course. Positive vertical error means below guidance. The profile and
-        landing review describe the archive.
+        Clearance samples the next 12 seconds along the current velocity vector. Terrain samples can be
+        unavailable and exclude traffic. Negative target ground speed indicates pushback. Positive cross track
+        is right of course. Positive vertical error means below guidance. The profile and landing review
+        describe the archive.
       </footer>
     </div>
+  );
+}
+
+export function FlightResult({ report: r }: { report: FlightEvidence }) {
+  function download() {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: 'application/json' }));
+    a.download = 'flight-' + r.session + '.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  return (
+    <section className="xlf-physics xlf-report" aria-label="Last flight report">
+      <small>LAST PHYSICS FLIGHT · {r.callsign}</small>
+      <h2>
+        {!r.completed
+          ? 'Interrupted'
+          : !r.stopConfirmed || r.gaps.length
+            ? 'Completed · review needed'
+            : 'Completed'}
+      </h2>
+      <p>
+        {r.departure} → {r.arrival}
+      </p>
+      <p>{r.message}</p>
+      <b>{r.stopConfirmed ? 'Pause and control release verified' : 'Pause or release unconfirmed'}</b>
+      <details>
+        <summary>
+          {r.samples} samples · {r.stages.length} stage changes
+        </summary>
+        <p>
+          Peak acknowledgement age {r.maxAckMs} ms · {r.terrainSamples} airborne frames with terrain data
+        </p>
+        <p>
+          FMS {!r.fmsExpected ? 'off' : r.verified ? 'verified' : 'unverified'} · Native AP{' '}
+          {r.nativeSeconds.toFixed(1)} s {r.nativeRelease && ' · ' + r.nativeRelease}
+        </p>
+        <p>
+          {r.approachCount} final approaches{' '}
+          {r.ground && (r.parking ? ' · Parking verified' : ' · Parking unconfirmed')}
+        </p>
+        {r.touchdown && (
+          <p>
+            First ground sample {n(r.touchdown.along)} m past threshold, {n(r.touchdown.lateral, 1)} m signed
+            offset · last airborne VS {n(r.touchdown.sinkFpm)} fpm · {r.touchdown.intervalMs} ms contact
+            bracket
+          </p>
+        )}
+        <ol>
+          {r.stages.map((s, i) => (
+            <li key={i}>
+              {(s.time / 1000).toFixed(1)} s · {s.name}
+            </li>
+          ))}
+        </ol>
+      </details>
+      {r.gaps.length > 0 && <p role="alert">{r.gaps.join(' · ')}</p>}
+      <button type="button" onClick={download}>
+        Download flight report
+      </button>
+    </section>
   );
 }
