@@ -169,6 +169,10 @@ export function parseNativeTelemetry(packet: Buffer, token: string, onReject?: (
     if ((key === 'engineRunningLeft' || key === 'engineRunningRight' || key === 'generatorLeftOn' || key === 'generatorRightOn') && parsed !== 0 && parsed !== 1) return reject('invalid-field:' + key);
     (values as Record<string, string | number | null>)[key] = parsed;
   }
+  const expected=values.routeControlExpected,matched=values.routeControlMatched,mismatch=values.routeControlMismatch;
+  if(expected!=null||matched!=null||mismatch!=null){
+    if(expected==null||matched==null||mismatch==null||(matched&mismatch)!==0||((matched|mismatch)&~expected)!==0)return reject('inconsistent-route-control-readback');
+  }
   if(!values.incidentCatalog && ((values.incidentApplied??0)>63 || (values.incidentDirty??0)>63))return reject('invalid-field:incidentCatalog');
   if (fields[2] === 'armed=1' && armError !== null && armError !== 'none') return reject('inconsistent-arm-state');
   const pauseCount = Object.keys(pauseFields).length;
