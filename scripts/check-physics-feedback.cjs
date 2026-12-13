@@ -190,3 +190,29 @@ test('go-around configuration is gated by climb, airspeed and actual deployment'
  assert.equal(goAroundFlap(5,3,.625,2,20,160),3);
  assert.equal(speedEnvelope(170,.25,100,.875,1,null,null).ceiling,162);
 });
+function coupledFixture(CoupledIdentifier,quiet=false){
+ const id=new CoupledIdentifier(),dt=.05,x=[110,0,3,0,0,0];
+ let seed=92813,command=[0,0,0,.5],att=[3,0];
+ const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296*2-1;};
+ for(let i=0;i<12000;i++){
+  const clock=i*dt;
+  if(!quiet){for(let j=0;j<4;j++)if(i%[11,17,23,37][j]===0)command[j]=(j===3?.5:0)+(j===3?.23:.42)*random();
+   if(i%31===0)att[0]=3+4*random();if(i%43===0)att[1]=7*random();}
+  const tas=Math.hypot(x[0],x[1],x[2]),u=command,pitch=att[0],bank=att[1];
+  id.observe({routeSimTimeSec:clock,indicatedAirspeedKnots:220,trueAirspeedKnots:tas*1.94384449,angleOfAttackDegrees:Math.atan2(x[2],x[0])*180/Math.PI,sideslipDegrees:Math.asin(x[1]/tas)*180/Math.PI,
+    grossWeightKg:65000,flapDeployRatio:0,elevatorTrimRatio:0,simJoystickPitchRatio:u[0],simJoystickRollRatio:u[1],rudderRatio:u[2],throttleRatio:u[3],pitchDegrees:pitch,rollDegrees:bank,
+    rollRateDegreesPerSecond:x[3],pitchRateDegreesPerSecond:x[4],yawRateDegreesPerSecond:x[5],gearDeploy0Ratio:0,gearDeploy1Ratio:0,gearDeploy2Ratio:0,onGround:0,aglFeet:5000,routeActive:1,routeChecks:9,autopilotServosOn:0,autothrottleOn:0,routeDirector:0});
+  const d=[-.6*(x[0]-110)+.3*x[2]+5*(u[3]-.5)+.5*u[0]-.15*pitch,-.8*x[1]+.15*x[3]+2*u[2]+.4*u[1]+.04*bank,-.9*(x[2]-3)+.07*x[4]+2*u[0]-.08*pitch,
+    -1.1*x[3]+.12*x[5]+13*u[1]+2*u[2]+.03*bank,-1.3*x[4]+.1*x[2]+16*u[0]+.9*u[1]-.08*pitch,-1.2*x[5]+.18*x[3]+11*u[2]+1.7*u[1]+.08*x[1]];
+  for(let k=0;k<6;k++)x[k]+=dt*d[k];
+ }
+ return id.report();
+}
+
+test('coupled six-state fit requires independent excitation and holdout quality',()=>{
+ const {CoupledIdentifier}=require('../runtime/apps/server/dist/live-flight/coupled-identification.js');
+ const m=coupledFixture(CoupledIdentifier).regimes['clean/180-250/60-72t'];
+ assert.equal(m.status,'observed-fit');assert.ok(m.validation.every(x=>x.r2>.85));
+ assert.ok(Math.abs(m.coefficients[3][8]-13)<2);assert.ok(Math.abs(m.coefficients[3][9]-2)<1);
+ assert.notEqual(coupledFixture(CoupledIdentifier,true).regimes['clean/180-250/60-72t'].status,'observed-fit');
+});

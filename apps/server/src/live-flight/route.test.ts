@@ -1,3 +1,4 @@
+import { CoupledIdentifier } from './coupled-identification';
 import { ResponseIdentifier } from './response-identification';
 import { qualifyLanding } from './landing-qualification';
 import type { FlightQuality } from '@xplane/shared';
@@ -173,7 +174,32 @@ function landingFixture():FlightQuality{
  const p={samples:100,seconds:10,maxPitchRate:2,maxRollRate:3,maxYawRate:1,maxAngularAcceleration:2,maxNormalG:1.1,maxNormalJerkGPerSec:.2,maxPitchTrackingError:1,maxBankTrackingError:1,maxIasError:2,maxGlideErrorM:1,maxLateralM:2,controlReversals:0,continuityBreaks:0};
  return {phases:{'Final approach':{...p},Flare:{...p},Rollout:{...p}},warnings:[],touchdown:{pitchDeg:4,bankDeg:1,headingErrorDeg:1,sinkFpm:-180,normalG:1.2},derotationSource:'wheel contact',derotationSeconds:3,gearEvidence:{layout:{nose:0,left:1,right:2},mainContactSeconds:10,bothMainContactSeconds:10.1,noseContactSeconds:13,bounces:0,continuityBreaks:0,noseFirst:false}};
 }
+function coupledFixture(CoupledIdentifier:typeof import('./coupled-identification').CoupledIdentifier,quiet=false){
+ const id=new CoupledIdentifier(),dt=.05,x=[110,0,3,0,0,0];
+ let seed=92813,command=[0,0,0,.5],att=[3,0];
+ const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296*2-1;};
+ for(let i=0;i<12000;i++){
+  const clock=i*dt;
+  if(!quiet){for(let j=0;j<4;j++)if(i%[11,17,23,37][j]===0)command[j]=(j===3?.5:0)+(j===3?.23:.42)*random();
+   if(i%31===0)att[0]=3+4*random();if(i%43===0)att[1]=7*random();}
+  const tas=Math.hypot(x[0],x[1],x[2]),u=command,pitch=att[0],bank=att[1];
+  id.observe({...emptyTelemetry(),routeSimTimeSec:clock,indicatedAirspeedKnots:220,trueAirspeedKnots:tas*1.94384449,angleOfAttackDegrees:Math.atan2(x[2],x[0])*180/Math.PI,sideslipDegrees:Math.asin(x[1]/tas)*180/Math.PI,
+    grossWeightKg:65000,flapDeployRatio:0,elevatorTrimRatio:0,simJoystickPitchRatio:u[0],simJoystickRollRatio:u[1],rudderRatio:u[2],throttleRatio:u[3],pitchDegrees:pitch,rollDegrees:bank,
+    rollRateDegreesPerSecond:x[3],pitchRateDegreesPerSecond:x[4],yawRateDegreesPerSecond:x[5],gearDeploy0Ratio:0,gearDeploy1Ratio:0,gearDeploy2Ratio:0,onGround:0,aglFeet:5000,routeActive:1,routeChecks:9,autopilotServosOn:0,autothrottleOn:0,routeDirector:0});
+  const d=[-.6*(x[0]-110)+.3*x[2]+5*(u[3]-.5)+.5*u[0]-.15*pitch,-.8*x[1]+.15*x[3]+2*u[2]+.4*u[1]+.04*bank,-.9*(x[2]-3)+.07*x[4]+2*u[0]-.08*pitch,
+    -1.1*x[3]+.12*x[5]+13*u[1]+2*u[2]+.03*bank,-1.3*x[4]+.1*x[2]+16*u[0]+.9*u[1]-.08*pitch,-1.2*x[5]+.18*x[3]+11*u[2]+1.7*u[1]+.08*x[1]];
+  for(let k=0;k<6;k++)x[k]+=dt*d[k];
+ }
+ return id.report();
+}
 describe('Physics flight', () => {
+ it('fits a coupled six-state observational response and rejects unobservable quiet data',()=>{
+  const m=coupledFixture(CoupledIdentifier).regimes['clean/180-250/60-72t'];
+  expect(m.status).toBe('observed-fit');expect(m.validation?.every(x=>(x.r2??0)>.85)).toBe(true);
+  expect(Math.abs(m.coefficients![3][8]-13)).toBeLessThan(2);
+  expect(Math.abs(m.coefficients![3][9]-2)).toBeLessThan(1);
+  expect(coupledFixture(CoupledIdentifier,true).regimes['clean/180-250/60-72t'].status).not.toBe('observed-fit');
+ });
   it('holds go-around configuration until positive climb and verified deployment, then retracts one modeled detent at a time',()=>{
     expect(goAroundFlap(7,3,.875,-1,20,160)).toBe(7);
     expect(goAroundFlap(7,3,.875,2,5,160)).toBe(7);

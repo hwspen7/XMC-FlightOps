@@ -1,3 +1,4 @@
+import { CoupledIdentifier } from './coupled-identification';
 import { qualifyLanding } from './landing-qualification';
 import { ResponseIdentifier } from './response-identification';
 import { gearContact } from './gear-evidence';
@@ -13,6 +14,7 @@ export class FlightAudit {
   private previous?: { at: number; air: boolean; sink: number; native: boolean };
   private lastStage = '';
   private readonly responseIdentifier=new ResponseIdentifier();
+  private readonly coupledIdentifier=new CoupledIdentifier();
   private qualityPrev: { clock:number; stage:string; rates:number[]; g:number|null; axes:number[]; air:boolean; sink:number|null } | undefined;
   private contactClock?:number;
   private wheelPrev?:{clock:number;contact:NonNullable<ReturnType<typeof gearContact>>};
@@ -63,6 +65,7 @@ export class FlightAudit {
       t.autothrottleOn === 1;
     r.samples++;
     this.responseIdentifier.observe(t);
+    this.coupledIdentifier.observe(t);
     const quality=r.flightQuality!;
     const clock=t.routeSimTimeSec, air=!p.actual.ground;
     const rates=[t.pitchRateDegreesPerSecond,t.rollRateDegreesPerSecond,t.yawRateDegreesPerSecond];
@@ -193,6 +196,7 @@ export class FlightAudit {
     if(r.flightQuality) {
       const quality=r.flightQuality;
       quality.responseIdentification=this.responseIdentifier.report();
+      quality.responseIdentification.coupled=this.coupledIdentifier.report();
       quality.landingQualification=qualifyLanding(quality,r.completed);
       if(!quality.touchdown)quality.warnings.push('No continuous touchdown quality bracket');
       if(quality.touchdown && Math.abs(quality.touchdown.sinkFpm)>360)quality.warnings.push('Touchdown sink exceeded project target (360 fpm)');

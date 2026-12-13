@@ -470,7 +470,16 @@ export interface ResponseFit {
   validationRmse?:number;validationR2?:number;minPivot?:number;
   coefficients?:{bias:number;input:number;rate:number;angle:number};
 }
+export interface CoupledFit {
+ status:'insufficient'|'ill-conditioned'|'rejected'|'observed-fit';
+ trainSamples:number;validationSamples:number;trainSeconds:number;validationSeconds:number;
+ minPivot?:number;validation?:{axis:string;rmse:number;r2:number|null}[];coefficients?:number[][];
+}
+export interface CoupledResponse {
+ method:string;predictors:string[];outputs:string[];acceptedPairs:number;rejectedSamples:number;continuityBreaks:number;regimes:Record<string,CoupledFit>;
+}
 export interface ResponseIdentification {
+ coupled?:CoupledResponse;
   method:string;acceptedPairs:number;rejectedSamples:number;continuityBreaks:number;
   regimes:Record<string,{pitch:ResponseFit;roll:ResponseFit;yaw:ResponseFit}>;
 }

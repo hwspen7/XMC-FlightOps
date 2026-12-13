@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 43705,
-      "crc32": "4c5c7296"
+      "bytes": 44323,
+      "crc32": "5bdd595f"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -90,8 +90,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 13377,
-      "crc32": "c5673cf3"
+      "bytes": 13612,
+      "crc32": "3ce01313"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
@@ -316,11 +316,16 @@
       "path": "apps/server/dist/live-flight/landing-qualification.js",
       "bytes": 2489,
       "crc32": "d7d6b8f7"
+    },
+    {
+      "path": "apps/server/dist/live-flight/coupled-identification.js",
+      "bytes": 6121,
+      "crc32": "e433eddf"
     }
   ],
   "nativeSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 7 envelope coordination, staged go-around configuration and stricter landing evidence.",
+  "serverUpdate": "Protocol 7 envelope protection and coupled six-state response observation.",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "webSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f"

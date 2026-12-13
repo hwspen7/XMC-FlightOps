@@ -1,0 +1,87 @@
+import type { FlightTelemetry, CoupledResponse, CoupledFit } from '@xplane/shared';
+type Stats={n:number;seconds:number;gram:number[][];rhs:number[][];yy:number[]};
+type Pair={train:Stats;test:Stats};
+type Sample={clock:number;regime:string;ias:number;mass:number;flap:number;trim:number;gear:number[];state:number[];control:number[];attitude:number[]};
+const N=13,O=6;
+const predictors=['bias','u/50','v/10','w/10','p/10','q/10','r/10','elevator','aileron','rudder','throttle','pitch/10','bank/10'];
+const outputs=['u_dot','v_dot','w_dot','p_dot','q_dot','r_dot'];
+const stats=():Stats=>({n:0,seconds:0,gram:Array.from({length:N},()=>Array(N).fill(0)),rhs:Array.from({length:O},()=>Array(N).fill(0)),yy:Array(O).fill(0)});
+function add(s:Stats,x:number[],y:number[],dt:number){
+ s.n++;s.seconds+=dt;
+ for(let i=0;i<N;i++)for(let j=0;j<N;j++)s.gram[i][j]+=dt*x[i]*x[j];
+ for(let k=0;k<O;k++){s.yy[k]+=dt*y[k]*y[k];for(let i=0;i<N;i++)s.rhs[k][i]+=dt*x[i]*y[k];}
+}
+function solve(s:Stats){
+ // Center non-intercept columns before equilibration. This removes the
+ // artificial collinearity between nonzero mean airspeed and intercept.
+ const mean=s.gram[0].map(x=>x/s.seconds),center=(i:number,j:number)=>s.gram[i][j]-s.seconds*mean[i]*mean[j];
+ const scale=mean.map((_,i)=>i===0?1:Math.sqrt(Math.max(0,center(i,i))));
+ if(scale.slice(1).some(x=>!(x>1e-5)))return;
+ const A=Array.from({length:N-1},(_,ii)=>{
+   const i=ii+1;
+   return [...Array.from({length:N-1},(_,jj)=>center(i,jj+1)/(scale[i]*scale[jj+1])),...s.rhs.map(b=>(b[i]-mean[i]*b[0])/scale[i])];
+ });
+ let pivot=1;
+ for(let i=0;i<N-1;i++){
+   let k=i;for(let j=i+1;j<N-1;j++)if(Math.abs(A[j][i])>Math.abs(A[k][i]))k=j;
+   [A[i],A[k]]=[A[k],A[i]];
+   const p=A[i][i];pivot=Math.min(pivot,Math.abs(p));
+   if(!Number.isFinite(p)||Math.abs(p)<.003)return;
+   for(let j=i;j<N-1+O;j++)A[i][j]/=p;
+   for(let j=0;j<N-1;j++)if(j!==i){const q=A[j][i];for(let k=i;k<N-1+O;k++)A[j][k]-=q*A[i][k];}
+ }
+ const matrix=outputs.map((_,k)=>{
+   const b=A.map((r,i)=>r[N-1+k]/scale[i+1]);
+   return [s.rhs[k][0]/s.seconds-b.reduce((v,x,i)=>v+x*mean[i+1],0),...b];
+ });
+ return {matrix,minPivot:pivot};
+}
+function error(s:Stats,b:number[],k:number){
+ let e=s.yy[k];for(let i=0;i<N;i++){e-=2*b[i]*s.rhs[k][i];for(let j=0;j<N;j++)e+=b[i]*s.gram[i][j]*b[j];}
+ return Math.max(0,e);
+}
+function fit(pair:Pair):CoupledFit{
+ const {train:a,test:v}=pair,result:CoupledFit={status:'insufficient',trainSamples:a.n,validationSamples:v.n,trainSeconds:a.seconds,validationSeconds:v.seconds};
+ if(a.n<500||v.n<150||a.seconds<25||v.seconds<8)return result;
+ const solved=solve(a);if(!solved){result.status='ill-conditioned';return result;}
+ const {matrix,minPivot}=solved;result.minPivot=minPivot;
+ result.validation=matrix.map((b,k)=>{const mean=Array(N).fill(0);mean[0]=a.rhs[k][0]/a.seconds;
+ const baseline=error(v,mean,k),e=error(v,b,k);return {axis:outputs[k],rmse:Math.sqrt(e/v.seconds),r2:baseline/v.seconds>1e-4?1-e/baseline:null};});
+ if(result.validation.some(s=>s.r2==null||!Number.isFinite(s.r2)||s.r2<.45||!Number.isFinite(s.rmse))||matrix.some(b=>b.some(x=>!Number.isFinite(x)||Math.abs(x)>500))){result.status='rejected';return result;}
+ result.status='observed-fit';result.coefficients=matrix;return result;
+}
+export class CoupledIdentifier{
+ private previous?:Sample;
+ private bins=new Map<string,Pair>();
+ private accepted=0;
+ private rejected=0;
+ private breaks=0;
+ observe(t:FlightTelemetry){
+  const clock=t.routeSimTimeSec,ias=t.indicatedAirspeedKnots,mass=t.grossWeightKg,flap=t.flapDeployRatio,trim=t.elevatorTrimRatio;
+  const v=t.trueAirspeedKnots,alpha=t.angleOfAttackDegrees,beta=t.sideslipDegrees;
+  const rates=[t.rollRateDegreesPerSecond,t.pitchRateDegreesPerSecond,t.yawRateDegreesPerSecond],control=[t.simJoystickPitchRatio,t.simJoystickRollRatio,t.rudderRatio,t.throttleRatio],attitude=[t.pitchDegrees,t.rollDegrees],gear=[t.gearDeploy0Ratio,t.gearDeploy1Ratio,t.gearDeploy2Ratio];
+  const vals=[clock,ias,mass,flap,trim,v,alpha,beta,...rates,...control,...attitude,...gear];
+  if(t.onGround!==0||(t.aglFeet??0)<500||t.routeActive!==1||((t.routeChecks??0)&8)===0||t.autopilotServosOn!==0||t.autothrottleOn!==0||t.routeDirector===1||t.routeDirector===2||t.routeTrimState===2||!vals.every(x=>x!=null&&Number.isFinite(x))){this.previous=undefined;this.rejected++;return;}
+  const tas=v!/1.94384449,ar=alpha!*Math.PI/180,br=beta!*Math.PI/180;
+  const state=[tas*Math.cos(ar)*Math.cos(br),tas*Math.sin(br),tas*Math.sin(ar)*Math.cos(br),...rates as number[]];
+  const s:Sample={clock:clock!,ias:ias!,mass:mass!,flap:flap!,trim:trim!,gear:gear as number[],state,control:control as number[],attitude:attitude as number[],regime:''};
+  if(s.ias<120||s.ias>350||s.mass<42000||s.mass>82000||tas<45||tas>280||Math.abs(alpha!)>15||Math.abs(beta!)>12||s.control.slice(0,3).some(x=>Math.abs(x)>.85)||s.control[3]<0||s.control[3]>1||s.state.slice(3).some(x=>Math.abs(x)>25)||s.gear.some(x=>x<0||x>1)||s.flap<0||s.flap>1){this.previous=undefined;this.rejected++;return;}
+  const config=s.flap<.04&&s.gear.every(x=>x<.05)?'clean':s.flap>=.6&&s.gear.every(x=>x>.95)?'landing':'transition';
+  if(config==='transition'){this.previous=undefined;this.rejected++;return;}
+  s.regime=config+'/'+(s.ias<180?'120-180':s.ias<250?'180-250':'250-350')+'/'+(s.mass<60000?'42-60t':s.mass<72000?'60-72t':'72-82t');
+  const p=this.previous;this.previous=s;if(!p)return;
+  const dt=s.clock-p.clock;if(dt===0){this.previous=p;return;}if(dt<.025||dt>.2){this.breaks++;return;}
+  const block=Math.floor(s.clock/5);
+  if(Math.floor(p.clock/5)!==block||s.regime!==p.regime||Math.abs(s.ias-p.ias)>2||Math.abs(s.mass-p.mass)>50||Math.abs(s.trim-p.trim)>.0005||Math.abs(s.flap-p.flap)>.005||s.gear.some((x,i)=>Math.abs(x-p.gear[i])>.005)){this.rejected++;return;}
+  const y=s.state.map((x,i)=>(x-p.state[i])/dt);if(y.some((x,i)=>Math.abs(x)>(i<3?25:120))){this.rejected++;return;}
+  const mid=s.state.map((x,i)=>(x+p.state[i])/2/(i===0?50:10));
+  const x=[1,...mid,...s.control.map((x,i)=>(x+p.control[i])/2),...s.attitude.map((x,i)=>(x+p.attitude[i])/20)];
+  let pair=this.bins.get(s.regime);if(!pair){pair={train:stats(),test:stats()};this.bins.set(s.regime,pair);}
+  add(block%4===3?pair.test:pair.train,x,y,dt);this.accepted++;
+ }
+ report():CoupledResponse{
+  const regimes:CoupledResponse['regimes']={};for(const [name,p] of this.bins)regimes[name]=fit(p);
+  return {method:'local six-state observational derivative; air-relative body velocities and body rates; centered scaled regression; blocked validation',predictors,outputs,acceptedPairs:this.accepted,rejectedSamples:this.rejected,continuityBreaks:this.breaks,regimes};
+ }
+}
+
