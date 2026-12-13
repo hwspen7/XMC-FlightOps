@@ -1,3 +1,4 @@
+import { AircraftMonitor } from './aircraft-health';
 import { screenGain } from './gain-screening';
 import { CoupledIdentifier } from './coupled-identification';
 import { ResponseIdentifier } from './response-identification';
@@ -216,6 +217,27 @@ function nonlinearFixture(CoupledIdentifier:typeof import('./coupled-identificat
  return id.report();
 }
 describe('Physics flight', () => {
+ it('learns stable ground references and rejects unmeasured or transient degradation',()=>{
+ const eq=(a:unknown,b:unknown)=>expect(a).toBe(b);
+ const m=new AircraftMonitor(),t={...telemetry(),onGround:1,groundSpeedKnots:0,engineRunningLeft:1,engineRunningRight:1,electricalBusVolts:28,hydraulicPressure1Raw:3000,hydraulicPressure2Raw:3000,grossWeightKg:68000,fuelWeightKg:9000,fuelFlowLeftKgS:.4,fuelFlowRightKgS:.4};
+  eq(m.observe(t,0).electrical,'unknown');
+  for(let i=0;i<25;i++)m.observe(t,.1);
+  eq(m.observe(t,.1).electrical,'normal');
+  const air={...t,onGround:0,groundSpeedKnots:220,altitudeFeet:20000,cabinAltitudeFeet:7000};
+  const bad={...air,electricalBusVolts:10,hydraulicPressure1Raw:500,hydraulicPressure2Raw:500};
+  for(let i=0;i<20;i++)eq(m.observe(bad,.1).flags.length,0);
+  for(let i=0;i<25;i++)m.observe(bad,.1);
+  eq(m.observe(bad,0).flags.includes('Both hydraulic indications low'),true);
+  eq(m.observe({...bad,electricalBusVolts:null},.1).electrical,'unknown');
+  const perf=m.observe({...air,grossWeightKg:NaN,fuelWeightKg:-1},.1).performance;
+  eq(perf.massSource,'last-valid');eq(perf.massKg,68000);eq(perf.fuelKg,null);
+  for(let i=0;i<85;i++)m.observe(air,.1);
+  eq(m.observe(air,.1).flags.length,0);
+ });
+ it('does not derive nominal health from absent data',()=>{
+  const m=new AircraftMonitor();expect(m.observe(telemetry(),.1).coverage).toBe(0);
+  expect(m.observe(telemetry(),.1).performance.massSource).toBe('nominal');
+ });
   it('generates identical mission altitude and speed from identical geometry with conflicting archived profiles',()=>{
     const altered=path.map(p=>({...p,mslM:p.mslM+9000,speedMps:200,climbMps:25}));
     const a=new RoutePilot(path,plan,false,true),b=new RoutePilot(altered,plan,false,true);

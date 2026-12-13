@@ -213,6 +213,7 @@ class RouteExecution {
         if (o && f.managed) {
             if (p.propulsion && p.propulsion !== 'Normal')
                 this.released = 'Propulsion degraded';
+            if(p.aircraftHealth?.flags.length)this.released||='Measured aircraft systems degraded';
             const confirmed = t.routeDirector === 2 &&
                 t.autopilotServosOn === 1 &&
                 t.autothrottleOn === 1 &&

@@ -29,6 +29,8 @@ jobs:
       - name: Test
         run: pnpm test
       - name: Verify published feedback runtime
+        env:
+          NODE_PATH: ${{ github.workspace }}/apps/server/node_modules
         run: node --test scripts/check-physics-feedback.cjs
 
   native-core:

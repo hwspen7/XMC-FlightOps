@@ -487,6 +487,7 @@ export interface ResponseIdentification {
 }
 export interface LandingQualification {status:'pass'|'fail'|'unverified';failures:string[];missing:string[];scope:string;}
 export interface FlightQuality {
+ aircraftHealth?:{latest:AircraftHealth;samples:number;observedSamples:number;events:{clock:number;flags:string[]}[]};
   controllerEvidenceVersion?:string;
   disturbanceRecovery?:{triggerClock:number;triggerAglFt:number|null;minAglFt:number|null;minIasKt:number|null;maxClimbFpm:number|null;positiveClimbSeconds:number;continuousSeconds:number;continuityBreaks:number;rejoined:boolean};
   observedEnvironment?:{finalSamples:number;minCrosswindKt:number;maxCrosswindKt:number;minHeadwindKt:number;maxHeadwindKt:number;minWeightKg:number|null;maxWeightKg:number|null};
@@ -633,7 +634,17 @@ export interface RouteCommand {
   initialize: boolean;
   inputs: PilotInputs;
 }
+export type AircraftHealthStatus='unknown'|'normal'|'suspect'|'degraded';
+export interface AircraftPerformance {
+ massKg:number;massSource:'measured'|'last-valid'|'nominal';
+ fuelKg:number|null;fuelFlowKgS:number|null;fuelUsedKg:number|null;instantEnduranceMin:number|null;
+}
+export interface AircraftHealth {
+ electrical:AircraftHealthStatus;hydraulic1:AircraftHealthStatus;hydraulic2:AircraftHealthStatus;pressurization:AircraftHealthStatus;
+ coverage:number;flags:string[];performance:AircraftPerformance;
+}
 export interface RouteProgress {
+ aircraftHealth?:AircraftHealth;
   missionProfile?:'geometry-based'|'historical-reference';
   propulsion?:string;
   incident?: IncidentReport;

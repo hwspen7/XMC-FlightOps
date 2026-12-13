@@ -4,7 +4,7 @@
   "webSourceCommit": "658110091038ee01d8d0b9d4c1264e8b223a14a4",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
-  "serverUpdate": "Independent simulator mission profile for normal and scheduled-incident physics flights.",
+  "serverUpdate": "Measured aircraft health, explicit performance provenance, system authority interlock and mission mass scaling.",
   "files": [
     {
       "path": "Flight-Engineering.md",
@@ -38,8 +38,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 57434,
-      "crc32": "bce3775f"
+      "bytes": 58261,
+      "crc32": "bfac4956"
     },
     {
       "path": "README.md",
@@ -127,15 +127,13 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 19461,
-      "crc32": "602a2f2f",
-      "sha256": "52a9874e8761b5de534a1ce3796644d1c9369cffe1a8c404602d1efe6f7190ed"
+      "bytes": 19943,
+      "crc32": "52ff4155"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
-      "bytes": 16975,
-      "crc32": "90cfa988",
-      "sha256": "a4e2c900b12165c17cc1a17f1e6dd638471c8c8e63fad694fd290571d95212fe"
+      "bytes": 17075,
+      "crc32": "a1ba1d4f"
     },
     {
       "path": "apps/server/dist/live-flight/feedback.js",
@@ -211,8 +209,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 48728,
-      "crc32": "256ae3c5"
+      "bytes": 48848,
+      "crc32": "1e825313"
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
@@ -440,6 +438,11 @@
       "bytes": 635,
       "crc32": "958f94d0",
       "sha256": "80669c0a5b866f9142405ce5041280c4892ce300c0c20bc7776931e1b2076a1c"
+    },
+    {
+      "path": "apps/server/dist/live-flight/aircraft-health.js",
+      "bytes": 3513,
+      "crc32": "dde0ca1a"
     }
   ],
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged."

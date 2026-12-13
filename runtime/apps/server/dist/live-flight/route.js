@@ -8,6 +8,7 @@ exports.planRoute = planRoute;
 exports.onRunway = onRunway;
 exports.measured = measured;
 const gear_evidence_1 = require("./gear-evidence");
+const {AircraftMonitor}=require("./aircraft-health");
 const guidance_shaping_1 = require("./guidance-shaping");
 var guidance_shaping_2 = require("./guidance-shaping");
 Object.defineProperty(exports, "smoothTarget", { enumerable: true, get: function () { return guidance_shaping_2.smoothTarget; } });
@@ -249,7 +250,7 @@ class RoutePilot {
     speedBias = 0;
     lastSpeed;
     acceleration = 0;
-    fuel;
+    aircraftMonitor=new AircraftMonitor();
     noProgress = 0;
     lastDistance = 0;
     final = false;
@@ -368,9 +369,8 @@ class RoutePilot {
         const dep = offset(departure, p, departure.course), arr = offset(arrival, p, arrival.course);
         if (Math.abs(p.roll) > 48 || p.pitch < -18 || p.pitch > 28)
             throw Error('Attitude outside the route envelope.');
-        if (t.fuelWeightKg != null)
-            this.fuel ??= t.fuelWeightKg;
-        const mass = clamp(t.grossWeightKg ?? 65000, 42000, 82000);
+        const aircraftHealth=this.aircraftMonitor.observe(t,dt);
+        const mass=aircraftHealth.performance.massKg;
         // Simulator airframe speeds are reference values. Scale for the
         // current mass and learn net propulsion response from both engines.
         const vs0 = t.speedVsoKnots, clean = t.speedVsKnots;
@@ -385,7 +385,7 @@ class RoutePilot {
                 throw Error('Aircraft is not aligned with the departure runway.');
             if (this.elapsed > 70)
                 throw Error('Runway preparation timed out. Check engines, flaps and gear.');
-            const ready = engines && gearDown && Math.abs(t.flapDeployRatio - 3 / 8) < 0.075;
+            const ready = engines && !aircraftHealth.flags.length && gearDown && Math.abs(t.flapDeployRatio - 3 / 8) < 0.075;
             this.readyTime = ready ? this.readyTime + dt : 0;
             this.rolling = this.readyTime >= 2;
         }
@@ -677,7 +677,7 @@ class RoutePilot {
         const headwind = (t.windSpeedKnots ?? 0) * Math.cos(((t.windFromTrueDegrees ?? course) - course) * rad);
         const ratio = t.trueAirspeedKnots && t.trueAirspeedKnots > 70 ? clamp(ias / t.trueAirspeedKnots, 0.35, 1.15) : 1;
         const desired = (ahead.speedMps * kt + headwind) * ratio;
-        let targetKt = this.independentProfile ? (p.mslM < 3050 ? 230 : 280) : clamp(desired, 205, p.mslM < 3050 ? 250 : 315);
+        let targetKt = this.independentProfile ? (p.mslM < 3050 ? 230 : 280)*clamp(Math.sqrt(mass/65000),.94,1.06) : clamp(desired, 205, p.mslM < 3050 ? 250 : 315);
         if ((t.machNumber ?? 0) > 0.01)
             targetKt = Math.min(targetKt, (ias * 0.79) / t.machNumber);
         if (approach)
@@ -889,6 +889,7 @@ class RoutePilot {
         this.progress = {
             stage,
             missionProfile:this.independentProfile?'geometry-based':'historical-reference',
+          aircraftHealth,
             propulsion: glide ? 'Unpowered glide' : direction > 0 ? 'Left engine out' : direction < 0 ? 'Right engine out' : 'Normal',
             attempts: this.circuit ? 1 : 0,
             circuitLeg: this.circuit || undefined,
@@ -912,7 +913,7 @@ class RoutePilot {
             actual: p,
             inputs: { ...input },
             elapsed: this.elapsed,
-            fuelUsed: this.fuel != null && t.fuelWeightKg != null ? this.fuel - t.fuelWeightKg : undefined,
+            fuelUsed: aircraftHealth.performance.fuelUsedKg??undefined,
         };
         return target;
     }

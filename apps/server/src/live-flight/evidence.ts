@@ -70,6 +70,14 @@ export class FlightAudit {
     this.coupledIdentifier.observe(t);
     const quality=r.flightQuality!;
     const clock=t.routeSimTimeSec, air=!p.actual.ground;
+    if(clock!=null&&Number.isFinite(clock)&&p.aircraftHealth){
+      const health=p.aircraftHealth;
+      const m=quality.aircraftHealth??={latest:health,samples:0,observedSamples:0,events:[]};
+      const previous=m.samples?m.latest.flags.join('|'):'';
+      m.samples++;if(health.coverage>0)m.observedSamples++;
+      if(previous!==health.flags.join('|')&&m.events.length<200)m.events.push({clock,flags:health.flags});
+      m.latest=health;
+    }
     if(clock!=null && Number.isFinite(clock) && air && (p.recovery?.includes('Observed rapid wind / airspeed loss')||p.recovery?.includes('Observed abnormal approach descent'))){
       const measured=(v:number|null|undefined)=>v!=null&&Number.isFinite(v)?v:null;
       const agl=measured(t.aglFeet),ias=measured(t.indicatedAirspeedKnots),climb=measured(t.verticalSpeedFpm);
