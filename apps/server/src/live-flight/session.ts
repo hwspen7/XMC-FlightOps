@@ -1,4 +1,5 @@
 import {missionRoute} from './mission';
+import {loadNavData} from './nav-data';
 import {RecoveryMonitor} from './recovery';
 import {caseRoute} from './case-route';
 import {IncidentRun} from './incidents';
@@ -109,7 +110,7 @@ export class LiveSession {
     this.loading.add(client);
     try {
       const online = this.results.get(client)?.find((x) => x.row.key === request.catalogId);
-      const legs = request.mission!=null?[missionRoute(request.mission)]:request.scenarioId!=null?[caseRoute(request.scenarioId)]:online
+      const legs = request.mission!=null?[missionRoute(request.mission,undefined,Date.now(),(request.mission as {navigationMode?:unknown}).navigationMode==='airway'?await loadNavData(process.env.XMC_SIM_ROOT):undefined)]:request.scenarioId!=null?[caseRoute(request.scenarioId)]:online
         ? await onlineTrack(online)
         : request.catalogId != null
           ? this.catalog().open(request.catalogId)

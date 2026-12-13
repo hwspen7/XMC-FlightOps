@@ -658,7 +658,13 @@ export interface RouteRunway {
   elevation: number;
   width: number;
 }
+export interface MissionNavigation {
+ cycle:string; source:'default'|'custom'; cruiseAltitudeFt:number;
+ fixes:{id:string;lat:number;lon:number}[]; airways:string[]; minAltitudeFt:number; maxAltitudeFt:number; moraMaxFt:number;
+ terminalClearance:'unverified';
+}
 export interface RoutePlan {
+  navigation?:MissionNavigation;
   departure: RouteRunway;
   arrival: RouteRunway;
   first: number;
