@@ -60,6 +60,18 @@ class RouteControls {
     std::array<double,4> handoff_{};
     double handoff_clock_{};
     bool handoff_active_{};
+    // Simulator request-register readback, not actual aerodynamic surface motion.
+    // Bits 0..9 correspond to inputs_, bits 10..14 to lights_.
+    unsigned requested_{}, matched_{}, mismatched_{};
+    void verify_request(unsigned bit,const Input& input,double demand) {
+        const unsigned mask=1u<<bit;
+        requested_|=mask;
+        if(!input.ref || !XPLMIsDataRefGood(input.ref))return;
+        const double actual=input.kind==xplmType_Int?double(XPLMGetDatai(input.ref)):double(XPLMGetDataf(input.ref));
+        if(!std::isfinite(actual))return;
+        if(std::abs(actual-demand)<=(input.kind==xplmType_Int?0.:.025))matched_|=mask;
+        else mismatched_|=mask;
+    }
     void update_trim(const LiveFrame& f,bool ground){
         if(!trim_ready_)return;
         // Leave the elevator trim to the simulator during trim faults.
@@ -133,7 +145,10 @@ public:
         return flight_.telemetry(active,autothrottle_ && XPLMGetDatai(autothrottle_))+
           "|routeTrimReady="+std::to_string(trim_ready_?1:0)+
           "|routeTrimState="+std::to_string(active?trim_.state():0)+
-          "|routeTrimWrites="+std::to_string(trim_.writes());
+          "|routeTrimWrites="+std::to_string(trim_.writes())+
+          "|routeControlExpected="+std::to_string(active?requested_:0)+
+          "|routeControlMatched="+std::to_string(active?matched_:0)+
+          "|routeControlMismatch="+std::to_string(active?mismatched_:0);
     }
     int capability() const { return ready_ ? (init_?2:1) : 0; }
     bool clear() const {
@@ -145,6 +160,7 @@ public:
     }
     bool initialize(const LiveFrame& f,const std::string& aircraft) {
         trim_.reset();
+        requested_=matched_=mismatched_=0;
         handoff_active_=false;
         if(!flight_.begin(f.ops))return false;
         const auto& p=f.pilot;
@@ -240,11 +256,20 @@ public:
             }
             handoff_active_=!complete;
         }
-        for (unsigned i=flight_.coupled()?7:0;i<std::size(values);i++) XPLMSetDataf(inputs_[i].ref,float(values[i]));
-        XPLMSetDatai(inputs_[9].ref,ground?1:int(p.gear));
+        requested_=matched_=mismatched_=0;
+        for (unsigned i=flight_.coupled()?7:0;i<std::size(values);i++) {
+            XPLMSetDataf(inputs_[i].ref,float(values[i]));
+            verify_request(i,inputs_[i],values[i]);
+        }
+        const int gear=ground?1:int(p.gear);
+        XPLMSetDatai(inputs_[9].ref,gear);
+        verify_request(9,inputs_[9],gear);
         update_trim(f,ground);
-        for (unsigned i=0;i<lights_.size();i++)
-            if (lights_[i].ref) XPLMSetDatai(lights_[i].ref,(int(p.lights)>>i)&1);
+        for (unsigned i=0;i<lights_.size();i++) {
+            const int demand=(int(p.lights)>>i)&1;
+            if (lights_[i].ref) XPLMSetDatai(lights_[i].ref,demand);
+            verify_request(10+i,lights_[i],demand);
+        }
         return true;
     }
     void release(bool same_aircraft) {
@@ -257,6 +282,7 @@ public:
             if (XPLMGetDatai(ground_) && XPLMGetDataf(speed_)<2) XPLMSetDataf(inputs_[6].ref,1);
         }
         handoff_active_=false;
+        requested_=matched_=mismatched_=0;
         free_axes();
     }
 };
