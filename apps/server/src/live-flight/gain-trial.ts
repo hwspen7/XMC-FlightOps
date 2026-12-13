@@ -1,6 +1,6 @@
 import {readFileSync,statSync} from 'node:fs';
 import {resolve} from 'node:path';
-import type {FlightTelemetry,GainTrialProfile,GainTrialEvidence,GainTrialRatio} from '@xplane/shared';
+import type {FlightTelemetry,GainTrialProfile,GainTrialEvidence,GainTrialRatio,FlightEvidence} from '@xplane/shared';
 const neutral:GainTrialRatio={pitchP:1,pitchD:1,rollP:1,rollD:1};
 const keys=['pitchP','pitchD','rollP','rollD'] as const;
 const valid=(x:unknown,a:number,b:number):x is number=>typeof x==='number'&&Number.isFinite(x)&&x>=a&&x<=b;
@@ -56,4 +56,25 @@ export class GainTrial{
   if(r.activeSeconds>=30)r.status='exercised';
   return {...this.ratios};
  }
+}
+
+export function reviewGainTrial(baseline:FlightEvidence,trial:FlightEvidence){
+ const missing:string[]=[],failures:string[]=[];
+ const evidence=trial?.gainTrial;
+ if(!baseline||!trial||!evidence)return {status:'unverified',missing:['Baseline and experimental flight reports required'],failures,activation:'BLOCKED'};
+ try{parseTrialProfile(evidence.profile,trial.sourceCommit??'');}catch{missing.push('Valid build-bound trial profile unavailable');}
+ if(!sha(baseline.sourceCommit)||baseline.sourceCommit!==trial.sourceCommit)missing.push('Same recorded runtime revision required');
+ if(!valid(baseline.session,1,1e15)||!valid(trial.session,1,1e15)||baseline.session===trial.session||[...(Array.isArray(evidence.profile?.trainingSessions)?evidence.profile.trainingSessions:[]),...(Array.isArray(evidence.profile?.validationSessions)?evidence.profile.validationSessions:[])].some(s=>s===trial.session||s===baseline.session))missing.push('Distinct independent baseline and trial sessions required');
+ if(baseline.gainTrial||baseline.incident||trial.incident||baseline.playerModel!=='Laminar Research 737-800'||trial.playerModel!==baseline.playerModel||baseline.departure!==trial.departure||baseline.arrival!==trial.arrival||baseline.plannedMission!==true||trial.plannedMission!==true||baseline.weatherSource!=='simulator'||trial.weatherSource!=='simulator')missing.push('Comparable normal archive-free simulator missions required');
+ for(const r of [baseline,trial]){
+  if(!r.completed||!r.stopConfirmed||!Array.isArray(r.gaps)||r.gaps.length)missing.push('Complete continuous simulator report '+r.session);
+  for(const [name,v] of [['Handling',r.flightQuality?.handling?.verdict],['Landing',r.flightQuality?.landingQualification],['Weather',r.flightQuality?.weatherQuality?.verdict]] as const){
+   if(v?.status==='fail')failures.push(name+' failure '+r.session);else if(v?.status!=='pass')missing.push(name+' qualification unavailable '+r.session);
+  }
+ }
+ if(evidence.status==='aborted')failures.push('Candidate trial aborted');
+ if(evidence.status!=='exercised'||!valid(evidence.activeSeconds,30,1e6)||!valid(evidence.eligibleSeconds,evidence.activeSeconds,1e6))missing.push('Candidate exercise coverage insufficient');
+ const checks=[['Pitch',evidence.maxPitchError,12],['Bank',evidence.maxBankError,18],['IAS',evidence.maxIasError,25],['Body rate',evidence.maxBodyRate,18]] as const;
+ for(const [name,v,limit] of checks){if(!valid(v,0,1e6))missing.push(name+' measurement unavailable');else if(v>limit)failures.push(name+' trial limit exceeded');}
+ return {status:failures.length?'fail':missing.length?'unverified':'pass',missing,failures,activation:'BLOCKED',scope:'Offline candidate-flight evidence review only; not proof of improved performance, report authenticity or production deployment'};
 }

@@ -69,7 +69,8 @@ function normal(r:FlightEvidence){
 }
 export function qualifyCoupledCandidates(training:FlightEvidence[],validation:FlightEvidence[]){
  const seen=new Set<number>();
- for(const r of [...training,...validation]){if(!r||!normal(r)||seen.has(r.session))throw Error('Use distinct, completed normal simulator sessions with controller evidence');seen.add(r.session);}
+ const sourceCommit=training[0]?.sourceCommit??null;
+ for(const r of [...training,...validation]){if(!r||!normal(r)||seen.has(r.session))throw Error('Use distinct, completed normal simulator sessions with controller evidence');if(typeof sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(sourceCommit)||r.sourceCommit!==sourceCommit)throw Error('Calibration requires one recorded source revision');seen.add(r.session);}
  const groups=(rows:FlightEvidence[])=>{
   const map=new Map<string,SessionModel[]>();
   for(const r of rows)for(const [key,v] of Object.entries(r.flightQuality?.responseIdentification?.coupled?.regimes??{})){
@@ -99,5 +100,5 @@ export function qualifyCoupledCandidates(training:FlightEvidence[],validation:Fl
    (baselineSelected||candidateValidation.cost<=baseValidation.cost*.95);
   return {...info,status:accepted?(baselineSelected?'retain-baseline':'validated-candidate'):'rejected',ratio,baseline,candidateTraining:best.score,baseValidation,candidateValidation};
  });
- return {scope:'Independent coupled local simulator surrogate comparison; no actual X-Plane flight validation or gain installation',activation:'BLOCKED',regimes};
+ return {sourceCommit,scope:'Independent coupled local simulator surrogate comparison; no actual X-Plane flight validation or gain installation',activation:'BLOCKED',regimes};
 }
