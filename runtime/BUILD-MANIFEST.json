@@ -270,9 +270,9 @@
     },
     {
       "path": "plugin/64/win.xpl",
-      "bytes": 187392,
-      "crc32": "1ffc71aa",
-      "sha256": "8ef89b14cab3da8fa5fce4943b6b77633c8d752a59f9fd236d73144970509a7d"
+      "bytes": 192000,
+      "crc32": "70b5797f",
+      "sha256": "92950b1f8da511567aa5cf69ee145d563fdf09d32f5239f6c568cff7e78fd6fb"
     },
     {
       "path": "scripts/install-live-flight.cjs",
@@ -285,8 +285,9 @@
       "crc32": "c3707b4d"
     }
   ],
-  "nativeSourceCommit": "dd12f896bc0c874e7c93fae4fecea18ea6e0a87b",
+  "nativeSourceCommit": "e3526be5ccbf853e3e8f7df966902e50d3c6719d",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
   "serverUpdate": "Protocol 3 stationary keepalive, preparation continuity reset and native loop/hold diagnostics. Matched native runtime required; legacy ZIP unchanged.",
-  "requiredFeedbackProtocol": 3
+  "requiredFeedbackProtocol": 3,
+  "feedbackProtocol": 3
 }
