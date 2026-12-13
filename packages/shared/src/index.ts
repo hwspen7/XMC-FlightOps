@@ -571,7 +571,7 @@ export interface FlightQuality {
   handling?:HandlingEvidence;
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
-  landingControlRevision?:'flare-response-2';
+  landingControlRevision?:'flare-response-3';
   landingTrace?:{clock:number;stage:string;aglFt:number|null;sinkFpm:number|null;iasKt:number|null;pitchDeg:number|null;pitchRate:number|null;angleOfAttack:number|null;targetPitch:number|null;targetSinkFpm:number|null;pitchCommand:number|null;pitchReadback:number|null;throttleCommand:number|null;throttleReadback:number|null;normalG:number|null;ground:boolean}[];
  aircraftHealth?:{latest:AircraftHealth;samples:number;observedSamples:number;events:{clock:number;flags:string[]}[]};
   controllerEvidenceVersion?:string;

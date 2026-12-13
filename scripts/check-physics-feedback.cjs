@@ -176,7 +176,7 @@ function identifyFixture(ResponseIdentifier, mode='normal') {
 
 function landingFixture(){
  const p={samples:100,seconds:10,maxPitchRate:2,maxRollRate:3,maxYawRate:1,maxAngularAcceleration:2,maxNormalG:1.1,maxNormalJerkGPerSec:.2,maxPitchTrackingError:1,maxBankTrackingError:1,maxIasError:2,maxGlideErrorM:1,maxLateralM:2,controlReversals:0,continuityBreaks:0};
- return {landingControlRevision:'flare-response-2',phases:{'Final approach':{...p},Flare:{...p},Rollout:{...p}},warnings:[],touchdown:{pitchDeg:4,bankDeg:1,headingErrorDeg:1,sinkFpm:-180,normalG:1.2},derotationSource:'wheel contact',derotationSeconds:3,gearEvidence:{layout:{nose:0,left:1,right:2},mainContactSeconds:10,bothMainContactSeconds:10.1,noseContactSeconds:13,bounces:0,continuityBreaks:0,noseFirst:false}};
+ return {landingControlRevision:'flare-response-3',phases:{'Final approach':{...p},Flare:{...p},Rollout:{...p}},warnings:[],touchdown:{pitchDeg:4,bankDeg:1,headingErrorDeg:1,sinkFpm:-180,normalG:1.2},derotationSource:'wheel contact',derotationSeconds:3,gearEvidence:{layout:{nose:0,left:1,right:2},mainContactSeconds:10,bothMainContactSeconds:10.1,noseContactSeconds:13,bounces:0,continuityBreaks:0,noseFirst:false}};
 }
 
 test('passive response identification uses blocked holdout and rejects absent excitation or AP authority',()=>{
@@ -275,7 +275,7 @@ test('arrival exit closed-loop brake and thrust exclusion',()=>{
 test('actual flight evidence matrix does not equate route completion with qualification',()=>{
  const {review,suite}=require('./qualify-actual-flight.cjs');
  const q=landingFixture();
- const r={session:1,playerModel:'Test simulator model',completed:true,stopConfirmed:true,gaps:[],terrainSamples:100,feedbackDiagnostics:{finalSimRateSet:1,finalGroundRateSet:1,finalNativeFault:'none'},flightQuality:{...q,observedEnvironment:{finalSamples:200,minCrosswindKt:0,maxCrosswindKt:0,minHeadwindKt:0,maxHeadwindKt:0}}};
+ const r={sourceCommit:'a'.repeat(40),session:1,playerModel:'Test simulator model',completed:true,stopConfirmed:true,gaps:[],terrainSamples:100,feedbackDiagnostics:{finalSimRateSet:1,finalGroundRateSet:1,finalNativeFault:'none'},flightQuality:{...q,observedEnvironment:{finalSamples:200,minCrosswindKt:0,maxCrosswindKt:0,minHeadwindKt:0,maxHeadwindKt:0}}};
  assert.equal(review(r).status,'PASS');assert.equal(suite([r]).status,'UNVERIFIED');
  assert.equal(review({...r,flightQuality:{...r.flightQuality,landingControlRevision:undefined}}).status,'UNVERIFIED');
  assert.equal(review({...r,session:null}).status,'UNVERIFIED');

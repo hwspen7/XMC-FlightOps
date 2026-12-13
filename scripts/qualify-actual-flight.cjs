@@ -9,7 +9,7 @@ function review(r){
  if(r?.gainTrial)failures.push('Experimental gain trials excluded from normal-flight qualification');
  const requireTrue=(v,label)=>{if(v===false)failures.push(label);else if(v!==true)missing.push(label);};
  const q=r?.flightQuality,d=r?.feedbackDiagnostics;
- if(q?.landingControlRevision!=='flare-response-2')missing.push('Current landing-control revision unavailable');
+ if(q?.landingControlRevision!=='flare-response-3')missing.push('Current landing-control revision unavailable');
  if(!Number.isFinite(r?.session)||r.session<=0)missing.push('Distinct session identity unavailable');
  requireTrue(r?.completed,'Flight completion');
  requireTrue(r?.stopConfirmed,'Verified simulator stop');
@@ -38,11 +38,13 @@ function review(r){
 }
 function suite(reports){
  const counts=new Map();
+ const revision=reports[0]?.sourceCommit;
+ const sameBuild=typeof revision==='string'&&/^[a-f0-9]{40}$/.test(revision)&&reports.every(r=>r?.sourceCommit===revision);
  for(const r of reports)counts.set(r?.session,(counts.get(r?.session)??0)+1);
  const results=reports.map(r=>{const x=review(r);if(counts.get(x.session)>1){x.missing.push('Duplicate session');if(x.status==='PASS')x.status='UNVERIFIED';}return x;}),eligible=results.filter(x=>x.status==='PASS'),models=[...new Set(eligible.map(x=>x.model))];
  const required=['calm','crosswind-positive','crosswind-negative','headwind','tailwind'];
  const modelCoverage=models.map(model=>{const group=eligible.filter(x=>x.model===model);const covered=[...new Set(group.flatMap(x=>x.wind))];return {model,covered,missing:required.filter(x=>!covered.includes(x)),sessions:new Set(group.map(x=>x.session)).size};});
- return {status:results.some(x=>x.status==='FAIL')?'FAIL':results.length>=5&&results.every(x=>x.status==='PASS')&&models.length===1&&modelCoverage.some(x=>x.missing.length===0&&x.sessions>=5)?'PASS':'UNVERIFIED',results,modelCoverage,scope:'Normal landing evidence matrix only. No nonlinear model, windshear escape, gain deployment or certification verdict.'};
+ return {sourceCommit:sameBuild?revision:null,buildEvidence:sameBuild?'MATCHED LABELS':'UNVERIFIED',status:results.some(x=>x.status==='FAIL')?'FAIL':sameBuild&&results.length>=5&&results.every(x=>x.status==='PASS')&&models.length===1&&modelCoverage.some(x=>x.missing.length===0&&x.sessions>=5)?'PASS':'UNVERIFIED',results,modelCoverage,scope:'Normal landing evidence matrix only. No nonlinear model, windshear escape, gain deployment or certification verdict.'};
 }
 module.exports={review,suite};
 if(require.main===module){

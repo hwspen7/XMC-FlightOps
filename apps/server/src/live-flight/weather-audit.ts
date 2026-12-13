@@ -52,9 +52,12 @@ export class WeatherAudit{
 export function weatherMatrix(reports:FlightEvidence[]){
  const required=['calm','left-crosswind','right-crosswind','headwind','tailwind','disturbance-recovery'];
  const covered=new Set<string>(),seen=new Set<number>(),failures:string[]=[],missing:string[]=[];
+ const revision=reports[0]?.sourceCommit;
+ if(typeof revision!=='string'||!/^[a-f0-9]{40}$/.test(revision)||reports.some(r=>r?.sourceCommit!==revision))missing.push('One recorded runtime revision required');
  for(const r of reports){
   if(!valid(r?.session,1,1e15)||seen.has(r.session)){missing.push('Duplicate or invalid session');continue;}seen.add(r.session);
   const w=r.flightQuality?.weatherQuality;
+  if(w?.verdict?.status==='fail'||r.flightQuality?.landingQualification?.status==='fail'){failures.push('Failed weather/landing session '+r.session);continue;}
   if(r.playerModel!=='Laminar Research 737-800'||!r.completed||!r.stopConfirmed||r.flightQuality?.landingQualification?.status!=='pass'||!w||w.verdict?.status!=='pass'||w.invalidSamples!==0||w.continuityBreaks!==0||!valid(w.samples,100,1e7)||!valid(w.seconds,8,1e7)){
    missing.push('Unqualified weather/landing session '+r.session);continue;
   }
