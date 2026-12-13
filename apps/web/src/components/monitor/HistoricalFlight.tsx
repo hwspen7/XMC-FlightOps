@@ -407,7 +407,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
             <h2>Route weather</h2>
             {!active && (
               <button
-                disabled={!leg || busy}
+                disabled={!leg || !!leg.plannedMission || busy}
                 onClick={() => {
                   if (weather) setWeather(false);
                   else if (samples) setWeather(true);

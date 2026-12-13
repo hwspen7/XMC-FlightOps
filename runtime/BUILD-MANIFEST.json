@@ -4,7 +4,7 @@
   "webSourceCommit": "658110091038ee01d8d0b9d4c1264e8b223a14a4",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
-  "serverUpdate": "Independent planned simulator mission route.",
+  "serverUpdate": "Independent simulator mission planning and configuration readback with measured fuel coverage.",
   "files": [
     {
       "path": "Flight-Engineering.md",
@@ -38,8 +38,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 59436,
-      "crc32": "88007c99"
+      "bytes": 60064,
+      "crc32": "7850129f"
     },
     {
       "path": "README.md",
@@ -208,8 +208,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 48848,
-      "crc32": "1e825313"
+      "bytes": 48860,
+      "crc32": "cc935b3e"
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
@@ -440,8 +440,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/aircraft-health.js",
-      "bytes": 3681,
-      "crc32": "e46a1757"
+      "bytes": 5036,
+      "crc32": "53322ca6"
     },
     {
       "path": "apps/server/dist/live-flight/mission.js",

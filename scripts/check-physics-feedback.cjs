@@ -366,3 +366,21 @@ test('aircraft health uses measured baselines and labeled performance fallback',
   for(let i=0;i<85;i++)m.observe(air,.1);
   eq(m.observe(air,.1).flags.length,0);
 });
+
+test('configuration readback and observed fuel integration are independently bounded',()=>{
+ const {AircraftMonitor}=require('../runtime/apps/server/dist/live-flight/aircraft-health.js'),eq=assert.equal;
+ const m=new AircraftMonitor();
+ const t={gearDeploy0Ratio:0,gearDeploy1Ratio:0,gearDeploy2Ratio:0,flapDeployRatio:0,fuelFlowLeftKgS:.4,fuelFlowRightKgS:.6};
+ const command={gear:1,flap:.375};
+ for(let i=0;i<100;i++)eq(m.observe(t,.1,command).gear,'suspect');
+ for(let i=0;i<170;i++)m.observe(t,.1,command);
+ let h=m.observe(t,.1,command);eq(h.gear,'degraded');eq(h.flap,'degraded');
+ eq(h.flags.includes('Gear readback mismatch'),true);
+ eq(Math.abs(h.performance.flowIntegratedKg-h.performance.flowObservedSeconds)<1e-6,true);
+ eq(m.observe({...t,gearDeploy2Ratio:null},.1,command).gear,'unknown');
+ for(let i=0;i<25;i++)h=m.observe({...t,gearDeploy0Ratio:1,gearDeploy1Ratio:1,gearDeploy2Ratio:1,flapDeployRatio:.375},.1,command);
+ eq(h.gear,'normal');eq(h.flap,'normal');
+ const old=h.performance.flowIntegratedKg;
+ h=m.observe({...t,fuelFlowLeftKgS:null},.1,command);
+ eq(h.performance.flowIntegratedKg,old);eq(h.performance.flowGapSamples>0,true);
+});

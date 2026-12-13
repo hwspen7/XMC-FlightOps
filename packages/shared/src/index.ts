@@ -638,10 +638,12 @@ export interface RouteCommand {
 }
 export type AircraftHealthStatus='unknown'|'normal'|'suspect'|'degraded';
 export interface AircraftPerformance {
+ flowIntegratedKg?:number;flowObservedSeconds?:number;flowGapSamples?:number;
  massKg:number;massSource:'measured'|'last-valid'|'nominal';
  fuelKg:number|null;fuelFlowKgS:number|null;fuelUsedKg:number|null;instantEnduranceMin:number|null;
 }
 export interface AircraftHealth {
+ gear?:AircraftHealthStatus;flap?:AircraftHealthStatus;
  electrical:AircraftHealthStatus;hydraulic1:AircraftHealthStatus;hydraulic2:AircraftHealthStatus;pressurization:AircraftHealthStatus;
  coverage:number;flags:string[];performance:AircraftPerformance;
 }

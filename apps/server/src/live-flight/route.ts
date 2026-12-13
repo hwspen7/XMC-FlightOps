@@ -375,7 +375,7 @@ export class RoutePilot {
       arr = offset(arrival, p, arrival.course);
     if (Math.abs(p.roll!) > 48 || p.pitch! < -18 || p.pitch! > 28)
       throw Error('Attitude outside the route envelope.');
-    const aircraftHealth=this.aircraftMonitor.observe(t,dt);
+    const aircraftHealth=this.aircraftMonitor.observe(t,dt,this.inputs);
     const mass=aircraftHealth.performance.massKg;
     // Simulator airframe speeds are reference values. Scale for the
     // current mass and learn net propulsion response from both engines.

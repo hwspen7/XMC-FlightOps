@@ -1,4 +1,4 @@
-import type { FlightTelemetry, AircraftHealth, AircraftHealthStatus, AircraftPerformance } from '@xplane/shared';
+import type { FlightTelemetry, AircraftHealth, AircraftHealthStatus, AircraftPerformance, PilotInputs } from '@xplane/shared';
 type Channel={baseline?:number;seed?:number;seconds:number;bad:number;good:number;latched:boolean};
 const valid=(x:unknown,lo:number,hi:number):x is number=>typeof x==='number'&&Number.isFinite(x)&&x>=lo&&x<=hi;
 const channel=():Channel=>({seconds:0,bad:0,good:0,latched:false});
@@ -13,6 +13,16 @@ function relative(s:Channel,v:number|null,dt:number,learn:boolean,limit:number):
  else{s.bad=s.good=0;}
  return s.latched?'degraded':v<s.baseline*.85?'suspect':'normal';
 }
+type Readback={command?:number;age:number;good:number;latched:boolean};
+const readback=():Readback=>({age:0,good:0,latched:false});
+function compareReadback(s:Readback,command:number|undefined,values:(number|null)[],dt:number,grace:number,tol:number):AircraftHealthStatus{
+ if(!valid(command,0,1)||values.some(v=>!valid(v,0,1))){s.age=s.good=0;s.command=undefined;return 'unknown';}
+ if(s.command!==command||dt===0){s.command=command;s.age=s.good=0;}
+ const matches=values.every(v=>Math.abs(v!-command)<=tol);
+ if(matches){s.age=0;s.good+=dt;if(s.good>=2)s.latched=false;return s.latched?'degraded':'normal';}
+ s.good=0;s.age+=dt;if(s.age>=grace)s.latched=true;
+ return s.latched?'degraded':'suspect';
+}
 export class AircraftMonitor{
  private bus=channel();
  private hyd1=channel();
@@ -22,8 +32,14 @@ export class AircraftMonitor{
  private cabinLatched=false;
  private lastMass?:number;
  private fuelStart?:number;
+ private gearReadback=readback();
+ private flapReadback=readback();
+ private flowBurn=0;
+ private flowSeconds=0;
+ private flowGaps=0;
+ private lastFlow?:number;
  private airborne=false;
- observe(t:FlightTelemetry,dt:number):AircraftHealth{
+ observe(t:FlightTelemetry,dt:number,command?:Pick<PilotInputs,'gear'|'flap'>):AircraftHealth{
   const step=valid(dt,0,.2)?dt:0;
   if(step===0){for(const c of [this.bus,this.hyd1,this.hyd2]){c.bad=c.good=0;if(c.baseline===undefined){c.seed=undefined;c.seconds=0;}}this.cabinBad=this.cabinGood=0;}
   if(t.onGround===0)this.airborne=true;
@@ -48,14 +64,21 @@ export class AircraftMonitor{
   const fuel=valid(t.fuelWeightKg,0,30000)&&(!massValid||t.fuelWeightKg<=mass-35000)?t.fuelWeightKg:null;
   if(fuel!==null&&this.fuelStart===undefined)this.fuelStart=fuel;
   const flow=valid(t.fuelFlowLeftKgS,0,5)&&valid(t.fuelFlowRightKgS,0,5)?t.fuelFlowLeftKgS+t.fuelFlowRightKgS:null;
-  const performance:AircraftPerformance={massKg:mass,massSource,fuelKg:fuel,fuelFlowKgS:flow,fuelUsedKg:fuel!==null&&this.fuelStart!==undefined&&fuel<=this.fuelStart?this.fuelStart-fuel:null,instantEnduranceMin:fuel!==null&&flow!==null&&flow>.05?fuel/flow/60:null};
+  if(step>0&&flow!==null&&this.lastFlow!==undefined){this.flowBurn+=(flow+this.lastFlow)*.5*step;this.flowSeconds+=step;}
+  else if(this.flowSeconds>0&&(step===0||flow===null||this.lastFlow===undefined))this.flowGaps++;
+  this.lastFlow=flow??undefined;
+  const gear=compareReadback(this.gearReadback,command?.gear,[t.gearDeploy0Ratio,t.gearDeploy1Ratio,t.gearDeploy2Ratio],step,18,.12);
+  const flap=compareReadback(this.flapReadback,command?.flap,[t.flapDeployRatio],step,25,.08);
+  const performance:AircraftPerformance={massKg:mass,massSource,flowIntegratedKg:this.flowBurn,flowObservedSeconds:this.flowSeconds,flowGapSamples:this.flowGaps,fuelKg:fuel,fuelFlowKgS:flow,fuelUsedKg:fuel!==null&&this.fuelStart!==undefined&&fuel<=this.fuelStart?this.fuelStart-fuel:null,instantEnduranceMin:fuel!==null&&flow!==null&&flow>.05?fuel/flow/60:null};
   const flags:string[]=[];
   if(electrical==='degraded')flags.push('Low measured electrical bus');
   if(hydraulic1==='degraded'&&hydraulic2==='degraded')flags.push('Both hydraulic indications low');
   if(pressurization==='degraded')flags.push('High cabin altitude');
   if(fuel===0)flags.push('Zero measured fuel');
+  if(gear==='degraded')flags.push('Gear readback mismatch');
+  if(flap==='degraded')flags.push('Flap readback mismatch');
   const coverage=[electrical,hydraulic1,hydraulic2,pressurization].filter(x=>x!=='unknown').length;
-  return {electrical,hydraulic1,hydraulic2,pressurization,coverage,flags,performance};
+  return {electrical,hydraulic1,hydraulic2,pressurization,coverage,flags,performance,gear,flap};
  }
 }
 

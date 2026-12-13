@@ -207,6 +207,7 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
         </small>
       </div>
       {p.propulsion&&<b>Propulsion · {p.propulsion}</b>}
+      {p.aircraftHealth&&<div className="xlf-authority"><b>Measured aircraft systems</b><span>Electrical · {p.aircraftHealth.electrical} · Hydraulic 1/2 · {p.aircraftHealth.hydraulic1}/{p.aircraftHealth.hydraulic2}</span><span>Cabin · {p.aircraftHealth.pressurization} · Gear · {p.aircraftHealth.gear??'unknown'} · Flap · {p.aircraftHealth.flap??'unknown'}</span><span>Mass · {n(p.aircraftHealth.performance.massKg)} kg ({p.aircraftHealth.performance.massSource}) · Fuel · {n(p.aircraftHealth.performance.fuelKg??undefined)} kg</span>{!!p.aircraftHealth.flags.length&&<span role="alert">{p.aircraftHealth.flags.join(' · ')}</span>}</div>}
       {p.incident&&<IncidentStatus report={p.incident}/>}
       <div className="xlf-authority">
         <b>{p.guidance}</b>
