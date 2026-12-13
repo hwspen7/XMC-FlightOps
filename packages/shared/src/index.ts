@@ -616,6 +616,9 @@ export interface RouteCommand {
   inputs: PilotInputs;
 }
 export interface RouteProgress {
+  speedCeilingKt?:number;
+  energyPriority?:'normal'|'low'|'high';
+  landingReserveM?:number;
   releaseReason?:string;
   approachChecks?:string[];
   clearanceM?:number;

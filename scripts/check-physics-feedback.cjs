@@ -172,3 +172,12 @@ test('landing quality qualification cannot pass incomplete or unverified data',(
  assert.equal(qualifyLanding({...q,touchdown:{...q.touchdown,sinkFpm:-500}},true).status,'fail');
  assert.equal(qualifyLanding({...q,gearEvidence:{...q.gearEvidence,bounces:1}},true).status,'fail');
 });
+
+test('speed envelope, energy priority and landing reserve',()=>{
+ const {speedEnvelope,limitSpeedTarget,landingReserve,energyAllocation}=require('../runtime/apps/server/dist/live-flight/guidance-shaping.js');
+ const state={value:300,rate:5},e=speedEnvelope(240,.8,10000,.375,1,210,340);
+ assert.equal(e.ceiling,207);assert.equal(limitSpeedTarget(state,315,.05,e.ceiling,false),207);assert.ok(state.rate<=0);
+ assert.deepEqual(energyAllocation(1,1,10,.1,true),{vertical:-4,throttle:.78});
+ assert.equal(energyAllocation(0,1,-15,.8,true).vertical,-4);
+ assert.ok(landingReserve(1000,1500,70)<0);assert.ok(landingReserve(400,3500,70)>0);
+});

@@ -287,6 +287,7 @@ class RouteExecution {
                                     ? 'Requesting native AP'
                                     : 'Feedback control';
         }
+        if (p.stage==='Landing bounce') {this.finished=false;return target;}
         if (this.surface?.inbound && p.stage === 'Rollout') {
             const a = f.plan.arrival, speed = p.actual.speedMps;
             const station = (0, route_1.offset)(a, p.actual, a.course).along;

@@ -10,7 +10,7 @@ import { RouteExecution, buildFms } from './execution';
 import { groundPlan, SurfaceDriver } from './surface';
 import { FlightAudit } from './evidence';
 import { gearContact } from './gear-evidence';
-import { energyGuard, crosswindBlend } from './guidance-shaping';
+import { energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation } from './guidance-shaping';
 
 const runway = { lat: 0, lon: 0, course: 90, length: 3500, width: 50, elevation: 0, name: 'A' };
 const plan = {
@@ -174,6 +174,29 @@ function landingFixture():FlightQuality{
  return {phases:{'Final approach':{...p},Flare:{...p},Rollout:{...p}},warnings:[],touchdown:{pitchDeg:4,bankDeg:1,headingErrorDeg:1,sinkFpm:-180,normalG:1.2},derotationSource:'wheel contact',derotationSeconds:3,gearEvidence:{layout:{nose:0,left:1,right:2},mainContactSeconds:10,bothMainContactSeconds:10.1,noseContactSeconds:13,bounces:0,continuityBreaks:0,noseFirst:false}};
 }
 describe('Physics flight', () => {
+  it('enforces the last speed ceiling after shaping and gives low energy priority',()=>{
+    const state={value:300,rate:5};
+    const e=speedEnvelope(240,.8,10000,.375,1,210,340);
+    expect(e.ceiling).toBe(207);
+    expect(limitSpeedTarget(state,315,.05,e.ceiling,false)).toBe(207);
+    expect(state.rate).toBeLessThanOrEqual(0);
+    expect(speedEnvelope(300,.9,10000,0,0,null,null).ceiling).toBeCloseTo(263.333);
+    expect(energyAllocation(0,1,-15,.8,true).vertical).toBe(-4);
+    expect(energyAllocation(0,1,-15,.8,false).vertical).toBe(-15);
+    expect(energyAllocation(1,1,10,.1,true)).toEqual({vertical:-4,throttle:.78});
+    expect(landingReserve(1000,1500,70)).toBeLessThan(0);
+    expect(landingReserve(400,3500,70)).toBeGreaterThan(0);
+  });
+  it('permits pre-contact flare recovery and prevents brief bounce taxi handoff',()=>{
+    const pilot=new RoutePilot(path,plan);
+    Object.assign(pilot,{final:true,flare:true});
+    expect(pilot.goAround()).toBe(true);
+    const f=new RoutePilot(path,plan),e=new RouteExecution(f,[],{inbound:{gate:'A',heading:90,nodes:[station(plan.arrival,1400),station(plan.arrival,1455)],via:[]}});
+    const p={...path[0],...station(plan.arrival,1300),speedMps:60,ground:false};
+    Object.assign(f,{update:()=>p,progress:{stage:'Landing bounce',actual:p},inputs:{...initialInputs(),brakes:0,spoiler:0,throttle:0}});
+    e.update(telemetry(),dt);
+    expect(e.finished).toBe(false);expect(e.progress?.stage).toBe('Landing bounce');expect(e.inputs.brakes).toBe(0);
+  });
   it('recovers three local response coefficients on held-out blocks and rejects non-identification',()=>{
     const normal=identifyFixture(ResponseIdentifier).regimes['clean/180-250/60-72t'];
     for(const [axis,k] of [['pitch',0],['roll',1],['yaw',2]] as const){

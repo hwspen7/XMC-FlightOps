@@ -41,3 +41,36 @@ function crosswindBlend(wind, fromTrue, courseTrue, blend) {
   return (Math.max(-2.5,Math.min(2.5,cross*.12))*Math.max(0,Math.min(1,blend))) || 0;
 }
 exports.energyGuard=energyGuard;exports.crosswindBlend=crosswindBlend;
+
+function speedEnvelope(ias,mach,altitudeM,flap,gear,vfe,vne){
+  const valid=(x,lo,hi)=>typeof x==='number'&&Number.isFinite(x)&&x>=lo&&x<=hi;
+  let ceiling=altitudeM<3050?250:315;
+  if(valid(vne,200,450))ceiling=Math.min(ceiling,vne-10);
+  if(valid(mach,.1,1)&&ias>0)ceiling=Math.min(ceiling,ias*.79/mach);
+  const configuredFlap=flap>.04,configuredGear=gear>.05;
+  if(configuredGear)ceiling=Math.min(ceiling,245);
+  // Single simulator Vfe is advisory, not a certified detent table.
+  const flapLimit=valid(vfe,100,270)?vfe:235;
+  if(configuredFlap)ceiling=Math.min(ceiling,flapLimit-3);
+  ceiling=Math.max(60,ceiling);
+  const high=Math.max(0,Math.min(1,(ias-ceiling-3)/18));
+  return {ceiling,high,flapLimit,configuredFlap,configuredGear};
+}
+function limitSpeedTarget(state,demand,dt,ceiling,reset){
+  const bound=Math.min(demand,ceiling);
+  if(reset||state.value===0){state.value=bound;state.rate=0;return bound;}
+  const next=smoothTarget(state,bound,dt,5,4,1);
+  if(next>ceiling){state.value=ceiling;state.rate=Math.min(0,state.rate);}
+  return state.value;
+}
+function landingReserve(along,runwayLength,gs){
+  const stop=gs*gs/(2*2.7)+gs*2+180;
+  return runwayLength-Math.max(0,along)-stop;
+}
+function energyAllocation(low,high,vs,power,allowDescent){
+  // Resolve competing speed priorities only outside the ordinary band.
+  // Never command a descent solely because of overspeed.
+  const vertical=low>0?Math.min(vs,18-22*low):high>0&&allowDescent?Math.max(vs,-17+13*high):vs;
+  return {vertical,throttle:low>0?Math.max(power,.78*low):Math.min(power,1-.92*high)};
+}
+exports.speedEnvelope=speedEnvelope;exports.limitSpeedTarget=limitSpeedTarget;exports.landingReserve=landingReserve;exports.energyAllocation=energyAllocation;
