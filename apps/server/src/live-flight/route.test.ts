@@ -74,7 +74,7 @@ function telemetry(): FlightTelemetry {
 
 // Simple longitudinal test plant with actuator lag. State evolves only from
 // pilot commands, with no access to targets or route progress.
-function fly(wind: number,loss=0,independent=false) {
+function fly(windInput: number|((seconds:number,x:number)=>number),loss=0,independent=false) {
   const pilot = new RoutePilot(path, plan,false,independent);
   let x = 55,
     v = 0,
@@ -87,6 +87,7 @@ function fly(wind: number,loss=0,independent=false) {
   const stages = new Set<string>(),
     t = telemetry();
   for (let i = 0; i < 11000; i++) {
+    const wind=typeof windInput==='number'?windInput:windInput(i*dt,x);
     const ias = Math.max(0, (v + wind) * kt);
     const failed=x>=10000 && loss;
     if(failed===1)t.engineRunningLeft=0;
@@ -530,6 +531,16 @@ describe('Physics flight', () => {
     expect(fly(7)).toBeGreaterThan(calm + 10);
     expect(fly(-4)).toBeLessThan(calm - 5);
   });
+  it.each([-1,1])('FC-01/03 flies a varying-wind independent plant and meets pre-contact landing limits (%i)',sign=>{
+    expect(fly((seconds,x)=>sign*(2+1.5*Math.sin(seconds*.4))*(x>45000?1:.5),0,true)).toBeGreaterThan(0);
+  });
+  it('SYS-01 prevents departure on a confirmed native subsystem request mismatch',()=>{
+    const f=new RoutePilot(path,plan),t=telemetry();
+    for(let i=0;i<35;i++)f.update({...t,routeSystemsExpected:1,routeSystemsMatched:0,routeSystemsMismatch:1,routeSystemsInhibited:0},dt);
+    expect(f.inputs.throttle).toBe(0);
+    for(let i=0;i<35;i++)f.update({...t,routeSystemsExpected:1,routeSystemsMatched:1,routeSystemsMismatch:0,routeSystemsInhibited:0},dt);
+    expect(f.inputs.throttle).toBeGreaterThan(0);
+  });
   it('requires complete flight coverage and aligned ground preparation', () => {
     expect(planRoute(path.slice(1)).plan).toBeUndefined();
     expect(planRoute(path.slice(0, -1)).plan).toBeUndefined();
@@ -939,6 +950,20 @@ describe('Simulator verification and interruptions', () => {
     expect(() => {
       for (let i = 0; i < 5; i++) f.update({ ...t, routeClearance: -8 }, dt);
     }).toThrow(/terrain/);
+  });
+  it.each(['wind','vertical'])('FC-03 commands measured disturbance recovery on final (%s)',kind=>{
+    const {f,t}=climbing();
+    for(let i=0;i<6800;i++){t.longitudeDegrees=(55+i*8)/111195;f.update(t,dt);}
+    expect(f.progress!.stage).toBe('Final approach');
+    Object.assign(t,{windSpeedKnots:20,windFromTrueDegrees:90,indicatedAirspeedKnots:156,verticalSpeedFpm:-600});
+    for(let i=0;i<20;i++)f.update(t,dt);
+    for(let i=0;i<50&&!f.progress?.attempts;i++){
+      if(kind==='wind')Object.assign(t,{windSpeedKnots:Math.max(0,20-i*.65),indicatedAirspeedKnots:Math.max(130,156-i*.8),verticalSpeedFpm:-1150});
+      else t.verticalSpeedFpm=-2200;
+      f.update(t,dt);
+    }
+    expect(f.progress?.stage).toBe('Go-around');
+    expect(f.progress?.recovery).toContain(kind==='wind'?'Observed rapid wind / airspeed loss':'Observed abnormal approach descent');
   });
   it('commands recovery for an early terrain intersection on final', () => {
     const { f, t } = climbing();
