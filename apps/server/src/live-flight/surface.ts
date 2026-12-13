@@ -144,21 +144,17 @@ export async function addSurface(info: FlightLeg, points: LivePoint[]) {
   } catch (e) {
     info.surfaceError = options.departureError = options.arrivalError = message(e);
   }
-  const tiles = new Map<string, { lat: number; lon: number }>();
-  for (const point of points) {
-    const lat = Math.floor(point.lat), lon = Math.floor(point.lon);
-    tiles.set(lat + ',' + lon, { lat, lon });
-  }
+  const inventory = routeSceneryTiles(points);
   const signed = (x: number, width: number) => (x < 0 ? '-' : '+') + String(Math.abs(x)).padStart(width, '0');
   const missing: string[] = [];
-  const samples = [...tiles.values()].slice(0, 512);
+  const samples = inventory.tiles.slice(0, 512);
   for (const {lat,lon} of samples) {
     const tile = signed(lat,2)+signed(lon,3);
     const folder = signed(Math.floor(lat/10)*10,2)+signed(Math.floor(lon/10)*10,3);
     const file = join(root,'Global Scenery','X-Plane 12 Global Scenery','Earth nav data',folder,tile+'.dsf');
     if (!(await stat(file).catch(() => null))?.isFile()) missing.push(tile);
   }
-  info.sceneryCoverage = { checked: samples.length, missing, scope: 'Installed default base DSF samples only; ocean/custom scenery may be valid without a default file.' };
+  info.sceneryCoverage = { checked: samples.length, missing, scope: 'Route centerline default DSF inventory: '+samples.length+'/'+inventory.tiles.length+' tiles checked, '+inventory.invalidPoints+' invalid fixes. '+(samples.length===inventory.tiles.length&&!inventory.invalidPoints?'Inventory complete. ':'Inventory incomplete. ')+'Ocean/custom scenery may be valid without a default file; no terrain or obstacle clearance is established.' };
 }
 
 type Gate = SurfacePoint & { heading: number; name: string };
@@ -423,4 +419,24 @@ export class SurfaceDriver {
     }
     return goal;
   }
+}
+
+// Inventory the cells intersected by the piecewise-linear route centerline.
+// Default DSF existence is not terrain/obstacle or procedure clearance.
+export function routeSceneryTiles(points:readonly {lat:number;lon:number}[]){
+ const tiles=new Map<string,{lat:number;lon:number}>();
+ const valid=(p:{lat:number;lon:number})=>Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&p.lat>=-90&&p.lat<90&&p.lon>=-180&&p.lon<=180;
+ const wrap=(x:number)=>((x+180)%360+360)%360-180;
+ const add=(lat:number,lon:number)=>{const y=Math.floor(lat),x=Math.floor(wrap(lon));tiles.set(y+','+x,{lat:y,lon:x});};
+ const boundaries=(a:number,b:number,steps:Set<number>)=>{if(a===b)return;for(let x=Math.floor(Math.min(a,b))+1;x<Math.max(a,b);x++)steps.add((x-a)/(b-a));};
+ let invalidPoints=0;
+ for(let i=0;i<points.length;i++){
+  const b=points[i];if(!valid(b)){invalidPoints++;continue;}add(b.lat,b.lon);
+  if(!i||!valid(points[i-1]))continue;
+  const a=points[i-1],dy=b.lat-a.lat,dx=wrap(b.lon-a.lon),x=a.lon+dx;
+  const steps=new Set<number>([0,1]);boundaries(a.lat,b.lat,steps);boundaries(a.lon,x,steps);
+  const t=[...steps].sort((a,b)=>a-b);
+  for(let j=1;j<t.length;j++){const k=(t[j-1]+t[j])*.5;add(a.lat+dy*k,a.lon+dx*k);}
+ }
+ return {tiles:[...tiles.values()],invalidPoints};
 }
