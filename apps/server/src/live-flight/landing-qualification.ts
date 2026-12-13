@@ -14,17 +14,26 @@ export function qualifyLanding(q:FlightQuality, completed:boolean):LandingQualif
   }
   check(q.derotationSource==='wheel contact','Nose-wheel contact not independently verified');
   if(q.derotationSource==='wheel contact')limit(q.derotationSeconds,x=>x>=.2&&x<=8,'Main-to-nose contact interval outside project band [0.2,8] s');
-  check(!!gear&&gear.mainContactSeconds!=null&&gear.bothMainContactSeconds!=null&&gear.noseContactSeconds!=null,'Main/nose wheel sequence incomplete');
+  check(!!gear,'Main/nose wheel sequence incomplete');
   if(gear){
-    if(gear.noseFirst)failures.push('Nose contact before or simultaneous with observed main contact');
-    if(gear.bounces>0)failures.push('Main-wheel bounce observed');
-    if(gear.mainContactSeconds!=null&&gear.noseContactSeconds!=null && gear.noseContactSeconds<=gear.mainContactSeconds)failures.push('Invalid observed contact order');
-    if(gear.continuityBreaks>0)missing.push('Wheel contact sampling gaps');
+    const main=gear.mainContactSeconds,both=gear.bothMainContactSeconds,nose=gear.noseContactSeconds;
+    check([main,both,nose].every(v=>typeof v==='number'&&Number.isFinite(v)),'Finite main/nose wheel sequence required');
+    if(gear.noseFirst===true)failures.push('Nose contact before or simultaneous with observed main contact');
+    else check(gear.noseFirst===false,'Nose-first evidence unavailable');
+    if(!Number.isInteger(gear.bounces)||gear.bounces<0)missing.push('Wheel bounce count unavailable');
+    else if(gear.bounces>0)failures.push('Main-wheel bounce observed');
+    if(!Number.isInteger(gear.continuityBreaks)||gear.continuityBreaks!==0)missing.push('Wheel contact sampling gaps or unknown continuity');
+    if(main!=null&&both!=null&&nose!=null&&[main,both,nose].every(Number.isFinite)){
+      if(main<0||both<main||nose<=main||nose<both)failures.push('Invalid observed contact order');
+      if(q.derotationSeconds!=null&&Number.isFinite(q.derotationSeconds)&&Math.abs(q.derotationSeconds-(nose-main))>.3)failures.push('Derotation interval inconsistent with measured contact sequence');
+    }
+    const layout=gear.layout;
+    check(!!layout&&[layout.nose,layout.left,layout.right].every(v=>Number.isInteger(v)&&v>=0)&&new Set([layout.nose,layout.left,layout.right]).size===3,'Independent wheel layout unavailable');
   }
   for(const [stage,seconds] of ([['Final approach',5],['Flare',.5],['Rollout',1]] as const)){
     const p=q.phases[stage];
-    if(!p||p.seconds<seconds||p.samples<5)missing.push(stage+' coverage insufficient');
-    else if(p.continuityBreaks>0)missing.push(stage+' sampling gaps');
+    if(!p||!Number.isFinite(p.seconds)||!Number.isInteger(p.samples)||p.seconds<seconds||p.samples<5)missing.push(stage+' coverage insufficient');
+    else if(p.continuityBreaks!==0)missing.push(stage+' sampling gaps');
   }
   if((q.phases['Landing bounce']?.samples??0)>0)failures.push('Airborne interval after touchdown observed');
   if(q.bounceRecovery)failures.push('Rejected landing after sustained bounce');

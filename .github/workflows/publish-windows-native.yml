@@ -5,6 +5,10 @@ on:
     paths:
       - 'native/xplane-plugin/**'
       - 'apps/web/src/**'
+      - 'apps/server/src/**'
+      - 'packages/shared/src/**'
+      - 'scripts/check-physics-feedback.cjs'
+      - 'scripts/qualify-*.cjs'
       - '.github/workflows/publish-windows-native.yml'
   workflow_dispatch:
 permissions:
@@ -34,6 +38,16 @@ jobs:
           if (-not (Test-Path apps/web/dist/index.html)) { throw 'Web build missing' }
           Remove-Item runtime/apps/web/dist -Recurse -Force
           Copy-Item apps/web/dist runtime/apps/web/dist -Recurse
+          pnpm typecheck
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Rebuild all shipped JavaScript from this exact checkout.
+          foreach ($pair in @(@{src='apps/server/dist';dst='runtime/apps/server/dist'},@{src='packages/shared/dist';dst='runtime/vendor/xplane-shared/dist'})) {
+            Remove-Item $pair.dst -Recurse -Force
+            Copy-Item $pair.src $pair.dst -Recurse
+            Get-ChildItem $pair.dst -Recurse -File | Where-Object {$_.Extension -ne '.js'} | Remove-Item -Force
+          }
       - name: Verify published feedback runtime
         env:
           NODE_PATH: ${{ github.workspace }}\apps\server\node_modules
@@ -74,19 +88,18 @@ jobs:
           root=pathlib.Path("runtime")
           manifest=root/"BUILD-MANIFEST.json"
           data=json.loads(manifest.read_text(encoding="utf-8"))
-          binary=(root/"plugin/64/win.xpl").read_bytes()
-          for item in data["files"]:
-              if item["path"]=="plugin/64/win.xpl":
-                  item["bytes"]=len(binary)
-                  item.pop("zipCrc32",None)
-                  item["crc32"]=format(zlib.crc32(binary)&0xffffffff,"08x")
-                  item["sha256"]=hashlib.sha256(binary).hexdigest()
-          data["files"]=[item for item in data["files"] if not item["path"].startswith("apps/web/dist/")]
-          for file in sorted((root/"apps/web/dist").rglob("*")):
-              if file.is_file():
-                  raw=file.read_bytes()
-                  if file.suffix=='.html': raw=raw.replace(b'\r\n',b'\n') # canonical Git text blob
-                  data["files"].append({"path":file.relative_to(root).as_posix(),"bytes":len(raw),"crc32":format(zlib.crc32(raw)&0xffffffff,"08x"),"sha256":hashlib.sha256(raw).hexdigest()})
+          prefixes=("apps/web/dist/","apps/server/dist/","vendor/xplane-shared/dist/")
+          data["files"]=[item for item in data["files"] if not item["path"].startswith(prefixes)]
+          paths=[root/item["path"] for item in data["files"]]
+          paths += [file for prefix in prefixes for file in sorted((root/prefix).rglob("*")) if file.is_file()]
+          data["files"]=[]
+          for file in sorted(set(paths)):
+              raw=file.read_bytes()
+              if file.suffix in (".js",".json",".html",".css",".txt",".md"):
+                  raw=raw.replace(b'\r\n',b'\n')
+              data["files"].append({"path":file.relative_to(root).as_posix(),"bytes":len(raw),"crc32":format(zlib.crc32(raw)&0xffffffff,"08x"),"sha256":hashlib.sha256(raw).hexdigest()})
+          data["sourceCommit"]=os.environ["GITHUB_SHA"]
+          data["serverSourceCommit"]=os.environ["GITHUB_SHA"]
           data["webSourceCommit"]=os.environ["GITHUB_SHA"]
           data["nativeSourceCommit"]=os.environ["GITHUB_SHA"]
           data["feedbackProtocol"]=7
@@ -99,7 +112,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A runtime/apps/web/dist runtime/plugin/64/win.xpl runtime/plugin/BUILD-REVISION.txt runtime/plugin/FEEDBACK-PROTOCOL.txt runtime/BUILD-MANIFEST.json
+          git add -A runtime/apps/server/dist runtime/vendor/xplane-shared/dist runtime/apps/web/dist runtime/plugin/64/win.xpl runtime/plugin/BUILD-REVISION.txt runtime/plugin/FEEDBACK-PROTOCOL.txt runtime/BUILD-MANIFEST.json
           git commit -m "Publish tested Windows native feedback runtime"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git push origin HEAD:refs/heads/feature/live-flight

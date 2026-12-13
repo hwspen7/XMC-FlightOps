@@ -4,7 +4,7 @@
   "webSourceCommit": "7ed8a7d7184498e40764004d3fc2500a1f6954d3",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
-  "serverUpdate": "Flare-response-2, measured landing trace, fault-latch and mass continuity protection.",
+  "serverUpdate": "Strict landing evidence validation; full source-aligned runtime rebuild pending publication.",
   "files": [
     {
       "path": "Flight-Engineering.md",
@@ -179,9 +179,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/landing-qualification.js",
-      "bytes": 3016,
-      "crc32": "56a1bf55",
-      "sha256": "f137ceb0e5258a91ffc25ecd26f273f3a2b1c245f19a33ebdd29954b9af13c68"
+      "bytes": 3804,
+      "crc32": "d34fe0fb"
     },
     {
       "path": "apps/server/dist/live-flight/recorder.js",

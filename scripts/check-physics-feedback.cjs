@@ -404,3 +404,13 @@ test('confirmed system faults survive missing telemetry and mass discontinuities
  eq(m.observe({...air,grossWeightKg:67999},.1).flags.length,0);
  eq(m.observe({...air,grossWeightKg:67999},.1).performance.massSource,'measured');
 });
+
+test('landing evidence requires finite continuous phases and complete independent wheel sequence',()=>{
+ const {qualifyLanding}=require('../runtime/apps/server/dist/live-flight/landing-qualification.js'),q=landingFixture();
+ assert.equal(qualifyLanding(q,true).status,'pass');
+ assert.equal(qualifyLanding({...q,gearEvidence:{...q.gearEvidence,bounces:undefined}},true).status,'unverified');
+ assert.equal(qualifyLanding({...q,gearEvidence:{...q.gearEvidence,noseFirst:undefined}},true).status,'unverified');
+ assert.equal(qualifyLanding({...q,gearEvidence:{...q.gearEvidence,bothMainContactSeconds:14}},true).status,'fail');
+ assert.equal(qualifyLanding({...q,phases:{...q.phases,Flare:{...q.phases.Flare,seconds:NaN}}},true).status,'unverified');
+ assert.equal(qualifyLanding({...q,gearEvidence:{...q.gearEvidence,layout:{nose:0,left:0,right:2}}},true).status,'unverified');
+});

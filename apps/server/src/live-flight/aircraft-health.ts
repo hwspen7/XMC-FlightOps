@@ -57,11 +57,12 @@ export class AircraftMonitor{
   else if(cabin! <10000){this.cabinBad=0;this.cabinGood+=step;if(this.cabinGood>=8)this.cabinLatched=false;}
   else{this.cabinBad=this.cabinGood=0;}
   const pressurization:AircraftHealthStatus=!cabinApplicable?'unknown':this.cabinLatched?'degraded':cabin! >11000?'suspect':'normal';
-  const massInRange=valid(t.grossWeightKg,42000,82000);
+  const measuredMass=t.grossWeightKg;
+  const massInRange=valid(measuredMass,42000,82000);
   // A single discontinuous airborne mass sample cannot retune the simulation controller.
-  const massDiscontinuity=massInRange&&this.airborne&&this.lastMass!==undefined&&Math.abs(t.grossWeightKg-this.lastMass)>500;
+  const massDiscontinuity=massInRange&&this.airborne&&this.lastMass!==undefined&&Math.abs(measuredMass-this.lastMass)>500;
   const massValid=massInRange&&!massDiscontinuity;
-  if(massValid)this.lastMass=t.grossWeightKg!;
+  if(massValid)this.lastMass=measuredMass;
   const mass=this.lastMass??65000;
   const massSource:AircraftPerformance['massSource']=massValid?'measured':this.lastMass!==undefined?'last-valid':'nominal';
   const fuel=valid(t.fuelWeightKg,0,30000)&&(!massValid||t.fuelWeightKg<=mass-35000)?t.fuelWeightKg:null;
