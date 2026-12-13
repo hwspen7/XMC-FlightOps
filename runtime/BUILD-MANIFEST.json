@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 36379,
-      "crc32": "2f029414"
+      "bytes": 37430,
+      "crc32": "244623e4"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -120,8 +120,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
-      "bytes": 33336,
-      "crc32": "6762ef65"
+      "bytes": 34490,
+      "crc32": "9f090686"
     },
     {
       "path": "apps/server/dist/live-flight/source.js",
@@ -160,8 +160,8 @@
     },
     {
       "path": "apps/server/dist/native/native-protocol.js",
-      "bytes": 17641,
-      "crc32": "dc937e51"
+      "bytes": 18115,
+      "crc32": "003d1c9d"
     },
     {
       "path": "apps/server/dist/transport/control-phase.js",
@@ -241,8 +241,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/feedback.js",
-      "bytes": 4282,
-      "crc32": "f56c56db"
+      "bytes": 4329,
+      "crc32": "306ec7c8"
     },
     {
       "path": "apps/web/dist/assets/EngineeringReview-CnvyCNTW.css",
@@ -295,8 +295,8 @@
   ],
   "nativeSourceCommit": "256f2811162ac5b28c2d46ba9719a5dd5e0b2823",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Independent departure/arrival taxi modes, partial scenery route diagnostics and flight evidence; matching web runtime publication required.",
-  "requiredFeedbackProtocol": 5,
+  "serverUpdate": "Protocol 6 environment/time initialization and independent taxi modes; matched runtime required.",
+  "requiredFeedbackProtocol": 6,
   "feedbackProtocol": 5,
   "webSourceCommit": "256f2811162ac5b28c2d46ba9719a5dd5e0b2823"
 }

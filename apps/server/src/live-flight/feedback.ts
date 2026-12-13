@@ -46,7 +46,7 @@ export function recoveryMode(t: FlightTelemetry, age: number | null | undefined,
 }
 export function nativeFaultName(code: number | null | undefined): string {
     if (code == null) return 'unavailable';
-    return ['none','aircraft-or-automation-changed','path-override-conflict','initialization-timeout','initial-command-timeout','input-acquisition-failed','simulator-paused','command-watchdog-expired','weather-application-failed','control-application-failed','start-rejected','runway-initialization-failed','session-command-conflict','simulator-clock-lock-failed'][code] ?? 'unknown';
+    return ['none','aircraft-or-automation-changed','path-override-conflict','initialization-timeout','initial-command-timeout','input-acquisition-failed','simulator-paused','command-watchdog-expired','weather-application-failed','control-application-failed','start-rejected','runway-initialization-failed','session-command-conflict','simulator-clock-lock-failed','historical-environment-initialization-failed'][code] ?? 'unknown';
 }
 
 export function flightClockStep(current: number | null | undefined, previous: number | null, reset: boolean): number {

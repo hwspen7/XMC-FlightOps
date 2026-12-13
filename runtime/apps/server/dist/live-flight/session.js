@@ -177,7 +177,7 @@ class LiveSession {
             return 'Waiting for plugin stop confirmation.';
         if (this.active || this.loading.has(client))
             return 'Another request or flight is in progress.';
-        if ([request.ground, request.departureTaxi, request.arrivalTaxi, request.fms, request.native, request.initialize, request.weather].some((v) => v !== undefined && typeof v !== 'boolean'))
+        if ([request.ground, request.departureTaxi, request.arrivalTaxi, request.historicalTime, request.fms, request.native, request.initialize, request.weather].some((v) => v !== undefined && typeof v !== 'boolean'))
             return 'Invalid route options.';
         const leg = this.archives.get(client)?.find((l) => l.info.id === request.id);
         if (!leg || !this.isPaired(client) || leg.info.route?.aircraft !== 'B738')
@@ -193,8 +193,8 @@ class LiveSession {
         const t = sim.telemetry;
         if (!t.routeCapability || !sim.livePlugin?.replay)
             return 'Install the physics flight plugin.';
-        if (t.routeChecks == null || t.routeHold == null || t.routeClockReady !== 1 || t.routeSimTimeSec == null)
-            return 'Install the matching physics feedback protocol 5 plugin (clock lock required).';
+        if (t.routeChecks == null || t.routeHold == null || t.routeClockReady !== 1 || t.routeSimTimeSec == null || (t.routeSceneryStatus == null && !(0, shared_1.playerProfile)(sim).zibo))
+            return 'Install the matching physics feedback protocol 6 plugin (clock lock required).';
         if ((t.routeChecks & 25) !== 17)
             return 'Clear path and input overrides before starting.';
         const initialize = request.initialize === true;
@@ -206,7 +206,7 @@ class LiveSession {
           fms = request.fms === true || (stock && request.fms !== false && !!leg.info.fms?.length),
           features = t.routeFeatures ?? 0;
         const cockpitSync = stock && t.routeMcpReady === 1;
-        if (stock && !cockpitSync) return 'Install the matching protocol 5 MCP interface for the Laminar 737-800.';
+        if (stock && !cockpitSync) return 'Install the matching protocol 6 MCP interface for the Laminar 737-800.';
         if ((0, shared_1.playerProfile)(sim).zibo && (fms || native))
             return 'Zibo uses feedback flight only. Disable stock FMS loading and native autopilot.';
         const surface = leg.info.surfaceOptions ?? leg.info.surface;
@@ -226,6 +226,8 @@ class LiveSession {
         catch (e) {
             return e.message;
         }
+        const historicalClock = request.historicalTime === true ? (() => {const date=new Date(leg.info.start);return {day:Math.floor((date.getTime()-Date.UTC(date.getUTCFullYear(),0,1))/86400000),seconds:date.getUTCHours()*3600+date.getUTCMinutes()*60+date.getUTCSeconds()};})() : undefined;
+        if (historicalClock && (!cockpitSync || t.routeEnvironmentReady!==1)) return 'Historical date/time interface unavailable. Use simulator time.';
         const weather = request.weather === true ? this.weather.get(leg) : undefined;
         if (request.weather === true && (!weather || !sim.livePlugin.weather))
             return 'Load route weather or use simulator weather.';
@@ -248,10 +250,11 @@ class LiveSession {
         run.route = {
             pilot: execution,
             audit: new evidence_1.FlightAudit(execution, callsign, run.started),
-            command: { start, initialize, inputs: (0, route_1.initialInputs)(), ops },
+            command: { start, initialize, inputs: (0, route_1.initialInputs)(), ops, historicalClock },
         };
         run.route.audit.report.sceneryCoverage = leg.info.sceneryCoverage;
         run.route.audit.report.weatherSource = weather ? 'historical' : 'simulator';
+        run.route.audit.report.historicalClock = historicalClock;
         run.route.audit.report.playerModel = (0, shared_1.playerProfile)(sim).name;
         this.message = '';
         this.run = run;
@@ -543,6 +546,11 @@ class LiveSession {
                       if (sim.telemetry.routeMcpStatus === 15) diag.mcpVerifiedSamples = (diag.mcpVerifiedSamples ?? 0) + 1;
                     }
                     run.route.audit.record(sim.telemetry, pilot.progress, now, issued);
+                    const report=run.route.audit.report;
+                    if(sim.telemetry.routeEnvironmentSet===1) report.environmentVerified=true;
+                    if(sim.telemetry.routeSceneryStatus===1) report.sceneryDrySamples=(report.sceneryDrySamples??0)+1;
+                    else if(sim.telemetry.routeSceneryStatus===2) report.sceneryWetSamples=(report.sceneryWetSamples??0)+1;
+                    else if(sim.telemetry.routeSceneryStatus===0) report.sceneryMissingSamples=(report.sceneryMissingSamples??0)+1;
                     }
                   } catch (e) {
                     return this.stop(e.message);

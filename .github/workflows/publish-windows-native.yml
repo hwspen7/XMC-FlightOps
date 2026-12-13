@@ -1,4 +1,4 @@
-name: Publish Windows cockpit synchronization runtime
+name: Publish Windows environment and surface runtime
 on:
   push:
     branches: [feature/live-flight]
@@ -62,7 +62,7 @@ jobs:
           if (-not (Test-Path build/native/Release/win.xpl)) { throw 'Windows plugin missing' }
           Copy-Item build/native/Release/win.xpl runtime/plugin/64/win.xpl -Force
           Set-Content runtime/plugin/BUILD-REVISION.txt $env:GITHUB_SHA -Encoding ascii
-          Set-Content runtime/plugin/FEEDBACK-PROTOCOL.txt '5' -Encoding ascii
+          Set-Content runtime/plugin/FEEDBACK-PROTOCOL.txt '6' -Encoding ascii
       - name: Update runtime manifest
         shell: pwsh
         run: |
@@ -85,7 +85,7 @@ jobs:
                   data["files"].append({"path":file.relative_to(root).as_posix(),"bytes":len(raw),"crc32":format(zlib.crc32(raw)&0xffffffff,"08x"),"sha256":hashlib.sha256(raw).hexdigest()})
           data["webSourceCommit"]=os.environ["GITHUB_SHA"]
           data["nativeSourceCommit"]=os.environ["GITHUB_SHA"]
-          data["feedbackProtocol"]=5
+          data["feedbackProtocol"]=6
           data["nativeArchiveNote"]="Native plugin rebuilt independently; legacy ZIP remains unchanged."
           manifest.write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
           '@ | python -

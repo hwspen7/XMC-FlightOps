@@ -66,6 +66,9 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   routeSimRateSet?: number | null;
   routeGroundRateSet?: number | null;
   routeSimTimeSec?: number | null;
+  routeEnvironmentReady?: number | null;
+  routeEnvironmentSet?: number | null;
+  routeSceneryStatus?: number | null;
   routeMcpReady?: number | null;
   routeMcpStatus?: number | null;
   routeMcpSpeed?: number | null;
@@ -473,6 +476,11 @@ export interface FlightEvidence {
   maxTaxiSpeedKt?: number;
   sceneryCoverage?: FlightLeg['sceneryCoverage'];
   weatherSource?: 'historical' | 'simulator';
+  historicalClock?: { day: number; seconds: number };
+  environmentVerified?: boolean;
+  sceneryDrySamples?: number;
+  sceneryWetSamples?: number;
+  sceneryMissingSamples?: number;
   fmsExpected:number;
   verified:boolean;
   nativeRequested:boolean;
@@ -570,6 +578,7 @@ export interface RouteOperations {
 }
 export interface RouteCommand {
   ops?:RouteOperations;
+  historicalClock?: { day: number; seconds: number };
   start: RouteRunway;
   initialize: boolean;
   inputs: PilotInputs;

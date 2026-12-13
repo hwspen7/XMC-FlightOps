@@ -13,11 +13,12 @@ export function PhysicsPanel({
   leg: FlightLeg;
   sim: SimulatorStatus;
   ready: boolean;
-  launch: (options: { initialize: boolean; ground: boolean; departureTaxi: boolean; arrivalTaxi: boolean; native: boolean; fms: boolean }) => void;
+  launch: (options: { initialize: boolean; ground: boolean; departureTaxi: boolean; arrivalTaxi: boolean; historicalTime: boolean; native: boolean; fms: boolean }) => void;
 }) {
   const [setup, setSetup] = useState(false);
   const [ground, setGround] = useState(false),
     [arrivalTaxi, setArrivalTaxi] = useState(false),
+    [historicalTime,setHistoricalTime] = useState(false),
     [native, setNative] = useState(false),
     [fms, setFms] = useState(true);
   const caps = sim.telemetry.routeFeatures ?? 0;
@@ -124,6 +125,7 @@ export function PhysicsPanel({
               <input type="checkbox" disabled={!canArrival} checked={arrivalTaxi && canArrival} onChange={e=>setArrivalTaxi(e.target.checked)} />
               Arrival taxi (runway to gate)
             </label>
+            <label><input type="checkbox" disabled={t.routeEnvironmentReady!==1 || zibo} checked={historicalTime} onChange={e=>setHistoricalTime(e.target.checked)} /> Historical departure date / UTC daylight</label>
             <p>{ground ? 'Gate' : 'Runway'} to {arrivalTaxi ? 'gate' : 'runway'}</p>
             {leg.surfaceOptions?.departureError && <footer>Departure: {leg.surfaceOptions.departureError}</footer>}
             {leg.surfaceOptions?.arrivalError && <footer>Arrival: {leg.surfaceOptions.arrivalError}</footer>}
@@ -168,7 +170,7 @@ export function PhysicsPanel({
               !ready || !!issue || (ground && !canTaxi) || (arrivalTaxi && !canArrival) || (native && !(caps & 2))
             }
             onClick={() => {
-              launch({ initialize, ground: false, departureTaxi: ground, arrivalTaxi, native: native && canLoad, fms: fms && canLoad });
+              launch({ initialize, ground: false, departureTaxi: ground, arrivalTaxi, historicalTime, native: native && canLoad, fms: fms && canLoad });
               setSetup(false);
             }}
           >
@@ -200,6 +202,7 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
       </div>
       <div className="xlf-authority">
         <b>{p.guidance}</b>
+        {t.routeSceneryStatus!=null && <span>Terrain probe · {['No hit','Land','Water'][t.routeSceneryStatus] ?? 'Unknown'} · Historical clock {t.routeEnvironmentSet===1?'applied':'off'}</span>}
         {p.gate && (
           <span>
             {p.gate} · {n(p.surfaceRemaining)} m remaining

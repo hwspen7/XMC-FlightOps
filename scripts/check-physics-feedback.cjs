@@ -44,7 +44,7 @@ test('native fault and rejection reason are decoded without packet contents',()=
   const packet=s=>Buffer.from('XMT1|'+token+'|armed=0|'+s);
   assert.equal(parseNativeTelemetry(packet('routeFault=7|routeActive=0'),token,x=>reasons.push(x)).values.routeFault,7);
   assert.equal(nativeFaultName(7),'command-watchdog-expired');
-  assert.equal(parseNativeTelemetry(packet('routeFault=14'),token,x=>reasons.push(x)),null);
+  assert.equal(parseNativeTelemetry(packet('routeFault=15'),token,x=>reasons.push(x)),null);
   assert.equal(parseNativeTelemetry(packet('onGround=7'),token,x=>reasons.push(x)),null);
   assert.equal(parseNativeTelemetry(packet('secretUnknownField=123'),token,x=>reasons.push(x)),null);
   assert.deepEqual(reasons,['invalid-field:routeFault','invalid-field:onGround','unknown-field']);
@@ -98,4 +98,11 @@ test('MCP protocol carries real guidance and preserves legacy OPS',()=>{
  const t=parseNativeTelemetry(Buffer.from('XMT1|'+token+'|armed=0|routeMcpReady=1|routeMcpStatus=15|routeMcpSpeed=240|routeMcpHeading=85|routeMcpAltitude=12000|routeMcpVertical=1500'),token);
  assert.equal(t.values.routeMcpStatus,15);assert.equal(t.values.routeMcpAltitude,12000);
  assert.equal(parseNativeTelemetry(Buffer.from('XMT1|'+token+'|armed=0|routeMcpStatus=16'),token),null);
+});
+
+test('ENV command preserves UTC day and seconds alongside MCP',()=>{
+ const {encodeRoute,parseNativeTelemetry}=require('../runtime/apps/server/dist/native/native-protocol.js');
+ const token='TestToken123456789', command={start:{lat:0,lon:10,course:90},initialize:false,inputs:{roll:0,pitch:0,yaw:0,throttle:0,brakes:1,gear:1,flap:.375,spoiler:0,lights:15},ops:{count:0,index:0,engage:false,knots:0,selected:0,tow:0,moment:0,park:false,ground:true,mcp:true,headingTrue:90,verticalFpm:0},historicalClock:{day:345,seconds:43200}};
+ const fields=encodeRoute(token,1000,1050,command).toString().split('|');assert.equal(fields[2],'ENV');assert.equal(fields.length,34);assert.deepEqual(fields.slice(-2),['345','43200']);
+ assert.equal(parseNativeTelemetry(Buffer.from('XMT1|'+token+'|armed=0|routeSceneryStatus=2|routeEnvironmentReady=1|routeEnvironmentSet=1'),token).values.routeSceneryStatus,2);
 });

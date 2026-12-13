@@ -48,7 +48,7 @@ function recoveryMode(t, age, elapsed, sinceGood, problem, initial, safeCommand)
 }
 function nativeFaultName(code) {
     if (code == null) return 'unavailable';
-    return ['none','aircraft-or-automation-changed','path-override-conflict','initialization-timeout','initial-command-timeout','input-acquisition-failed','simulator-paused','command-watchdog-expired','weather-application-failed','control-application-failed','start-rejected','runway-initialization-failed','session-command-conflict','simulator-clock-lock-failed'][code] ?? 'unknown';
+    return ['none','aircraft-or-automation-changed','path-override-conflict','initialization-timeout','initial-command-timeout','input-acquisition-failed','simulator-paused','command-watchdog-expired','weather-application-failed','control-application-failed','start-rejected','runway-initialization-failed','session-command-conflict','simulator-clock-lock-failed','historical-environment-initialization-failed'][code] ?? 'unknown';
 }
 exports.recoveryMode = recoveryMode;
 exports.nativeFaultName = nativeFaultName;
