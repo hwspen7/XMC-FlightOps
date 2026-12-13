@@ -2,14 +2,6 @@ name: Publish Windows adaptive flight-control runtime
 on:
   push:
     branches: [feature/live-flight]
-    paths:
-      - 'native/xplane-plugin/**'
-      - 'apps/web/src/**'
-      - 'apps/server/src/**'
-      - 'packages/shared/src/**'
-      - 'scripts/check-physics-feedback.cjs'
-      - 'scripts/qualify-*.cjs'
-      - '.github/workflows/publish-windows-native.yml'
   workflow_dispatch:
 permissions:
   contents: write
@@ -48,6 +40,8 @@ jobs:
             Copy-Item $pair.src $pair.dst -Recurse
             Get-ChildItem $pair.dst -Recurse -File | Where-Object {$_.Extension -ne '.js'} | Remove-Item -Force
           }
+      - name: Test release integrity preflight
+        run: node scripts/check-maturity-release.cjs --self-test
       - name: Verify published feedback runtime
         env:
           NODE_PATH: ${{ github.workspace }}\apps\server\node_modules
