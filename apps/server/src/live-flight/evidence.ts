@@ -259,6 +259,7 @@ export class FlightAudit {
     r.message = message;
     r.ended = now;
     r.completed = this.pilot.finished;
+    if(this.pilot.flight.gainTrial)r.gainTrial=this.pilot.flight.gainTrial.report;
     r.nativeSeconds = Math.round(r.nativeSeconds * 100) / 100;
     if (!r.completed) this.flag('Flight interrupted');
     if (!r.touchdown) this.flag('Touchdown bracket unavailable');

@@ -6,6 +6,7 @@ const {qualifyLanding}=require('../runtime/apps/server/dist/live-flight/landing-
 function review(r){
  const failures=[],missing=[];
  if(r?.incident)failures.push('Incident flights excluded from normal-flight qualification');
+ if(r?.gainTrial)failures.push('Experimental gain trials excluded from normal-flight qualification');
  const requireTrue=(v,label)=>{if(v===false)failures.push(label);else if(v!==true)missing.push(label);};
  const q=r?.flightQuality,d=r?.feedbackDiagnostics;
  if(q?.landingControlRevision!=='flare-response-2')missing.push('Current landing-control revision unavailable');

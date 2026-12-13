@@ -65,7 +65,7 @@ function aggregate(rows:SessionModel[],regime:string,ratio:Ratio){
  return {passed:scores.every(x=>x.passed),cost:Math.max(...scores.map(x=>x.cost)),scores};
 }
 function normal(r:FlightEvidence){
- return finite(r.session)&&r.session>0&&r.playerModel==='Laminar Research 737-800'&&r.completed===true&&r.stopConfirmed===true&&!r.incident&&Array.isArray(r.gaps)&&!r.gaps.length&&r.flightQuality?.controllerEvidenceVersion==='adaptive-7-nonlinear-1';
+ return finite(r.session)&&r.session>0&&r.playerModel==='Laminar Research 737-800'&&r.completed===true&&r.stopConfirmed===true&&!r.incident&&!r.gainTrial&&Array.isArray(r.gaps)&&!r.gaps.length&&r.flightQuality?.controllerEvidenceVersion==='adaptive-7-nonlinear-1';
 }
 export function qualifyCoupledCandidates(training:FlightEvidence[],validation:FlightEvidence[]){
  const seen=new Set<number>();

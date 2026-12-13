@@ -1,5 +1,6 @@
 import { AircraftMonitor } from './aircraft-health';
 import { AirDataVoter } from './air-data';
+import { GainTrial } from './gain-trial';
 import { gearContact } from './gear-evidence';
 import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower } from './guidance-shaping';
 export { smoothTarget, controlGains, flareBlend, scheduledFlap } from './guidance-shaping';
@@ -330,6 +331,7 @@ export class RoutePilot {
     public plan: RoutePlan,
     readonly managed = false,
     readonly independentProfile = false,
+    readonly gainTrial?:GainTrial,
   ) {
     this.path = new FlightRoute(path, plan, false, independentProfile);
   }
@@ -700,7 +702,12 @@ export class RoutePilot {
     if(departureRoll || this.touchdown)this.bankDemand={value:0,rate:0};
     else {smoothTarget(this.bankDemand,bank,dt,this.final?7:12,24,.5);bank=boundTarget(this.bankDemand,-bankLimit,bankLimit);}
     const gains=controlGains(ias,mass,clamp(t.flapDeployRatio??0,0,1));
-    const roll=clamp(.033*gains.p*(bank-p.roll!)-.042*gains.d*t.rollRateDegreesPerSecond!,-.78,.78);
+    const trial=this.gainTrial?.step(t,{
+      allowed:!this.managed&&this.airborne&&!this.touchdown&&!this.final&&!approach&&!initial&&!missed&&!degraded&&!aircraftHealth.flags.length&&aircraftHealth.performance.massSource==='measured'&&(!airData.armed||airData.state==='consistent')&&agl>=1500,
+      hazard:energy.low>0||envelope.high>0||!!aircraftHealth.flags.length||degraded||Math.abs(p.roll!)>30||Math.abs(p.pitch!)>18,
+      massKg:mass,pitchError:this.pitchDemand.value-p.pitch!,bankError:bank-p.roll!,iasError:speedError
+    },dt)??{pitchP:1,pitchD:1,rollP:1,rollD:1};
+    const roll=clamp(.033*gains.p*trial.rollP*(bank-p.roll!)-.042*gains.d*trial.rollD*t.rollRateDegreesPerSecond!,-.78,.78);
     let vs = missed
       ? clamp(vertical / 20, -8, 14)
       : clamp(slope * gs + vertical / (this.final ? 9 : 26), -17, 18);
@@ -815,7 +822,7 @@ export class RoutePilot {
       departureRoll && ias < rotation
         ? 0
         : clamp(
-            .065*gains.p*pitchError-.08*gains.d*t.pitchRateDegreesPerSecond!+(this.touchdown?0:this.pitchBias),
+            .065*gains.p*trial.pitchP*pitchError-.08*gains.d*trial.pitchD*t.pitchRateDegreesPerSecond!+(this.touchdown?0:this.pitchBias),
             -0.75,
             0.8,
           ),
@@ -864,6 +871,7 @@ export class RoutePilot {
       stage,
       missionProfile:this.independentProfile?'geometry-based':'historical-reference',
       aircraftHealth,
+      gainTrial:this.gainTrial?.report,
       airData,
       propulsion:glide?'Unpowered glide':direction>0?'Left engine out':direction<0?'Right engine out':'Normal',
       attempts: this.circuit ? 1 : 0,
