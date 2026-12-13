@@ -397,7 +397,7 @@ export class RoutePilot {
     if (!this.rolling) {
       if (!onRunway(departure, t)) throw Error('Aircraft is not aligned with the departure runway.');
       if (this.elapsed > 70) throw Error('Runway preparation timed out. Check engines, flaps and gear.');
-      const ready = engines && !aircraftHealth.flags.length && gearDown && Math.abs(t.flapDeployRatio! - 3 / 8) < 0.075;
+      const ready = engines && !aircraftHealth.flags.length && (t.routeSystemsMismatch??0)===0 && gearDown && Math.abs(t.flapDeployRatio! - 3 / 8) < 0.075;
       this.readyTime = ready ? this.readyTime + dt : 0;
       this.rolling = this.readyTime >= 2;
     } else {

@@ -11,7 +11,7 @@ namespace xmc {
 // limited to actual observed wing ice, and never reset a pre-existing switch.
 class SubsystemManager {
  struct Switch {
-  const char* name; int index=-1; XPLMDataRef ref{};
+  const char* name; int index=-1; int demand=1; XPLMDataRef ref{};
   void resolve(){
    ref=XPLMFindDataRef(name);
    if(!ref||!(XPLMGetDataRefTypes(ref)&(index<0?xplmType_Int:xplmType_IntArray))||!XPLMCanWriteDataRef(ref))ref=nullptr;
@@ -30,7 +30,7 @@ class SubsystemManager {
  };
  // Each bit identifies an independent switch request. Switch values are not
  // proof of hydraulic pressure, electrical supply, de-icing, or fuel flow.
- std::array<Switch,13> switches_{{
+ std::array<Switch,20> switches_{{
   {"sim/cockpit2/electrical/battery_on",0},
   {"sim/cockpit2/electrical/generator_on",0},
   {"sim/cockpit2/electrical/generator_on",1},
@@ -43,7 +43,14 @@ class SubsystemManager {
   {"sim/cockpit2/ice/ice_pitot_heat_on_pilot"},
   {"sim/cockpit2/ice/ice_pitot_heat_on_copilot"},
   {"sim/cockpit2/ice/ice_pitot_heat_on_stby"},
-  {"sim/cockpit2/ice/ice_surface_hot_bleed_air_on"}
+  {"sim/cockpit2/ice/ice_surface_hot_bleed_air_on"},
+  {"sim/cockpit2/bleedair/actuators/engine_bleed_sov",0},
+  {"sim/cockpit2/bleedair/actuators/engine_bleed_sov",1},
+  {"sim/cockpit2/bleedair/actuators/pack_left"},
+  {"sim/cockpit2/bleedair/actuators/pack_right"},
+  {"sim/cockpit2/bleedair/actuators/pack_center",-1,0},
+  {"sim/cockpit2/ice/cowling_thermal_anti_ice_per_engine",0},
+  {"sim/cockpit2/ice/cowling_thermal_anti_ice_per_engine",1}
  }};
  XPLMDataRef engines_{},ice_{};
  bool automatic_{},setup_{},ice_requested_{},inhibited_{};
@@ -51,7 +58,7 @@ class SubsystemManager {
  void request(unsigned bit){
   expected_|=1u<<bit;
   const auto before=switches_[bit].read();
-  if(before&&*before!=1)switches_[bit].set(1);
+  if(before&&*before!=switches_[bit].demand)switches_[bit].set(switches_[bit].demand);
  }
  bool both_running()const{
   if(!engines_||!XPLMIsDataRefGood(engines_))return false;
@@ -60,7 +67,7 @@ class SubsystemManager {
  void audit(){
   matched_=mismatch_=0;
   for(unsigned i=0;i<switches_.size();i++)if(expected_&(1u<<i)){
-   const auto v=switches_[i].read();if(v){if(*v==1)matched_|=1u<<i;else mismatch_|=1u<<i;}
+   const auto v=switches_[i].read();if(v){if(*v==switches_[i].demand)matched_|=1u<<i;else mismatch_|=1u<<i;}
   }
  }
 public:
@@ -79,11 +86,15 @@ public:
   if(!setup_&&ground&&std::isfinite(speed)&&speed>=0&&speed<2.1&&throttle==0&&brakes==1&&both_running()){
    setup_=true;
    for(unsigned i=0;i<12;i++)request(i);
+   // Both engines are running. Open normal engine bleed and side packs; only
+   // disable the legacy center pack after both side pack switches read back.
+   for(unsigned i=13;i<=16;i++)request(i);
+   if(switches_[15].read()==1&&switches_[16].read()==1)request(17);
   }
   // Do not turn off heat on an arbitrary temperature guess or override an
   // incident. Act only on positive simulator icing indication.
   if(setup_&&!ground&&!ice_requested_&&both_running()&&ice_&&XPLMIsDataRefGood(ice_)){
-   const double ice=XPLMGetDataf(ice_);if(std::isfinite(ice)&&ice>=.02&&ice<=1){ice_requested_=true;request(12);}
+   const double ice=XPLMGetDataf(ice_);if(std::isfinite(ice)&&ice>=.02&&ice<=1){ice_requested_=true;request(12);request(18);request(19);}
   }
   audit();
  }

@@ -79,8 +79,8 @@ int XPLMGetDataRefTypes(XPLMDataRef ref) {
     if(ref==&region("change_mode") || ref==&region("update_immediately"))return xplmType_Int;
     for (auto name:{"wind_speed_msc","wind_direction_degt","wind_altitude_msl_m","cloud_coverage_percent"})
         if(ref==&region(name))return xplmType_FloatArray;
-    for(auto name:{"sim/cockpit2/electrical/battery_on","sim/cockpit2/electrical/generator_on","sim/cockpit2/hydraulics/actuators/engine_pump","sim/cockpit2/engine/actuators/fuel_pump_on","sim/flightmodel/engine/ENGN_running"})if(ref==&values[name])return xplmType_IntArray;
-    for(auto name:{"sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump_on","sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump2_on","sim/cockpit2/ice/ice_pitot_heat_on_pilot","sim/cockpit2/ice/ice_pitot_heat_on_copilot","sim/cockpit2/ice/ice_pitot_heat_on_stby","sim/cockpit2/ice/ice_surface_hot_bleed_air_on"})if(ref==&values[name])return xplmType_Int;
+    for(auto name:{"sim/cockpit2/electrical/battery_on","sim/cockpit2/electrical/generator_on","sim/cockpit2/hydraulics/actuators/engine_pump","sim/cockpit2/engine/actuators/fuel_pump_on","sim/flightmodel/engine/ENGN_running","sim/cockpit2/bleedair/actuators/engine_bleed_sov","sim/cockpit2/ice/cowling_thermal_anti_ice_per_engine"})if(ref==&values[name])return xplmType_IntArray;
+    for(auto name:{"sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump_on","sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump2_on","sim/cockpit2/ice/ice_pitot_heat_on_pilot","sim/cockpit2/ice/ice_pitot_heat_on_copilot","sim/cockpit2/ice/ice_pitot_heat_on_stby","sim/cockpit2/ice/ice_surface_hot_bleed_air_on","sim/cockpit2/bleedair/actuators/pack_left","sim/cockpit2/bleedair/actuators/pack_right","sim/cockpit2/bleedair/actuators/pack_center"})if(ref==&values[name])return xplmType_Int;
     if(ref==&values["sim/operation/override/override_planepath"])return xplmType_IntArray;
     return ref==&position("local_x")||ref==&position("local_y")||ref==&position("local_z") ? xplmType_Double : xplmType_Float;
 }
@@ -167,9 +167,10 @@ int main(int argc,char** argv){
         SubsystemManager s;s.resolve();s.reset(true);
         auto running=&values["sim/flightmodel/engine/ENGN_running"];
         system_arrays[running][0]=system_arrays[running][1]=1;
+        values["sim/cockpit2/bleedair/actuators/pack_center"]=1;
         ignore_system_write=true;
         s.step(true,0,0,1,false);
-        assert(s.telemetry(true).find("routeSystemsExpected=4095")!=std::string::npos);
+        assert(s.telemetry(true).find("routeSystemsExpected=258047")!=std::string::npos);
         assert(s.telemetry(true).find("routeSystemsMismatch=32")!=std::string::npos);
         ignore_system_write=false;
         // No repeated startup writes after mismatch; do not hide a failure.
@@ -177,8 +178,10 @@ int main(int argc,char** argv){
         assert(s.telemetry(true).find("routeSystemsMismatch=32")!=std::string::npos);
         values["sim/flightmodel/failures/frm_ice"]=.1;
         s.step(false,120,.5,0,false);
-        assert(s.telemetry(true).find("routeSystemsExpected=8191")!=std::string::npos);
+        assert(s.telemetry(true).find("routeSystemsExpected=1048575")!=std::string::npos);
         assert(values["sim/cockpit2/ice/ice_surface_hot_bleed_air_on"]==1);
+        assert(values["sim/cockpit2/bleedair/actuators/pack_center"]==0);
+        assert(system_arrays[&values["sim/cockpit2/bleedair/actuators/engine_bleed_sov"]][1]==1);
         s.reset(true);s.step(true,0,0,1,true);
         assert(s.telemetry(true).find("routeSystemsExpected=0")!=std::string::npos);
         assert(s.telemetry(true).find("routeSystemsInhibited=1")!=std::string::npos);

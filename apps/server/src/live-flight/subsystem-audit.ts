@@ -1,6 +1,6 @@
 import type {FlightTelemetry,SubsystemEvidence} from '@xplane/shared';
-export const subsystemNames=['battery','generatorLeft','generatorRight','engineHydraulicLeft','engineHydraulicRight','electricHydraulic1','electricHydraulic2','engineFuelPumpLeft','engineFuelPumpRight','pitotPilot','pitotCopilot','pitotStandby','wingAntiIce'] as const;
-const mask=(v:unknown):v is number=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=8191;
+export const subsystemNames=['battery','generatorLeft','generatorRight','engineHydraulicLeft','engineHydraulicRight','electricHydraulic1','electricHydraulic2','engineFuelPumpLeft','engineFuelPumpRight','pitotPilot','pitotCopilot','pitotStandby','wingAntiIce','engineBleedLeft','engineBleedRight','packLeft','packRight','packCenter','cowlAntiIceLeft','cowlAntiIceRight'] as const;
+const mask=(v:unknown):v is number=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=1048575;
 export class SubsystemAudit{
  readonly report:SubsystemEvidence={samples:0,unavailableSamples:0,invalidSamples:0,inhibitedSamples:0,channels:Object.fromEntries(subsystemNames.map(x=>[x,{requested:0,matched:0,mismatched:0,unavailable:0}]))};
  private clock?:number;

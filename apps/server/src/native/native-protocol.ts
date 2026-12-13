@@ -141,7 +141,7 @@ export function parseNativeTelemetry(packet: Buffer, token: string, onReject?: (
     if (key.startsWith('incident') && (!Number.isInteger(parsed) || parsed<0 || parsed>(key==='incidentAvailable'?63:2**maxEvents-1))) return reject('invalid-field:'+key);
     if (['routeControlExpected','routeControlMatched','routeControlMismatch'].includes(key) && (!Number.isInteger(parsed)||parsed<0||parsed>32767)) return reject('invalid-field:'+key);
     if (key==='regionRunwayFrictionCode' && (!Number.isInteger(parsed)||parsed<0||parsed>15)) return reject('invalid-field:'+key);
-    if (['routeSystemsExpected','routeSystemsMatched','routeSystemsMismatch'].includes(key) && (!Number.isInteger(parsed)||parsed<0||parsed>8191)) return reject('invalid-field:'+key);
+    if (['routeSystemsExpected','routeSystemsMatched','routeSystemsMismatch'].includes(key) && (!Number.isInteger(parsed)||parsed<0||parsed>1048575)) return reject('invalid-field:'+key);
     if (key==='routeSystemsInhibited' && ![0,1].includes(parsed)) return reject('invalid-field:'+key);
     if (key==='routeTrimReady' && ![0,1].includes(parsed)) return reject('invalid-field:'+key);
     if (key==='routeTrimState' && (!Number.isInteger(parsed)||parsed<0||parsed>4)) return reject('invalid-field:'+key);
