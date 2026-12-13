@@ -114,7 +114,7 @@ export class LiveSession {
           : await loadHistory(request, (...args) => this.catalog().save(...args));
       for (const { info, points } of legs) {
         if (!info.plan) continue;
-        info.fms = buildFms(new FlightRoute(points, info.plan));
+        info.fms = buildFms(new FlightRoute(points, info.plan, false, !info.scenarioId));
         await addSurface(info, points);
       }
       this.archives.set(client, legs);
@@ -260,7 +260,7 @@ export class LiveSession {
       if(leg.info.scenarioId)scenario.report.syntheticRoute=true;
       if(scenario.report.automaticDiversion && (fms||weather))return 'Automatic diversion requires simulator weather and an unloaded route FMS option.';
     }
-    const pilot = new RoutePilot(leg.points, plan, native);
+    const pilot = new RoutePilot(leg.points, plan, native, scenario?.report.mode !== 'historical');
     if (pilot.path.points.length < 4) return 'Too few consistent airborne fixes for physics flight.';
     const selected = { ...pilot.path.sample(0), callsign, registration, hex };
     const run = newRun(client, selected, sim);
@@ -268,7 +268,7 @@ export class LiveSession {
     run.playback = { leg, path: leg.points, at: selected.at, rate: 1, paused: false, weather };
     const execution = new RouteExecution(
       pilot,
-      fms ? leg.info.fms! : [],
+      fms ? buildFms(pilot.path) : [],
       ground || arrivalTaxi ? { outbound: ground ? surface?.outbound : undefined, inbound: arrivalTaxi ? surface?.inbound : undefined, alternatives: arrivalTaxi ? surface?.alternatives : undefined } : undefined,
       cockpitSync,
     );
@@ -289,6 +289,7 @@ export class LiveSession {
       command: { incident:scenario?.command, start, initialize, inputs: initialInputs(), ops, historicalClock },
     };
     if(scenario)run.route.audit.report.incident=scenario.report;
+    run.route.audit.report.missionProfile = pilot.independentProfile?'geometry-based':'historical-reference';
     run.route.audit.report.sceneryCoverage = leg.info.sceneryCoverage;
     run.route.audit.report.weatherSource = weather ? 'historical' : 'simulator';
     run.route.audit.report.historicalClock = historicalClock;

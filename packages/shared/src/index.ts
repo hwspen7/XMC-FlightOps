@@ -502,6 +502,7 @@ export interface FlightQuality {
   warnings:string[];
 }
 export interface FlightEvidence {
+  missionProfile?:'geometry-based'|'historical-reference';
   incident?:IncidentReport;
   flightQuality?:FlightQuality;
   feedbackDiagnostics?: PhysicsFeedbackDiagnostics;
@@ -633,6 +634,7 @@ export interface RouteCommand {
   inputs: PilotInputs;
 }
 export interface RouteProgress {
+  missionProfile?:'geometry-based'|'historical-reference';
   propulsion?:string;
   incident?: IncidentReport;
   speedCeilingKt?:number;

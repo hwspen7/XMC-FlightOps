@@ -4,7 +4,7 @@
   "webSourceCommit": "658110091038ee01d8d0b9d4c1264e8b223a14a4",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
-  "serverUpdate": "Stock B738 failure catalog, recovery guidance and recorder import",
+  "serverUpdate": "Independent simulator mission profile for normal and scheduled-incident physics flights.",
   "files": [
     {
       "path": "Flight-Engineering.md",
@@ -38,9 +38,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 56754,
-      "crc32": "1595a95a",
-      "sha256": "d74531b5d4e55e6a94edb7fba3b847d46c91db3046fb714b71036f565647e2aa"
+      "bytes": 57434,
+      "crc32": "bce3775f"
     },
     {
       "path": "README.md",
@@ -212,15 +211,13 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 47735,
-      "crc32": "6f302875",
-      "sha256": "faeb7823a9282fcf423f9b5da71e95fd22a735ef61d41836ad412ad18fef46a1"
+      "bytes": 48728,
+      "crc32": "256ae3c5"
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
-      "bytes": 37631,
-      "crc32": "e136bbcb",
-      "sha256": "699839c4a635517ce362c5535dc097620418bb969b8584546a35c99ded1b94b4"
+      "bytes": 37835,
+      "crc32": "bdb160fc"
     },
     {
       "path": "apps/server/dist/live-flight/source.js",

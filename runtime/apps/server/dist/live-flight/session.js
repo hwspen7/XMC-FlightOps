@@ -113,7 +113,7 @@ class LiveSession {
             for (const { info, points } of legs) {
                 if (!info.plan)
                     continue;
-                info.fms = (0, execution_1.buildFms)(new route_1.FlightRoute(points, info.plan));
+                info.fms = (0, execution_1.buildFms)(new route_1.FlightRoute(points, info.plan, false, !info.scenarioId));
                 await (0, surface_1.addSurface)(info, points);
             }
             this.archives.set(client, legs);
@@ -260,14 +260,14 @@ class LiveSession {
             if (scenario.report.automaticDiversion && (fms || weather))
                 return 'Automatic diversion requires simulator weather and an unloaded route FMS option.';
         }
-        const pilot = new route_1.RoutePilot(leg.points, plan, native);
+        const pilot = new route_1.RoutePilot(leg.points, plan, native, scenario?.report.mode !== 'historical');
         if (pilot.path.points.length < 4)
             return 'Too few consistent airborne fixes for physics flight.';
         const selected = { ...pilot.path.sample(0), callsign, registration, hex };
         const run = newRun(client, selected, sim);
         run.source = selected;
         run.playback = { leg, path: leg.points, at: selected.at, rate: 1, paused: false, weather };
-        const execution = new execution_1.RouteExecution(pilot, fms ? leg.info.fms : [], ground || arrivalTaxi ? { outbound: ground ? surface?.outbound : undefined, inbound: arrivalTaxi ? surface?.inbound : undefined, alternatives: arrivalTaxi ? surface?.alternatives : undefined } : undefined, cockpitSync);
+        const execution = new execution_1.RouteExecution(pilot, fms ? (0, execution_1.buildFms)(pilot.path) : [], ground || arrivalTaxi ? { outbound: ground ? surface?.outbound : undefined, inbound: arrivalTaxi ? surface?.inbound : undefined, alternatives: arrivalTaxi ? surface?.alternatives : undefined } : undefined, cockpitSync);
         const { start, ops } = execution;
         if (ground &&
             !initialize &&
@@ -284,6 +284,7 @@ class LiveSession {
         };
         if (scenario)
             run.route.audit.report.incident = scenario.report;
+        run.route.audit.report.missionProfile = pilot.independentProfile?'geometry-based':'historical-reference';
         run.route.audit.report.sceneryCoverage = leg.info.sceneryCoverage;
         run.route.audit.report.weatherSource = weather ? 'historical' : 'simulator';
         run.route.audit.report.historicalClock = historicalClock;

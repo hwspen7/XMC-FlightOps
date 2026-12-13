@@ -338,3 +338,13 @@ test('vertical disturbance monitoring is independent of horizontal wind and reje
  let detected=false;for(let i=0;i<60;i++){const d=verticalDisturbanceStep(s,.05,-11,-4,true);detected=detected||d;}
  assert.equal(detected,true);assert.equal(verticalDisturbanceStep(s,0,-11,-4,true),true);assert.equal(verticalDisturbanceStep(s,.05,-11,-4,false),false);
 });
+
+test('mission profile is independent of archived altitude and speed',()=>{
+ const {RoutePilot}=require('../runtime/apps/server/dist/live-flight/route.js');
+ const r={lat:0,lon:0,course:90,length:3500,width:50,elevation:0,name:'A'};
+ const plan={departure:r,arrival:{...r,lon:.55,name:'B'},first:1,last:3,distanceM:61000};
+ const path=[0,.02,.2,.53,.553].map((lon,i)=>({lat:0,lon,at:i*60000,mslM:i*1000,speedMps:80,climbMps:3,track:90,ground:i===0||i===4}));
+ const a=new RoutePilot(path,plan,false,true),b=new RoutePilot(path.map(p=>({...p,mslM:p.mslM+9000,speedMps:200,climbMps:25})),plan,false,true);
+ assert.deepEqual(a.path.points.map(p=>[p.mslM,p.speedMps]),b.path.points.map(p=>[p.mslM,p.speedMps]));
+ assert.notDeepEqual(a.path.points.map(p=>p.mslM),path.map(p=>p.mslM));
+});

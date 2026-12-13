@@ -73,8 +73,8 @@ function telemetry(): FlightTelemetry {
 
 // Simple longitudinal test plant with actuator lag. State evolves only from
 // pilot commands, with no access to targets or route progress.
-function fly(wind: number,loss=0) {
-  const pilot = new RoutePilot(path, plan);
+function fly(wind: number,loss=0,independent=false) {
+  const pilot = new RoutePilot(path, plan,false,independent);
   let x = 55,
     v = 0,
     alt = 0,
@@ -125,7 +125,7 @@ function fly(wind: number,loss=0) {
           'Rotation',
           'Initial climb',
           'Climb',
-          loss ? 'Cruise' : 'Descent',
+          ...(!independent?[loss ? 'Cruise' : 'Descent']:[]),
           'Approach',
           'Final approach',
           'Flare',
@@ -216,6 +216,13 @@ function nonlinearFixture(CoupledIdentifier:typeof import('./coupled-identificat
  return id.report();
 }
 describe('Physics flight', () => {
+  it('generates identical mission altitude and speed from identical geometry with conflicting archived profiles',()=>{
+    const altered=path.map(p=>({...p,mslM:p.mslM+9000,speedMps:200,climbMps:25}));
+    const a=new RoutePilot(path,plan,false,true),b=new RoutePilot(altered,plan,false,true);
+    expect(a.path.points.map(p=>[p.mslM,p.speedMps])).toEqual(b.path.points.map(p=>[p.mslM,p.speedMps]));
+    expect(buildFms(a.path)).toEqual(buildFms(b.path));
+    for(const [wind,loss] of [[-4,0],[0,0],[7,0],[0,1],[0,2]])expect(fly(wind,loss,true)).toBeGreaterThan(0);
+  });
  it('detects sustained abnormal descent independently of horizontal wind telemetry',()=>{
   const s={seconds:0};let detected=false;
   for(let i=0;i<40;i++)expect(verticalDisturbanceStep(s,.05,-4,-4,true)).toBe(false);

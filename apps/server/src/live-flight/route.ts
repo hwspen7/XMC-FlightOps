@@ -89,6 +89,7 @@ export class FlightRoute {
     path: LivePoint[],
     readonly plan: RoutePlan,
     airborneStart=false,
+    independentProfile=false,
   ) {
     const { first, last, departure, arrival } = plan;
     const a = path[first - 1],
@@ -123,7 +124,7 @@ export class FlightRoute {
       ...fixes,
       {
         ...b,
-        ...station(arrival, clamp(offset(arrival, b, arrival.course).along, 300, arrival.length)),
+        ...station(arrival, independentProfile ? 300 : clamp(offset(arrival, b, arrival.course).along, 300, arrival.length)),
         mslM: arrival.elevation,
         track: arrival.course,
       },
@@ -133,6 +134,16 @@ export class FlightRoute {
         this.distances[i - 1] + Math.max(0.01, separationM(this.points[i - 1], this.points[i])),
       );
     this.total = this.distances.at(-1)!;
+    // Experimental mission profile derived from geometry, not archive kinematics.
+    if(independentProfile&&!airborneStart){
+      const ceiling=Math.max(departure.elevation,arrival.elevation)+clamp(this.total*.034,1100,10500);
+      this.points.forEach((fix,i)=>{
+        const s=this.distances[i],remaining=this.total-s;
+        const height=i===0?departure.elevation:i===this.points.length-1?arrival.elevation:
+          Math.min(ceiling,departure.elevation+Math.max(0,s-1400)*.08,arrival.elevation+Math.max(0,remaining-300)*.0524+15);
+        this.points[i]={...fix,mslM:height,speedMps:i===0||i===this.points.length-1?0:230/kt,climbMps:0,systems:undefined};
+      });
+    }
   }
   advance(p: Position, speed: number, dt: number) {
     const max = Math.min(this.total, this.distance + Math.max(25, speed * dt * 3 + 10));
@@ -315,8 +326,9 @@ export class RoutePilot {
     path: LivePoint[],
     public plan: RoutePlan,
     readonly managed = false,
+    readonly independentProfile = false,
   ) {
-    this.path = new FlightRoute(path, plan);
+    this.path = new FlightRoute(path, plan, false, independentProfile);
   }
   redirect(arrival:RouteRunway,points:LivePoint[]){
     if(!this.airborne || this.final || this.circuit || this.touchdown || this.managed || points.length<4)
@@ -648,7 +660,7 @@ export class RoutePilot {
     const ratio =
       t.trueAirspeedKnots && t.trueAirspeedKnots > 70 ? clamp(ias / t.trueAirspeedKnots, 0.35, 1.15) : 1;
     const desired = (ahead.speedMps * kt + headwind) * ratio;
-    let targetKt = clamp(desired, 205, p.mslM < 3050 ? 250 : 315);
+    let targetKt = this.independentProfile ? (p.mslM < 3050 ? 230 : 280) : clamp(desired, 205, p.mslM < 3050 ? 250 : 315);
     if ((t.machNumber ?? 0) > 0.01) targetKt = Math.min(targetKt, (ias * 0.79) / t.machNumber!);
     if (approach) targetKt = clamp(reference + 5 + (remaining - 6000) * 0.0035, reference + 5, 220);
     if (departureRoll || initial) targetKt = rotation + 18 + clamp((agl - 120) / 4, 0, 48);
@@ -842,6 +854,7 @@ export class RoutePilot {
                           : 'Cruise';
     this.progress = {
       stage,
+      missionProfile:this.independentProfile?'geometry-based':'historical-reference',
       propulsion:glide?'Unpowered glide':direction>0?'Left engine out':direction<0?'Right engine out':'Normal',
       attempts: this.circuit ? 1 : 0,
       circuitLeg: this.circuit || undefined,
