@@ -356,8 +356,8 @@ export function FlightResult({ report: r }: { report: FlightEvidence }) {
       </p>
       <p>{r.message}</p>
       <p role={landing?.status==='fail'?'alert':undefined}>Landing quality · {landing?.status.toUpperCase()??'UNVERIFIED'}{r.flightQuality?.landingControlRevision?' · '+r.flightQuality.landingControlRevision:''}</p>
-      {!!landing?.failures.length&&<p role="alert">{landing.failures.join(' · ')}</p>
-      {!!landing?.missing.length&&<p>{landing.missing.join(' · ')}</p>
+      {!!landing?.failures.length&&<p role="alert">{landing.failures.join(' · ')}</p>}
+      {!!landing?.missing.length&&<p>{landing.missing.join(' · ')}</p>}
       {r.incident&&<IncidentStatus report={r.incident}/>}
       <b>{r.stopConfirmed ? 'Pause and control release verified' : 'Pause or release unconfirmed'}</b>
       <details>
