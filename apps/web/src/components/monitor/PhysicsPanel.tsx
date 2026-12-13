@@ -127,7 +127,7 @@ export function PhysicsPanel({
               <input type="checkbox" disabled={!!incident || !canArrival} checked={arrivalTaxi && canArrival} onChange={e=>setArrivalTaxi(e.target.checked)} />
               Arrival taxi (runway to gate)
             </label>
-            <label><input type="checkbox" disabled={t.routeEnvironmentReady!==1} checked={historicalTime} onChange={e=>setHistoricalTime(e.target.checked)} /> Historical departure date / UTC daylight</label>
+            <label><input type="checkbox" disabled={!!leg.plannedMission||t.routeEnvironmentReady!==1} checked={historicalTime&&!leg.plannedMission} onChange={e=>setHistoricalTime(e.target.checked)} /> Historical departure date / UTC daylight</label>
             <p>{ground ? 'Gate' : 'Runway'} to {arrivalTaxi ? 'gate' : 'runway'}</p>
             {leg.surfaceOptions?.departureError && <footer>Departure: {leg.surfaceOptions.departureError}</footer>}
             {leg.surfaceOptions?.arrivalError && <footer>Arrival: {leg.surfaceOptions.arrivalError}</footer>}

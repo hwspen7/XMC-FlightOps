@@ -4,7 +4,7 @@
   "webSourceCommit": "658110091038ee01d8d0b9d4c1264e8b223a14a4",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
-  "serverUpdate": "Shared aircraft health evidence for autonomous route control and incident recovery.",
+  "serverUpdate": "Independent planned simulator mission route.",
   "files": [
     {
       "path": "Flight-Engineering.md",
@@ -38,8 +38,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 58731,
-      "crc32": "c77fd492"
+      "bytes": 59436,
+      "crc32": "88007c99"
     },
     {
       "path": "README.md",
@@ -213,8 +213,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
-      "bytes": 37835,
-      "crc32": "bdb160fc"
+      "bytes": 38330,
+      "crc32": "c5a03bea"
     },
     {
       "path": "apps/server/dist/live-flight/source.js",
@@ -442,6 +442,11 @@
       "path": "apps/server/dist/live-flight/aircraft-health.js",
       "bytes": 3681,
       "crc32": "e46a1757"
+    },
+    {
+      "path": "apps/server/dist/live-flight/mission.js",
+      "bytes": 2864,
+      "crc32": "273eeb6c"
     }
   ],
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged."

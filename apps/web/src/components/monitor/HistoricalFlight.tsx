@@ -35,6 +35,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
   const [code, setCode] = useState(''),
     [hex, setHex] = useState(initialHex);
   const [record,selectRecord]=useState(incidentCases[0]);
+  const [mission,setMission]=useState({origin:'',departureRunway:'',destination:'',arrivalRunway:''});
   const [day, setDay] = useState(date(Date.now() - 86400000));
   const [pending, setPending] = useState(false),
     [loading, setLoading] = useState(false);
@@ -161,6 +162,12 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                 onChange={(e) => setDay(e.target.value)}
               />
             </label>
+            <details>
+              <summary>Plan independent flight</summary>
+              {(['origin','departureRunway','destination','arrivalRunway'] as const).map(key=><label key={key}><input aria-label={key} placeholder={{origin:'Departure ICAO',departureRunway:'Departure runway',destination:'Arrival ICAO',arrivalRunway:'Arrival runway'}[key]} value={mission[key]} maxLength={4} onChange={e=>setMission({...mission,[key]:e.target.value.toUpperCase().trim()})}/></label>)}
+              <button disabled={!pair||busy||!Object.values(mission).every(Boolean)} onClick={()=>{setError('');if(send('flight-history',{pairingCode:code.trim(),mission}))setPending(true);}}>Generate simulation mission</button>
+              <p>Experimental geometry only. No ADS-B, airway clearance or terrain-safe procedure verification.</p>
+            </details>
             <FlightCatalog
               socket={socket}
               changeDay={setDay}
@@ -268,6 +275,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
              <p>Full sample stream for pose replay. Preview uses downsampled points. Missing ground speed, track and vertical speed are derived from positions. Validate placeholder values before use.</p>
              {p?.recorded&&<details open><summary>Nearest source sample</summary><div className="xlf-values">{Object.entries(p.recorded).map(([name,v])=><div key={name}><small>{name}</small><b>{v}</b></div>)}</div></details>}
           </div>}
+          {leg?.plannedMission&&<p role="alert">Independent simulation mission · generated geometry and estimated times · simulator weather only.</p>}
           {leg?.scenarioId&&<p role="alert">Synthetic route · simulated guidance and times. No recorded flight track. {leg.scenarioId==='AO-2023-007'?'Runways assumed.':'Runways from the investigation.'}</p>}
           {p ? (
             <AviationChart
@@ -376,7 +384,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
           ) : (
             <SystemsPanel point={p} sim={sim} active={active && seek === null} />
           )}
-          {leg && !leg.scenarioId && <FlightReview leg={leg} weather={samples} jump={active ? undefined : setCursor} />}
+          {leg && !leg.scenarioId && !leg.plannedMission && <FlightReview leg={leg} weather={samples} jump={active ? undefined : setCursor} />}
         </section>
         <section className="xlf-sync">
           <div className="xlf-heading">
@@ -481,7 +489,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                 busy ||
                 !ready ||
                 !leg ||
-                !!leg.scenarioId || leg.route?.aircraft !== 'B738' ||
+                !!leg.scenarioId || !!leg.plannedMission || leg.route?.aircraft !== 'B738' ||
                 (weather && !sim.livePlugin?.weather)
               }
               onClick={() => send('replay-start', { id, at: cursor, rate, weather })}

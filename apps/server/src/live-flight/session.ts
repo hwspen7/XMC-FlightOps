@@ -1,3 +1,4 @@
+import {missionRoute} from './mission';
 import {RecoveryMonitor} from './recovery';
 import {caseRoute} from './case-route';
 import {IncidentRun} from './incidents';
@@ -107,7 +108,7 @@ export class LiveSession {
     this.loading.add(client);
     try {
       const online = this.results.get(client)?.find((x) => x.row.key === request.catalogId);
-      const legs = request.scenarioId!=null?[caseRoute(request.scenarioId)]:online
+      const legs = request.mission!=null?[missionRoute(request.mission)]:request.scenarioId!=null?[caseRoute(request.scenarioId)]:online
         ? await onlineTrack(online)
         : request.catalogId != null
           ? this.catalog().open(request.catalogId)
@@ -130,6 +131,7 @@ export class LiveSession {
       throw new Error('Select a flight and finish any active request.');
     this.loading.add(client);
     try {
+      if(leg.info.plannedMission)throw Error('Planned missions use simulator weather.');
       const samples = this.weather.get(leg) ?? (await fetchWeather(leg));
       this.weather.set(leg, samples);
       return samples;
@@ -142,7 +144,7 @@ export class LiveSession {
     if (this.active) return 'Another sync is in progress.';
     const leg = this.archives.get(client)?.find((l) => l.info.id === request.id);
     if (!leg || !this.isPaired(client)) return 'Find a historical flight first.';
-    if (leg.info.scenarioId) return 'Synthetic references are for physics flight only.';
+    if(leg.info.scenarioId||leg.info.plannedMission)return 'Synthetic references are for physics flight only.';
     if (leg.info.route?.aircraft !== 'B738') return 'Player playback requires a B738 flight.';
     const { at, rate } = request,
       { start, end, hex, callsign, registration } = leg.info;
@@ -243,6 +245,7 @@ export class LiveSession {
     } catch (e) {
       return (e as Error).message;
     }
+    if(leg.info.plannedMission&&(request.historicalTime===true||request.weather===true||(request.incident as {mode?:string}|undefined)?.mode==='historical'))return 'Planned missions require simulator time/weather and no historical incident reference.';
     const historicalClock = request.historicalTime === true ? (() => {const date=new Date(leg.info.start);return {day:Math.floor((date.getTime()-Date.UTC(date.getUTCFullYear(),0,1))/86400000),seconds:date.getUTCHours()*3600+date.getUTCMinutes()*60+date.getUTCSeconds()};})() : undefined;
     if (historicalClock && (!cockpitSync || t.routeEnvironmentReady!==1)) return 'Historical date/time interface unavailable. Use simulator time.';
     const weather = request.weather === true ? this.weather.get(leg) : undefined;
@@ -289,6 +292,7 @@ export class LiveSession {
       command: { incident:scenario?.command, start, initialize, inputs: initialInputs(), ops, historicalClock },
     };
     if(scenario)run.route.audit.report.incident=scenario.report;
+    run.route.audit.report.plannedMission=leg.info.plannedMission;
     run.route.audit.report.missionProfile = pilot.independentProfile?'geometry-based':'historical-reference';
     run.route.audit.report.sceneryCoverage = leg.info.sceneryCoverage;
     run.route.audit.report.weatherSource = weather ? 'historical' : 'simulator';

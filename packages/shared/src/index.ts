@@ -383,6 +383,7 @@ export interface HistoricalWeather {
   winds: {speed:number; direction:number}[];
 }
 export interface FlightLeg {
+  plannedMission?:boolean;
   recorder?:{samples:number;maxGapSec:number;columns:string[]};
   scenarioId?:string;
   surface?:SurfacePlan;
@@ -503,6 +504,7 @@ export interface FlightQuality {
   warnings:string[];
 }
 export interface FlightEvidence {
+  plannedMission?:boolean;
   missionProfile?:'geometry-based'|'historical-reference';
   incident?:IncidentReport;
   flightQuality?:FlightQuality;

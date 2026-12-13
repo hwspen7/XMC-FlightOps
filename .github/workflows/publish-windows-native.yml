@@ -4,6 +4,7 @@ on:
     branches: [feature/live-flight]
     paths:
       - 'native/xplane-plugin/**'
+      - 'apps/web/src/**'
       - '.github/workflows/publish-windows-native.yml'
   workflow_dispatch:
 permissions:
@@ -20,8 +21,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Verify published feedback runtime
-        run: node --test scripts/check-physics-feedback.cjs
       - uses: pnpm/action-setup@v4
         with:
           version: 12
@@ -35,6 +34,10 @@ jobs:
           if (-not (Test-Path apps/web/dist/index.html)) { throw 'Web build missing' }
           Remove-Item runtime/apps/web/dist -Recurse -Force
           Copy-Item apps/web/dist runtime/apps/web/dist -Recurse
+      - name: Verify published feedback runtime
+        env:
+          NODE_PATH: ${{ github.workspace }}\apps\server\node_modules
+        run: node --test scripts/check-physics-feedback.cjs
       - name: Download official SDK
         shell: pwsh
         run: |
