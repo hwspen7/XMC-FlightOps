@@ -2,15 +2,29 @@
 
 Scope: Laminar Research 737-800, X-Plane 12 only. No actual aircraft use. A completed route, source build, or surrogate test does not qualify real simulator flight quality. All gates are conjunctive and must be satisfied by the same tested build.
 
-| ID | Gap | Required closure evidence | Current evidence |
-| --- | --- | --- | --- |
-| FC-01 | Hard landing / flare | All normal simulator landing cases pass independent landing qualification; no bounce or missing wheel contact evidence | Ten longitudinal surrogate cases meet the existing sink band; simulator evidence missing |
-| FC-02 | Gain calibration | Independent simulator identification, candidate comparison, and full closed-loop qualification | Offline candidates only; deployment blocked |
-| FC-03 | Complex weather | Distinct simulator sessions across normal wind matrix and independent disturbed-flight evidence | Normal matrix reviewer exists; simulator reports missing |
-| SYS-01 | System management | Measured command/readback, unavailable-state handling, and simulator verification of supported controls | Gear/flap observational monitor; other subsystems not closed |
-| FTC-01 | Fault tolerance | Separate fault effect, diagnostic correctness, control authority and outcome evidence; verified simulator response under each supported failure | Detection and selected recovery mechanisms; full control-law reconfiguration not qualified |
-| PERF-01 | Performance | Simulator-calibrated mass, CG, thrust, fuel, takeoff/landing and runway-condition evidence | Mass/fuel observations only; full performance model not qualified |
-| MIS-01 | Independent mission | Archive-free route generation, route and scenery validation, and actual complete simulator execution | Bounded geometry-only mission implemented; validated airway/terrain planning and actual flight missing |
+All 19 gates below are P0. Implementation status is not simulator qualification. Initial engineering statuses are transcribed from the maintainer's 2026-12-13 checklist; none is a new independent test result.
+
+| ID | Gap | Priority | Engineering status | Required closure evidence | Simulator verdict |
+| --- | --- | --- | --- | --- | --- |
+| FC-01 | Hard landing and flare control | P0 | Surrogate tests pass | Independent simulator landing matrix; measured pre-contact sink, attitude, wheel order, no bounce | UNVERIFIED |
+| FC-02 | Measured control gain calibration | P0 | Awaiting simulator tests | Independent identification, candidate comparison and closed-loop qualification | UNVERIFIED |
+| FC-03 | Complex-weather control quality | P0 | Awaiting simulator tests | Distinct wind matrix sessions and disturbed-flight evidence | UNVERIFIED |
+| FC-04 | Attitude continuity and control smoothness | P0 | Partially verified | Continuous measured attitude, rates, actuator slew and phase-transition evidence; predefined limits | UNVERIFIED |
+| SYS-01 | Active aircraft subsystem management | P0 | Partially implemented | Supported subsystem command/readback and unavailable-state handling across phases | UNVERIFIED |
+| SYS-02 | Actuator command readback | P0 | Partially implemented | Timestamped command/readback, mismatch and unavailable-state verification | UNVERIFIED |
+| SYS-03 | Fault retention during telemetry loss | P0 | Focused tests pass | Confirmed fault persists across unknown/stale telemetry; simulator loss/recovery evidence | UNVERIFIED |
+| FTC-01 | Sensor redundancy and fault isolation | P0 | Open | Independent fault injection, isolation correctness and false-positive evidence | UNVERIFIED |
+| FTC-02 | Residual control authority identification | P0 | Open | Measured available authority under each supported simulator failure | UNVERIFIED |
+| FTC-03 | Fault-tolerant control-law reconfiguration | P0 | Open | Independent degraded-mode transition and outcome evidence per supported failure | UNVERIFIED |
+| PERF-01 | Mass data continuity | P0 | Focused tests pass | Measured mass continuity, validity and simulator cross-check | UNVERIFIED |
+| PERF-02 | Center-of-gravity performance model | P0 | Open | Simulator-calibrated CG observations and independent validation | UNVERIFIED |
+| PERF-03 | Thrust performance model | P0 | Partially implemented | Measured thrust response across tested simulator conditions and validation | UNVERIFIED |
+| PERF-04 | Complete fuel planning | P0 | Partially implemented | Measured fuel use and independent route fuel prediction validation | UNVERIFIED |
+| PERF-05 | Takeoff and runway performance | P0 | Open | Simulator-calibrated takeoff/landing and runway-condition evidence | UNVERIFIED |
+| MIS-01 | Archive-free independent route | P0 | Basic implementation | Archive-free route generation and completed simulator mission | UNVERIFIED |
+| MIS-02 | Complete airway and terrain planning | P0 | Open | Validated navigation data, route and scenery coverage with independent simulator execution | UNVERIFIED |
+| QA-01 | Mandatory landing-quality qualification | P0 | Implemented | Negative-test evidence, independent report review and simulator landing matrix | UNVERIFIED |
+| QA-02 | Integrated actual simulator qualification | P0 | Awaiting simulator tests | All 19 gates on same source/runtime build, CI and actual simulator reports | UNVERIFIED |
 
 ## Rules
 
@@ -23,3 +37,6 @@ Scope: Laminar Research 737-800, X-Plane 12 only. No actual aircraft use. A comp
 Landing reports include a bounded measured trace for debugging. The offline landing matrix rejects missing current flare revision and duplicate session coverage; the revision label is not cryptographic build authentication.
 
 Confirmed health faults persist through missing telemetry; an unknown channel cannot clear a prior confirmed fault. This is fault-evidence integrity, not full degraded-control qualification.
+
+- Each gate requires its own evidence; build success or flight completion alone does not close a gate.
+- A gate may be marked PASS only after its independent evidence is reviewed against predefined criteria on the exact tested build. QA-02 requires all other 18 gates to pass.
