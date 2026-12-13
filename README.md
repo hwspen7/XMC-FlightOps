@@ -104,7 +104,7 @@ The default configuration has `XPLANE_OUTPUT_ENABLED=false`. Monitoring can be u
 
 The Windows package includes the native plugin and compiled application. Install Node.js 24, extract the archive and run **Install.cmd** with X-Plane closed. Run **Start.cmd**, load your chosen aircraft, then open [Flight Analytics](http://127.0.0.1:3000/?view=desktop&page=analytics).
 
-[Flight Analytics](docs/flight-engineering.md) accepts X-Plane 12 aircraft telemetry across engine and landing gear layouts. Open a flight package to explore 13 analysis panels, select a maneuver, compare recordings and export a printable report. The linked guide includes a feature and simulator acceptance matrix. Aircraft-specific results depend on available telemetry.
+[Flight Analytics](docs/flight-engineering.md) accepts X-Plane 12 aircraft telemetry across engine and landing gear layouts. Open a flight package to explore 13 analysis panels, select a maneuver, compare recordings and export a printable report. **Navigation & Airport** overlays an X-Plane flight plan and finds runway events. **Engineering Lab** plots derived channels and compares spectra, filters and regression results across recordings. The linked guide includes a feature and simulator acceptance matrix. Aircraft-specific results depend on available telemetry.
 
 [Flight engineering review](docs/flight-engineering.md) opens recorded flights in [Flight Reconstruction](http://127.0.0.1:3000/?view=desktop&page=reconstruction). Inspect approach and landing evidence, energy, control response and telemetry gaps. Compare two flights by metric or distance along the route, then export JSON or CSV. Synchronized flights receive a separate command tracking review.
 

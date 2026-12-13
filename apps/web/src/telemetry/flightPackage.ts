@@ -66,7 +66,7 @@ export function phase(t: FlightTelemetry): string {
 export function intervalSeconds(a:FlightSample,b:FlightSample):number|null {
   if (b.at<=a.at || b.at-a.at>1000 || a.mode!==b.mode) return null;
   const x=a.telemetry,y=b.telemetry;
-  if (isDriven(a)!==isDriven(b))return null;
+  if (isDriven(a)!==isDriven(b) || a.reference?.session!==b.reference?.session)return null;
   const u=x.nativeSampleTimeUs,v=y.nativeSampleTimeUs;
   if (x.nativeSampleSequence!=null || y.nativeSampleSequence!=null) {
     if (!finite(x.nativeSampleSequence) || y.nativeSampleSequence!==x.nativeSampleSequence+1) return null;
@@ -295,9 +295,10 @@ export async function importAirportRunways(file:Blob):Promise<AirportRunway[]>{
   if(!result.length)throw Error('No supported land runways in apt.dat');return result;
 }
 export function matchRunway(runways:readonly AirportRunway[],t:FlightTelemetry){
-  const aircraftHeading=t.headingDegrees;
+  const aircraftHeading=finite(t.groundTrackTrue)&&(t.groundSpeedKnots??0)>30?t.groundTrackTrue:t.headingDegrees;
   if(!finite(aircraftHeading))return null;
-  const candidates=runways.flatMap(r=>{const p=runwayPosition(r,t);if(!p||p.along < -100||p.along > p.length+100||Math.abs(p.right)>r.widthM/2+15)return [];
+  if(!finite(t.latitudeDegrees))return null;
+  const candidates=runways.flatMap(r=>{if(Math.abs(t.latitudeDegrees!-r.thresholdLat)>0.11)return [];const p=runwayPosition(r,t);if(!p||p.along < -100||p.along > p.length+100||Math.abs(p.right)>r.widthM/2+15)return [];
     const v=displacement({latitudeDegrees:r.thresholdLat,longitudeDegrees:r.thresholdLon} as FlightTelemetry,{latitudeDegrees:r.endLat,longitudeDegrees:r.endLon} as FlightTelemetry);
     if(!v)return [];const heading=Math.atan2(v[0],v[1])*180/Math.PI;
     const error=Math.abs(((aircraftHeading-heading+540)%360)-180);if(error>35)return [];
@@ -338,8 +339,10 @@ export function runwayRoll(s:readonly FlightSample[],event:FlightEvent,r:Runway)
   const a=runwayPosition(r,s[start].telemetry),b=runwayPosition(r,s[end].telemetry);
   if(!a||!b||b.along<a.along)return null;
   const traveled=distance(s,start,end);if(traveled===null)return null;
+  let durationS=0;
+  for(let j=start+1;j<=end;j++)durationS+=intervalSeconds(s[j-1],s[j])!;
   return {start,end,stationChangeM:b.along-a.along,pathM:traveled,
-    durationS:(s[end].at-s[start].at)/1000,startsAtArchiveBoundary:start===0,endsAtArchiveBoundary:end===s.length-1,
+    durationS,startsAtArchiveBoundary:start===0,endsAtArchiveBoundary:end===s.length-1,
     stopObserved:event.kind==='Touchdown'&&finite(s[end].telemetry.groundSpeedKnots)&&s[end].telemetry.groundSpeedKnots!<2};
 }
 export function contactSequence(s:readonly FlightSample[],events:readonly FlightEvent[]){

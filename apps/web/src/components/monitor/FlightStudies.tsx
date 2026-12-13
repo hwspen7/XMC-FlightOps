@@ -1,3 +1,5 @@
+import { isDriven } from '../../telemetry/flightPackage';
+import { Lab, Navigation, type AirportTools } from './AnalysisTools';
 import { useState, useMemo, memo, useEffect } from 'react';
 import { study, settings, panels, type Track, type Options, type Study } from '../../telemetry/flightStudy';
 import { baseline, compareHistory, report, studyCsv, type Comparison } from '../../telemetry/studyReport';
@@ -103,10 +105,22 @@ function Chart({
         }}
       >
         {[12, 60, 108].map((y) => (
-          <line key={y} x1="8" x2="492" y1={y} y2={y} stroke="#345064" strokeDasharray={y === 60 ? '4 4' : ''} />
+          <line
+            key={y}
+            x1="8"
+            x2="492"
+            y1={y}
+            y2={y}
+            stroke="#345064"
+            strokeDasharray={y === 60 ? '4 4' : ''}
+          />
         ))}
         <Line track={track} archive={archive} />
-        <path d={'M' + (8 + (484 * (s[index].at - start)) / span) + ' 4v110'} stroke="#e9ba78" strokeWidth="2" />
+        <path
+          d={'M' + (8 + (484 * (s[index].at - start)) / span) + ' 4v110'}
+          stroke="#e9ba78"
+          strokeWidth="2"
+        />
       </svg>
       <div className="fs-axis">
         <span>0 s</span>
@@ -191,13 +205,17 @@ function Configure({ value, apply }: { value: Options; apply: (v: Options) => vo
   );
 }
 type Context = {
+  airports: AirportTools;
   archive: FlightPackage;
   index: number;
   pick: (i: number) => void;
   runway: RunwayRef | null;
   openReplay: (runway: boolean) => void;
 };
-export function FlightStudies({ archive, index, pick, runway, openReplay }: Context) {
+export function FlightStudies({ archive, index, pick, runway, openReplay, airports }: Context) {
+  const [tool, setTool] = useState('');
+  const [visited, visit] = useState<string[]>([]);
+  const tools = ['Navigation & Airport', 'Engineering Lab'];
   const [section, setSection] = useState(0),
     [limits, setLimits] = useState(settings);
   const [bounds, setBounds] = useState([0, archive.samples.length - 1]);
@@ -236,6 +254,10 @@ export function FlightStudies({ archive, index, pick, runway, openReplay }: Cont
   const select = (a: number, b: number) => {
     if (a > b || busy) return;
     clear();
+    if (archive.samples.slice(a, b + 1).some(isDriven)) {
+      setTool('');
+      setSection(0);
+    }
     setBounds([a, b]);
     pick(Math.min(b, Math.max(a, index)));
   };
@@ -245,7 +267,9 @@ export function FlightStudies({ archive, index, pick, runway, openReplay }: Cont
       <button onClick={() => download(stem + '.json', JSON.stringify(data, null, 2), 'application/json')}>
         Study JSON
       </button>
-      <button onClick={() => download(stem + '.csv', studyCsv(data), 'text/csv;charset=utf-8')}>Study CSV</button>
+      <button onClick={() => download(stem + '.csv', studyCsv(data), 'text/csv;charset=utf-8')}>
+        Study CSV
+      </button>
       <button
         onClick={() => {
           setPrinting(true);
@@ -281,11 +305,26 @@ export function FlightStudies({ archive, index, pick, runway, openReplay }: Cont
             key={name}
             disabled={!allowed(k)}
             title={allowed(k) ? name : 'Unavailable during path override'}
-            aria-pressed={section === k}
+            aria-pressed={!tool && section === k}
             onClick={() => {
               setPrinting(false);
+              setTool('');
               setSection(k);
               setOffset(0);
+            }}
+          >
+            {name}
+          </button>
+        ))}
+        {tools.map((name) => (
+          <button
+            key={name}
+            aria-pressed={tool === name}
+            disabled={r.driven}
+            onClick={() => {
+              setTool(name);
+              setPrinting(false);
+              if (!visited.includes(name)) visit([...visited, name]);
             }}
           >
             {name}
@@ -301,9 +340,9 @@ export function FlightStudies({ archive, index, pick, runway, openReplay }: Cont
             <small>
               {r.aircraft} · {r.modes.join(' / ')} · {new Date(r.start).toISOString()} · {r.integrity}
             </small>
-            <h2>{printing ? 'Flight engineering report' : panels[section]}</h2>
+            <h2>{tool || (printing ? 'Flight engineering report' : panels[section])}</h2>
           </div>
-          {exports}
+          {!tool && exports}
         </header>
         <div className="fs-kpi">
           {[
@@ -332,7 +371,11 @@ export function FlightStudies({ archive, index, pick, runway, openReplay }: Cont
           <button disabled={busy} onClick={() => select(0, archive.samples.length - 1)}>
             Full range
           </button>
-          <button onClick={() => setPrinting(!printing)}>{printing ? 'Single panel' : 'Report preview'}</button>
+          {!tool && (
+            <button onClick={() => setPrinting(!printing)}>
+              {printing ? 'Single panel' : 'Report preview'}
+            </button>
+          )}
         </div>
         {(index < from || index > to) && <p role="alert">Replay cursor outside selection. {jump(cursor)}</p>}
         {r.driven ? (
@@ -364,328 +407,351 @@ export function FlightStudies({ archive, index, pick, runway, openReplay }: Cont
             {r.unmarked && 'Confirm legacy source before interpreting dynamics. '}
             {r.integrity !== 'verified' && 'Unverified or incomplete archive. '}
             {r.segment && 'Selected interval only. '}
-            {engineCount == null && 'Engine layout unknown. Legacy fuel totals require both recorded channels. '}
+            {engineCount == null &&
+              'Engine layout unknown. Legacy fuel totals require both recorded channels. '}
           </p>
         )}
-        {views.map((k) => {
-          const g = groups[k],
-            missing = g.traces.filter((t) => !t.count);
-          return (
-            <section key={k}>
-              {printing && <h3>{panels[k]}</h3>}
-              <p>{notes[k]}</p>
-              {k === 0 && <Segments result={result} jump={jump} printing={printing} />}
-              {k === 10 && (
-                <>
-                  <div className="fs-actions">
-                    <select
-                      aria-label="Analysis comparison"
-                      value={mode}
-                      disabled={busy}
-                      onChange={(e) => {
-                        setMode(e.target.value);
-                        clear();
-                      }}
-                    >
-                      <option value="metrics">Flight metrics</option>
-                      <option value="route">Route alignment</option>
-                      <option value="history">Historical baseline</option>
-                    </select>
-                    <label>
-                      Load {mode === 'history' ? 'flights' : 'flight'}{' '}
-                      <input
-                        type="file"
-                        aria-label="Analysis baseline"
-                        multiple={mode === 'history'}
-                        accept=".jsonl,.partial,.gz"
+        {!r.driven && visited.includes(tools[0]) && (
+          <div hidden={tool !== tools[0]}>
+            <Navigation archive={windowed} pick={go} {...airports} />
+          </div>
+        )}
+        {!r.driven && visited.includes(tools[1]) && (
+          <div hidden={tool !== tools[1]}>
+            <Lab archive={windowed} pick={go} />
+          </div>
+        )}
+        {!tool &&
+          views.map((k) => {
+            const g = groups[k],
+              missing = g.traces.filter((t) => !t.count);
+            return (
+              <section key={k}>
+                {printing && <h3>{panels[k]}</h3>}
+                <p>{notes[k]}</p>
+                {k === 0 && <Segments result={result} jump={jump} printing={printing} />}
+                {k === 10 && (
+                  <>
+                    <div className="fs-actions">
+                      <select
+                        aria-label="Analysis comparison"
+                        value={mode}
                         disabled={busy}
-                        onChange={async (e) => {
-                          const files = Array.from(e.target.files ?? []);
-                          e.target.value = '';
-                          if (!files.length) return;
-                          try {
-                            setBusy(true);
-                            clear();
-                            if (mode === 'history') {
-                              if (files.length < 2) throw Error('Select two or more historical flights.');
-                              const list = [];
-                              for (const file of files)
-                                list.push(baseline(reviewFlight(await importFlightFile(file), limits, runway)));
-                              if (!compareHistory(r, list).length)
-                                throw Error('No comparable metrics with sufficient coverage.');
-                              setCompare({ list });
-                            } else {
-                              const other = await importFlightFile(files[0]),
-                                second = reviewFlight(other, limits, runway);
-                              if (mode === 'route') setCompare({ second, route: compareRoutes(windowed, other) });
-                              else {
-                                compareReviews(r, second);
-                                setCompare({ second });
-                              }
-                            }
-                          } catch (ex) {
-                            setError(String(ex));
-                          } finally {
-                            setBusy(false);
-                          }
+                        onChange={(e) => {
+                          setMode(e.target.value);
+                          clear();
                         }}
-                      />
-                    </label>
-                    <button disabled={busy} onClick={clear}>
-                      Clear
-                    </button>
-                  </div>
-                  {busy && <p>Reading recordings…</p>}
-                  {error && <p role="alert">{error}</p>}
-                  {second && (
-                    <p>
-                      B · {second.aircraft} · {new Date(second.start).toISOString()} · {second.integrity} ·{' '}
-                      {second.quality.gaps} breaks
-                    </p>
-                  )}
-                  {delta.length > 0 && (
-                    <article>
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>Measurement</th>
-                            <th>Unit</th>
-                            <th>A</th>
-                            <th>B</th>
-                            <th>A − B</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {delta.map((m) => (
-                            <tr key={m.name}>
-                              <td>{m.name}</td>
-                              <td>{m.unit}</td>
-                              <td>{fmt(m.primary, 4)}</td>
-                              <td>{fmt(m.baseline, 4)}</td>
-                              <td>{fmt(m.delta, 4)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </article>
-                  )}
-                  {route && (
-                    <article>
-                      <b>Route separation · 101 stations</b>
-                      <p>
-                        {route.sourceA} / {route.sourceB} · Horizontal RMS {fmt(route.horizontalRmsM)} m · Vertical
-                        RMS {fmt(route.verticalRmsFt)} ft · {route.verticalPairs} altitude pairs · Peak{' '}
-                        {fmt(route.peak.horizontalM)} m {jump(route.peak.index)}
-                      </p>
-                      <svg viewBox="0 0 800 120" aria-label="Separation by distance">
-                        <path
-                          d={route.rows
-                            .map(
-                              (p, j) =>
-                                (j ? 'L' : 'M') +
-                                (j * 7.8 + 10) +
-                                ' ' +
-                                (100 - (90 * p.horizontalM) / Math.max(0.01, route.peak.horizontalM)),
-                            )
-                            .join(' ')}
-                          fill="none"
-                          stroke="#6ad7e7"
-                          strokeWidth="2"
+                      >
+                        <option value="metrics">Flight metrics</option>
+                        <option value="route">Route alignment</option>
+                        <option value="history">Historical baseline</option>
+                      </select>
+                      <label>
+                        Load {mode === 'history' ? 'flights' : 'flight'}{' '}
+                        <input
+                          type="file"
+                          aria-label="Analysis baseline"
+                          multiple={mode === 'history'}
+                          accept=".jsonl,.partial,.gz"
+                          disabled={busy}
+                          onChange={async (e) => {
+                            const files = Array.from(e.target.files ?? []);
+                            e.target.value = '';
+                            if (!files.length) return;
+                            try {
+                              setBusy(true);
+                              clear();
+                              if (mode === 'history') {
+                                if (files.length < 2) throw Error('Select two or more historical flights.');
+                                const list = [];
+                                for (const file of files)
+                                  list.push(
+                                    baseline(reviewFlight(await importFlightFile(file), limits, runway)),
+                                  );
+                                if (!compareHistory(r, list).length)
+                                  throw Error('No comparable metrics with sufficient coverage.');
+                                setCompare({ list });
+                              } else {
+                                const other = await importFlightFile(files[0]),
+                                  second = reviewFlight(other, limits, runway);
+                                if (mode === 'route')
+                                  setCompare({ second, route: compareRoutes(windowed, other) });
+                                else {
+                                  compareReviews(r, second);
+                                  setCompare({ second });
+                                }
+                              }
+                            } catch (ex) {
+                              setError(String(ex));
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
                         />
-                      </svg>
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>Progress</th>
-                            <th>A</th>
-                            <th>Horizontal · m</th>
-                            <th>Vertical · ft</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {route.rows.map((p) => (
-                            <tr key={p.percent}>
-                              <td>{p.percent}%</td>
-                              <td>{jump(p.index)}</td>
-                              <td>{fmt(p.horizontalM)}</td>
-                              <td>{fmt(p.verticalFt)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </article>
-                  )}
-                  {trends.length > 0 && (
-                    <article>
-                      <b>{list.length} flights · 95% confidence intervals</b>
+                      </label>
+                      <button disabled={busy} onClick={clear}>
+                        Clear
+                      </button>
+                    </div>
+                    {busy && <p>Reading recordings…</p>}
+                    {error && <p role="alert">{error}</p>}
+                    {second && (
                       <p>
-                        Ordered by capture time. Trend per valid flight. Amber indicates a deviation of at least
-                        two historical standard deviations. Intervals assume independent comparable flights.
+                        B · {second.aircraft} · {new Date(second.start).toISOString()} · {second.integrity} ·{' '}
+                        {second.quality.gaps} breaks
                       </p>
+                    )}
+                    {delta.length > 0 && (
+                      <article>
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Measurement</th>
+                              <th>Unit</th>
+                              <th>A</th>
+                              <th>B</th>
+                              <th>A − B</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {delta.map((m) => (
+                              <tr key={m.name}>
+                                <td>{m.name}</td>
+                                <td>{m.unit}</td>
+                                <td>{fmt(m.primary, 4)}</td>
+                                <td>{fmt(m.baseline, 4)}</td>
+                                <td>{fmt(m.delta, 4)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </article>
+                    )}
+                    {route && (
+                      <article>
+                        <b>Route separation · 101 stations</b>
+                        <p>
+                          Ground speed RMS difference {fmt(route.groundSpeedRmsKt)} kt · Elapsed RMS
+                          difference {fmt(route.elapsedRmsS)} s · End time difference{' '}
+                          {fmt(route.arrivalDeltaS)} s (A − B, relative to start)
+                        </p>
+                        <p>
+                          {route.sourceA} / {route.sourceB} · Horizontal RMS {fmt(route.horizontalRmsM)} m ·
+                          Vertical RMS {fmt(route.verticalRmsFt)} ft · {route.verticalPairs} altitude pairs ·
+                          Peak {fmt(route.peak.horizontalM)} m {jump(route.peak.index)}
+                        </p>
+                        <svg viewBox="0 0 800 120" aria-label="Separation by distance">
+                          <path
+                            d={route.rows
+                              .map(
+                                (p, j) =>
+                                  (j ? 'L' : 'M') +
+                                  (j * 7.8 + 10) +
+                                  ' ' +
+                                  (100 - (90 * p.horizontalM) / Math.max(0.01, route.peak.horizontalM)),
+                              )
+                              .join(' ')}
+                            fill="none"
+                            stroke="#6ad7e7"
+                            strokeWidth="2"
+                          />
+                        </svg>
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Progress</th>
+                              <th>A</th>
+                              <th>Horizontal · m</th>
+                              <th>Vertical · ft</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {route.rows.map((p) => (
+                              <tr key={p.percent}>
+                                <td>{p.percent}%</td>
+                                <td>{jump(p.index)}</td>
+                                <td>{fmt(p.horizontalM)}</td>
+                                <td>{fmt(p.verticalFt)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </article>
+                    )}
+                    {trends.length > 0 && (
+                      <article>
+                        <b>{list.length} flights · 95% confidence intervals</b>
+                        <p>
+                          Ordered by capture time. Trend per valid flight. Amber indicates a deviation of at
+                          least two historical standard deviations. Intervals assume independent comparable
+                          flights.
+                        </p>
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Metric</th>
+                              <th>Unit</th>
+                              <th>n</th>
+                              <th>Current</th>
+                              <th>Mean</th>
+                              <th>95% CI</th>
+                              <th>Trend</th>
+                              <th>z</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {trends.map((m) => (
+                              <tr key={m.name}>
+                                <td>{m.name}</td>
+                                <td>{m.unit}</td>
+                                <td>{m.n}</td>
+                                <td>{fmt(m.current)}</td>
+                                <td>{fmt(m.mean)}</td>
+                                <td>
+                                  {fmt(m.low)} … {fmt(m.high)}
+                                </td>
+                                <td>{fmt(m.slope, 4)}</td>
+                                <td className={Math.abs(m.z ?? 0) >= 2 ? 'fs-warn' : ''}>{fmt(m.z)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </article>
+                    )}
+                  </>
+                )}
+                {k === 12 && (
+                  <>
+                    <p>
+                      Simulator analysis only. Fuel and rate estimates assume normal simulator speed. A dash
+                      indicates missing evidence. Plot times use the capture clock. Review settings have no
+                      operational approval.
+                    </p>
+                    <article>
                       <table>
                         <thead>
                           <tr>
-                            <th>Metric</th>
-                            <th>Unit</th>
-                            <th>n</th>
-                            <th>Current</th>
-                            <th>Mean</th>
-                            <th>95% CI</th>
-                            <th>Trend</th>
-                            <th>z</th>
+                            <th>Section</th>
+                            <th>Available traces</th>
+                            <th>Measurements</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {trends.map((m) => (
-                            <tr key={m.name}>
-                              <td>{m.name}</td>
-                              <td>{m.unit}</td>
-                              <td>{m.n}</td>
-                              <td>{fmt(m.current)}</td>
-                              <td>{fmt(m.mean)}</td>
+                          {groups.slice(0, 12).map((x, i) => (
+                            <tr key={i}>
+                              <td>{panels[i]}</td>
                               <td>
-                                {fmt(m.low)} … {fmt(m.high)}
+                                {allowed(i)
+                                  ? x.traces.filter((t) => t.count).length + ' / ' + x.traces.length
+                                  : 'Suppressed'}
                               </td>
-                              <td>{fmt(m.slope, 4)}</td>
-                              <td className={Math.abs(m.z ?? 0) >= 2 ? 'fs-warn' : ''}>{fmt(m.z)}</td>
+                              <td>
+                                {i === 10
+                                  ? delta.length + trends.length + (route?.rows.length ?? 0)
+                                  : x.measures.filter((m) => m.value != null).length}
+                              </td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </article>
-                  )}
-                </>
-              )}
-              {k === 12 && (
-                <>
-                  <p>
-                    Simulator analysis only. Fuel and rate estimates assume normal simulator speed. A dash
-                    indicates missing evidence. Plot times use the capture clock. Review settings have no
-                    operational approval.
-                  </p>
+                    {!tool && exports}
+                  </>
+                )}
+                {g.measures.length > 0 && (
                   <article>
                     <table>
                       <thead>
                         <tr>
-                          <th>Section</th>
-                          <th>Available traces</th>
-                          <th>Measurements</th>
+                          <th>Measurement</th>
+                          <th>Value</th>
+                          <th>Unit</th>
+                          <th>Inspect</th>
+                          <th>Evidence</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {groups.slice(0, 12).map((x, i) => (
-                          <tr key={i}>
-                            <td>{panels[i]}</td>
-                            <td>
-                              {allowed(i)
-                                ? x.traces.filter((t) => t.count).length + ' / ' + x.traces.length
-                                : 'Suppressed'}
-                            </td>
-                            <td>
-                              {i === 10
-                                ? delta.length + trends.length + (route?.rows.length ?? 0)
-                                : x.measures.filter((m) => m.value != null).length}
-                            </td>
+                        {g.measures
+                          .slice(printing ? 0 : offset, printing ? undefined : offset + 40)
+                          .map((m, j) => (
+                            <tr key={j}>
+                              <td>{m.name}</td>
+                              <td>{fmt(m.value, 4)}</td>
+                              <td>{m.unit}</td>
+                              <td>{jump(m.index)}</td>
+                              <td>{m.note}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                    {!printing && panel.measures.length > 40 && (
+                      <footer>
+                        <button disabled={!offset} onClick={() => setOffset(offset - 40)}>
+                          Previous
+                        </button>
+                        {offset + 1} / {panel.measures.length}
+                        <button
+                          disabled={offset + 40 >= panel.measures.length}
+                          onClick={() => setOffset(offset + 40)}
+                        >
+                          Next
+                        </button>
+                      </footer>
+                    )}
+                  </article>
+                )}
+                {k === 1 && <Envelope archive={windowed} pick={go} />}
+                <div className="fs-charts">
+                  {g.traces
+                    .filter((t) => t.count)
+                    .map((t) => (
+                      <Chart key={t.name} track={t} archive={windowed} index={cursor} pick={go} />
+                    ))}
+                </div>
+                {g.traces.length > 0 && (
+                  <article>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Channel</th>
+                          <th>Unit</th>
+                          <th>Min</th>
+                          <th>Mean</th>
+                          <th>Max</th>
+                          <th>RMS</th>
+                          <th>Coverage</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {g.traces.map((t) => (
+                          <tr key={t.name}>
+                            <td>{t.name}</td>
+                            <td>{t.unit}</td>
+                            <td>{fmt(t.low?.v, 4)}</td>
+                            <td>{fmt(t.mean, 4)}</td>
+                            <td>{fmt(t.high?.v, 4)}</td>
+                            <td>{fmt(t.rms, 4)}</td>
+                            <td>{fmt((100 * t.count) / s.length, 1)}%</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </article>
-                  {exports}
-                </>
-              )}
-              {g.measures.length > 0 && (
-                <article>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Measurement</th>
-                        <th>Value</th>
-                        <th>Unit</th>
-                        <th>Inspect</th>
-                        <th>Evidence</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {g.measures.slice(printing ? 0 : offset, printing ? undefined : offset + 40).map((m, j) => (
-                        <tr key={j}>
-                          <td>{m.name}</td>
-                          <td>{fmt(m.value, 4)}</td>
-                          <td>{m.unit}</td>
-                          <td>{jump(m.index)}</td>
-                          <td>{m.note}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {!printing && panel.measures.length > 40 && (
-                    <footer>
-                      <button disabled={!offset} onClick={() => setOffset(offset - 40)}>
-                        Previous
-                      </button>
-                      {offset + 1} / {panel.measures.length}
-                      <button
-                        disabled={offset + 40 >= panel.measures.length}
-                        onClick={() => setOffset(offset + 40)}
-                      >
-                        Next
-                      </button>
-                    </footer>
-                  )}
-                </article>
-              )}
-              {k === 1 && <Envelope archive={windowed} pick={go} />}
-              <div className="fs-charts">
-                {g.traces
-                  .filter((t) => t.count)
-                  .map((t) => (
-                    <Chart key={t.name} track={t} archive={windowed} index={cursor} pick={go} />
-                  ))}
-              </div>
-              {g.traces.length > 0 && (
-                <article>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Channel</th>
-                        <th>Unit</th>
-                        <th>Min</th>
-                        <th>Mean</th>
-                        <th>Max</th>
-                        <th>RMS</th>
-                        <th>Coverage</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {g.traces.map((t) => (
-                        <tr key={t.name}>
-                          <td>{t.name}</td>
-                          <td>{t.unit}</td>
-                          <td>{fmt(t.low?.v, 4)}</td>
-                          <td>{fmt(t.mean, 4)}</td>
-                          <td>{fmt(t.high?.v, 4)}</td>
-                          <td>{fmt(t.rms, 4)}</td>
-                          <td>{fmt((100 * t.count) / s.length, 1)}%</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </article>
-              )}
-              {missing.length > 0 && (
-                <p>
-                  {missing.length} channels unavailable. Check the aircraft, recording window and applicable
-                  inputs.{' '}
-                  {k === 6 || k === 4
-                    ? 'Supply a target speed and runway. NAV1 also needs a valid signal.'
-                    : k === 3
-                      ? 'Native commands are present only with controller input.'
-                      : 'Use an updated plugin to record extended channels.'}
-                </p>
-              )}
-            </section>
-          );
-        })}
+                )}
+                {missing.length > 0 && (
+                  <p>
+                    {missing.length} channels unavailable. Check the aircraft, recording window and applicable
+                    inputs.{' '}
+                    {k === 6 || k === 4
+                      ? 'Supply a target speed and runway. NAV1 also needs a valid signal.'
+                      : k === 3
+                        ? 'Native commands are present only with controller input.'
+                        : 'Use an updated plugin to record extended channels.'}
+                  </p>
+                )}
+              </section>
+            );
+          })}
       </div>
     </div>
   );
@@ -789,7 +855,14 @@ function Envelope({ archive, pick }: { archive: FlightPackage; pick: (i: number)
         ))}
         {data.map(([v, b]) => (
           <g key={v}>
-            <line x1={x(v + 2.5)} x2={x(v + 2.5)} y1={y(b.low)} y2={y(b.hi)} stroke="#39a6ba" strokeWidth={3} />
+            <line
+              x1={x(v + 2.5)}
+              x2={x(v + 2.5)}
+              y1={y(b.low)}
+              y2={y(b.hi)}
+              stroke="#39a6ba"
+              strokeWidth={3}
+            />
             {(
               [
                 ['min', 'low'],

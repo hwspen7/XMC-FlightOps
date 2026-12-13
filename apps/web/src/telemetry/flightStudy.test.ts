@@ -1,3 +1,6 @@
+import { analyzeSignals, expression, labDefaults } from './engineeringLab';
+import { airportEvents, navigation, parseFms } from './navigationStudy';
+import { compareRoutes } from './routeComparison';
 import { describe, it, expect } from 'vitest';
 import type { FlightTelemetry as T } from '@xplane/shared';
 import { study, settings, panels } from './flightStudy';
@@ -238,4 +241,202 @@ it('does not give a failed percentage when no approach interval is assessable', 
   const a = study(flight());
   expect(val(a, 6, 'Within settings / assessed')).toBeNull();
   expect(val(a, 6, 'Incomplete checks')).toBeGreaterThan(0);
+});
+
+describe('Engineering Lab', () => {
+  it('evaluates only bounded arithmetic', () => {
+    expect(expression('abs(-x) + sqrt(y) * 2 / (3-1)')(-3, 4)).toBe(5);
+    for (const v of ['', 'x.y', '2x', 'sqrt(', 'Math.sin(y)', 'x.constructor', '1'.repeat(121)])
+      expect(() => expression(v)).toThrow();
+  });
+  it('fits paired values and recovers a sinusoid in physical units', () => {
+    const a = flight(
+      (i) => ({
+        indicatedAirspeedKnots: 100 + i / 10,
+        verticalSpeedFpm: 37 + 3 * Math.sin((i * Math.PI) / 4),
+      }),
+      256,
+    );
+    const r = analyzeSignals(a, labDefaults);
+    expect(r.fft?.peak?.hz).toBeCloseTo(1.25, 7);
+    expect(r.fft?.peak?.value).toBeCloseTo(3, 7);
+    const b = analyzeSignals(a, { ...labDefaults, formula: '6-2.5*x' });
+    expect(b.correlation).toBeCloseTo(-1);
+    expect(b.r2).toBeCloseTo(1);
+    expect(b.slope).toBeCloseTo(-2.5);
+    expect(b.intercept).toBeCloseTo(6);
+  });
+  it('resets filters on a missing pair and excludes undefined operations', () => {
+    const a = flight((i) => ({ verticalSpeedFpm: i === 10 ? 0 : i < 5 ? 2 : 1 }), 20);
+    const r = analyzeSignals(a, { ...labDefaults, formula: '1/y', filter: 'high' });
+    expect(r.count).toBe(19);
+    expect(r.segments).toBe(2);
+    expect(r.samples[5].value).toBeGreaterThan(0);
+    expect(r.samples[10]).toMatchObject({ index: 11, gap: true, value: 0 });
+    expect(r.fft).toBeNull();
+    expect(r.correlation).toBeNull();
+    expect(() => analyzeSignals(a, { ...labDefaults, filter: 'low', cutoff: 5 })).toThrow(/Cutoff/);
+  });
+  it('withholds spectra for irregular time and rejects path-driven analyses', () => {
+    const a = flight((i) => ({ nativeSampleTimeUs: i * 100000 + (i % 2) * 20000 }));
+    expect(analyzeSignals(a, labDefaults).fft).toBeNull();
+    a.samples[10].telemetry.nativePathIssuedMs = 100;
+    expect(() => analyzeSignals(a, labDefaults)).toThrow();
+    expect(() => navigation(a)).toThrow();
+  });
+});
+const fms = `I
+1100 Version
+CYCLE 2401
+ADEP AAAA
+ADES BBBB
+STAR DEMO1
+NUMENR 3
+1 AAAA ADEP 0 0 179.99
+11 MID DRCT 500 0 180
+1 BBBB ADES 0 0 -179.99`;
+const field = {
+  airport: 'AAAA',
+  ident: '09',
+  thresholdLat: 0,
+  thresholdLon: 0,
+  endLat: 0,
+  endLon: 0.03,
+  widthM: 45,
+  displacedM: 100,
+};
+const runway = { ...field, name: 'AAAA 09', displaced: 100 };
+describe('Navigation and airport analysis', () => {
+  it('uses short great-circle legs across the date line and signed right offsets', () => {
+    const a = flight(
+      (i) => ({
+        latitudeDegrees: -0.001,
+        longitudeDegrees: i <= 100 ? 179.99 + i * 0.0001 : -180 + (i - 100) * 0.0001,
+        altitudeFeet: 550,
+      }),
+      201,
+    );
+    const plan = parseFms(fms);
+    expect(plan.procedures).toEqual(['STAR DEMO1']);
+    const r = navigation(a, plan);
+    expect(r.plannedM).toBeCloseTo(2223.9, 1);
+    expect(r.rows[25].cross).toBeCloseTo(111.195, 2);
+    expect(r.rows[175].leg).toBe(2);
+    expect(r.points[1].altitudeDeltaFt).toBe(50);
+    expect(r.points[0].altitudeDeltaFt).toBeNull();
+    expect(r.breaks).toBe(0);
+  });
+  it('rejects inconsistent plans and degenerate legs', () => {
+    for (const invalid of [
+      'garbage',
+      fms.replace('NUMENR 3', 'NUMENR 4'),
+      fms.replace('179.99', '181'),
+      fms.replace('500', 'NaN'),
+    ])
+      expect(() => parseFms(invalid)).toThrow();
+    expect(() => navigation(flight(), parseFms(fms.replace('179.99', '180')))).toThrow(/Degenerate/);
+  });
+  it('separates stops, teleports and missing wheel data from taxi', () => {
+    const a = flight(
+      (i) => ({
+        onGround: i === 14 ? undefined : 1,
+        groundSpeedKnots: i === 6 ? 0 : 12,
+        longitudeDegrees: 0.000005 * i + (i >= 10 ? 1 : 0),
+      }),
+      20,
+    );
+    const r = navigation(a, parseFms(fms));
+    expect(r.taxi.map((t) => [t.start, t.end])).toEqual([
+      [0, 5],
+      [7, 9],
+      [10, 13],
+      [15, 19],
+    ]);
+    expect(r.breaks).toBe(1);
+    expect(r.pairs).toBe(0);
+    expect(r.rmsM).toBeNull();
+    expect(r.rows[10].gap).toBe(true);
+  });
+  it('matches each event independently by track and rejects ambiguous duplicates', () => {
+    const a = flight(
+      (i) => ({
+        onGround: i < 20 || i >= 200 ? 1 : 0,
+        longitudeDegrees: i * 0.00005,
+        groundTrackTrue: 90,
+        headingDegrees: 275,
+      }),
+      240,
+    );
+    const other = { ...field, airport: 'BBBB', thresholdLon: 0.009 };
+    const ends = [{ ...field, endLon: 0.005 }, other];
+    expect(airportEvents(a, ends).map((e) => e.runway?.airport)).toEqual(['AAAA', 'BBBB']);
+    expect(airportEvents(a, [...ends, other])[1].runway).toBeNull();
+  });
+  it('includes the stationary endpoint in elapsed-time comparison', () => {
+    const recording = (n: number) =>
+      flight(
+        (i) => ({ longitudeDegrees: Math.min(100, i) * 0.0001, groundSpeedKnots: i >= 100 ? 0 : 70 }),
+        n,
+      );
+    const r = compareRoutes(recording(110), recording(105));
+    expect(r.arrivalDeltaS).toBeCloseTo(0.5);
+    expect(r.rows[100].index).toBe(109);
+    expect(r.groundSpeedRmsKt).toBe(0);
+  });
+});
+describe('Observed aircraft performance and runway events', () => {
+  it('pairs distance and fuel over the same intervals and requires every engine', () => {
+    const a = study(
+      flight(
+        (i) => ({
+          engineCount: 2,
+          engFlow0: 0.005,
+          engFlow1: i === 5 ? undefined : 0.005,
+          engThrust0: 1800,
+          engThrust1: 1200,
+        }),
+        11,
+      ),
+    );
+    expect(val(a, 1, 'Paired airborne coverage')).toBeCloseTo(80);
+    expect(val(a, 1, 'Paired airborne fuel')).toBeCloseTo(0.008, 5);
+    expect(val(a, 1, 'Integrated specific range')).toBeCloseTo(2.5);
+    expect(val(a, 1, 'mean thrust')).toBeCloseTo(3);
+  });
+  it('excludes pre-entry ground motion and measures initial climb', () => {
+    const a = study(
+      flight(
+        (i) => ({
+          onGround: i < 20 ? 1 : 0,
+          longitudeDegrees: (i - 7) * 0.00005,
+          pitchRateDegreesPerSecond: i < 18 ? 0 : 2,
+          indicatedAirspeedKnots: 55 + i,
+          altitudeFeet: Math.max(0, i - 20),
+        }),
+        200,
+      ),
+      options,
+      runway,
+    );
+    expect(val(a, 5, 'Roll above')).toBeCloseTo(72.28, 1);
+    expect(val(a, 5, 'Rotation IAS')).toBe(73);
+    expect(val(a, 5, 'Initial climb rate')).toBeCloseTo(600);
+    expect(val(a, 5, 'Initial climb gradient')).toBeCloseTo(5.48, 2);
+  });
+  it('bounds deceleration by runway exit and uses available landing distance', () => {
+    const a = study(
+      flight((i) => ({
+        onGround: i >= 20 ? 1 : 0,
+        longitudeDegrees: 0.003 + i * 0.00005,
+        latitudeDegrees: i > 40 ? 0.00025 : 0,
+        groundSpeedKnots: i > 40 ? 1 : 120 - i,
+      })),
+      options,
+      runway,
+    );
+    expect(val(a, 7, 'Roll endpoint speed')).toBe(80);
+    expect(val(a, 7, 'Mean deceleration')).toBeCloseTo(5.14444);
+    expect(val(a, 7, 'Runway used at touchdown')).toBeCloseTo(10.655, 1);
+    expect(val(a, 7, 'Runway used at 5 kt')).toBeNull();
+  });
 });

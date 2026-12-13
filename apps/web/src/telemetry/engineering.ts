@@ -665,6 +665,8 @@ export function reviewCsv(a: Review, b?: Review, route?: import('./routeComparis
       for (const point of route.rows)
         for (const [key, unit] of [
           ['horizontalM', 'm'],
+          ['elapsedDeltaS', 's'],
+          ['groundSpeedDeltaKt', 'kt'],
           ['verticalFt', 'ft'],
           ['altA', 'ft'],
           ['altB', 'ft'],

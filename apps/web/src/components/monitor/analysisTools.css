@@ -1,0 +1,68 @@
+.fs .xt {
+  min-width: 0;
+  color: #d2e0eb;
+}
+.fs .xt form,
+.fs .xt .fs-tools {
+  align-items: end;
+  margin: 14px 0;
+}
+.fs .xt label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+  color: #accee1;
+}
+.fs .xt input,
+.fs .xt select {
+  max-width: 100%;
+  min-width: 0;
+  background: #081826;
+  border: 1px solid #37586c;
+  border-radius: 5px;
+  padding: 8px;
+  color: #e0eef8;
+}
+.fs .xt select {
+  max-width: min(290px, 70vw);
+}
+.fs .xt .xt-scroll {
+  overflow: auto;
+  max-height: 430px;
+}
+.fs .xt .xt-scroll table {
+  white-space: nowrap;
+}
+.fs .xt .xt-plot {
+  max-height: none;
+  overflow: visible;
+  padding: 8px;
+}
+.fs .xt .xt-plot svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 1150px;
+  margin: auto;
+}
+.fs .xt .xt-plot footer {
+  padding: 6px 8px;
+  color: #aed1e6;
+  font-size: 12px;
+}
+.fs .xt .xt-scroll th {
+  position: sticky;
+  top: 0;
+  background: #123047;
+  z-index: 1;
+}
+@media print {
+  .fs .xt .xt-scroll {
+    max-height: none;
+    overflow: visible;
+  }
+  .fs .xt .xt-plot {
+    break-inside: avoid;
+  }
+}

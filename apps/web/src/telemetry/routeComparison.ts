@@ -23,6 +23,8 @@ function position(p: FlightSample) {
 
 function stations(archive: FlightPackage) {
   const s = archive.samples;
+  if (s.length < 2) throw Error('At least two route samples are required.');
+  const elapsed = new Float64Array(s.length);
   const cumulative = new Float64Array(s.length);
   const driven = isDriven(s[0]);
   for (let i = 1; i < s.length; i++) {
@@ -37,6 +39,7 @@ function stations(archive: FlightPackage) {
     const sourceMs = driven ? b.reference!.target.at - a.reference!.target.at : dt * 1000;
     if (sourceMs < 0 || sourceMs > 5000 || distance > 100 + 0.45 * sourceMs)
       throw Error('Select a continuous route without seeks or position jumps.');
+    elapsed[i] = elapsed[i - 1] + sourceMs / 1000;
     cumulative[i] = cumulative[i - 1] + distance;
   }
   const length = cumulative[s.length - 1];
@@ -45,12 +48,19 @@ function stations(archive: FlightPackage) {
   const points = Array.from({ length: 101 }, (_, percent) => {
     const station = (length * percent) / 100;
     while (i < s.length - 1 && cumulative[i] < station) i++;
+    if (percent === 100) i = s.length - 1;
     const a = position(s[i - 1]),
       b = position(s[i]),
       span = cumulative[i] - cumulative[i - 1];
-    const f = span ? (station - cumulative[i - 1]) / span : 0;
+    const f = percent === 100 ? 1 : span ? (station - cumulative[i - 1]) / span : 0;
     const dl = ((b.longitudeDegrees! - a.longitudeDegrees! + 540) % 360) - 180;
+    const speed = (p: FlightSample) =>
+      driven ? (p.reference!.target.speedMps * 3600) / 1852 : p.telemetry.groundSpeedKnots;
+    const va = speed(s[i - 1]),
+      vb = speed(s[i]);
     return {
+      seconds: elapsed[i - 1] + f * (elapsed[i] - elapsed[i - 1]),
+      kt: finite(va) && finite(vb) && va >= 0 && vb >= 0 ? va + f * (vb - va) : null,
       index: f < 0.5 ? i - 1 : i,
       location: {
         latitudeDegrees: a.latitudeDegrees! + f * (b.latitudeDegrees! - a.latitudeDegrees!),
@@ -70,7 +80,7 @@ export function compareRoutes(primary: FlightPackage, baseline: FlightPackage) {
     throw Error('Route comparison requires matching aircraft types.');
   const a = stations(primary),
     b = stations(baseline);
-  const rows = a.points.map(({ index, location }, percent) => {
+  const rows = a.points.map(({ index, location, seconds, kt }, percent) => {
     const other = b.points[percent];
     const horizontalM = Math.hypot(...displacement(location, other.location)!);
     const altA = location.altitudeFeet,
@@ -80,6 +90,8 @@ export function compareRoutes(primary: FlightPackage, baseline: FlightPackage) {
       index,
       baselineIndex: other.index,
       horizontalM,
+      elapsedDeltaS: seconds - other.seconds,
+      groundSpeedDeltaKt: kt != null && other.kt != null ? kt - other.kt : null,
       altA,
       altB,
       verticalFt: finite(altA) && finite(altB) ? altA - altB : null,
@@ -100,6 +112,9 @@ export function compareRoutes(primary: FlightPackage, baseline: FlightPackage) {
     horizontalRmsM: rms(rows.map((r) => r.horizontalM)),
     verticalRmsFt: rms(vertical),
     verticalPairs: vertical.length,
+    groundSpeedRmsKt: rms(rows.map((r) => r.groundSpeedDeltaKt).filter(finite)),
+    elapsedRmsS: rms(rows.map((r) => r.elapsedDeltaS)),
+    arrivalDeltaS: rows[100].elapsedDeltaS,
     peak: rows.reduce((x, y) => (x.horizontalM >= y.horizontalM ? x : y)),
   };
 }

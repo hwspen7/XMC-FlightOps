@@ -106,8 +106,14 @@ export function study(archive: FlightPackage, o: Options = settings, runway: Run
   const groups: Group[] = panels.map(() => ({ measures: [], traces: [] }));
   const s = archive.samples,
     first = s[0].telemetry;
-  const add = (group: number, name: string, value: Value, unit = '', index: number | null = null, note = '') =>
-    groups[group].measures.push({ name, value: safe(value), unit, index, note });
+  const add = (
+    group: number,
+    name: string,
+    value: Value,
+    unit = '',
+    index: number | null = null,
+    note = '',
+  ) => groups[group].measures.push({ name, value: safe(value), unit, index, note });
   const breaks = new Uint32Array(s.length);
   const step = Math.ceil(s.length / 480);
   // One pass per signal. Retain temporal extrema per display bucket and full-resolution statistics.
@@ -252,6 +258,112 @@ export function study(archive: FlightPackage, o: Options = settings, runway: Run
   );
   trace(1, 'Indicated airspeed', 'kt', (t) => t.indicatedAirspeedKnots);
   trace(1, 'Normal load', 'g', (t) => t.normalLoadG);
+  trace(1, 'Angle of attack', '°', (t) => (airborne(t) ? t.angleOfAttackDegrees : null));
+  trace(1, 'Sideslip', '°', (t) => (airborne(t) ? t.sideslipDegrees : null));
+  trace(1, 'True airspeed', 'kt', (t) => t.trueAirspeedKnots);
+  trace(1, 'Energy height', 'ft', energyHeight);
+  trace(1, 'Specific excess power', 'm/s', (t, i) => {
+    const change = rate(i, energyHeight);
+    return airborne(t) && s[i - 1]?.telemetry.onGround === 0 && finite(change) ? change * ft : null;
+  });
+  const net = (t: T) => {
+    const count = engines(t);
+    if (!count) return null;
+    let sum = 0;
+    for (let j = 0; j < count; j++) {
+      const thrust = engine(t, 'engThrust', j);
+      if (thrust == null) return null;
+      sum += thrust;
+    }
+    return sum;
+  };
+  trace(1, 'Total thrust', 'kN', (t) => {
+    const f = net(t);
+    return f == null ? null : f / 1000;
+  });
+  trace(1, 'Thrust / weight', 'ratio', (t) => ratio(net(t), t.grossWeightKg, 1 / g));
+  trace(1, 'Propulsive power proxy', 'kW', (t) => {
+    const f = net(t);
+    return f != null && airborne(t) && finite(t.trueAirspeedKnots) && t.trueAirspeedKnots >= 0
+      ? (f * t.trueAirspeedKnots * kt) / 1000
+      : null;
+  });
+  // Pair fuel with distance over exactly the same observed intervals.
+  const bands = new Map<
+    number,
+    { seconds: number; nm: number; fuel: number; thrust: number; thrustTime: number; first: number }
+  >();
+  let observed = 0,
+    covered = 0,
+    burn = 0,
+    nm = 0;
+  for (let i = 1; i < s.length; i++) {
+    const a = s[i - 1].telemetry,
+      b = s[i].telemetry,
+      d = dt[i];
+    if (!d || !airborne(a) || !airborne(b) || !normal(a) || !normal(b)) continue;
+    observed += d;
+    const fa = totalFuel(a),
+      fb = totalFuel(b),
+      va = a.groundSpeedKnots,
+      vb = b.groundSpeedKnots;
+    if (fa == null || fb == null || !finite(va) || !finite(vb) || va < 0 || vb < 0) continue;
+    const kg = d * (fa + fb) * 0.5,
+      dist = (d * (va + vb)) / 7200;
+    nm += dist;
+    burn += kg;
+    covered += d;
+    if (!finite(a.indicatedAirspeedKnots) || !finite(b.indicatedAirspeedKnots)) continue;
+    const k = 10 * Math.floor((a.indicatedAirspeedKnots + b.indicatedAirspeedKnots) / 20);
+    const band = bands.get(k) ?? { seconds: 0, nm: 0, fuel: 0, thrust: 0, thrustTime: 0, first: i };
+    band.seconds += d;
+    band.nm += dist;
+    band.fuel += kg;
+    const x = net(a),
+      y = net(b);
+    if (x != null && y != null) {
+      band.thrust += (d * (x + y)) / 2000;
+      band.thrustTime += d;
+    }
+    bands.set(k, band);
+  }
+  add(
+    1,
+    'Paired airborne coverage',
+    ratio(covered, observed, 100),
+    '%',
+    null,
+    'Valid fuel flow and ground speed at both endpoints, normal rate',
+  );
+  add(1, 'Paired airborne fuel', covered ? burn : null, 'kg');
+  add(1, 'Paired ground distance', covered ? nm : null, 'NM');
+  add(
+    1,
+    'Integrated specific range',
+    ratio(nm, burn),
+    'NM/kg',
+    null,
+    'Wind dependent, over paired airborne intervals',
+  );
+  for (const [k, b] of [...bands].sort(([a], [b]) => a - b)) {
+    const label = k + '–' + (k + 10) + ' kt IAS';
+    add(
+      1,
+      label + ' · observed range',
+      ratio(b.nm, b.fuel),
+      'NM/kg',
+      b.first,
+      b.seconds.toFixed(1) + ' s of paired observations',
+    );
+    add(
+      1,
+      label + ' · mean thrust',
+      ratio(b.thrust, b.thrustTime),
+      'kN',
+      b.first,
+      b.thrustTime.toFixed(1) + ' s with all engine channels',
+    );
+  }
   trace(1, 'Mach', 'M', (t) => t.machNumber);
   trace(1, 'Vertical speed', 'ft/min', (t) => t.verticalSpeedFpm);
   for (const axis of ['x', 'y', 'z'] as const) {
@@ -339,7 +451,8 @@ export function study(archive: FlightPackage, o: Options = settings, runway: Run
     for (let end = s.length; end >= 30 && !response; end -= 980) {
       const segment = s.slice(Math.max(0, end - 1024), end);
       const timed = segment[0].telemetry.nativeSampleTimeUs != null ? sourceTimedWindow(segment) : segment;
-      if (segment.every((p, j) => !j || intervalSeconds(segment[j - 1], p))) response = stepTracking(timed, axis);
+      if (segment.every((p, j) => !j || intervalSeconds(segment[j - 1], p)))
+        response = stepTracking(timed, axis);
     }
     add(3, axis + ' overshoot', response?.overshootPercent, '%', null, 'Last sustained native command step');
     add(3, axis + ' time to 90%', response?.riseMs, 'ms');
@@ -378,7 +491,9 @@ export function study(archive: FlightPackage, o: Options = settings, runway: Run
       ? ratio(h * ft * g * t.grossWeightKg, totalFuel(t), 0.001)
       : null;
   });
-  trace(4, 'Descent profile', 'ft AGL', (t) => (airborne(t) && (t.verticalSpeedFpm ?? 0) < 0 ? t.aglFeet : null));
+  trace(4, 'Descent profile', 'ft AGL', (t) =>
+    airborne(t) && (t.verticalSpeedFpm ?? 0) < 0 ? t.aglFeet : null,
+  );
   trace(4, 'Approach energy deviation', 'ft', (t) => {
     const h = reference(t, runway, o),
       tas = t.trueAirspeedKnots,
@@ -415,7 +530,11 @@ export function study(archive: FlightPackage, o: Options = settings, runway: Run
   );
   trace(7, 'Braking', 'ratio', (t) => t.wheelBrakeRatio);
   trace(7, 'Ground speed', 'kt', (t) => t.groundSpeedKnots);
-  trace(7, 'Runway offset', 'm', (t) => (runway && t.onGround === 1 ? runwayPosition(runway, t)?.right : null));
+  trace(7, 'Runway offset', 'm', (t) =>
+    runway && t.onGround === 1 ? runwayPosition(runway, t)?.right : null,
+  );
+  const elapsed = new Float64Array(s.length);
+  for (let i = 1; i < s.length; i++) elapsed[i] = elapsed[i - 1] + dt[i];
   for (const c of review.contacts) {
     const i = c.index,
       land = c.label === 'Touchdown',
@@ -431,12 +550,15 @@ export function study(archive: FlightPackage, o: Options = settings, runway: Run
     event('Observed runway roll', c.rollM, 'm');
     event('Threshold station', c.thresholdM, 'm');
     event('Lateral offset', c.rightM, 'm');
+    event('Contact bracket', c.bracketMs, 'ms', i, c.classification);
+    const matched = !!runway && runwayPosition(runway, s[i].telemetry)?.inside;
     if (!land && c.label === 'Liftoff') {
       let j = i;
       while (
         j > 0 &&
         dt[j] &&
         s[j - 1].telemetry.onGround === 1 &&
+        (!matched || runwayPosition(runway!, s[j - 1].telemetry)?.inside) &&
         (s[j - 1].telemetry.groundSpeedKnots ?? 0) >= 5
       )
         j--;
@@ -446,12 +568,55 @@ export function study(archive: FlightPackage, o: Options = settings, runway: Run
         distance(s, j, i),
         'm',
         j,
-        j === 0 || !dt[j] ? 'Start truncated' : 'Continuous ground path',
+        j === 0 || !dt[j]
+          ? 'Start truncated'
+          : matched
+            ? 'On the selected runway'
+            : 'Ground path only. Verify taxi contribution.',
       );
       if (rotation != null && rotation >= j) {
+        event(
+          'Rotation IAS',
+          s[rotation].telemetry.indicatedAirspeedKnots,
+          'kt',
+          rotation,
+          'Pitch rate onset estimate',
+        );
+        event('Rotation ground speed', s[rotation].telemetry.groundSpeedKnots, 'kt', rotation);
+        event('Rotation pitch', s[rotation].telemetry.pitchDegrees, '°', rotation);
         event('Before rotation', distance(s, j, rotation), 'm', j);
         event('Rotation to liftoff', distance(s, rotation, i), 'm', rotation);
         event('Rotation rate', s[rotation].telemetry.pitchRateDegreesPerSecond, '°/s', rotation);
+      }
+      const startHeight = s[i].telemetry.altitudeFeet;
+      let seconds = 0;
+      for (
+        let k = i + 1;
+        k < s.length && dt[k] && s[k].telemetry.onGround === 0 && normal(s[k].telemetry);
+        k++
+      ) {
+        seconds += dt[k];
+        if (seconds >= 15) {
+          const h = s[k].telemetry.altitudeFeet,
+            d = distance(s, i, k);
+          if (finite(startHeight) && finite(h)) {
+            event(
+              'Initial climb rate',
+              ((h - startHeight) * 60) / seconds,
+              'ft/min',
+              k,
+              'First 15 s after liftoff',
+            );
+            event(
+              'Initial climb gradient',
+              ratio((h - startHeight) * ft, d, 100),
+              '%',
+              k,
+              'MSL change over ground path',
+            );
+          }
+          break;
+        }
       }
       let k = i;
       while (
@@ -467,7 +632,7 @@ export function study(archive: FlightPackage, o: Options = settings, runway: Run
       event(
         'Average acceleration',
         finite(start) && finite(c.groundSpeed)
-          ? ratio((c.groundSpeed - start) * kt, (s[i].at - s[j].at) / 1000)
+          ? ratio((c.groundSpeed - start) * kt, elapsed[i] - elapsed[j])
           : null,
         'm/s²',
       );
@@ -481,7 +646,9 @@ export function study(archive: FlightPackage, o: Options = settings, runway: Run
     const len = runway ? runwayPosition(runway, s[i].telemetry)?.length : null;
     event(
       'Runway used at touchdown',
-      finite(len) && finite(c.remainingM) ? 100 * (1 - c.remainingM / len) : null,
+      finite(len) && finite(c.remainingM) && runway && len > runway.displaced && (c.thresholdM ?? -1) >= 0
+        ? 100 * (1 - c.remainingM / (len - runway.displaced))
+        : null,
       '%',
     );
     let end = i;
@@ -489,6 +656,7 @@ export function study(archive: FlightPackage, o: Options = settings, runway: Run
       end + 1 < s.length &&
       dt[end + 1] &&
       s[end + 1].telemetry.onGround === 1 &&
+      (!matched || runwayPosition(runway!, s[end + 1].telemetry)?.inside) &&
       (s[end].telemetry.groundSpeedKnots ?? 0) > 5 &&
       s[end].at - s[i].at < 180000
     )
@@ -497,23 +665,41 @@ export function study(archive: FlightPackage, o: Options = settings, runway: Run
     event(
       'Mean deceleration',
       finite(final) && finite(c.groundSpeed)
-        ? ratio((c.groundSpeed - final) * kt, (s[end].at - s[i].at) / 1000)
+        ? ratio((c.groundSpeed - final) * kt, elapsed[end] - elapsed[i])
         : null,
       'm/s²',
       end,
       (final ?? Infinity) <= 5 ? 'To 5 kt' : 'Partial roll',
     );
-    const finish = runway ? runwayPosition(runway, s[end].telemetry) : null;
+    const finish = matched ? runwayPosition(runway!, s[end].telemetry) : null;
+    if (matched) {
+      event(
+        'Roll endpoint speed',
+        final,
+        'kt',
+        end,
+        (final ?? Infinity) <= 5 ? 'Low speed observed' : 'Partial roll or runway exit',
+      );
+      event('Remaining at roll endpoint', finish?.remaining, 'm', end);
+      event('Peak centerline offset', c.maxOffset, 'm', i);
+    }
     event(
       'Runway used at 5 kt',
-      finish?.inside && (final ?? Infinity) <= 5 ? (100 * finish.along) / finish.length : null,
+      finish?.inside &&
+        runway &&
+        finish.along >= runway.displaced &&
+        finish.length > runway.displaced &&
+        (final ?? Infinity) <= 5
+        ? (100 * (finish.along - runway.displaced)) / (finish.length - runway.displaced)
+        : null,
       '%',
       end,
     );
     function hit(slot: number | null) {
       if (slot == null || first.gearSkids === 1 || left === right) return null;
       for (let j = i; j <= end && s[j].at - s[i].at <= 3000; j++) {
-        if (s[j].telemetry[`wheelGround${slot}`] === 1 && s[j - 1].telemetry[`wheelGround${slot}`] === 0) return j;
+        if (s[j].telemetry[`wheelGround${slot}`] === 1 && s[j - 1].telemetry[`wheelGround${slot}`] === 0)
+          return j;
       }
       return null;
     }
@@ -576,7 +762,14 @@ export function study(archive: FlightPackage, o: Options = settings, runway: Run
   add(6, 'Within settings', span ? good : null, 's');
   add(6, 'Outside settings', span ? bad : null, 's');
   add(6, 'Incomplete checks', span ? partial : null, 's');
-  add(6, 'Within settings / assessed', ratio(good, good + bad, 100), '%', null, 'Incomplete intervals excluded');
+  add(
+    6,
+    'Within settings / assessed',
+    ratio(good, good + bad, 100),
+    '%',
+    null,
+    'Incomplete intervals excluded',
+  );
   for (const gate of review.gates)
     add(
       6,
@@ -588,10 +781,14 @@ export function study(archive: FlightPackage, o: Options = settings, runway: Run
     );
   trace(6, 'Approach profile', 'ft AGL', (t, i) => (inbound[i] ? t.aglFeet : null));
   trace(6, 'Reference profile', 'ft', (t, i) => (inbound[i] ? reference(t, runway, o) : null));
-  trace(6, 'Profile deviation', 'ft', (t, i) => (inbound[i] ? diff(t.aglFeet, reference(t, runway, o)) : null));
+  trace(6, 'Profile deviation', 'ft', (t, i) =>
+    inbound[i] ? diff(t.aglFeet, reference(t, runway, o)) : null,
+  );
   trace(6, 'Speed deviation', 'kt', (t, i) => (inbound[i] ? diff(t.indicatedAirspeedKnots, o.target) : null));
   trace(6, 'Vertical speed', 'ft/min', (t, i) => (inbound[i] ? t.verticalSpeedFpm : null));
-  trace(6, 'NAV1 lateral', 'dots', (t, i) => (inbound[i] && t.navLateralValid === 1 ? t.navDeviationDots : null));
+  trace(6, 'NAV1 lateral', 'dots', (t, i) =>
+    inbound[i] && t.navLateralValid === 1 ? t.navDeviationDots : null,
+  );
   trace(6, 'NAV1 vertical', 'dots', (t, i) =>
     inbound[i] && t.navVerticalValid === 1 ? t.glideslopeDeviationDots : null,
   );
@@ -653,7 +850,8 @@ export function study(archive: FlightPackage, o: Options = settings, runway: Run
         delta = steady - base;
       if (Math.abs(delta) < 10 || delta * (end - start) <= 0) continue;
       let settled = true;
-      for (let z = k - 5; z < k; z++) if (Math.abs(force(z)! - steady) > 0.05 * Math.abs(delta)) settled = false;
+      for (let z = k - 5; z < k; z++)
+        if (Math.abs(force(z)! - steady) > 0.05 * Math.abs(delta)) settled = false;
       for (let z = i - 5; z < i; z++)
         if (
           Math.abs((read(z) ?? Infinity) - start) > 0.035 ||
@@ -669,7 +867,8 @@ export function study(archive: FlightPackage, o: Options = settings, runway: Run
         break;
       }
     }
-    if (!found) add(8, tag + 'Thrust to 90%', null, 's', null, 'Needs a clear throttle step and steady thrust');
+    if (!found)
+      add(8, tag + 'Thrust to 90%', null, 's', null, 'Needs a clear throttle step and steady thrust');
   }
   if (count > 1)
     for (const [key, u] of [

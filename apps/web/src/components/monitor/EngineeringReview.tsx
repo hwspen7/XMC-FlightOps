@@ -377,6 +377,11 @@ export function EngineeringReview({
               Route alignment · {geometry.sourceA} / {geometry.sourceB}
             </h3>
             <p>
+              Ground speed RMS difference {fmt(geometry.groundSpeedRmsKt)} kt · Elapsed RMS difference{' '}
+              {fmt(geometry.elapsedRmsS)} s · End time difference {fmt(geometry.arrivalDeltaS)} s (A − B,
+              relative to start).
+            </p>
+            <p>
               101 stations at equal fractions of path length. Horizontal RMS {fmt(geometry.horizontalRmsM)} m
               · Vertical RMS {fmt(geometry.verticalRmsFt)} ft ({geometry.verticalPairs} pairs) · Largest
               separation{' '}
