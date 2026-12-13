@@ -30,3 +30,12 @@ live-flight-backups/
 
 # Local worldwide flight index
 flight-history/
+
+# Published Windows runtime (track compiled release files, not installed dependencies).
+!/runtime/apps/server/dist/
+!/runtime/apps/server/dist/**
+!/runtime/apps/web/dist/
+!/runtime/apps/web/dist/**
+!/runtime/vendor/xplane-shared/dist/
+!/runtime/vendor/xplane-shared/dist/**
+!/runtime/plugin/64/win.xpl

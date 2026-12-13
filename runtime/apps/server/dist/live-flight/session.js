@@ -1,0 +1,553 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.LiveSession = void 0;
+const evidence_1 = require("./evidence");
+const shared_1 = require("@xplane/shared");
+const flight_provider_1 = require("./flight-provider");
+const route_1 = require("./route");
+const execution_1 = require("./execution");
+const surface_1 = require("./surface");
+const catalog_1 = require("./catalog");
+const systems_1 = require("./systems");
+const history_1 = require("./history");
+const weather_1 = require("./weather");
+const source_1 = require("./source");
+const trajectory_1 = require("./trajectory");
+function blocked(sim) {
+    if (sim.transport !== 'native' || !sim.outputEnabled)
+        return 'Enable native transport and simulator output.';
+    if (!sim.telemetryFresh || !sim.livePlugin)
+        return 'Waiting for the Live Flight plugin.';
+    const profile = (0, shared_1.playerProfile)(sim);
+    if (profile.issue)
+        return profile.issue;
+    if (sim.nativeArmed !== false || sim.simPaused !== false)
+        return 'Disarm motion control and unpause X-Plane.';
+    if (['busy', 'unsupported'].includes(sim.livePlugin.state))
+        return 'Player override is busy or required DataRefs are unavailable.';
+    return '';
+}
+class LiveSession {
+    bridge;
+    source;
+    run = null;
+    message = '';
+    last;
+    pendingStop;
+    checkStop() {
+        const r = this.pendingStop;
+        if (!r)
+            return;
+        if ((0, evidence_1.stopped)(r, this.bridge.status()))
+            r.stopConfirmed = true;
+        else if (Date.now() - r.ended < 3500)
+            return;
+        else
+            r.gaps.push('Pause or input release unconfirmed');
+        this.pendingStop = undefined;
+        void (0, evidence_1.saveEvidence)(r).catch(() => {
+            r.gaps.push('Automatic save failed. Download this report.');
+        });
+    }
+    paired = new WeakSet();
+    selected = new WeakMap();
+    searching = new WeakSet();
+    archives = new WeakMap();
+    weather = new WeakMap();
+    loading = new WeakSet();
+    results = new WeakMap();
+    db;
+    catalog() {
+        return (this.db ??= new catalog_1.Catalog());
+    }
+    async search(client, request) {
+        this.paired.add(client);
+        if (this.active && request.action !== 'cancel')
+            throw Error('Stop synchronization before searching.');
+        if (request.action === 'online') {
+            if (this.loading.has(client))
+                throw Error('Finish the current request first.');
+            this.loading.add(client);
+            try {
+                const items = await (0, flight_provider_1.onlineSearch)(request);
+                this.results.set(client, items);
+                return { rows: items.map((x) => x.row), count: items.length, offset: 0, days: [], online: true };
+            }
+            finally {
+                this.loading.delete(client);
+            }
+        }
+        return this.catalog().query(request);
+    }
+    async history(client, request) {
+        this.paired.add(client);
+        if (this.loading.has(client) || this.active)
+            throw new Error('Finish the current request or sync first.');
+        this.loading.add(client);
+        try {
+            const online = this.results.get(client)?.find((x) => x.row.key === request.catalogId);
+            const legs = online
+                ? await (0, flight_provider_1.onlineTrack)(online)
+                : request.catalogId != null
+                    ? this.catalog().open(request.catalogId)
+                    : await (0, history_1.loadHistory)(request, (...args) => this.catalog().save(...args));
+            for (const { info, points } of legs) {
+                if (!info.plan)
+                    continue;
+                info.fms = (0, execution_1.buildFms)(new route_1.FlightRoute(points, info.plan));
+                await (0, surface_1.addSurface)(info, points);
+            }
+            this.archives.set(client, legs);
+            return legs.map((l) => l.info);
+        }
+        finally {
+            this.loading.delete(client);
+        }
+    }
+    async conditions(client, id) {
+        const leg = this.archives.get(client)?.find((l) => l.info.id === id);
+        if (!leg || this.loading.has(client) || this.active)
+            throw new Error('Select a flight and finish any active request.');
+        this.loading.add(client);
+        try {
+            const samples = this.weather.get(leg) ?? (await (0, weather_1.fetchWeather)(leg));
+            this.weather.set(leg, samples);
+            return samples;
+        }
+        finally {
+            this.loading.delete(client);
+        }
+    }
+    replay(client, request) {
+        if (this.active)
+            return 'Another sync is in progress.';
+        const leg = this.archives.get(client)?.find((l) => l.info.id === request.id);
+        if (!leg || !this.isPaired(client))
+            return 'Find a historical flight first.';
+        if (leg.info.route?.aircraft !== 'B738')
+            return 'Player playback requires a B738 flight.';
+        const { at, rate } = request, { start, end, hex, callsign, registration } = leg.info;
+        if (typeof at !== 'number' ||
+            !Number.isFinite(at) ||
+            at < start ||
+            at >= end ||
+            typeof rate !== 'number' ||
+            ![0.5, 1, 2, 4].includes(rate))
+            return 'Invalid replay time or speed.';
+        const weather = request.weather === true ? this.weather.get(leg) : undefined;
+        if (request.weather === true && !weather)
+            return 'Load historical weather first.';
+        const sim = this.bridge.status(), error = blocked(sim);
+        if (error)
+            return error;
+        if (!sim.livePlugin?.replay || (weather && !sim.livePlugin.weather))
+            return 'Install the reconstruction plugin and check weather availability.';
+        if (['tracking', 'placing'].includes(sim.livePlugin.state))
+            return 'Waiting for the previous sync to stop.';
+        this.message = '';
+        const selected = { ...(0, trajectory_1.reconstruct)(leg.points, at), hex, callsign, registration };
+        const run = newRun(client, selected, sim);
+        const path = weather
+            ? leg.points.map((p) => {
+                if (p.ground || p.heading != null)
+                    return p;
+                return { ...p, heading: (0, weather_1.windHeading)(p.track, p.speedMps, p.mslM, (0, weather_1.weatherAt)(weather, p.at)) };
+            })
+            : leg.points;
+        run.playback = { leg, at, rate, weather, paused: false, path };
+        run.source = selected;
+        this.run = run;
+        this.tick();
+        return '';
+    }
+    fly(client, request) {
+        this.checkStop();
+        if (this.pendingStop)
+            return 'Waiting for plugin stop confirmation.';
+        if (this.active || this.loading.has(client))
+            return 'Another request or flight is in progress.';
+        if ([request.ground, request.fms, request.native, request.initialize, request.weather].some((v) => v !== undefined && typeof v !== 'boolean'))
+            return 'Invalid route options.';
+        const leg = this.archives.get(client)?.find((l) => l.info.id === request.id);
+        if (!leg || !this.isPaired(client) || leg.info.route?.aircraft !== 'B738')
+            return 'Select a B738 flight first.';
+        const { plan, callsign, registration, hex } = leg.info;
+        if (!plan)
+            return leg.info.planError ?? 'Flight has no runway-to-runway plan.';
+        const sim = this.bridge.status(), error = blocked(sim);
+        if (error)
+            return error;
+        if (sim.livePlugin?.state === 'tracking' || sim.livePlugin?.state === 'placing')
+            return 'Wait for the previous flight to stop.';
+        const t = sim.telemetry;
+        if (!t.routeCapability || !sim.livePlugin?.replay)
+            return 'Install the physics flight plugin.';
+        if (t.routeChecks == null)
+            return 'Install the matching flight verification plugin.';
+        if ((t.routeChecks & 25) !== 17)
+            return 'Clear path and input overrides before starting.';
+        const initialize = request.initialize === true;
+        if (initialize && t.routeCapability !== 2)
+            return 'Runway initialization unavailable. Line up at ' + plan.departure.name + '.';
+        const ground = request.ground === true, native = request.native === true, fms = request.fms === true, features = t.routeFeatures ?? 0;
+        if ((0, shared_1.playerProfile)(sim).zibo && (fms || native))
+            return 'Zibo uses feedback flight only. Disable stock FMS loading and native autopilot.';
+        if (ground && (!(features & 4) || !leg.info.surface))
+            return 'No compatible taxi route or pushback support.';
+        if (native && (!fms || !(features & 2)))
+            return 'Native guidance requires permission to load the FMS and available servos.';
+        if (fms && (!(features & 1) || !leg.info.fms?.length))
+            return 'Flight plan unavailable.';
+        if (!ground && !initialize && !(0, route_1.onRunway)(plan.departure, t))
+            return 'Line up stationary at ' + plan.departure.name + ' or select automatic runway setup.';
+        if (t.rollOverrideState || t.pitchOverrideState || t.rudderOverrideState)
+            return 'Another controller owns the flight controls.';
+        try {
+            (0, route_1.measured)(t, 0);
+        }
+        catch (e) {
+            return e.message;
+        }
+        const weather = request.weather === true ? this.weather.get(leg) : undefined;
+        if (request.weather === true && (!weather || !sim.livePlugin.weather))
+            return 'Load route weather or use simulator weather.';
+        const pilot = new route_1.RoutePilot(leg.points, plan, native);
+        if (pilot.path.points.length < 4)
+            return 'Too few consistent airborne fixes for physics flight.';
+        const selected = { ...pilot.path.sample(0), callsign, registration, hex };
+        const run = newRun(client, selected, sim);
+        run.source = selected;
+        run.playback = { leg, path: leg.points, at: selected.at, rate: 1, paused: false, weather };
+        const execution = new execution_1.RouteExecution(pilot, fms ? leg.info.fms : [], ground ? leg.info.surface : undefined);
+        const { start, ops } = execution;
+        if (ground &&
+            !initialize &&
+            ((0, route_1.delta)(start, { lat: t.latitudeDegrees, lon: t.longitudeDegrees }).distance > 6 ||
+                Math.abs((0, trajectory_1.shortest)(t.headingDegrees - start.course)) > 10 ||
+                t.onGround !== 1 ||
+                t.groundSpeedKnots > 1))
+            return 'Start stationary at the selected departure gate or enable automatic setup.';
+        run.route = {
+            pilot: execution,
+            audit: new evidence_1.FlightAudit(execution, callsign, run.started),
+            command: { start, initialize, inputs: (0, route_1.initialInputs)(), ops },
+        };
+        run.route.audit.report.playerModel = (0, shared_1.playerProfile)(sim).name;
+        this.message = '';
+        this.run = run;
+        this.tick();
+        return '';
+    }
+    goAround(client) {
+        if (!this.isOwner(client) || this.run?.phase !== 'tracking' || !this.run.route?.pilot.flight.goAround())
+            return 'Go-around unavailable outside the first final approach.';
+        return '';
+    }
+    adjust(client, data) {
+        const run = this.run, p = run?.playback;
+        if (!p || !run || run.route || !this.isOwner(client) || run.phase !== 'tracking')
+            return 'Replay controls unavailable.';
+        if (typeof data.paused === 'boolean')
+            p.paused = data.paused;
+        else if (typeof data.rate === 'number' && [0.5, 1, 2, 4].includes(data.rate))
+            p.rate = data.rate;
+        else if (typeof data.at === 'number' && data.at >= p.leg.info.start && data.at < p.leg.info.end) {
+            if ((0, trajectory_1.separationM)((0, trajectory_1.reconstruct)(p.leg.points, data.at), run.target) > 30000)
+                return 'Seek within 30 km during replay. Select distant positions before starting.';
+            p.at = data.at;
+        }
+        else
+            return 'Invalid replay control.';
+        return '';
+    }
+    constructor(bridge, source = new source_1.AdsbSource()) {
+        this.bridge = bridge;
+        this.source = source;
+    }
+    get active() {
+        return !!this.run;
+    }
+    isOwner(client) {
+        return this.run?.owner === client;
+    }
+    isPaired(client) {
+        return this.paired.has(client);
+    }
+    async directory(client) {
+        if (this.searching.has(client))
+            throw new Error('A search is already in progress.');
+        this.paired.add(client);
+        this.searching.add(client);
+        try {
+            const rows = await this.source.list();
+            this.selected.set(client, rows);
+            return rows;
+        }
+        finally {
+            this.searching.delete(client);
+        }
+    }
+    start(client, hex) {
+        if (this.run)
+            return 'Another sync is in progress.';
+        const aircraft = this.selected.get(client)?.find((row) => row.hex === hex);
+        if (!aircraft || !this.paired.has(client))
+            return 'Refresh the directory and select a B738.';
+        const sim = this.bridge.status();
+        const error = blocked(sim);
+        if (error)
+            return error;
+        if (['tracking', 'placing'].includes(sim.livePlugin.state))
+            return 'Waiting for the previous sync to stop.';
+        this.message = '';
+        this.run = newRun(client, aircraft, sim);
+        this.tick();
+        return '';
+    }
+    reference(sim) {
+        const run = this.run, issued = sim.telemetry.nativePathIssuedMs;
+        if (!run ||
+            issued == null ||
+            sim.livePlugin?.state !== 'tracking' ||
+            sim.livePlugin.session !== run.session)
+            return;
+        const target = run.sent.get(issued);
+        if (!target)
+            return;
+        return {
+            mode: run.route ? 'physics' : run.playback ? 'historical' : 'live',
+            session: run.session,
+            issued,
+            callsign: run.selected.callsign,
+            hex: run.selected.hex,
+            target,
+        };
+    }
+    status(client) {
+        const run = this.run;
+        const playback = run?.playback;
+        return {
+            evidence: this.isPaired(client) && !run && this.last?.message === this.message ? this.last : undefined,
+            replay: playback
+                ? {
+                    physics: !!run?.route,
+                    progress: run?.route?.pilot.progress,
+                    id: playback.leg.info.id,
+                    start: playback.leg.info.start,
+                    end: playback.leg.info.end,
+                    paused: playback.paused,
+                    rate: playback.rate,
+                    weather: !!playback.weather,
+                }
+                : undefined,
+            paired: this.isPaired(client),
+            owner: this.isOwner(client),
+            phase: run?.phase ?? (this.message ? 'stopped' : 'idle'),
+            source: run?.source ?? null,
+            target: run?.target ?? null,
+            ageMs: run?.source && !playback ? Math.max(0, Date.now() - run.source.at) : null,
+            delayMs: playback ? 0 : trajectory_1.DELAY_MS,
+            message: run?.warning ?? this.message,
+        };
+    }
+    stop(message) {
+        const run = this.run;
+        if (!run)
+            return;
+        if (run.route) {
+            const report = run.route.audit.end(Date.now(), message);
+            report.session = run.session || run.started;
+            this.last = this.pendingStop = report;
+        }
+        this.run = null;
+        this.message = message;
+        if (run.session) {
+            this.bridge.liveFrame(run.session, Date.now(), null);
+            this.bridge.liveFrame(run.session, Date.now(), null);
+        }
+    }
+    async poll(run) {
+        run.pending = true;
+        try {
+            const row = await this.source.read(run.selected.hex);
+            if (this.run !== run)
+                return;
+            if (!row)
+                return this.stop('Airborne B738 signal unavailable or incomplete.');
+            if (row.callsign !== run.selected.callsign || row.hex !== run.selected.hex)
+                return this.stop('Flight identity changed.');
+            if (run.path.add(row)) {
+                run.source = row;
+                run.warning = '';
+            }
+        }
+        catch (e) {
+            if (this.run !== run)
+                return;
+            const message = e instanceof Error ? e.message : 'ADS-B request failed.';
+            if (run.source && e instanceof source_1.ConnectionError)
+                run.warning = message;
+            else
+                this.stop(message);
+        }
+        finally {
+            run.pending = false;
+        }
+    }
+    tick() {
+        this.checkStop();
+        const run = this.run;
+        if (!run)
+            return;
+        const now = Date.now(), sim = this.bridge.status(), plugin = sim.livePlugin;
+        const placing = run.phase === 'positioning';
+        // Simulator initialization can temporarily block the flight loop during scenery loading.
+        if (placing && now - run.session > 180000)
+            return this.stop('Scenery load timed out.');
+        if (now < run.lastTick || now - run.lastTick > 1500)
+            return this.stop('Server clock or scheduler interrupted.');
+        const elapsed = now - run.lastTick;
+        run.lastTick = now;
+        if (!placing || sim.telemetryFresh) {
+            if (sim.simPaused && run.session && !(placing && run.route?.command.initialize))
+                return this.stop('X-Plane paused. Reload the flight before resuming.');
+            const error = placing && run.route?.command.initialize && plugin?.state === 'placing' ? '' : blocked(sim);
+            if (error)
+                return this.stop(error);
+            if (plugin && (plugin.stockB738 || plugin.ziboAutomation != null) &&
+                run.zibo !== (plugin.ziboAutomation != null))
+                return this.stop('Player aircraft changed. Select the flight again.');
+            if (plugin &&
+                run.session &&
+                plugin.session === run.session &&
+                ['failed', 'stopped'].includes(plugin.state))
+                return this.stop('Plugin released the flight path. Check X-Plane and reload the flight.');
+            if (run.phase === 'tracking' || run.phase === 'predicting') {
+                if (plugin?.session !== run.session || plugin.state !== 'tracking')
+                    return this.stop('Native tracking confirmation lost.');
+            }
+        }
+        let target;
+        const playback = run.playback;
+        if (run.route && playback) {
+            const { pilot, command } = run.route;
+            target = pilot.flight.path.sample(0);
+            if (plugin?.session === run.session && plugin.state === 'tracking') {
+                const issued = sim.telemetry.nativePathIssuedMs;
+                if (sim.telemetry.routeActive !== 1 ||
+                    !sim.telemetry.routeCapability ||
+                    (sim.lastHeartbeatAgeMs ?? Infinity) > 300 ||
+                    issued == null ||
+                    !run.sent.has(issued) ||
+                    now - issued > 450)
+                    return this.stop('Physics feedback lost.');
+                try {
+                    const stamp = sim.telemetry.nativeSampleSequence ?? issued;
+                    if (run.lastStamp === stamp)
+                        return;
+                    if (stamp < run.lastStamp || now < issued)
+                        throw Error('Out-of-order flight feedback.');
+                    run.lastStamp = stamp;
+                    target = pilot.update(sim.telemetry, (now - (run.lastFeedback || run.lastTick - elapsed)) / 1000);
+                    run.lastFeedback = now;
+                    run.route.audit.record(sim.telemetry, pilot.progress, now, issued);
+                }
+                catch (e) {
+                    return this.stop(e.message);
+                }
+                command.inputs = { ...pilot.inputs };
+                if (pilot.finished)
+                    return this.stop(pilot.surface
+                        ? 'Route complete. Parked at ' + pilot.gate + '. Reload before resuming.'
+                        : 'Route complete. Aircraft stopped on runway. Reload before resuming.');
+            }
+            playback.at = target.at;
+            if (playback.weather)
+                target.weather = (0, weather_1.weatherAt)(playback.weather, target.at);
+            run.source = { ...run.selected, ...target };
+        }
+        else if (playback) {
+            const { leg, weather, rate, paused } = playback;
+            if (run.phase === 'tracking' && !paused) {
+                if (playback.at >= leg.info.end) {
+                    // Hold the final fix long enough for native and display updates.
+                    if (now - run.endTime >= 400)
+                        return this.stop('Replay complete. Reload the flight before resuming.');
+                }
+                else {
+                    playback.at = Math.min(leg.info.end, playback.at + elapsed * rate);
+                    if (playback.at === leg.info.end)
+                        run.endTime = now;
+                }
+            }
+            target = (0, trajectory_1.reconstruct)(playback.path, playback.at);
+            run.source = { ...run.selected, ...target };
+            target.rate = paused || playback.at === leg.info.end || run.phase !== 'tracking' ? 0 : rate;
+            if (weather)
+                target.weather = (0, weather_1.weatherAt)(weather, playback.at);
+        }
+        else {
+            if (now >= run.nextPoll && !run.pending) {
+                run.nextPoll = now + source_1.POLL_MS;
+                void this.poll(run);
+            }
+            if (now - (run.source?.at ?? run.started) > source_1.FRESH_MS)
+                return this.stop('ADS-B position expired.');
+            const sample = run.path.sample(now);
+            if (!sample) {
+                if (run.session || now - run.started > 22000)
+                    this.stop('Not enough timely ADS-B observations.');
+                return;
+            }
+            if (sample.mslM < 0 || Math.abs(sample.lat) > 85)
+                return this.stop('Outside the supported airborne range.');
+            target = { ...sample, systems: (0, systems_1.estimate)(sample, run.target ?? undefined) };
+        }
+        if (!run.session)
+            run.session = now;
+        run.target = target;
+        if (plugin?.session === run.session && plugin.state === 'tracking') {
+            run.phase = target.at > run.source.at ? 'predicting' : 'tracking';
+        }
+        else {
+            run.phase = 'positioning';
+            // Avoid filling the UDP receive queue while X-Plane loads scenery.
+            if (!sim.telemetryFresh || (sim.lastHeartbeatAgeMs ?? 0) > 500)
+                return;
+            if (now - run.session > 3000 && plugin?.session !== run.session)
+                return this.stop('Plugin did not acknowledge positioning. Check the clocks and plugin version.');
+        }
+        run.sent.set(now, target);
+        if (run.sent.size > 100)
+            run.sent.delete(run.sent.keys().next().value);
+        if (run.route)
+            this.bridge.liveFrame(run.session, now, target, run.route.command);
+        else
+            this.bridge.liveFrame(run.session, now, target);
+    }
+}
+exports.LiveSession = LiveSession;
+function newRun(owner, selected, sim) {
+    return {
+        owner,
+        zibo: (0, shared_1.playerProfile)(sim).zibo,
+        selected,
+        sent: new Map(),
+        endTime: 0,
+        lastStamp: -1,
+        lastFeedback: 0,
+        route: null,
+        playback: null,
+        phase: 'buffering',
+        path: new trajectory_1.Trajectory(),
+        started: Date.now(),
+        lastTick: Date.now(),
+        session: 0,
+        nextPoll: 0,
+        pending: false,
+        warning: '',
+        source: null,
+        target: null,
+    };
+}
+//# sourceMappingURL=session.js.map

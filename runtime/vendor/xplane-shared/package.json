@@ -1,0 +1,14 @@
+{
+  "name": "@xplane/shared",
+  "private": true,
+  "version": "0.0.0",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.esm.json"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  },
+  "main": "dist/index.js",
+  "module": "dist/esm/index.js"
+}

@@ -1,0 +1,246 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.NATIVE_FIELDS = exports.NATIVE_METRIC_FIELDS = void 0;
+exports.parseNativeTelemetry = parseNativeTelemetry;
+exports.encodeNativeControl = encodeNativeControl;
+exports.encodeNativeArm = encodeNativeArm;
+exports.encodeNativeDisarm = encodeNativeDisarm;
+exports.encodeNativeSuspend = encodeNativeSuspend;
+exports.encodeNativeResume = encodeNativeResume;
+exports.encodeNativeThrottle = encodeNativeThrottle;
+exports.encodeNativeAction = encodeNativeAction;
+exports.encodeNativePedal = encodeNativePedal;
+exports.encodeRoute = encodeRoute;
+// Wire metrics are distinct from flight model DataRefs. Unknown keys still fail closed.
+exports.NATIVE_METRIC_FIELDS = {
+    nativeLoopHz: 'loopHz',
+    nativeAppliedFrames: 'appliedFrames',
+    nativeSkippedSeq: 'skippedSequences',
+    nativeMaxGapMs: 'maximumInputGapMs',
+    nativeMaxApplyUs: 'maximumApplyUs',
+    nativeControlAgeMs: 'controlAgeMs',
+    nativeAckSeq: 'lastAckSequence',
+};
+const channels = [];
+for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrust', 'engThrottle', 'wheelGround', 'wheelX', 'wheelRadius', 'wheelForce', 'wheelDeploy']) {
+    for (let i = 0; i < (key.startsWith('eng') ? 16 : 10); i++)
+        channels.push(`${key}${i}`);
+}
+exports.NATIVE_FIELDS = [
+    ...channels, 'routeChecks', 'routeVertical', 'routeRelease', 'routeClearance', 'routeFeatures', 'routeLoaded', 'routeDirector', 'routeNavBits', 'routeLeg', 'routeActive', 'routeCapability', 'groundTrackTrue', 'systemsCapability', 'systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
+    'engineCount', 'gearRetractable', 'gearSkids', 'airDensity', 'ambientPa', 'windVerticalMs', 'simRate', 'liftN', 'dragN', 'sideN', 'navLateralValid', 'navVerticalValid', 'navAidType', 'localVx', 'localAx', 'localVy', 'localAy', 'localVz', 'localAz', 'rollMomentNm', 'pitchMomentNm', 'yawMomentNm',
+    'nativeSampleTimeUs', 'nativeSampleSequence', 'windSpeedKnots', 'windFromTrueDegrees', 'nativePathIssuedMs',
+    'engineRunningLeft', 'engineRunningRight', 'selectedHeadingDegrees', 'selectedVerticalSpeedFpm', 'flightDirectorMode', 'autopilotHeadingMode', 'autopilotAltitudeMode', 'autopilotNavMode', 'autopilotApproachMode', 'navDeviationDots', 'glideslopeDeviationDots', 'electricalBusVolts', 'batteryVolts', 'generatorLeftOn', 'generatorRightOn', 'hydraulicPressure1Raw', 'hydraulicPressure2Raw', 'hydraulicFluid1Ratio', 'cabinAltitudeFeet', 'cabinDifferentialPsi', 'cabinVerticalSpeedFpm', 'pitotHeatOn', 'wingAntiIceOn', 'wingIceRatio', 'nativeRiskScore', 'nativeFlightPhase', 'nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk', 'nativeAlertFlags', 'nativeEventCount', 'nativeAnalysisSamples', 'nativeIasTrendKtMin', 'nativeAltitudeTrendFpm', 'nativeBankRmsDegrees',
+    'normalLoadG', 'outsideAirTempC', 'n2LeftPercent', 'n2RightPercent', 'egtLeftC', 'egtRightC', 'fuelFlowLeftKgS', 'fuelFlowRightKgS', 'oilPressureLeftPsi', 'oilPressureRightPsi', 'grossWeightKg', 'fuelWeightKg',
+    'rollDegrees', 'pitchDegrees', 'headingDegrees', 'indicatedAirspeedKnots',
+    'speedVsoKnots', 'speedVsKnots', 'speedVfeKnots', 'speedVnoKnots', 'speedVneKnots', 'selectedAltitudeFeet',
+    'groundSpeedKnots', 'altitudeFeet', 'verticalSpeedFpm', 'magneticHeadingDegrees',
+    'trueAirspeedKnots', 'aglFeet', 'angleOfAttackDegrees', 'sideslipDegrees',
+    'rollRateDegreesPerSecond', 'pitchRateDegreesPerSecond', 'yawRateDegreesPerSecond',
+    'latitudeDegrees', 'longitudeDegrees', 'flightPathDegrees', 'machNumber',
+    'throttleRatio', 'flapRatio', 'flapHandleRatio', 'flapDeployRatio', 'flapDetentCount', 'aircraftIcao', 'speedbrakeRatio', 'elevatorTrimRatio',
+    'gearHandleDown', 'gearDeploy0Ratio', 'gearDeploy1Ratio', 'gearDeploy2Ratio', 'autopilotServosOn', 'n1LeftPercent', 'n1RightPercent',
+    'simJoystickRollRatio', 'simJoystickPitchRatio', 'cockpitYokeRollRatio', 'cockpitYokePitchRatio',
+    'effectiveRollRatio', 'effectivePitchRatio', 'rollOverrideState', 'pitchOverrideState',
+    'nativeCommandRollRatio', 'nativeCommandPitchRatio',
+    'rudderRatio', 'rudderOverrideState', 'leftBrakeRatio', 'rightBrakeRatio', 'wheelBrakeRatio',
+    'reverseHandleRatio', 'reverseActive', 'gearDeploy0Ratio', 'gearDeploy1Ratio', 'gearDeploy2Ratio', 'onGround', 'autothrottleOn', 'mouseYokeActive', 'mouseYokeHideAvailable',
+];
+const KEYS = new Set(exports.NATIVE_FIELDS);
+const NORMALIZED_CONTROL_FIELDS = new Set([
+    'simJoystickRollRatio', 'simJoystickPitchRatio',
+    'cockpitYokeRollRatio', 'cockpitYokePitchRatio',
+    'effectiveRollRatio', 'effectivePitchRatio',
+    'nativeCommandRollRatio', 'nativeCommandPitchRatio',
+    'rudderRatio', 'rudderOverrideState', 'leftBrakeRatio', 'rightBrakeRatio', 'wheelBrakeRatio',
+    'reverseHandleRatio', 'reverseActive', 'gearDeploy0Ratio', 'gearDeploy1Ratio', 'gearDeploy2Ratio', 'onGround', 'autothrottleOn', 'mouseYokeActive', 'mouseYokeHideAvailable',
+]);
+const ARM_ERRORS = new Set([
+    'none',
+    'missing-roll-override', 'missing-pitch-override',
+    'missing-roll-input', 'missing-pitch-input',
+    'readonly-roll-override', 'readonly-pitch-override',
+    'readonly-roll-input', 'readonly-pitch-input',
+    'roll-override-busy', 'pitch-override-busy', 'autopilot-active',
+]);
+const AUXILIARY_ACTIONS = new Set([
+    'trim-up', 'trim-down', 'flaps-up', 'flaps-down', 'gear-toggle', 'spoilers-toggle',
+    'view-left', 'view-right', 'view-up', 'view-down',
+    'view-center', 'view-zoom-in', 'view-zoom-out',
+]);
+function parseNativeTelemetry(packet, token) {
+    if (packet.length > 12288 || packet.length < token.length + 12)
+        return null;
+    const fields = packet.toString('utf8').split('|');
+    if (fields[0] !== 'XMT1' || fields[1] !== token || !/^armed=[01]$/.test(fields[2] ?? ''))
+        return null;
+    const values = {};
+    let livePlugin;
+    let armError = null;
+    const metrics = {};
+    const seenMetrics = new Set();
+    const pauseFields = {};
+    for (const field of fields.slice(3)) {
+        const index = field.indexOf('=');
+        if (index <= 0)
+            return null;
+        const key = field.slice(0, index);
+        const value = field.slice(index + 1);
+        if (key === 'live') {
+            const match = /^(ready|busy|unsupported|placing|tracking|stopped|failed):(0|[1-9]\d{0,12})(?::([012])(?::([01])(?::([0-8]))?)?)?$/.exec(value);
+            // Model 2 always includes weather and an explicit Zibo status.
+            if (livePlugin || !match || (match[3] === '2') !== (match[5] != null))
+                return null;
+            livePlugin = { state: match[1], session: Number(match[2]), stockB738: match[3] === '1',
+                ...(match[5] != null ? { ziboAutomation: Number(match[5]) } : {}),
+                ...(match[4] ? { replay: true, weather: match[4] === '1' } : {}) };
+            continue;
+        }
+        if (key === 'armError') {
+            if (armError !== null || !ARM_ERRORS.has(value))
+                return null;
+            armError = value;
+            continue;
+        }
+        if (key === 'simPaused' || key === 'nativeInterrupted' || key === 'pauseOwned') {
+            if (Object.prototype.hasOwnProperty.call(pauseFields, key) || !/^[01]$/.test(value))
+                return null;
+            pauseFields[key] = value === '1';
+            continue;
+        }
+        if (Object.prototype.hasOwnProperty.call(exports.NATIVE_METRIC_FIELDS, key)) {
+            const name = exports.NATIVE_METRIC_FIELDS[key];
+            if (seenMetrics.has(key) || value.length > 16 || !/^(0|[1-9]\d*)$/.test(value))
+                return null;
+            const parsed = Number(value);
+            if (!Number.isSafeInteger(parsed) || parsed > 1_000_000_000)
+                return null;
+            metrics[name] = parsed;
+            seenMetrics.add(key);
+            continue;
+        }
+        if (key === 'aircraftIcao') {
+            if (Object.prototype.hasOwnProperty.call(values, key) || !/^[A-Za-z0-9-]{2,8}$/.test(value))
+                return null;
+            values.aircraftIcao = value.toUpperCase();
+            continue;
+        }
+        if (!KEYS.has(key) || Object.prototype.hasOwnProperty.call(values, key) || value.length > 32 || value.trim() === '')
+            return null;
+        const parsed = Number(value);
+        if (!Number.isFinite(parsed))
+            return null;
+        if ((key === 'nativeSampleTimeUs' || key === 'nativeSampleSequence' || key === 'nativePathIssuedMs') && (!Number.isSafeInteger(parsed) || parsed < 0))
+            return null;
+        if ((NORMALIZED_CONTROL_FIELDS.has(key) && (parsed < -1.01 || parsed > 1.01)) ||
+            ((key === 'rollOverrideState' || key === 'pitchOverrideState' || key === 'rudderOverrideState' ||
+                key === 'reverseActive' || key === 'onGround' || key === 'autothrottleOn' || key === 'mouseYokeActive' ||
+                key === 'mouseYokeHideAvailable') && parsed !== 0 && parsed !== 1))
+            return null;
+        if (key === 'routeClearance' && (!Number.isInteger(parsed) || parsed < -9000 || parsed > 30000))
+            return null;
+        if (key === 'routeChecks' || key === 'routeVertical' || key === 'routeRelease' || key === 'routeFeatures' || key === 'routeLoaded' || key === 'routeDirector' || key === 'routeNavBits' || key === 'routeLeg') {
+            const max = { routeChecks: 31, routeVertical: 3, routeRelease: 4, routeFeatures: 7, routeLoaded: 96, routeDirector: 4, routeNavBits: 7, routeLeg: 100 }[key];
+            if (!Number.isInteger(parsed) || parsed < 0 || parsed > max)
+                return null;
+        }
+        if (key === 'routeActive' && parsed !== 0 && parsed !== 1)
+            return null;
+        if (key === 'routeCapability' && ![0, 1, 2].includes(parsed))
+            return null;
+        if (key === 'engineCount' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 16))
+            return null;
+        if ((key.startsWith('wheelGround') || ['gearRetractable', 'gearSkids', 'navVerticalValid', 'navLateralValid'].includes(key)) && parsed !== 0 && parsed !== 1)
+            return null;
+        if (key === 'flapDetentCount' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 10))
+            return null;
+        if (key === 'nativeFlightPhase' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 12))
+            return null;
+        if (key === 'windSpeedKnots' && (parsed < 0 || parsed > 600))
+            return null;
+        if (key === 'windFromTrueDegrees' && (parsed < 0 || parsed > 360))
+            return null;
+        if (['nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk'].includes(key) && (!Number.isInteger(parsed) || parsed < 0 || parsed > 100))
+            return null;
+        if (key === 'nativeRiskScore' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 100))
+            return null;
+        if (key === 'nativeAlertFlags' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 2047))
+            return null;
+        if ((key === 'nativeEventCount' || key === 'nativeAnalysisSamples') && (!Number.isInteger(parsed) || parsed < 0 || parsed > 1000000))
+            return null;
+        if (key === 'hydraulicFluid1Ratio' && (parsed < 0 || parsed > 1.01))
+            return null;
+        if ((key === 'engineRunningLeft' || key === 'engineRunningRight' || key === 'generatorLeftOn' || key === 'generatorRightOn') && parsed !== 0 && parsed !== 1)
+            return null;
+        values[key] = parsed;
+    }
+    if (fields[2] === 'armed=1' && armError !== null && armError !== 'none')
+        return null;
+    const pauseCount = Object.keys(pauseFields).length;
+    if (pauseCount !== 0 && pauseCount !== 3)
+        return null;
+    if (pauseCount === 3 && pauseFields.pauseOwned && (!pauseFields.nativeInterrupted || !pauseFields.simPaused))
+        return null;
+    return {
+        ...(livePlugin && { livePlugin }),
+        armed: fields[2] === 'armed=1', armError, values,
+        ...(seenMetrics.size ? { metrics } : {}),
+        ...(pauseCount === 3 ? { pause: {
+                simPaused: pauseFields.simPaused,
+                nativeInterrupted: pauseFields.nativeInterrupted,
+                pauseOwned: pauseFields.pauseOwned,
+            } } : {}),
+    };
+}
+function encodeNativeControl(token, sequence, roll, pitch) {
+    if (!Number.isSafeInteger(sequence) || sequence < 0 ||
+        !Number.isFinite(roll) || Math.abs(roll) > 1 ||
+        !Number.isFinite(pitch) || Math.abs(pitch) > 1) {
+        throw new Error('Invalid native control frame');
+    }
+    return Buffer.from(`XMC1|${token}|CTRL|${sequence}|${roll}|${pitch}`, 'ascii');
+}
+function encodeNativeArm(token) {
+    return Buffer.from(`XMC1|${token}|ARM`, 'ascii');
+}
+function encodeNativeDisarm(token) {
+    return Buffer.from(`XMC1|${token}|DISARM`, 'ascii');
+}
+function encodeNativeSuspend(token) {
+    return Buffer.from(`XMC1|${token}|SUSPEND`, 'ascii');
+}
+function encodeNativeResume(token) {
+    return Buffer.from(`XMC1|${token}|RESUME`, 'ascii');
+}
+function encodeNativeThrottle(token, ratio) {
+    if (!Number.isFinite(ratio) || ratio < 0 || ratio > 1)
+        throw new Error('Invalid throttle ratio');
+    return Buffer.from(`XMC1|${token}|THROTTLE|${ratio}`, 'ascii');
+}
+function encodeNativeAction(token, action) {
+    if (!AUXILIARY_ACTIONS.has(action))
+        throw new Error('Invalid auxiliary action');
+    return Buffer.from(`XMC1|${token}|ACTION|${action}`, 'ascii');
+}
+function encodeNativePedal(token, action, value) {
+    if (!Number.isFinite(value) || (action === 'rudder' ? Math.abs(value) > 1 : value < 0 || value > 1))
+        throw new Error('Invalid native pedal control');
+    const command = { rudder: 'RUDDER', brakes: 'BRAKES', reverse: 'REVERSE' }[action];
+    return Buffer.from(`XMC1|${token}|${command}|${value}`, 'ascii');
+}
+// A separate packet type prevents the legacy pose writer from receiving any
+// part of a physics run. Start coordinates are immutable for the whole run.
+function encodeRoute(token, session, at, command, weather) {
+    const { start, initialize, inputs: p } = command;
+    const fields = ['XMC1', token, 'FLY', session, at, start.lat.toFixed(8), start.lon.toFixed(8), start.course.toFixed(5), Number(initialize),
+        ...[p.roll, p.pitch, p.yaw, p.throttle, p.brakes, p.gear, p.flap, p.spoiler, p.lights].map(v => v.toFixed(6))];
+    const o = command.ops;
+    if (o) {
+        fields[2] = 'OPS';
+        fields.push(o.count, o.index, (o.fix?.lat ?? 0).toFixed(7), (o.fix?.lon ?? 0).toFixed(7), o.fix?.altitude ?? 0, Number(o.engage), o.knots.toFixed(2), o.selected, Math.round(o.tow), Math.round(o.moment), Number(o.park), Number(o.ground));
+    }
+    if (weather)
+        fields.push(...[weather.qnh, weather.seaC, weather.cloud, weather.rain, ...weather.winds.flatMap(w => [w.speed, w.direction])].map(v => v.toFixed(5)));
+    return Buffer.from(fields.join('|'), 'ascii');
+}
+//# sourceMappingURL=native-protocol.js.map

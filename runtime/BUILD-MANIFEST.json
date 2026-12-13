@@ -1,0 +1,282 @@
+{
+  "archiveCommit": "a134e3ff161c8538069aa540a23df349a19524f5",
+  "sourceCommit": "9407126d37b807b034e2cdefcc4e4e94836ccea6",
+  "archiveSha256": "94c44d3607bce949677caa7fa06642ce1ab6dbecd30d4ff88fe9550acef1d931",
+  "files": [
+    {
+      "path": "Flight-Engineering.md",
+      "bytes": 22959,
+      "zipCrc32": "7b7c199b"
+    },
+    {
+      "path": "LICENSE",
+      "bytes": 4612,
+      "zipCrc32": "e61e89cc"
+    },
+    {
+      "path": "LICENSE-lucide-react.txt",
+      "bytes": 880,
+      "zipCrc32": "85fd7d9b"
+    },
+    {
+      "path": "LICENSE-react-dom.txt",
+      "bytes": 1088,
+      "zipCrc32": "6b2d3210"
+    },
+    {
+      "path": "LICENSE-react.txt",
+      "bytes": 1088,
+      "zipCrc32": "6b2d3210"
+    },
+    {
+      "path": "Live-Flight.md",
+      "bytes": 31899,
+      "zipCrc32": "37e4252a"
+    },
+    {
+      "path": "apps/server/data/NOTICE.md",
+      "bytes": 1061,
+      "zipCrc32": "e33f239f"
+    },
+    {
+      "path": "apps/server/data/airfields.json.gz",
+      "bytes": 492032,
+      "zipCrc32": "34008002"
+    },
+    {
+      "path": "apps/server/data/airlines.json.gz",
+      "bytes": 12204,
+      "zipCrc32": "e264d863"
+    },
+    {
+      "path": "apps/server/dist/app.module.js",
+      "bytes": 1353,
+      "zipCrc32": "914c58b7"
+    },
+    {
+      "path": "apps/server/dist/configuration/settings.js",
+      "bytes": 1515,
+      "zipCrc32": "1dc35ed1"
+    },
+    {
+      "path": "apps/server/dist/control/control.service.js",
+      "bytes": 10902,
+      "zipCrc32": "62823651"
+    },
+    {
+      "path": "apps/server/dist/control/latestThrottleQueue.js",
+      "bytes": 2363,
+      "zipCrc32": "cdf5df17"
+    },
+    {
+      "path": "apps/server/dist/flight-recording/flight-package.js",
+      "bytes": 11410,
+      "zipCrc32": "ff55f19d"
+    },
+    {
+      "path": "apps/server/dist/flight-recording/flight-recorder.js",
+      "bytes": 4748,
+      "zipCrc32": "e9eb32ca"
+    },
+    {
+      "path": "apps/server/dist/live-flight/catalog.js",
+      "bytes": 6964,
+      "zipCrc32": "7a0fc38f"
+    },
+    {
+      "path": "apps/server/dist/live-flight/daily.js",
+      "bytes": 7193,
+      "zipCrc32": "4941a7dd"
+    },
+    {
+      "path": "apps/server/dist/live-flight/evidence.js",
+      "bytes": 5156,
+      "zipCrc32": "92f3bde2"
+    },
+    {
+      "path": "apps/server/dist/live-flight/execution.js",
+      "bytes": 14742,
+      "zipCrc32": "2717b755"
+    },
+    {
+      "path": "apps/server/dist/live-flight/flight-provider.js",
+      "bytes": 5147,
+      "zipCrc32": "32c4a4e2"
+    },
+    {
+      "path": "apps/server/dist/live-flight/history.js",
+      "bytes": 10812,
+      "zipCrc32": "c46f5c65"
+    },
+    {
+      "path": "apps/server/dist/live-flight/review.js",
+      "bytes": 10259,
+      "zipCrc32": "7f5048dc"
+    },
+    {
+      "path": "apps/server/dist/live-flight/route.js",
+      "bytes": 30877,
+      "zipCrc32": "8b74d65b"
+    },
+    {
+      "path": "apps/server/dist/live-flight/session.js",
+      "bytes": 24317,
+      "zipCrc32": "8b322e10"
+    },
+    {
+      "path": "apps/server/dist/live-flight/source.js",
+      "bytes": 3991,
+      "zipCrc32": "315658c5"
+    },
+    {
+      "path": "apps/server/dist/live-flight/surface.js",
+      "bytes": 18107,
+      "zipCrc32": "fb20daa4"
+    },
+    {
+      "path": "apps/server/dist/live-flight/systems.js",
+      "bytes": 5330,
+      "zipCrc32": "b18da696"
+    },
+    {
+      "path": "apps/server/dist/live-flight/trajectory.js",
+      "bytes": 7176,
+      "zipCrc32": "e9d5b286"
+    },
+    {
+      "path": "apps/server/dist/live-flight/weather.js",
+      "bytes": 4829,
+      "zipCrc32": "02cd6ab8"
+    },
+    {
+      "path": "apps/server/dist/main.js",
+      "bytes": 2269,
+      "zipCrc32": "57afcc61"
+    },
+    {
+      "path": "apps/server/dist/native/native-bridge.service.js",
+      "bytes": 14345,
+      "zipCrc32": "81594091"
+    },
+    {
+      "path": "apps/server/dist/native/native-protocol.js",
+      "bytes": 15046,
+      "zipCrc32": "e7231019"
+    },
+    {
+      "path": "apps/server/dist/transport/control-phase.js",
+      "bytes": 533,
+      "zipCrc32": "addf5371"
+    },
+    {
+      "path": "apps/server/dist/transport/control.gateway.js",
+      "bytes": 22526,
+      "zipCrc32": "0c96164c"
+    },
+    {
+      "path": "apps/server/dist/transport/controller-session.js",
+      "bytes": 1540,
+      "zipCrc32": "9c93324a"
+    },
+    {
+      "path": "apps/server/dist/xplane/commands.js",
+      "bytes": 1272,
+      "zipCrc32": "f1f6b690"
+    },
+    {
+      "path": "apps/server/dist/xplane/packets.js",
+      "bytes": 1574,
+      "zipCrc32": "b1ee3158"
+    },
+    {
+      "path": "apps/server/dist/xplane/telemetry.js",
+      "bytes": 12447,
+      "zipCrc32": "0f2749ee"
+    },
+    {
+      "path": "apps/server/dist/xplane/xplane.service.js",
+      "bytes": 9383,
+      "zipCrc32": "d9c923b4"
+    },
+    {
+      "path": "vendor/xplane-shared/dist/esm/index.js",
+      "bytes": 1545,
+      "zipCrc32": "4d00de42"
+    },
+    {
+      "path": "vendor/xplane-shared/dist/index.js",
+      "bytes": 1724,
+      "zipCrc32": "76c3f14f"
+    },
+    {
+      "path": "vendor/xplane-shared/package.json",
+      "bytes": 301,
+      "zipCrc32": "81a6a35b"
+    },
+    {
+      "path": "apps/server/package-lock.json",
+      "bytes": 49552,
+      "zipCrc32": "0dd3b83a"
+    },
+    {
+      "path": "apps/server/package.json",
+      "bytes": 352,
+      "zipCrc32": "e3ac4cf6"
+    },
+    {
+      "path": "apps/web/dist/assets/EngineeringReview-BIh6ozFr.js",
+      "bytes": 16985,
+      "zipCrc32": "52674109"
+    },
+    {
+      "path": "apps/web/dist/assets/EngineeringReview-CnvyCNTW.css",
+      "bytes": 1964,
+      "zipCrc32": "199067f0"
+    },
+    {
+      "path": "apps/web/dist/assets/FlightStudies-C77__MT5.js",
+      "bytes": 69170,
+      "zipCrc32": "66f2700f"
+    },
+    {
+      "path": "apps/web/dist/assets/FlightStudies-LEdN6vrQ.css",
+      "bytes": 4156,
+      "zipCrc32": "e537949e"
+    },
+    {
+      "path": "apps/web/dist/assets/index-B-Wc6ssa.js",
+      "bytes": 518567,
+      "zipCrc32": "00c5f1d4"
+    },
+    {
+      "path": "apps/web/dist/assets/index-BjKmGXQk.css",
+      "bytes": 155745,
+      "zipCrc32": "c8224075"
+    },
+    {
+      "path": "apps/web/dist/assets/routeComparison-DakHhelY.js",
+      "bytes": 3055,
+      "zipCrc32": "53208524"
+    },
+    {
+      "path": "apps/web/dist/index.html",
+      "bytes": 635,
+      "zipCrc32": "f84a6040"
+    },
+    {
+      "path": "flight-analytics.png",
+      "bytes": 156092,
+      "zipCrc32": "14f6db6a"
+    },
+    {
+      "path": "plugin/64/win.xpl",
+      "bytes": 943104,
+      "zipCrc32": "a3963cee"
+    },
+    {
+      "path": "scripts/install-live-flight.cjs",
+      "bytes": 4041,
+      "zipCrc32": "329c12be"
+    }
+  ]
+}
