@@ -41,3 +41,12 @@ export function qualifyLanding(q:FlightQuality, completed:boolean):LandingQualif
   if(q.trim?.fault)failures.push('Trim controller inhibited by readback conflict');
   return {status:failures.length?'fail':missing.length?'unverified':'pass',failures,missing,scope:'Project landing-quality targets only; not flightworthiness or certification'};
 }
+
+// Completion of movement/parking is distinct from landing quality. Preserve the
+// original operational outcome, but never display a completed landing as an
+// unqualified success when its quality verdict is missing or negative.
+export function landingCompletionMessage(message:string,completed:boolean,verdict?:LandingQualification):string {
+  if(!completed)return message;
+  const status=verdict?.status??'unverified';
+  return message+' Landing quality: '+(status==='pass'?'PASS':status==='fail'?'FAIL':'UNVERIFIED')+'.';
+}
