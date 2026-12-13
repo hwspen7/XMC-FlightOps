@@ -211,6 +211,7 @@ function measured(t, at, managed = false) {
 // Simulator-only feedback controller. The archived flight defines a spatial
 // corridor. X-Plane supplies motion, engine response, energy and ground contact.
 const {smoothTarget,controlGains,flareBlend,scheduledFlap,energyGuard,crosswindBlend}=require("./guidance-shaping");
+const {gearContact}=require("./gear-evidence");
 exports.smoothTarget=smoothTarget;exports.controlGains=controlGains;exports.flareBlend=flareBlend;exports.scheduledFlap=scheduledFlap;
 class RoutePilot {
     plan;
@@ -250,6 +251,8 @@ class RoutePilot {
     speedDemand = {value:0,rate:0};
     verticalDemand = {value:0,rate:0};
     flareHeight = 15;
+    flareEntrySink = -3.8;
+    noseContactLatched = false;
     flareThrust = 0;
     flareElapsed = 0;
     contactPitch = 0;
@@ -481,9 +484,14 @@ class RoutePilot {
         const flareEntry=clamp(9+Math.max(0,-p.climbMps)*1.4,12,19);
         if(this.final && !this.touchdown && !this.flare && agl<flareEntry && dist<350){
           this.flare=true;this.flareHeight=Math.max(agl,1);this.flareThrust=this.inputs.throttle;this.flareElapsed=0;
+          this.flareEntrySink=clamp(this.verticalDemand.value,-7,-1.2);
         }
         if(this.flare && !this.touchdown)this.flareElapsed+=dt;
-        if(this.touchdown && p.ground)this.contactElapsed+=dt;
+        if(this.touchdown && p.ground){
+          this.contactElapsed+=dt;
+          const wheels=gearContact(t);
+          if(wheels?.nose&&(wheels.left||wheels.right))this.noseContactLatched=true;
+        }
         const initial = this.airborne && !this.final && s < 6000 && agl < 460;
         const look = clamp(gs * (this.final ? 6 : 12), 300, 4000);
         const ahead = route.sample(s + look), behind = route.sample(s - look * 0.45);
@@ -578,10 +586,10 @@ class RoutePilot {
         let bank = departureRoll || this.touchdown
             ? 0
             : clamp(Math.atan2(2 * gs * gs * Math.sin((courseError - turnLead) * rad), 9.81 * look) / rad, -bankLimit, bankLimit);
-        if(departureRoll || this.touchdown)this.bankDemand={value:0,rate:0};
-        else bank=clamp(smoothTarget(this.bankDemand,bank,dt,this.final?7:12,24,.5),-bankLimit,bankLimit);
         if(this.flare&&!this.touchdown && t.windSpeedKnots!=null && t.windFromTrueDegrees!=null)
           bank=clamp(bank+crosswindBlend(t.windSpeedKnots,t.windFromTrueDegrees,arrival.course,flareBlend(agl,this.flareHeight)),-bankLimit,bankLimit);
+        if(departureRoll || this.touchdown)this.bankDemand={value:0,rate:0};
+        else bank=clamp(smoothTarget(this.bankDemand,bank,dt,this.final?7:12,24,.5),-bankLimit,bankLimit);
         const gains=controlGains(ias,mass,clamp(t.flapDeployRatio??0,0,1));
         const roll=clamp(.033*gains.p*(bank-p.roll)-.042*gains.d*t.rollRateDegreesPerSecond,-.78,.78);
         let vs = missed
@@ -605,14 +613,14 @@ class RoutePilot {
             pitch = ias >= rotation ? 10 : 0;
         if(this.flare && !this.touchdown){
           const blend=flareBlend(agl,this.flareHeight);
-          const sink=(1-blend)*Math.min(-.8,-Math.max(55,gs)*Math.tan(3*rad))+blend*(-.85);
+          const sink=(1-blend)*this.flareEntrySink+blend*(-.85);
           vs=sink; // Report the actual blended flare vertical demand.
             const gamma=Math.atan2(p.climbMps,Math.max(50,gs))/rad;
           const aoa=clamp(t.angleOfAttackDegrees??p.pitch-gamma,1,8);
           const flarePitch=clamp(aoa+Math.atan2(sink,Math.max(50,gs))/rad+.65*(sink-p.climbMps),.5,8);
           pitch=(1-blend)*pitch+blend*flarePitch;
         }
-        if(this.touchdown)pitch=this.contactPitch*(1-flareBlend(Math.max(0,4-this.contactElapsed),4));
+        if(this.touchdown)pitch=this.noseContactLatched?0:this.contactPitch*(1-flareBlend(Math.max(0,4-this.contactElapsed),4));
         if(departureRoll && ias<rotation)this.pitchDemand={value:0,rate:0};
         else pitch=smoothTarget(this.pitchDemand,pitch,dt,this.touchdown?2.5:this.flare?4:7,20,.25);
         const pitchError = pitch - p.pitch;
@@ -625,13 +633,15 @@ class RoutePilot {
             0.065 * this.acceleration +
             this.speedBias, 0.01, 1);
         const throttle=!this.rolling||this.touchdown?0:this.flare?this.flareThrust*(1-clamp(this.flareElapsed/3,0,1)):departureRoll||initial||(missed&&agl<300)?clamp(.96/Math.sqrt(this.response),.88,1):Math.max(power,energy.minThrottle);
+        const yawReference=Math.sin(p.roll*rad)*9.81/Math.max(50,(t.trueAirspeedKnots??gs*kt)/kt)/rad;
+        const yawDamping=clamp(-.018*(t.yawRateDegreesPerSecond-yawReference),-.05,.05);
         const rudder = departureRoll || this.touchdown
             ? clamp(0.045 * (0, trajectory_1.shortest)((this.touchdown ? arrival : departure).course - p.heading) -
                 0.025 * lateral -
                 0.036 * t.yawRateDegreesPerSecond, -0.72, 0.72)
             : this.flare
                 ? clamp(flareBlend(agl,this.flareHeight)*.04*(0, trajectory_1.shortest)(arrival.course-p.heading)-.025*t.yawRateDegreesPerSecond,-.5,.5)
-                : clamp(-0.04 * (t.sideslipDegrees ?? 0), -0.15, 0.15);
+                : clamp(-0.04 * (t.sideslipDegrees ?? 0)+yawDamping, -0.15, 0.15);
         const gear = departureRoll ||
             (missed && (agl < 45 || (p.climbMps < 0 && this.circuit === 1))) ||
             (initial && agl < 40) ||

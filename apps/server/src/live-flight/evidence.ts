@@ -1,3 +1,4 @@
+import { ResponseIdentifier } from './response-identification';
 import { gearContact } from './gear-evidence';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { settings } from '../configuration/settings';
@@ -10,6 +11,7 @@ export class FlightAudit {
   readonly report: FlightEvidence;
   private previous?: { at: number; air: boolean; sink: number; native: boolean };
   private lastStage = '';
+  private readonly responseIdentifier=new ResponseIdentifier();
   private qualityPrev: { clock:number; stage:string; rates:number[]; g:number|null; axes:number[]; air:boolean; sink:number } | undefined;
   private contactClock?:number;
   private wheelPrev?:{clock:number;contact:NonNullable<ReturnType<typeof gearContact>>};
@@ -59,6 +61,7 @@ export class FlightAudit {
       t.autopilotServosOn === 1 &&
       t.autothrottleOn === 1;
     r.samples++;
+    this.responseIdentifier.observe(t);
     const quality=r.flightQuality!;
     const clock=t.routeSimTimeSec, air=!p.actual.ground;
     const rates=[t.pitchRateDegreesPerSecond,t.rollRateDegreesPerSecond,t.yawRateDegreesPerSecond];
@@ -184,6 +187,7 @@ export class FlightAudit {
     if (!r.stages.some((s) => s.name === 'Takeoff roll')) this.flag('No observed takeoff roll');
     if(r.flightQuality) {
       const quality=r.flightQuality;
+      quality.responseIdentification=this.responseIdentifier.report();
       if(!quality.touchdown)quality.warnings.push('No continuous touchdown quality bracket');
       if(quality.touchdown && Math.abs(quality.touchdown.sinkFpm)>360)quality.warnings.push('Touchdown sink exceeded project target (360 fpm)');
       if(quality.touchdown && Math.abs(quality.touchdown.bankDeg)>5)quality.warnings.push('Touchdown bank exceeded project target (5 deg)');

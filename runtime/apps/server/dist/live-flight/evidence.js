@@ -8,11 +8,13 @@ const settings_1 = require("../configuration/settings");
 const node_path_1 = require("node:path");
 const route_1 = require("./route");
 const {gearContact}=require("./gear-evidence");
+const {ResponseIdentifier}=require("./response-identification");
 class FlightAudit {
     pilot;
     report;
     previous;
     lastStage = '';
+    responseIdentifier=new ResponseIdentifier();
     qualityPrev;
     contactClock;
     wheelPrev;
@@ -58,6 +60,7 @@ class FlightAudit {
             t.autopilotServosOn === 1 &&
             t.autothrottleOn === 1;
         r.samples++;
+        this.responseIdentifier.observe(t);
         const quality=r.flightQuality;
         const clock=t.routeSimTimeSec, air=!p.actual.ground;
         const rates=[t.pitchRateDegreesPerSecond,t.rollRateDegreesPerSecond,t.yawRateDegreesPerSecond];
@@ -199,6 +202,7 @@ class FlightAudit {
             this.flag('No observed takeoff roll');
         if(r.flightQuality) {
           const quality=r.flightQuality;
+          quality.responseIdentification=this.responseIdentifier.report();
           if(!quality.touchdown)quality.warnings.push('No continuous touchdown quality bracket');
           if(quality.touchdown && Math.abs(quality.touchdown.sinkFpm)>360)quality.warnings.push('Touchdown sink exceeded project target (360 fpm)');
           if(quality.touchdown && Math.abs(quality.touchdown.bankDeg)>5)quality.warnings.push('Touchdown bank exceeded project target (5 deg)');

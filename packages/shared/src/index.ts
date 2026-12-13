@@ -464,7 +464,18 @@ export interface FlightQualityPhase {
   maxPitchTrackingError:number; maxBankTrackingError:number; maxIasError:number;
   maxGlideErrorM:number|null; maxLateralM:number|null; controlReversals:number; continuityBreaks:number;
 }
+export interface ResponseFit {
+  status:'insufficient'|'low-excitation'|'ill-conditioned'|'rejected'|'observed-fit';
+  trainSamples:number;validationSamples:number;trainSeconds:number;validationSeconds:number;
+  validationRmse?:number;validationR2?:number;minPivot?:number;
+  coefficients?:{bias:number;input:number;rate:number;angle:number};
+}
+export interface ResponseIdentification {
+  method:string;acceptedPairs:number;rejectedSamples:number;continuityBreaks:number;
+  regimes:Record<string,{pitch:ResponseFit;roll:ResponseFit;yaw:ResponseFit}>;
+}
 export interface FlightQuality {
+  responseIdentification?:ResponseIdentification;
   phases:Record<string,FlightQualityPhase>;
   touchdown?:{pitchDeg:number;bankDeg:number;headingErrorDeg:number;sinkFpm:number;normalG:number|null};
   derotationSeconds?:number;

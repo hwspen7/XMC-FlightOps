@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 40659,
-      "crc32": "08db484a"
+      "bytes": 41667,
+      "crc32": "2a725af1"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -90,8 +90,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 12717,
-      "crc32": "609292e7"
+      "bytes": 12950,
+      "crc32": "40f8cceb"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
@@ -115,8 +115,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 35796,
-      "crc32": "5de60822"
+      "bytes": 36323,
+      "crc32": "ebb96152"
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
@@ -306,11 +306,16 @@
       "bytes": 635,
       "crc32": "8734bd5e",
       "sha256": "0acbf3f67603a73b62b8ec180bc66a213114ce7d9a026802040200777b4235ad"
+    },
+    {
+      "path": "apps/server/dist/live-flight/response-identification.js",
+      "bytes": 5672,
+      "crc32": "73d7d0cb"
     }
   ],
   "nativeSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 7 guarded trim, native release continuity, wheel evidence and six lateral surrogate scenarios.",
+  "serverUpdate": "Protocol 7 passive local response identification and continuous flare/yaw/contact refinement.",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "webSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f"
