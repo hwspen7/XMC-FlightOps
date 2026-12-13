@@ -19,7 +19,7 @@ let NativeBridgeService = NativeBridgeService_1 = class NativeBridgeService {
     livePlugin;
     started = false;
     lastTelemetryMono = 0;
-    link = { received:0, accepted:0, rejected:0, outOfOrder:0, sequenceGaps:0, foreign:0, sendErrors:0, maxArrivalGapMs:0, maxSourceGapMs:0, lastRejectReason:null, lastRejectAt:null };
+    link = { received: 0, accepted: 0, rejected: 0, outOfOrder: 0, sequenceGaps: 0, foreign: 0, sendErrors: 0, maxArrivalGapMs: 0, maxSourceGapMs: 0, lastRejectReason: null, lastRejectAt: null };
     lastRejectLog = 0;
     lastReport = (0, telemetry_1.emptyTelemetry)();
     latestFields = 0;
@@ -49,32 +49,37 @@ let NativeBridgeService = NativeBridgeService_1 = class NativeBridgeService {
         }
         this.socket.on('error', (error) => this.logger.warn(`Native UDP socket: ${error.message}`));
         this.socket.on('message', (packet, source) => {
-            if (source.address !== settings_1.settings.xplaneHost || source.port !== settings_1.settings.nativePluginPort) { this.link.foreign++; return; }
+            if (source.address !== settings_1.settings.xplaneHost || source.port !== settings_1.settings.nativePluginPort) {
+                this.link.foreign++;
+                return;
+            }
             this.link.received++;
             const decoded = (0, native_protocol_1.parseNativeTelemetry)(packet, settings_1.settings.nativeToken, reason => {
-              this.link.rejected++;
-              this.link.lastRejectReason = reason;
-              this.link.lastRejectAt = Date.now();
-              if (this.link.lastRejectAt - this.lastRejectLog >= 2000) {
-                this.lastRejectLog = this.link.lastRejectAt;
-                this.logger.warn('Rejected native telemetry: ' + reason + ' (total ' + this.link.rejected + ')');
-              }
+                this.link.rejected++;
+                this.link.lastRejectReason = reason;
+                this.link.lastRejectAt = Date.now();
+                if (this.link.lastRejectAt - this.lastRejectLog >= 2000) {
+                    this.lastRejectLog = this.link.lastRejectAt;
+                    this.logger.warn('Rejected native telemetry: ' + reason + ' (total ' + this.link.rejected + ')');
+                }
             });
-            if (!decoded) return;
+            if (!decoded)
+                return;
             const now = Date.now(), mono = Number(process.hrtime.bigint() / 1000000n);
             const seq = decoded.values.nativeSampleSequence, prevSeq = this.lastReport.nativeSampleSequence;
             const sourceAt = decoded.values.nativeSampleTimeUs, prevSource = this.lastReport.nativeSampleTimeUs;
             const arrivalGap = this.lastTelemetryMono ? mono - this.lastTelemetryMono : 0;
             const sameStream = this.lastTelemetryMono > 0 && arrivalGap < 2000;
             if (sameStream && seq != null && prevSeq != null && sourceAt != null && prevSource != null && (seq <= prevSeq || sourceAt <= prevSource)) {
-              this.link.outOfOrder++;
-              return;
+                this.link.outOfOrder++;
+                return;
             }
             if (sameStream) {
-              this.link.maxArrivalGapMs = Math.max(this.link.maxArrivalGapMs, arrivalGap);
-              if (seq != null && prevSeq != null && seq > prevSeq) this.link.sequenceGaps += Math.max(0, seq - prevSeq - 1);
-              if (sourceAt != null && prevSource != null && sourceAt > prevSource)
-                this.link.maxSourceGapMs = Math.max(this.link.maxSourceGapMs, (sourceAt - prevSource) / 1000);
+                this.link.maxArrivalGapMs = Math.max(this.link.maxArrivalGapMs, arrivalGap);
+                if (seq != null && prevSeq != null && seq > prevSeq)
+                    this.link.sequenceGaps += Math.max(0, seq - prevSeq - 1);
+                if (sourceAt != null && prevSource != null && sourceAt > prevSource)
+                    this.link.maxSourceGapMs = Math.max(this.link.maxSourceGapMs, (sourceAt - prevSource) / 1000);
             }
             this.link.accepted++;
             this.lastTelemetryMono = mono;
@@ -282,7 +287,8 @@ let NativeBridgeService = NativeBridgeService_1 = class NativeBridgeService {
     send(buffer) {
         if (!this.started)
             return;
-        this.socket.send(buffer, settings_1.settings.nativePluginPort, settings_1.settings.xplaneHost, error => { if (error) this.link.sendErrors++; });
+        this.socket.send(buffer, settings_1.settings.nativePluginPort, settings_1.settings.xplaneHost, error => { if (error)
+            this.link.sendErrors++; });
     }
     onModuleDestroy() {
         if (!this.started)

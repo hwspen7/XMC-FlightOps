@@ -4,6 +4,7 @@ exports.airborne = airborne;
 exports.route = route;
 exports.landing = landing;
 exports.runwayAt = runwayAt;
+exports.namedRunway = namedRunway;
 const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
 const node_zlib_1 = require("node:zlib");
@@ -253,5 +254,22 @@ function runwayAt(p, track) {
         length: r.length - r.displaced * 0.3048,
         width: (r.width ?? 145) * 0.3048,
     };
+}
+// Resolve a named runway from the same airport data used to match ADS-B legs.
+function namedRunway(icao, id) {
+    for (const fields of grid.values()) {
+        const airport = fields.find(a => a[0] === icao);
+        const end = airport?.[6].find(r => r[0] === id);
+        if (!airport || !end)
+            continue;
+        const [, lat, lon, x, y] = end;
+        const [east, north] = xy(lat, lon, x, y);
+        const track = (0, trajectory_1.wrap)(Math.atan2(east, north) / rad);
+        const mid = { lat: (lat + x) / 2, lon: (lon + y) / 2, ground: true, at: 0, track, mslM: 0, speedMps: 0, climbMps: 0 };
+        const result = runwayAt(mid, track);
+        if (result?.name === icao + ' ' + id)
+            return result;
+    }
+    throw Error('Scenario runway unavailable in airport reference.');
 }
 //# sourceMappingURL=review.js.map

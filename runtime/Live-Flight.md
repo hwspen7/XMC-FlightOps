@@ -2,29 +2,15 @@
 
 Live Flight follows one airborne Boeing 737-800. Load the intended player aircraft manually. The plugin checks ICAO type B738 and the model path relative to the simulator installation. It sends a model code and control status to the server. The local aircraft path stays in the simulator.
 
-## Zibo 737-800
+## Supported aircraft
 
-Install Zibo separately. Update the XMC plugin and server together. Use one of these layouts under the X-Plane folder.
-
-| Model | Recognized aircraft file |
-| --- | --- |
-| Laminar Research | `Aircraft/Laminar Research/Boeing 737-800/b738.acf` |
-| Zibo | `Aircraft/B737-800X/b738.acf` or `Aircraft/B737-800X/b738_4k.acf` |
-| Zibo in Extra Aircraft | `Aircraft/Extra Aircraft/B737-800X/b738.acf` or `Aircraft/Extra Aircraft/B737-800X/b738_4k.acf` |
-
-Open **Real-World Flight Ops**. Check that **Zibo 737-800** appears in the simulator checklist. Wait for the aircraft systems to finish loading. Disengage both CMD channels and turn A/T ARM off. The plugin reads `cmd_a_status`, `cmd_b_status` and `autothrottle_status` under `laminar/B738/autopilot/`. A missing or invalid indication blocks startup. Losing the indications, engaging automation or changing the aircraft during tracking stops control. Older stock-only plugins cannot identify Zibo. Renamed folders and other B738 models are excluded. The path check cannot detect a modification made in place.
-
-- **Live Flight** and **Start replay** drive the path and attitude. Optional weather works independently. Cockpit estimates stay on the dashboard. Zibo manages its own instruments. Ground clearance uses the same approximate aircraft reference height as the Laminar model.
-- **Fly route** uses experimental simulator feedback and standard pilot inputs. Automatic departure setup requests the exact recognized aircraft file already loaded. Stock FMS programming and native autopilot coupling are disabled for Zibo. Gate operations require compatible scenery, available tug controls and no competing pushback plugin. Check the actual throttle, flap, brake and gear response before continuing.
-- **Flight Analytics** shows the player model from new recordings. A model change closes the old recording. Older B738 recordings retain their original aircraft code with no inferred variant.
-
-**Simulator acceptance is pending.** Start a separate supervised session with engines running. Check the model after loading the departure runway, then verify takeoff, approach, landing, release and pause in X-Plane. Repeat with your installed Zibo build after any update. The automated tests exercise simulated aircraft interfaces and cannot verify custom aircraft behavior.
+Player control requires the stock Laminar Research Boeing 737-800 at `Aircraft/Laminar Research/Boeing 737-800/b738.acf`. Other aircraft can still be recorded and analyzed. Check control, instruments and release in a supervised simulator session after updating the server and plugin.
 
 ## Windows setup
 
 Close X-Plane and any other XMC server first. Use a separate test flight. Starting sync relocates the player aircraft and may load scenery and initialize running engines. Stopping requests a pause. Reload the flight before resuming physics. Manual takeover is unavailable.
 
-For the prebuilt Windows x64 package, install Node.js 24, extract to a writable folder, run **Install.cmd** and enter the folder that contains X-Plane.exe. Run **Start.cmd** to launch the server. The package includes the compiled server, web interface, runtime dependencies and player plugin. Keep the extracted directory intact.
+For Windows x64, use a direct Git checkout of `feature/live-flight`. Install Node.js 24, close X-Plane, and run **Install.cmd** from the repository root. Specify your X-Plane folder. Run **Start.cmd** to launch the server. The installer restores npm dependencies and copies the tracked Windows plugin. Reinstall after runtime changes.
 
 For a source build, install Node.js 24, pnpm 12, Visual Studio with C++ support, CMake and the official X-Plane SDK. From the repository root in PowerShell run the following commands, substituting your installation paths.
 
@@ -66,9 +52,30 @@ Open **Real-World Flight Ops → Historical Flight** and enter the pairing code 
 - Direct lookup accepts a six-digit aircraft hex and UTC date. Import also accepts one B738 readsb JSON or gzip file, limited to 8 MiB before and after decompression. Direct and imported traces persist alongside the daily index in the flight-history folder, accessible to paired clients. Set XMC_HISTORY_DIR to change its location. To clear saved history, stop the server and move the entire folder to a backup location. Keep personal recordings separate from shared catalogs.
 - The bundled OurAirports reference is public domain. The OpenFlights operator reference is distributed under ODbL. See apps/server/data/NOTICE.md. Public ADS-B traces are subject to [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Check data terms before redistribution. UTC midnight splits daily files. Separate segments require separate playback.
 
+### Failure scenarios and accident reconstruction
+
+Use **Real-World Flight Operations → Historical Flight**. Leave **Normal flight** selected for the usual route. Use an isolated simulator flight with a clear runway and no other failure manager. Install the matching Windows plugin after pulling. No controller logic here is suitable for a real aircraft or for training procedures.
+
+1. For a scheduled run, select any eligible recorded B738 segment, open **Physics flight → Flight scenario → Scheduled failures** and choose up to six distinct channels. Select a stage, simulated seconds since roll or liftoff, directional MSL crossing, indicated speed, wind, route percentage or geographic radius. The first qualifying sample from the roll onward fires each event once. Simultaneous and overlapping events persist to stop.
+2. For an investigation, expand **Accident reconstruction · B738**. Scrub or play the documented chronology without connecting a simulator. Enter the server pairing code and choose **Load simulated case route** to prepare an independent physics run. Alternatively select another recorded flight and choose **Historical reconstruction** to apply the selected events to that leg. The selected destination and runways determine the outcome. Timing may diverge and events beyond landing can remain unreached.
+3. Check the airport, runway, aircraft and scenery. Load the departure runway if needed. Arm simulator failures for this flight and choose **Fly route**. The controller uses feedback at normal simulation speed, with the native autopilot off and a runway stop. Only the simulator computes motion. There is no transfer to a human pilot. A scenario does not change a running live synchronization or a path replay.
+4. Compare the request, verified selector and independent telemetry change. The latter checks engine running flags, generator switch state or a pressure decrease over 20 percent from a positive baseline. A switch may stay on or redundant hydraulics may mask a pressure drop. These observations do not establish a root cause. The flight controller receives measured feedback independently of the schedule.
+5. **Stop flight** requests a pause and releases control. Wait for both the stop and selector release indications. Inspect X-Plane failures and reload before another run. A reset selector cannot restore all aircraft state. On a process crash, aircraft change or release warning, manually check failures before reuse and restart the simulator. Download the report for source events, trigger offsets, measured responses, a bounded simulation trace and gaps. These flights are excluded from normal controller qualification.
+
+| Report | Documented events | Simulation assumptions |
+| --- | --- | --- |
+| [ATSB AO-2024-057](https://www.atsb.gov.au/investigations/ao-2024-057) | Right engine failure at the decision speed call. Sydney 34R departure and 34L return. | Rotation serves as the trigger proxy. The circuit and vertical profile are modeled. |
+| [ATSB AO-2023-007](https://www.atsb.gov.au/investigations/ao-2023-007) | Left engine shutdown about 84 minutes after departure from Auckland. Landing in Sydney. | The clock starts at liftoff. Assumed runways 23L and 25, modeled track and vertical profile. |
+
+The timelines summarize official reports. Neither includes raw flight recorder data. Simulated flight times, pilot inputs, alerts, paths and system responses are independent outcomes. Flight control uses a rotation threshold as a simulated commitment heuristic. It brakes on early loss, limits bank and climb on one engine, and commands zero thrust and glide guidance after dual loss. Missing feedback, unsafe envelopes and authority conflicts can interrupt the run. There is no automatic alternate-airport selection, assured landing or certified aircraft performance model.
+
+**Custom evidence.** Download an editable timeline, assign a unique ID and replace it with sourced data. Import JSON up to 500 KB with a date, registration, ICAO endpoints, HTTPS source, notes and 2–512 chronological points. The first second must be zero. Points carry second, text and optionally approximate, lat/lon, altitudeFt, iasKt and channel. Channel numbers 0–5 correspond to left and right engine, generators 1 and 2, and hydraulic pumps 1 and 2. Use each at most once. Imported simulation events use seconds after roll. Imports are user-supplied and require a separate eligible B738 leg for execution.
+
+**Acceptance.** Test a normal flight first. Verify a scheduled single fault, simultaneous faults, both cases, disconnect, stop, and a model change. Confirm that unrelated failures remain intact and position override stays off throughout physics flight. Run the automated tests and inspect the simulator reports separately. The simplified test plant omits asymmetric yaw and detailed engine dynamics. Real X-Plane acceptance is pending.
+
 ### Physics flight
 
-**Fly route** runs an experimental feedback controller for Laminar and Zibo 737-800 models in X-Plane 12. The result is a new simulator flight using historical route geometry. **Start replay** remains available for synchronized visual playback with a timeline. Neither mode is for real aircraft or training credit.
+**Fly route** runs an experimental feedback controller for the Laminar Research 737-800 in X-Plane 12. The result is a new simulator flight using historical route geometry. **Start replay** remains available for synchronized visual playback with a timeline. Neither mode is for real aircraft or training credit.
 
 1. Update the plugin, server and web app together. Open a separate simulator flight with the intended aircraft. Use normal speed, disarm mobile controls, disengage autopilot and autothrottle and disable conflicting input plugins. Check fuel, payload and weather for the intended duration. Start in light winds.
 2. Choose a historical B738 segment with both transitions observed. Look under **Physics flight** for the two estimated runway identifiers, true courses and usable lengths. Verify the selected runways against your installed scenery. A missing or ambiguous match blocks launch. Public data and add-on scenery can disagree.

@@ -2,19 +2,32 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.feedbackIssue = feedbackIssue;
 exports.startupMayWait = startupMayWait;
+exports.recoveryMode = recoveryMode;
+exports.nativeFaultName = nativeFaultName;
+exports.flightClockStep = flightClockStep;
 function feedbackIssue(t, now, age, sent, lastStamp) {
-    if (t.routeActive !== 1) return 'Native physics state not active';
-    if (!t.routeCapability) return 'Native physics capability unavailable';
-    if ((t.routeFault ?? 0) !== 0) return 'Native physics fault: ' + nativeFaultName(t.routeFault);
-    if (age == null || !Number.isFinite(age) || age < 0 || age > 300) return 'Heartbeat stale (' + String(age) + ' ms)';
-    if (t.routeHold === 1) return 'Native stationary hold awaiting fresh command';
+    if (t.routeActive !== 1)
+        return 'Native physics state not active';
+    if (!t.routeCapability)
+        return 'Native physics capability unavailable';
+    if ((t.routeFault ?? 0) !== 0)
+        return 'Native physics fault: ' + nativeFaultName(t.routeFault);
+    if (age == null || !Number.isFinite(age) || age < 0 || age > 300)
+        return 'Heartbeat stale (' + String(age) + ' ms)';
+    if (t.routeHold === 1)
+        return 'Native stationary hold awaiting fresh command';
     const issued = t.nativePathIssuedMs;
-    if (issued == null) return 'Command acknowledgement missing';
-    if (now < issued) return 'Command acknowledgement is in the future';
-    if (!sent.has(issued)) return 'Command acknowledgement does not match sent commands (' + issued + ')';
-    if (now - issued > 450) return 'Command acknowledgement stale (' + (now - issued) + ' ms)';
+    if (issued == null)
+        return 'Command acknowledgement missing';
+    if (now < issued)
+        return 'Command acknowledgement is in the future';
+    if (!sent.has(issued))
+        return 'Command acknowledgement does not match sent commands (' + issued + ')';
+    if (now - issued > 450)
+        return 'Command acknowledgement stale (' + (now - issued) + ' ms)';
     const stamp = t.nativeSampleSequence ?? issued;
-    if (stamp < lastStamp) return 'Out-of-order native sample (' + stamp + ' < ' + lastStamp + ')';
+    if (stamp < lastStamp)
+        return 'Out-of-order native sample (' + stamp + ' < ' + lastStamp + ')';
     return '';
 }
 function startupMayWait(t, age, elapsed, issue) {
@@ -26,15 +39,17 @@ function startupMayWait(t, age, elapsed, issue) {
         t.autopilotServosOn === 0 && t.autothrottleOn === 0 &&
         age != null && age >= 0 && age <= 300 &&
         (issue === 'Command acknowledgement missing' || issue.startsWith('Command acknowledgement stale') ||
-         issue.startsWith('Command acknowledgement does not match sent commands'));
+            issue.startsWith('Command acknowledgement does not match sent commands'));
 }
-
 function recoveryMode(t, age, elapsed, sinceGood, problem, initial, safeCommand) {
-    if (!problem || age == null || !Number.isFinite(age) || age < 0 || elapsed < 0 || sinceGood < 0) return 'stop';
+    if (!problem || age == null || !Number.isFinite(age) || age < 0 || elapsed < 0 || sinceGood < 0)
+        return 'stop';
     const transient = problem.startsWith('Heartbeat stale') || problem.startsWith('Command acknowledgement stale') || problem === 'Native stationary hold awaiting fresh command';
     const initialAck = initial && (problem === 'Command acknowledgement missing' || problem.startsWith('Command acknowledgement does not match sent commands'));
-    if (!transient && !initialAck) return 'stop';
-    if (t.routeActive !== 1 || !t.routeCapability || !((t.routeChecks ?? 0) & 1) || (t.routeFault ?? 0) !== 0) return 'stop';
+    if (!transient && !initialAck)
+        return 'stop';
+    if (t.routeActive !== 1 || !t.routeCapability || !((t.routeChecks ?? 0) & 1) || (t.routeFault ?? 0) !== 0)
+        return 'stop';
     const stationary = safeCommand && ((t.routeChecks ?? 0) & 25) === 9 && t.onGround === 1 &&
         t.groundSpeedKnots != null && t.groundSpeedKnots >= 0 && t.groundSpeedKnots < 4 &&
         t.autopilotServosOn === 0 && t.autothrottleOn === 0;
@@ -43,20 +58,22 @@ function recoveryMode(t, age, elapsed, sinceGood, problem, initial, safeCommand)
     // No new command is transmitted during a moving-aircraft recovery.
     const flags = (t.routeChecks ?? 0) & 25;
     const coupled = t.routeDirector === 1 || t.routeDirector === 2;
-    if (!initial && transient && t.routeHold !== 1 && (coupled ? flags === 17 : flags === 9) && age <= 450 && sinceGood < 450 && elapsed < 450) return 'observe-only';
+    if (!initial && transient && t.routeHold !== 1 && (coupled ? flags === 17 : flags === 9) && age <= 450 && sinceGood < 450 && elapsed < 450)
+        return 'observe-only';
     return 'stop';
 }
 function nativeFaultName(code) {
-    if (code == null) return 'unavailable';
-    return ['none','aircraft-or-automation-changed','path-override-conflict','initialization-timeout','initial-command-timeout','input-acquisition-failed','simulator-paused','command-watchdog-expired','weather-application-failed','control-application-failed','start-rejected','runway-initialization-failed','session-command-conflict','simulator-clock-lock-failed','historical-environment-initialization-failed'][code] ?? 'unknown';
+    if (code == null)
+        return 'unavailable';
+    return ['none', 'aircraft-or-automation-changed', 'path-override-conflict', 'initialization-timeout', 'initial-command-timeout', 'input-acquisition-failed', 'simulator-paused', 'command-watchdog-expired', 'weather-application-failed', 'control-application-failed', 'start-rejected', 'runway-initialization-failed', 'session-command-conflict', 'simulator-clock-lock-failed', 'historical-environment-initialization-failed', 'incident-write-or-readback-failed'][code] ?? 'unknown';
 }
-exports.recoveryMode = recoveryMode;
-exports.nativeFaultName = nativeFaultName;
-
 function flightClockStep(current, previous, reset) {
-    if (current == null || !Number.isFinite(current) || current < 0) throw Error('Simulator flight clock unavailable.');
-    if (previous != null && current < previous) throw Error('Simulator flight clock reset during route.');
-    if (previous == null || reset) return 0;
+    if (current == null || !Number.isFinite(current) || current < 0)
+        throw Error('Simulator flight clock unavailable.');
+    if (previous != null && current < previous)
+        throw Error('Simulator flight clock reset during route.');
+    if (previous == null || reset)
+        return 0;
     return Math.min(0.2, current - previous);
 }
-exports.flightClockStep = flightClockStep;
+//# sourceMappingURL=feedback.js.map

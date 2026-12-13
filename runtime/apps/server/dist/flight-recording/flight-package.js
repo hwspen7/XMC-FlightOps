@@ -97,7 +97,7 @@ class FlightPackageRecorder {
             this.preflightChars = 0;
             this.lastAt = -1;
         }
-        const playerModel = t.aircraftIcao === 'B738' && (plugin?.stockB738 || plugin?.ziboAutomation != null)
+        const playerModel = t.aircraftIcao === 'B738' && plugin?.stockB738
             ? (0, shared_1.playerProfile)(sim).name : undefined;
         const aircraft = playerModel ?? t.aircraftIcao;
         if (this.previousAircraft && aircraft && aircraft !== this.previousAircraft) {

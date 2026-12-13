@@ -27,7 +27,7 @@ for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrus
         channels.push(`${key}${i}`);
 }
 exports.NATIVE_FIELDS = [
-    ...channels, 'routeTrimReady', 'routeTrimState', 'routeTrimWrites', 'routeEnvironmentReady', 'routeEnvironmentSet', 'routeSceneryStatus', 'routeMcpReady', 'routeMcpStatus', 'routeMcpSpeed', 'routeMcpAltitude', 'routeMcpHeading', 'routeMcpVertical', 'routeClockReady', 'routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet', 'routeSimTimeSec', 'routeHold', 'routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands', 'routeFault', 'routeChecks', 'routeVertical', 'routeRelease', 'routeClearance', 'routeFeatures', 'routeLoaded', 'routeDirector', 'routeNavBits', 'routeLeg', 'routeActive', 'routeCapability', 'groundTrackTrue', 'systemsCapability', 'systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
+    ...channels, 'incidentAvailable', 'incidentApplied', 'incidentDirty', 'routeTrimReady', 'routeTrimState', 'routeTrimWrites', 'routeEnvironmentReady', 'routeEnvironmentSet', 'routeSceneryStatus', 'routeMcpReady', 'routeMcpStatus', 'routeMcpSpeed', 'routeMcpAltitude', 'routeMcpHeading', 'routeMcpVertical', 'routeClockReady', 'routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet', 'routeSimTimeSec', 'routeHold', 'routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands', 'routeFault', 'routeChecks', 'routeVertical', 'routeRelease', 'routeClearance', 'routeFeatures', 'routeLoaded', 'routeDirector', 'routeNavBits', 'routeLeg', 'routeActive', 'routeCapability', 'groundTrackTrue', 'systemsCapability', 'systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
     'engineCount', 'gearRetractable', 'gearSkids', 'airDensity', 'ambientPa', 'windVerticalMs', 'simRate', 'liftN', 'dragN', 'sideN', 'navLateralValid', 'navVerticalValid', 'navAidType', 'localVx', 'localAx', 'localVy', 'localAy', 'localVz', 'localAz', 'rollMomentNm', 'pitchMomentNm', 'yawMomentNm',
     'nativeSampleTimeUs', 'nativeSampleSequence', 'windSpeedKnots', 'windFromTrueDegrees', 'nativePathIssuedMs',
     'engineRunningLeft', 'engineRunningRight', 'selectedHeadingDegrees', 'selectedVerticalSpeedFpm', 'flightDirectorMode', 'autopilotHeadingMode', 'autopilotAltitudeMode', 'autopilotNavMode', 'autopilotApproachMode', 'navDeviationDots', 'glideslopeDeviationDots', 'electricalBusVolts', 'batteryVolts', 'generatorLeftOn', 'generatorRightOn', 'hydraulicPressure1Raw', 'hydraulicPressure2Raw', 'hydraulicFluid1Ratio', 'cabinAltitudeFeet', 'cabinDifferentialPsi', 'cabinVerticalSpeedFpm', 'pitotHeatOn', 'wingAntiIceOn', 'wingIceRatio', 'nativeRiskScore', 'nativeFlightPhase', 'nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk', 'nativeAlertFlags', 'nativeEventCount', 'nativeAnalysisSamples', 'nativeIasTrendKtMin', 'nativeAltitudeTrendFpm', 'nativeBankRmsDegrees',
@@ -88,12 +88,10 @@ function parseNativeTelemetry(packet, token, onReject) {
         const key = field.slice(0, index);
         const value = field.slice(index + 1);
         if (key === 'live') {
-            const match = /^(ready|busy|unsupported|placing|tracking|stopped|failed):(0|[1-9]\d{0,12})(?::([012])(?::([01])(?::([0-8]))?)?)?$/.exec(value);
-            // Model 2 always includes weather and an explicit Zibo status.
-            if (livePlugin || !match || (match[3] === '2') !== (match[5] != null))
+            const match = /^(ready|busy|unsupported|placing|tracking|stopped|failed):(0|[1-9]\d{0,12})(?::([01])(?::([01]))?)?$/.exec(value);
+            if (livePlugin || !match)
                 return reject('invalid-field:' + key);
             livePlugin = { state: match[1], session: Number(match[2]), stockB738: match[3] === '1',
-                ...(match[5] != null ? { ziboAutomation: Number(match[5]) } : {}),
                 ...(match[4] ? { replay: true, weather: match[4] === '1' } : {}) };
             continue;
         }
@@ -126,8 +124,10 @@ function parseNativeTelemetry(packet, token, onReject) {
             values.aircraftIcao = value.toUpperCase();
             continue;
         }
-        if (!KEYS.has(key)) return reject('unknown-field');
-        if (Object.prototype.hasOwnProperty.call(values, key) || value.length > 32 || value.trim() === '') return reject('invalid-field:' + key);
+        if (!KEYS.has(key))
+            return reject('unknown-field');
+        if (Object.prototype.hasOwnProperty.call(values, key) || value.length > 32 || value.trim() === '')
+            return reject('invalid-field:' + key);
         const parsed = Number(value);
         if (!Number.isFinite(parsed))
             return reject('invalid-field:' + key);
@@ -145,19 +145,34 @@ function parseNativeTelemetry(packet, token, onReject) {
             if (!Number.isInteger(parsed) || parsed < 0 || parsed > max)
                 return reject('invalid-field:' + key);
         }
-        if (key==='routeTrimReady' && ![0,1].includes(parsed)) return reject('invalid-field:'+key);
-        if (key==='routeTrimState' && (!Number.isInteger(parsed)||parsed<0||parsed>4)) return reject('invalid-field:'+key);
-        if (key==='routeTrimWrites' && (!Number.isSafeInteger(parsed)||parsed<0||parsed>1000000000)) return reject('invalid-field:'+key);
-        if (['routeEnvironmentReady','routeEnvironmentSet'].includes(key) && ![0,1].includes(parsed)) return reject('invalid-field:' + key);
-        if (key === 'routeSceneryStatus' && ![0,1,2].includes(parsed)) return reject('invalid-field:routeSceneryStatus');
-        if (key === 'routeMcpReady' && ![0,1].includes(parsed)) return reject('invalid-field:routeMcpReady');
-        if (key === 'routeMcpStatus' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 15)) return reject('invalid-field:routeMcpStatus');
-        if (key === 'routeClockReady' && ![0,1].includes(parsed)) return reject('invalid-field:routeClockReady');
-        if (['routeClockCorrections','routeBlockedCommands','routeSimRateSet','routeGroundRateSet'].includes(key) && (!Number.isInteger(parsed) || parsed < 0 || parsed > 1000000000)) return reject('invalid-field:' + key);
-        if (key === 'routeSimTimeSec' && (parsed < 0 || parsed > 1000000000)) return reject('invalid-field:routeSimTimeSec');
-        if (key === 'routeHold' && ![0,1].includes(parsed)) return reject('invalid-field:routeHold');
-        if (['routeHoldCount','routeLoopGapMs','routeCommandGapMs','routeLoopWorkUs','routeStaleCommands'].includes(key) && (!Number.isInteger(parsed) || parsed < 0 || parsed > 1000000000)) return reject('invalid-field:' + key);
-        if (key === 'routeFault' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 14)) return reject('invalid-field:routeFault');
+        if (key.startsWith('incident') && (!Number.isInteger(parsed) || parsed < 0 || parsed > 63))
+            return reject('invalid-field:' + key);
+        if (key === 'routeTrimReady' && ![0, 1].includes(parsed))
+            return reject('invalid-field:' + key);
+        if (key === 'routeTrimState' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 4))
+            return reject('invalid-field:' + key);
+        if (key === 'routeTrimWrites' && (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 1000000000))
+            return reject('invalid-field:' + key);
+        if (['routeEnvironmentReady', 'routeEnvironmentSet'].includes(key) && ![0, 1].includes(parsed))
+            return reject('invalid-field:' + key);
+        if (key === 'routeSceneryStatus' && ![0, 1, 2].includes(parsed))
+            return reject('invalid-field:routeSceneryStatus');
+        if (key === 'routeMcpReady' && ![0, 1].includes(parsed))
+            return reject('invalid-field:routeMcpReady');
+        if (key === 'routeMcpStatus' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 15))
+            return reject('invalid-field:routeMcpStatus');
+        if (key === 'routeClockReady' && ![0, 1].includes(parsed))
+            return reject('invalid-field:routeClockReady');
+        if (['routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet'].includes(key) && (!Number.isInteger(parsed) || parsed < 0 || parsed > 1000000000))
+            return reject('invalid-field:' + key);
+        if (key === 'routeSimTimeSec' && (parsed < 0 || parsed > 1000000000))
+            return reject('invalid-field:routeSimTimeSec');
+        if (key === 'routeHold' && ![0, 1].includes(parsed))
+            return reject('invalid-field:routeHold');
+        if (['routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands'].includes(key) && (!Number.isInteger(parsed) || parsed < 0 || parsed > 1000000000))
+            return reject('invalid-field:' + key);
+        if (key === 'routeFault' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 15))
+            return reject('invalid-field:routeFault');
         if (key === 'routeActive' && parsed !== 0 && parsed !== 1)
             return reject('invalid-field:' + key);
         if (key === 'routeCapability' && ![0, 1, 2].includes(parsed))
@@ -252,11 +267,17 @@ function encodeRoute(token, session, at, command, weather) {
     if (o) {
         fields[2] = o.mcp ? 'MCP' : 'OPS';
         fields.push(o.count, o.index, (o.fix?.lat ?? 0).toFixed(7), (o.fix?.lon ?? 0).toFixed(7), o.fix?.altitude ?? 0, Number(o.engage), o.knots.toFixed(2), o.selected, Math.round(o.tow), Math.round(o.moment), Number(o.park), Number(o.ground));
-        if(o.mcp) fields.push((o.headingTrue??0).toFixed(5),Math.round(o.verticalFpm??0));
-        if (o.mcp && command.historicalClock) { fields[2]='ENV'; fields.push(command.historicalClock.day,command.historicalClock.seconds); }
+        if (o.mcp)
+            fields.push((o.headingTrue ?? 0).toFixed(5), Math.round(o.verticalFpm ?? 0));
+        if (o.mcp && command.historicalClock) {
+            fields[2] = 'ENV';
+            fields.push(command.historicalClock.day, command.historicalClock.seconds);
+        }
     }
     if (weather)
         fields.push(...[weather.qnh, weather.seaC, weather.cloud, weather.rain, ...weather.winds.flatMap(w => [w.speed, w.direction])].map(v => v.toFixed(5)));
+    if (command.incident)
+        fields.push('INC', command.incident.allowed, command.incident.mask);
     return Buffer.from(fields.join('|'), 'ascii');
 }
 //# sourceMappingURL=native-protocol.js.map

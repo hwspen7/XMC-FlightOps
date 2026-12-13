@@ -1,4 +1,18 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __exportStar = (this && this.__exportStar) || function(m, exports) {
+    for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.archiveCrcUpdate = archiveCrcUpdate;
 exports.archiveCrcHex = archiveCrcHex;
@@ -20,18 +34,8 @@ function archiveCrcUpdate(state, text) {
 function archiveCrcHex(state) { return ((state ^ 0xffffffff) >>> 0).toString(16).padStart(8, '0'); }
 function playerProfile(sim) {
     const plugin = sim.livePlugin;
-    const status = plugin?.ziboAutomation;
-    const zibo = status != null;
-    if (sim.telemetry.aircraftIcao !== 'B738' || !plugin || plugin.stockB738 === zibo)
-        return {
-            name: 'Laminar or Zibo 737-800', zibo: false,
-            issue: 'Load a Laminar Research or Zibo 737-800 (B738) and check the installed plugin.',
-        };
-    if (!zibo)
-        return { name: 'Laminar Research 737-800', zibo: false, issue: '' };
-    const active = ['CMD A', 'CMD B', 'A/T ARM'].filter((_, i) => status & (1 << i));
-    const issue = !Number.isInteger(status) || status < 0 || status > 7
-        ? 'Waiting for Zibo control data. Check aircraft plugin loading and version.'
-        : active.length ? 'Disengage Zibo ' + active.join(' and ') + ' before starting.' : '';
-    return { name: 'Zibo 737-800', zibo: true, issue };
+    const name = 'Laminar Research 737-800';
+    return { name, issue: sim.telemetry.aircraftIcao === 'B738' && plugin?.stockB738 ? '' :
+            'Load the Laminar Research 737-800 (B738) and check the installed plugin.' };
 }
+__exportStar(require("./incidents"), exports);

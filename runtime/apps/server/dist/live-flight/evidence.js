@@ -3,23 +3,23 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.FlightAudit = void 0;
 exports.stopped = stopped;
 exports.saveEvidence = saveEvidence;
+const gain_screening_1 = require("./gain-screening");
+const coupled_identification_1 = require("./coupled-identification");
+const landing_qualification_1 = require("./landing-qualification");
+const response_identification_1 = require("./response-identification");
+const gear_evidence_1 = require("./gear-evidence");
 const promises_1 = require("node:fs/promises");
 const settings_1 = require("../configuration/settings");
 const node_path_1 = require("node:path");
 const route_1 = require("./route");
-const {gearContact}=require("./gear-evidence");
-const {ResponseIdentifier}=require("./response-identification");
-const {CoupledIdentifier}=require("./coupled-identification");
-const {screenResponse}=require("./gain-screening");
-const {qualifyLanding}=require("./landing-qualification");
 class FlightAudit {
     pilot;
     report;
     previous;
     lastStage = '';
     disturbanceClock;
-    responseIdentifier=new ResponseIdentifier();
-    coupledIdentifier=new CoupledIdentifier();
+    responseIdentifier = new response_identification_1.ResponseIdentifier();
+    coupledIdentifier = new coupled_identification_1.CoupledIdentifier();
     qualityPrev;
     contactClock;
     wheelPrev;
@@ -39,7 +39,7 @@ class FlightAudit {
             ground: !!pilot.surface,
             surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
             parking: false,
-            flightQuality: {phases:{},warnings:[],controllerEvidenceVersion:'adaptive-7-nonlinear-1'},
+            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1' },
             fmsExpected: pilot.fms.length,
             verified: false,
             nativeRequested: pilot.flight.managed,
@@ -67,110 +67,181 @@ class FlightAudit {
         r.samples++;
         this.responseIdentifier.observe(t);
         this.coupledIdentifier.observe(t);
-        const quality=r.flightQuality;
-        const clock=t.routeSimTimeSec, air=!p.actual.ground;
-        if(clock!=null && Number.isFinite(clock) && air && (p.recovery?.includes('Observed rapid wind / airspeed loss')||p.recovery?.includes('Observed abnormal approach descent'))){
-          const measured=(v)=>v!=null&&Number.isFinite(v)?v:null;
-          const agl=measured(t.aglFeet),ias=measured(t.indicatedAirspeedKnots),climb=measured(t.verticalSpeedFpm);
-          if(p.stage==='Go-around'&&!quality.disturbanceRecovery)quality.disturbanceRecovery={triggerClock:clock,triggerAglFt:agl,minAglFt:agl,minIasKt:ias,maxClimbFpm:climb,positiveClimbSeconds:0,continuousSeconds:0,continuityBreaks:0,rejoined:false};
-          const m=quality.disturbanceRecovery;
-          if(m&&!m.rejoined){
-            if(p.stage==='Final approach'){m.rejoined=true;this.disturbanceClock=undefined;}
-            else {
-              if(agl!=null)m.minAglFt=Math.min(m.minAglFt??agl,agl);
-              if(ias!=null)m.minIasKt=Math.min(m.minIasKt??ias,ias);
-              if(climb!=null)m.maxClimbFpm=Math.max(m.maxClimbFpm??climb,climb);
-              if(this.disturbanceClock!=null){const step=clock-this.disturbanceClock;if(step>0&&step<=.3&&agl!=null&&ias!=null&&climb!=null){m.continuousSeconds+=step;if(climb>0)m.positiveClimbSeconds+=step;}else if(step!==0)m.continuityBreaks++;}
-              this.disturbanceClock=clock;
+        const quality = r.flightQuality;
+        const clock = t.routeSimTimeSec, air = !p.actual.ground;
+        if (clock != null && Number.isFinite(clock) && air && (p.recovery?.includes('Observed rapid wind / airspeed loss') || p.recovery?.includes('Observed abnormal approach descent'))) {
+            const measured = (v) => v != null && Number.isFinite(v) ? v : null;
+            const agl = measured(t.aglFeet), ias = measured(t.indicatedAirspeedKnots), climb = measured(t.verticalSpeedFpm);
+            if (p.stage === 'Go-around' && !quality.disturbanceRecovery)
+                quality.disturbanceRecovery = { triggerClock: clock, triggerAglFt: agl, minAglFt: agl, minIasKt: ias, maxClimbFpm: climb, positiveClimbSeconds: 0, continuousSeconds: 0, continuityBreaks: 0, rejoined: false };
+            const m = quality.disturbanceRecovery;
+            if (m && !m.rejoined) {
+                if (p.stage === 'Final approach') {
+                    m.rejoined = true;
+                    this.disturbanceClock = undefined;
+                }
+                else {
+                    if (agl != null)
+                        m.minAglFt = Math.min(m.minAglFt ?? agl, agl);
+                    if (ias != null)
+                        m.minIasKt = Math.min(m.minIasKt ?? ias, ias);
+                    if (climb != null)
+                        m.maxClimbFpm = Math.max(m.maxClimbFpm ?? climb, climb);
+                    if (this.disturbanceClock != null) {
+                        const step = clock - this.disturbanceClock;
+                        if (step > 0 && step <= .3 && agl != null && ias != null && climb != null) {
+                            m.continuousSeconds += step;
+                            if (climb > 0)
+                                m.positiveClimbSeconds += step;
+                        }
+                        else if (step !== 0)
+                            m.continuityBreaks++;
+                    }
+                    this.disturbanceClock = clock;
+                }
             }
-          }
-        }else if(quality.disturbanceRecovery&&!quality.disturbanceRecovery.rejoined&&this.disturbanceClock!=null){quality.disturbanceRecovery.continuityBreaks++;this.disturbanceClock=undefined;}
-        if(air&&['Final approach','Flare'].includes(p.stage)&&t.windSpeedKnots!=null&&t.windFromTrueDegrees!=null&&Number.isFinite(t.windSpeedKnots+t.windFromTrueDegrees)&&t.windSpeedKnots>=0){
-          const angle=(t.windFromTrueDegrees-this.pilot.flight.plan.arrival.course)*Math.PI/180;
-          const cross=t.windSpeedKnots*Math.sin(angle),head=t.windSpeedKnots*Math.cos(angle);
-          const m=quality.observedEnvironment??={finalSamples:0,minCrosswindKt:cross,maxCrosswindKt:cross,minHeadwindKt:head,maxHeadwindKt:head,minWeightKg:null,maxWeightKg:null};
-          m.finalSamples++;m.minCrosswindKt=Math.min(m.minCrosswindKt,cross);m.maxCrosswindKt=Math.max(m.maxCrosswindKt,cross);
-          m.minHeadwindKt=Math.min(m.minHeadwindKt,head);m.maxHeadwindKt=Math.max(m.maxHeadwindKt,head);
-          if(t.grossWeightKg!=null&&Number.isFinite(t.grossWeightKg)&&t.grossWeightKg>0){m.minWeightKg=Math.min(m.minWeightKg??t.grossWeightKg,t.grossWeightKg);m.maxWeightKg=Math.max(m.maxWeightKg??t.grossWeightKg,t.grossWeightKg);}
         }
-        if(p.recovery?.startsWith('Sustained bounce'))quality.bounceRecovery=true;
-        const rates=[t.pitchRateDegreesPerSecond,t.rollRateDegreesPerSecond,t.yawRateDegreesPerSecond];
-        const g=t.normalLoadG, axes=[p.inputs.pitch,p.inputs.roll,p.inputs.yaw];
-        const trim=t.elevatorTrimRatio;
-        if(trim!=null && Number.isFinite(trim) && Math.abs(trim)<=1){
-          const m=quality.trim??={samples:0,minRatio:trim,maxRatio:trim,verifiedWrites:0,fault:false};
-          m.samples++;m.minRatio=Math.min(m.minRatio,trim);m.maxRatio=Math.max(m.maxRatio,trim);
-          m.verifiedWrites=Math.max(m.verifiedWrites,t.routeTrimWrites??0);m.fault ||= t.routeTrimState===4;
+        else if (quality.disturbanceRecovery && !quality.disturbanceRecovery.rejoined && this.disturbanceClock != null) {
+            quality.disturbanceRecovery.continuityBreaks++;
+            this.disturbanceClock = undefined;
+        }
+        if (air && ['Final approach', 'Flare'].includes(p.stage) && t.windSpeedKnots != null && t.windFromTrueDegrees != null && Number.isFinite(t.windSpeedKnots + t.windFromTrueDegrees) && t.windSpeedKnots >= 0) {
+            const angle = (t.windFromTrueDegrees - this.pilot.flight.plan.arrival.course) * Math.PI / 180;
+            const cross = t.windSpeedKnots * Math.sin(angle), head = t.windSpeedKnots * Math.cos(angle);
+            const m = quality.observedEnvironment ??= { finalSamples: 0, minCrosswindKt: cross, maxCrosswindKt: cross, minHeadwindKt: head, maxHeadwindKt: head, minWeightKg: null, maxWeightKg: null };
+            m.finalSamples++;
+            m.minCrosswindKt = Math.min(m.minCrosswindKt, cross);
+            m.maxCrosswindKt = Math.max(m.maxCrosswindKt, cross);
+            m.minHeadwindKt = Math.min(m.minHeadwindKt, head);
+            m.maxHeadwindKt = Math.max(m.maxHeadwindKt, head);
+            if (t.grossWeightKg != null && Number.isFinite(t.grossWeightKg) && t.grossWeightKg > 0) {
+                m.minWeightKg = Math.min(m.minWeightKg ?? t.grossWeightKg, t.grossWeightKg);
+                m.maxWeightKg = Math.max(m.maxWeightKg ?? t.grossWeightKg, t.grossWeightKg);
+            }
+        }
+        if (p.recovery?.startsWith('Sustained bounce'))
+            quality.bounceRecovery = true;
+        const rates = [t.pitchRateDegreesPerSecond, t.rollRateDegreesPerSecond, t.yawRateDegreesPerSecond];
+        const g = t.normalLoadG, axes = [p.inputs.pitch, p.inputs.roll, p.inputs.yaw];
+        const trim = t.elevatorTrimRatio;
+        if (trim != null && Number.isFinite(trim) && Math.abs(trim) <= 1) {
+            const m = quality.trim ??= { samples: 0, minRatio: trim, maxRatio: trim, verifiedWrites: 0, fault: false };
+            m.samples++;
+            m.minRatio = Math.min(m.minRatio, trim);
+            m.maxRatio = Math.max(m.maxRatio, trim);
+            m.verifiedWrites = Math.max(m.verifiedWrites, t.routeTrimWrites ?? 0);
+            m.fault ||= t.routeTrimState === 4;
         }
         // Collect contact evidence only near arrival, never during departure or taxi.
-        if(clock!=null && Number.isFinite(clock) && (['Final approach','Flare','Landing bounce'].includes(p.stage)||p.stage.startsWith('Rollout'))){
-          const contact=gearContact(t), prevWheel=this.wheelPrev;
-          if(contact){
-            const m=quality.gearEvidence??={layout:contact.layout,bounces:0,continuityBreaks:0,noseFirst:false};
-            const same=(a,b)=>a.nose===b.nose&&a.left===b.left&&a.right===b.right;
-            if(!same(m.layout,contact.layout)){m.continuityBreaks++;this.wheelPrev=undefined;this.wheelMainClock=undefined;}
-            else {
-              if(prevWheel && same(prevWheel.contact.layout,contact.layout)){
-                const dt=clock-prevWheel.clock, before=prevWheel.contact, main=contact.left||contact.right, oldMain=before.left||before.right;
-                if(dt>0&&dt<=.3){
-                  if(!oldMain&&main){
-                    if(m.mainContactSeconds==null){m.mainContactSeconds=clock;m.bracketMs=dt*1000;}
-                    this.wheelMainClock=clock;
-                    if(contact.nose)m.noseFirst=true;
-                  }
-                  if(!(before.left&&before.right)&&contact.left&&contact.right&&m.bothMainContactSeconds==null)m.bothMainContactSeconds=clock;
-                  if(oldMain&&!main){m.bounces++;this.wheelMainClock=undefined;}
-                  if(!before.nose&&contact.nose){
-                    if(m.noseContactSeconds==null)m.noseContactSeconds=clock;
-                    if(this.wheelMainClock!=null&&main&&!m.noseFirst){
-                      quality.derotationSeconds=clock-this.wheelMainClock;quality.derotationSource='wheel contact';
-                    }else if(!main)m.noseFirst=true;
-                  }
-                }else if(dt!==0){m.continuityBreaks++;this.wheelMainClock=undefined;}
-              }
-              this.wheelPrev={clock,contact};
+        if (clock != null && Number.isFinite(clock) && (['Final approach', 'Flare', 'Landing bounce'].includes(p.stage) || p.stage.startsWith('Rollout'))) {
+            const contact = (0, gear_evidence_1.gearContact)(t), prevWheel = this.wheelPrev;
+            if (contact) {
+                const m = quality.gearEvidence ??= { layout: contact.layout, bounces: 0, continuityBreaks: 0, noseFirst: false };
+                const same = (a, b) => a.nose === b.nose && a.left === b.left && a.right === b.right;
+                if (!same(m.layout, contact.layout)) {
+                    m.continuityBreaks++;
+                    this.wheelPrev = undefined;
+                    this.wheelMainClock = undefined;
+                }
+                else {
+                    if (prevWheel && same(prevWheel.contact.layout, contact.layout)) {
+                        const dt = clock - prevWheel.clock, before = prevWheel.contact, main = contact.left || contact.right, oldMain = before.left || before.right;
+                        if (dt > 0 && dt <= .3) {
+                            if (!oldMain && main) {
+                                if (m.mainContactSeconds == null) {
+                                    m.mainContactSeconds = clock;
+                                    m.bracketMs = dt * 1000;
+                                }
+                                this.wheelMainClock = clock;
+                                if (contact.nose)
+                                    m.noseFirst = true;
+                            }
+                            if (!(before.left && before.right) && contact.left && contact.right && m.bothMainContactSeconds == null)
+                                m.bothMainContactSeconds = clock;
+                            if (oldMain && !main) {
+                                m.bounces++;
+                                this.wheelMainClock = undefined;
+                            }
+                            if (!before.nose && contact.nose) {
+                                if (m.noseContactSeconds == null)
+                                    m.noseContactSeconds = clock;
+                                if (this.wheelMainClock != null && main && !m.noseFirst) {
+                                    quality.derotationSeconds = clock - this.wheelMainClock;
+                                    quality.derotationSource = 'wheel contact';
+                                }
+                                else if (!main)
+                                    m.noseFirst = true;
+                            }
+                        }
+                        else if (dt !== 0) {
+                            m.continuityBreaks++;
+                            this.wheelMainClock = undefined;
+                        }
+                    }
+                    this.wheelPrev = { clock, contact };
+                }
             }
-          }else {if(this.wheelPrev&&quality.gearEvidence)quality.gearEvidence.continuityBreaks++;this.wheelPrev=undefined;this.wheelMainClock=undefined;}
-        }else {this.wheelPrev=undefined;this.wheelMainClock=undefined;}
-        if (clock!=null && Number.isFinite(clock) && rates.every(v=>v!=null && Number.isFinite(v))) {
-          const stage=p.stage.startsWith('Rollout')?'Rollout':p.stage;
-          const m=quality.phases[stage] ??= {samples:0,seconds:0,maxPitchRate:0,maxRollRate:0,maxYawRate:0,maxAngularAcceleration:0,maxNormalG:null,maxNormalJerkGPerSec:null,maxPitchTrackingError:0,maxBankTrackingError:0,maxIasError:0,maxGlideErrorM:null,maxLateralM:null,controlReversals:0,continuityBreaks:0};
-          const rr=rates;
-          const previous=this.qualityPrev;
-          m.samples++;
-          m.maxPitchRate=Math.max(m.maxPitchRate,Math.abs(rr[0]));m.maxRollRate=Math.max(m.maxRollRate,Math.abs(rr[1]));m.maxYawRate=Math.max(m.maxYawRate,Math.abs(rr[2]));
-          m.maxPitchTrackingError=Math.max(m.maxPitchTrackingError,Math.abs(p.targetPitch-(p.actual.pitch??0)));
-          m.maxBankTrackingError=Math.max(m.maxBankTrackingError,Math.abs(p.targetBank-(p.actual.roll??0)));
-          if (air && t.indicatedAirspeedKnots!=null) m.maxIasError=Math.max(m.maxIasError,Math.abs(p.targetKt-t.indicatedAirspeedKnots));
-          if (g!=null && Number.isFinite(g)) m.maxNormalG=Math.max(m.maxNormalG??-Infinity,g);
-          if (stage==='Final approach' || stage==='Flare') {
-            m.maxGlideErrorM=Math.max(m.maxGlideErrorM??0,Math.abs(p.verticalM));
-            m.maxLateralM=Math.max(m.maxLateralM??0,Math.abs(p.lateralM));
-          }
-          if(previous) {
-            const dt=clock-previous.clock;
-            if(dt>0 && dt<=0.3) {
-              if(stage===previous.stage) {
-                m.seconds+=dt;
-                m.maxAngularAcceleration=Math.max(m.maxAngularAcceleration,...rr.map((v,i)=>Math.abs(v-previous.rates[i])/dt));
-                if(g!=null && previous.g!=null && Number.isFinite(g)) m.maxNormalJerkGPerSec=Math.max(m.maxNormalJerkGPerSec??0,Math.abs(g-previous.g)/dt);
-                m.controlReversals+=axes.filter((v,i)=>v*previous.axes[i]<0 && Math.abs(v)>0.04 && Math.abs(previous.axes[i])>0.04).length;
-              }
-              if(previous.air && !air && stage==='Rollout' && !quality.touchdown && previous.sink!=null && Number.isFinite(previous.sink)) {
-                quality.touchdown={pitchDeg:p.actual.pitch??0,bankDeg:p.actual.roll??0,headingErrorDeg:Math.abs(((p.actual.heading??0)-this.pilot.flight.plan.arrival.course+540)%360-180),sinkFpm:previous.sink,normalG:g!=null && Number.isFinite(g)?g:null};
-                this.contactClock=clock;
-              }
-            } else if(dt!==0) m.continuityBreaks++;
-          }
-          if(this.contactClock!=null && quality.derotationSeconds==null && !air && Math.abs(p.actual.pitch??0)<=1.5) {
-            quality.derotationSeconds=clock-this.contactClock;quality.derotationSource='pitch proxy';
-          }
-          if(air && this.contactClock!=null && quality.derotationSeconds==null)this.contactClock=undefined;
-          this.qualityPrev={clock,stage,rates:rr,g:g!=null && Number.isFinite(g)?g:null,axes,air,sink:t.verticalSpeedFpm!=null&&Number.isFinite(t.verticalSpeedFpm)?t.verticalSpeedFpm:null};
-        } else {
-          const phase=quality.phases[p.stage.startsWith('Rollout')?'Rollout':p.stage];
-          if(phase)phase.continuityBreaks++;
-          this.qualityPrev=undefined;
+            else {
+                if (this.wheelPrev && quality.gearEvidence)
+                    quality.gearEvidence.continuityBreaks++;
+                this.wheelPrev = undefined;
+                this.wheelMainClock = undefined;
+            }
+        }
+        else {
+            this.wheelPrev = undefined;
+            this.wheelMainClock = undefined;
+        }
+        if (clock != null && Number.isFinite(clock) && rates.every(v => v != null && Number.isFinite(v))) {
+            const stage = p.stage.startsWith('Rollout') ? 'Rollout' : p.stage;
+            const m = quality.phases[stage] ??= { samples: 0, seconds: 0, maxPitchRate: 0, maxRollRate: 0, maxYawRate: 0, maxAngularAcceleration: 0, maxNormalG: null, maxNormalJerkGPerSec: null, maxPitchTrackingError: 0, maxBankTrackingError: 0, maxIasError: 0, maxGlideErrorM: null, maxLateralM: null, controlReversals: 0, continuityBreaks: 0 };
+            const rr = rates;
+            const previous = this.qualityPrev;
+            m.samples++;
+            m.maxPitchRate = Math.max(m.maxPitchRate, Math.abs(rr[0]));
+            m.maxRollRate = Math.max(m.maxRollRate, Math.abs(rr[1]));
+            m.maxYawRate = Math.max(m.maxYawRate, Math.abs(rr[2]));
+            m.maxPitchTrackingError = Math.max(m.maxPitchTrackingError, Math.abs(p.targetPitch - (p.actual.pitch ?? 0)));
+            m.maxBankTrackingError = Math.max(m.maxBankTrackingError, Math.abs(p.targetBank - (p.actual.roll ?? 0)));
+            if (air && t.indicatedAirspeedKnots != null)
+                m.maxIasError = Math.max(m.maxIasError, Math.abs(p.targetKt - t.indicatedAirspeedKnots));
+            if (g != null && Number.isFinite(g))
+                m.maxNormalG = Math.max(m.maxNormalG ?? -Infinity, g);
+            if (stage === 'Final approach' || stage === 'Flare') {
+                m.maxGlideErrorM = Math.max(m.maxGlideErrorM ?? 0, Math.abs(p.verticalM));
+                m.maxLateralM = Math.max(m.maxLateralM ?? 0, Math.abs(p.lateralM));
+            }
+            if (previous) {
+                const dt = clock - previous.clock;
+                if (dt > 0 && dt <= 0.3) {
+                    if (stage === previous.stage) {
+                        m.seconds += dt;
+                        m.maxAngularAcceleration = Math.max(m.maxAngularAcceleration, ...rr.map((v, i) => Math.abs(v - previous.rates[i]) / dt));
+                        if (g != null && previous.g != null && Number.isFinite(g))
+                            m.maxNormalJerkGPerSec = Math.max(m.maxNormalJerkGPerSec ?? 0, Math.abs(g - previous.g) / dt);
+                        m.controlReversals += axes.filter((v, i) => v * previous.axes[i] < 0 && Math.abs(v) > 0.04 && Math.abs(previous.axes[i]) > 0.04).length;
+                    }
+                    if (previous.air && !air && stage === 'Rollout' && !quality.touchdown && previous.sink != null && Number.isFinite(previous.sink)) {
+                        quality.touchdown = { pitchDeg: p.actual.pitch ?? 0, bankDeg: p.actual.roll ?? 0, headingErrorDeg: Math.abs(((p.actual.heading ?? 0) - this.pilot.flight.plan.arrival.course + 540) % 360 - 180), sinkFpm: previous.sink, normalG: g != null && Number.isFinite(g) ? g : null };
+                        this.contactClock = clock;
+                    }
+                }
+                else if (dt !== 0)
+                    m.continuityBreaks++;
+            }
+            if (this.contactClock != null && quality.derotationSeconds == null && !air && Math.abs(p.actual.pitch ?? 0) <= 1.5) {
+                quality.derotationSeconds = clock - this.contactClock;
+                quality.derotationSource = 'pitch proxy';
+            }
+            if (air && this.contactClock != null && quality.derotationSeconds == null)
+                this.contactClock = undefined;
+            this.qualityPrev = { clock, stage, rates: rr, g: g != null && Number.isFinite(g) ? g : null, axes, air, sink: t.verticalSpeedFpm != null && Number.isFinite(t.verticalSpeedFpm) ? t.verticalSpeedFpm : null };
+        }
+        else {
+            const phase = quality.phases[p.stage.startsWith('Rollout') ? 'Rollout' : p.stage];
+            if (phase)
+                phase.continuityBreaks++;
+            this.qualityPrev = undefined;
         }
         r.maxAckMs = Math.max(r.maxAckMs, now - issued);
         if (p.stage !== this.lastStage) {
@@ -186,7 +257,7 @@ class FlightAudit {
             r.verified = true;
         if (p.releaseReason)
             r.nativeRelease = p.releaseReason;
-        if (['Taxi in','Docking','Verifying parking brake','Parked'].includes(p.stage)) {
+        if (['Taxi in', 'Docking', 'Verifying parking brake', 'Parked'].includes(p.stage)) {
             r.taxiSamples = (r.taxiSamples ?? 0) + 1;
             r.maxTaxiSpeedKt = Math.max(r.maxTaxiSpeedKt ?? 0, t.groundSpeedKnots ?? 0);
             r.arrivalGate = p.gate ?? r.arrivalGate;
@@ -235,19 +306,26 @@ class FlightAudit {
             this.flag('No observed final approach');
         if (!r.stages.some((s) => s.name === 'Takeoff roll'))
             this.flag('No observed takeoff roll');
-        if(r.flightQuality) {
-          const quality=r.flightQuality;
-          quality.responseIdentification=this.responseIdentifier.report();
-          quality.responseIdentification.coupled=this.coupledIdentifier.report();
-          quality.responseIdentification.gainScreening=screenResponse(quality.responseIdentification);
-          quality.landingQualification=qualifyLanding(quality,r.completed);
-          if(!quality.touchdown)quality.warnings.push('No continuous touchdown quality bracket');
-          if(quality.touchdown && Math.abs(quality.touchdown.sinkFpm)>360)quality.warnings.push('Touchdown sink exceeded project target (360 fpm)');
-          if(quality.touchdown && Math.abs(quality.touchdown.bankDeg)>5)quality.warnings.push('Touchdown bank exceeded project target (5 deg)');
-          if(quality.touchdown && quality.derotationSource!=='wheel contact')quality.warnings.push('Independent nose-wheel contact not verified');
-          if(quality.trim?.fault)quality.warnings.push('Trim readback or external trim conflict; trim inhibited');
-          if(quality.gearEvidence?.noseFirst)quality.warnings.push('Nose contact observed before or with first main contact');
-          if(Object.values(quality.phases).some(m=>m.continuityBreaks>0))quality.warnings.push('Quality metrics contain sampling gaps');
+        if (r.flightQuality) {
+            const quality = r.flightQuality;
+            quality.responseIdentification = this.responseIdentifier.report();
+            quality.responseIdentification.coupled = this.coupledIdentifier.report();
+            quality.responseIdentification.gainScreening = (0, gain_screening_1.screenResponse)(quality.responseIdentification);
+            quality.landingQualification = (0, landing_qualification_1.qualifyLanding)(quality, r.completed);
+            if (!quality.touchdown)
+                quality.warnings.push('No continuous touchdown quality bracket');
+            if (quality.touchdown && Math.abs(quality.touchdown.sinkFpm) > 360)
+                quality.warnings.push('Touchdown sink exceeded project target (360 fpm)');
+            if (quality.touchdown && Math.abs(quality.touchdown.bankDeg) > 5)
+                quality.warnings.push('Touchdown bank exceeded project target (5 deg)');
+            if (quality.touchdown && quality.derotationSource !== 'wheel contact')
+                quality.warnings.push('Independent nose-wheel contact not verified');
+            if (quality.trim?.fault)
+                quality.warnings.push('Trim readback or external trim conflict; trim inhibited');
+            if (quality.gearEvidence?.noseFirst)
+                quality.warnings.push('Nose contact observed before or with first main contact');
+            if (Object.values(quality.phases).some(m => m.continuityBreaks > 0))
+                quality.warnings.push('Quality metrics contain sampling gaps');
         }
         return r;
     }

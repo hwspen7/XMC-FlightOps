@@ -15,18 +15,8 @@ export function archiveCrcUpdate(state, text) {
 export function archiveCrcHex(state) { return ((state ^ 0xffffffff) >>> 0).toString(16).padStart(8, '0'); }
 export function playerProfile(sim) {
     const plugin = sim.livePlugin;
-    const status = plugin?.ziboAutomation;
-    const zibo = status != null;
-    if (sim.telemetry.aircraftIcao !== 'B738' || !plugin || plugin.stockB738 === zibo)
-        return {
-            name: 'Laminar or Zibo 737-800', zibo: false,
-            issue: 'Load a Laminar Research or Zibo 737-800 (B738) and check the installed plugin.',
-        };
-    if (!zibo)
-        return { name: 'Laminar Research 737-800', zibo: false, issue: '' };
-    const active = ['CMD A', 'CMD B', 'A/T ARM'].filter((_, i) => status & (1 << i));
-    const issue = !Number.isInteger(status) || status < 0 || status > 7
-        ? 'Waiting for Zibo control data. Check aircraft plugin loading and version.'
-        : active.length ? 'Disengage Zibo ' + active.join(' and ') + ' before starting.' : '';
-    return { name: 'Zibo 737-800', zibo: true, issue };
+    const name = 'Laminar Research 737-800';
+    return { name, issue: sim.telemetry.aircraftIcao === 'B738' && plugin?.stockB738 ? '' :
+            'Load the Laminar Research 737-800 (B738) and check the installed plugin.' };
 }
+export * from './incidents';

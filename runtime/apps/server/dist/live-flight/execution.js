@@ -2,8 +2,8 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.RouteExecution = void 0;
 exports.buildFms = buildFms;
+const guidance_shaping_1 = require("./guidance-shaping");
 const route_1 = require("./route");
-const {exitControl}=require("./guidance-shaping");
 const surface_1 = require("./surface");
 const trajectory_1 = require("./trajectory");
 // Split the most poorly represented segment first. Include vertical error so
@@ -48,6 +48,7 @@ class RouteExecution {
     flight;
     fms;
     surface;
+    cockpitSync;
     ops;
     start;
     driver;
@@ -61,7 +62,7 @@ class RouteExecution {
     chosenExit;
     exitChange;
     exitTime = 0;
-    exitControlState={decel:0,brake:0,throttle:0};
+    exitControlState = { decel: 0, brake: 0, throttle: 0 };
     exitUnavailable = false;
     hadAP = false;
     inbound = false;
@@ -73,10 +74,10 @@ class RouteExecution {
     inputs = (0, route_1.initialInputs)();
     finished = false;
     constructor(flight, fms, surface, cockpitSync = false) {
-        this.cockpitSync = cockpitSync;
         this.flight = flight;
         this.fms = fms;
         this.surface = surface;
+        this.cockpitSync = cockpitSync;
         const r = flight.plan.departure;
         this.start = surface?.outbound
             ? { ...r, ...surface.outbound.nodes[0], course: surface.outbound.heading }
@@ -95,7 +96,7 @@ class RouteExecution {
                 moment: 0,
                 park: false,
                 ground: !!(surface?.outbound || surface?.inbound),
-            ...(cockpitSync ? { mcp: true, headingTrue: this.start.course, verticalFpm: 0 } : {}),
+                ...(cockpitSync ? { mcp: true, headingTrue: this.start.course, verticalFpm: 0 } : {}),
             };
         }
     }
@@ -197,19 +198,21 @@ class RouteExecution {
         this.inputs = { ...f.inputs };
         this.progress = { ...p, elapsed: this.elapsed, guidance: 'Feedback control', fmsCount: this.fms.length };
         if (o?.mcp) {
-          const heading = p.targetCourseTrue ?? target.track;
-          o.headingTrue = ((heading % 360) + 360) % 360;
-          o.knots = clip(Math.round(p.targetKt), 100, 350);
-          o.selected = clip(Math.round((p.targetAltitudeFt ?? target.mslM / 0.3048) / 100) * 100, -1000, 45000);
-          o.verticalFpm = clip(Math.round((p.targetVerticalFpm ?? 0) / 50) * 50, -6000, 6000);
-          if (o.count && !coupled) {
-            // Sequence the verified plan from measured route progress, not elapsed replay time.
-            const next = this.fms.findIndex(fix => fix.distance > p.distanceM + 450);
-            o.index = Math.max(1, next < 1 ? o.count - 1 : next);
-            o.fix = this.fms[o.index];
-          }
+            const heading = p.targetCourseTrue ?? target.track;
+            o.headingTrue = ((heading % 360) + 360) % 360;
+            o.knots = clip(Math.round(p.targetKt), 100, 350);
+            o.selected = clip(Math.round((p.targetAltitudeFt ?? target.mslM / 0.3048) / 100) * 100, -1000, 45000);
+            o.verticalFpm = clip(Math.round((p.targetVerticalFpm ?? 0) / 50) * 50, -6000, 6000);
+            if (o.count && !coupled) {
+                // Sequence the verified plan from measured route progress, not elapsed replay time.
+                const next = this.fms.findIndex(fix => fix.distance > p.distanceM + 450);
+                o.index = Math.max(1, next < 1 ? o.count - 1 : next);
+                o.fix = this.fms[o.index];
+            }
         }
         if (o && f.managed) {
+            if (p.propulsion && p.propulsion !== 'Normal')
+                this.released = 'Propulsion degraded';
             const confirmed = t.routeDirector === 2 &&
                 t.autopilotServosOn === 1 &&
                 t.autothrottleOn === 1 &&
@@ -271,9 +274,11 @@ class RouteExecution {
             if (o.index < 1)
                 o.index = o.count - 1;
             o.fix = this.fms[o.index];
-            if (!o.mcp || o.engage || coupled) o.knots = clip(p.targetKt, 120, 340);
+            if (!o.mcp || o.engage || coupled)
+                o.knots = clip(p.targetKt, 120, 340);
             const next = f.path.sample(p.distanceM + Math.max(10000, p.actual.speedMps * 100));
-            if (!o.mcp || o.engage || coupled) o.selected = clip(Math.round(next.mslM / 0.3048 / 100) * 100, 0, 45000);
+            if (!o.mcp || o.engage || coupled)
+                o.selected = clip(Math.round(next.mslM / 0.3048 / 100) * 100, 0, 45000);
             this.progress.apRequested = o.engage;
             this.progress.releaseReason = this.released || undefined;
             this.progress.guidance =
@@ -289,8 +294,12 @@ class RouteExecution {
                                     ? 'Requesting native AP'
                                     : 'Feedback control';
         }
-        if (p.stage==='Landing bounce') {this.exitControlState={decel:0,brake:0,throttle:0};this.finished=false;return target;}
-        if (this.surface?.inbound && p.stage === 'Rollout') {
+        if (p.stage === 'Landing bounce') {
+            this.exitControlState = { decel: 0, brake: 0, throttle: 0 };
+            this.finished = false;
+            return target;
+        }
+        if (this.surface?.inbound && p.stage === 'Rollout' && (p.propulsion ?? 'Normal') === 'Normal') {
             const a = f.plan.arrival, speed = p.actual.speedMps;
             const station = (0, route_1.offset)(a, p.actual, a.course).along;
             const distanceTo = (leg) => (0, route_1.offset)(a, leg.nodes[0], a.course).along - station;
@@ -312,19 +321,23 @@ class RouteExecution {
                 throw Error('Runway exit tracking timed out.');
             if (!p.actual.ground)
                 throw Error('Runway contact lost during deceleration.');
-            if (gap < -10 || (gap < 22 && speed > 8)) this.exitUnavailable = true;
-      if (this.exitUnavailable) {
-        this.inputs.throttle=0;
-        this.inputs.brakes=1;
-        this.inputs.spoiler=1;
-        this.progress.inputs={...this.inputs};
-        this.progress.stage='Rollout · stopping (no verified exit)';
-        if (speed<0.35) throw Error('No reachable verified runway exit. Aircraft stopped; arrival taxi incomplete.');
-        return target;
-      }
-            const command=exitControl(this.exitControlState,speed,gap,a.length-station,dt,p.actual.ground);
-          this.inputs.brakes=command.brake;this.inputs.throttle=command.throttle;this.inputs.spoiler=command.spoiler;
-          this.progress.inputs = { ...this.inputs };
+            if (gap < -10 || (gap < 22 && speed > 8))
+                this.exitUnavailable = true;
+            if (this.exitUnavailable) {
+                this.inputs.throttle = 0;
+                this.inputs.brakes = 1;
+                this.inputs.spoiler = 1;
+                this.progress.inputs = { ...this.inputs };
+                this.progress.stage = 'Rollout · stopping (no verified exit)';
+                if (speed < 0.35)
+                    throw Error('No reachable verified runway exit. Aircraft stopped; arrival taxi incomplete.');
+                return target;
+            }
+            const command = (0, guidance_shaping_1.exitControl)(this.exitControlState, speed, gap, a.length - station, dt, p.actual.ground);
+            this.inputs.brakes = command.brake;
+            this.inputs.throttle = command.throttle;
+            this.inputs.spoiler = command.spoiler;
+            this.progress.inputs = { ...this.inputs };
             this.progress.stage = 'Rollout · taxi exit';
             if (gap >= -5 && gap < 8 && speed <= 5) {
                 this.inbound = true;
