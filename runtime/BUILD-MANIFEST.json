@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 47305,
-      "crc32": "a5dc1d22"
+      "bytes": 47878,
+      "crc32": "d50224eb"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -319,8 +319,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/coupled-identification.js",
-      "bytes": 6121,
-      "crc32": "e433eddf"
+      "bytes": 7086,
+      "crc32": "e03e7354"
     },
     {
       "path": "apps/server/dist/live-flight/gain-screening.js",
@@ -330,7 +330,7 @@
   ],
   "nativeSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 7 protection interlocks, measured arrival-exit braking and actual flight evidence matrix.",
+  "serverUpdate": "Protocol 7 paired linear and sparse nonlinear observational response models.",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "webSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f"

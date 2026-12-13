@@ -1,15 +1,18 @@
 "use strict";
 Object.defineProperty(exports,"__esModule",{value:true});
-const N=13,O=6;
+const O=6;
 const predictors=['bias','u/50','v/10','w/10','p/10','q/10','r/10','elevator','aileron','rudder','throttle','pitch/10','bank/10'];
+const nonlinearPredictors=[...predictors,'aileron*rudder','elevator*throttle'];
 const outputs=['u_dot','v_dot','w_dot','p_dot','q_dot','r_dot'];
-const stats=()=>({n:0,seconds:0,gram:Array.from({length:N},()=>Array(N).fill(0)),rhs:Array.from({length:O},()=>Array(N).fill(0)),yy:Array(O).fill(0)});
+const stats=(N=13)=>({n:0,seconds:0,gram:Array.from({length:N},()=>Array(N).fill(0)),rhs:Array.from({length:O},()=>Array(N).fill(0)),yy:Array(O).fill(0)});
 function add(s,x,y,dt){
+ const N=x.length;
  s.n++;s.seconds+=dt;
  for(let i=0;i<N;i++)for(let j=0;j<N;j++)s.gram[i][j]+=dt*x[i]*x[j];
  for(let k=0;k<O;k++){s.yy[k]+=dt*y[k]*y[k];for(let i=0;i<N;i++)s.rhs[k][i]+=dt*x[i]*y[k];}
 }
 function solve(s){
+ const N=s.rhs[0].length;
  // Center non-intercept columns before equilibration. This removes the
  // artificial collinearity between nonzero mean airspeed and intercept.
  const mean=s.gram[0].map(x=>x/s.seconds),center=(i,j)=>s.gram[i][j]-s.seconds*mean[i]*mean[j];
@@ -35,12 +38,15 @@ function solve(s){
  return {matrix,minPivot:pivot};
 }
 function error(s,b,k){
+ const N=b.length;
  let e=s.yy[k];for(let i=0;i<N;i++){e-=2*b[i]*s.rhs[k][i];for(let j=0;j<N;j++)e+=b[i]*s.gram[i][j]*b[j];}
  return Math.max(0,e);
 }
 function fit(pair){
  const {train:a,test:v}=pair,result={status:'insufficient',trainSamples:a.n,validationSamples:v.n,trainSeconds:a.seconds,validationSeconds:v.seconds};
  if(a.n<500||v.n<150||a.seconds<25||v.seconds<8)return result;
+ const N=a.rhs[0].length;
+ if(N>13&&(a.n<1500||v.n<400||a.seconds<75||v.seconds<20))return result;
  const solved=solve(a);if(!solved){result.status='ill-conditioned';return result;}
  const {matrix,minPivot}=solved;result.minPivot=minPivot;
  result.validation=matrix.map((b,k)=>{const mean=Array(N).fill(0);mean[0]=a.rhs[k][0]/a.seconds;
@@ -74,11 +80,22 @@ class CoupledIdentifier{
   const y=s.state.map((x,i)=>(x-p.state[i])/dt);if(y.some((x,i)=>Math.abs(x)>(i<3?25:120))){this.rejected++;return;}
   const mid=s.state.map((x,i)=>(x+p.state[i])/2/(i===0?50:10));
   const x=[1,...mid,...s.control.map((x,i)=>(x+p.control[i])/2),...s.attitude.map((x,i)=>(x+p.attitude[i])/20)];
-  let pair=this.bins.get(s.regime);if(!pair){pair={train:stats(),test:stats()};this.bins.set(s.regime,pair);}
-  add(block%4===3?pair.test:pair.train,x,y,dt);this.accepted++;
+  let pair=this.bins.get(s.regime);if(!pair){pair={train:stats(),test:stats(),nonlinearTrain:stats(nonlinearPredictors.length),nonlinearTest:stats(nonlinearPredictors.length)};this.bins.set(s.regime,pair);}
+  add(block%4===3?pair.test:pair.train,x,y,dt);
+  const z=[...x,x[8]*x[9],x[7]*x[10]];
+  add(block%4===3?pair.nonlinearTest:pair.nonlinearTrain,z,y,dt);this.accepted++;
  }
  report(){
-  const regimes={};for(const [name,p] of this.bins)regimes[name]=fit(p);
+  const regimes={};for(const [name,p] of this.bins){
+   const linear=fit(p),nonlinear=fit({train:p.nonlinearTrain,test:p.nonlinearTest});
+   let preferred='unverified';
+   if(linear.status==='observed-fit')preferred='linear';
+   if(nonlinear.status==='observed-fit'&&linear.status==='observed-fit'){
+    const a=linear.validation,b=nonlinear.validation;
+    if(b.every((v,i)=>v.rmse<=a[i].rmse*1.05+1e-8)&&b.reduce((v,x,i)=>v+x.rmse/Math.max(a[i].rmse,1e-6),0)/6<.9)preferred='nonlinear';
+   }
+   regimes[name]={...linear,nonlinear:{...nonlinear,predictors:nonlinearPredictors},preferred};
+  }
   return {method:'local six-state observational derivative; air-relative body velocities and body rates; centered scaled regression; blocked validation',predictors,outputs,acceptedPairs:this.accepted,rejectedSamples:this.rejected,continuityBreaks:this.breaks,regimes};
  }
 }
