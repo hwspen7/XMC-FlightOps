@@ -31,3 +31,33 @@ describe('Independent simulator performance calibration',()=>{
   expect(calibratePerformance([bad,report(2),report(3)],[report(4),report(5)]).thrust.status).toBe('insufficient');
  });
 });
+
+function runwayReport(id:number,i:number,code=2,error=0):FlightEvidence{
+ const massKg=60000+(i&1)*10000,density=.9+((i>>1)&1)*.3,headwindKt=-5+((i>>2)&1)*15,startSpeedMps=65+((i>>3)&1)*10;
+ const base={massKg,density,headwindKt,regionFrictionCode:code,runwayLengthM:4000,startClock:1,endClock:45};
+ const takeoff={...base,startSpeedMps:0,endSpeedMps:75,distanceM:1000+(massKg-60000)*.03+(1.2-density)*1000-headwindKt*15+error};
+ const landing={...base,startSpeedMps,endSpeedMps:4,distanceM:700+(massKg-60000)*.02+(1.2-density)*500-headwindKt*8+(startSpeedMps-65)*20+error};
+ return {session:id,playerModel:'Laminar Research 737-800',completed:true,stopConfirmed:true,gaps:[],flightQuality:{runwayPerformance:{takeoff,landing,continuityBreaks:0,rejected:0}}} as FlightEvidence;
+}
+describe('Independent runway performance calibration',()=>{
+ const train=()=>Array.from({length:16},(_,i)=>runwayReport(100+i,i));
+ const holdout=(error=0,code=2)=>Array.from({length:16},(_,i)=>runwayReport(200+i,i,code,error));
+ it('validates independent takeoff and landing distance models for the observed surface condition',()=>{
+  const m=calibratePerformance(train(),holdout());
+  expect(m.runway['takeoff/2'].status).toBe('validated');
+  expect(m.runway['landing/2'].status).toBe('validated');
+  expect(predictPerformance(m.runway['takeoff/2'],[65000,1.05,2.5])).toBeCloseTo(1262.5,6);
+  expect(predictPerformance(m.runway['landing/2'],[65000,1.05,2.5,70])).toBeCloseTo(955,6);
+  expect(predictPerformance(m.runway['landing/2'],[85000,1.05,2.5,70])).toBeNull();
+ });
+ it('rejects inaccurate held-out runway predictions',()=>{
+  const m=calibratePerformance(train(),holdout(500));
+  expect(m.runway['takeoff/2'].status).toBe('rejected');
+  expect(m.runway['landing/2'].status).toBe('rejected');
+ });
+ it('does not transfer runway performance to an unseen surface condition',()=>{
+  const m=calibratePerformance(train(),holdout(0,3));
+  expect(m.runway['takeoff/2'].status).toBe('insufficient');
+  expect(m.runway['landing/3'].status).toBe('insufficient');
+ });
+});
