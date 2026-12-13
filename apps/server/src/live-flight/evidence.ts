@@ -230,6 +230,7 @@ export class FlightAudit {
     if (!r.stages.some((s) => s.name === 'Takeoff roll')) this.flag('No observed takeoff roll');
     if(r.flightQuality) {
       const quality=r.flightQuality;
+    quality.landingControlRevision='flare-response-2';
       quality.responseIdentification=this.responseIdentifier.report();
       quality.responseIdentification.coupled=this.coupledIdentifier.report();
       quality.responseIdentification.gainScreening=screenResponse(quality.responseIdentification);

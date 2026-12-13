@@ -68,6 +68,7 @@ class FlightAudit {
         this.responseIdentifier.observe(t);
         this.coupledIdentifier.observe(t);
         const quality = r.flightQuality;
+        quality.landingControlRevision='flare-response-2';
         const clock = t.routeSimTimeSec, air = !p.actual.ground;
         if(clock!=null&&Number.isFinite(clock)&&p.aircraftHealth){
           const health=p.aircraftHealth;

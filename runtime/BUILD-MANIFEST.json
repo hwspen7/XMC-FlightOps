@@ -4,7 +4,7 @@
   "webSourceCommit": "7ed8a7d7184498e40764004d3fc2500a1f6954d3",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
-  "serverUpdate": "Independent simulator mission planning and configuration readback with measured fuel coverage.",
+  "serverUpdate": "Flare-response-2 and pre-contact landing-quality regression gate.",
   "files": [
     {
       "path": "Flight-Engineering.md",
@@ -38,8 +38,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 60064,
-      "crc32": "7850129f"
+      "bytes": 60858,
+      "crc32": "18ce86e4"
     },
     {
       "path": "README.md",
@@ -127,8 +127,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 19943,
-      "crc32": "52ff4155"
+      "bytes": 20002,
+      "crc32": "cde7b447"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
@@ -208,8 +208,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 48860,
-      "crc32": "cc935b3e"
+      "bytes": 48867,
+      "crc32": "45280910"
     },
     {
       "path": "apps/server/dist/live-flight/session.js",

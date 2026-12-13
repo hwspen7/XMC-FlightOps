@@ -574,7 +574,7 @@ export class RoutePilot {
     const missed = this.circuit > 0 && this.circuit < 6;
     if (this.touchdown && (arr.along > arrival.length || Math.abs(arr.lateral) > arrival.width * 0.5))
       throw Error('Rollout left runway limits.');
-    const flareEntry=clamp(9+Math.max(0,-p.climbMps)*1.4,12,19);
+    const flareEntry=clamp(12+Math.max(0,-p.climbMps)*1.4,12,28);
     if(this.final && !this.touchdown && !this.flare && agl<flareEntry && dist<350){
       this.flare=true;this.flareHeight=Math.max(agl,1);this.flareThrust=this.inputs.throttle;this.flareElapsed=0;
       this.flareEntrySink=clamp(this.verticalDemand.value,-7,-1.2);
@@ -723,18 +723,18 @@ export class RoutePilot {
     if (missed && this.circuit === 1 && agl < 350) pitch = clamp(10 + (ias - reference - 10) * 0.1, 6, 14);
     if (departureRoll) pitch = ias >= rotation ? 10 : 0;
     if(this.flare && !this.touchdown){
-      const blend=flareBlend(agl,this.flareHeight);
-      const sink=(1-blend)*this.flareEntrySink+blend*(-.85);
+      // Shape the sink target once; do not attenuate the corrective pitch a second time.
+      const sink=-.85+(this.flareEntrySink+.85)*Math.pow(Math.max(0,agl/this.flareHeight),3);
       vs=sink; // Report the actual blended flare vertical demand.
       const gamma=Math.atan2(p.climbMps,Math.max(50,gs))/rad;
       const aoa=clamp(t.angleOfAttackDegrees??p.pitch!-gamma,1,8);
-      const flarePitch=clamp(aoa+Math.atan2(sink,Math.max(50,gs))/rad+.65*(sink-p.climbMps),.5,8);
-      pitch=(1-blend)*pitch+blend*flarePitch;
+      const flarePitch=clamp(aoa+Math.atan2(sink,Math.max(50,gs))/rad+1.4*(sink-p.climbMps),.5,8);
+      pitch=flarePitch;
     }
     if(this.touchdown)pitch=!p.ground?this.contactPitch:this.noseContactLatched?0:this.contactPitch*(1-flareBlend(Math.max(0,4-this.contactElapsed),4));
     if(degraded&&!departureRoll&&!this.touchdown&&!this.flare)pitch=Math.min(pitch,glide?pitchBase:clamp(7+(ias-targetKt)*.18,-4,11));
     if(departureRoll && ias<rotation)this.pitchDemand={value:0,rate:0};
-    else pitch=smoothTarget(this.pitchDemand,pitch,dt,this.touchdown?2.5:this.flare?4:7,20,.25);
+    else pitch=smoothTarget(this.pitchDemand,pitch,dt,this.touchdown?2.5:this.flare?5:7,20,.25);
     const pitchError = pitch - p.pitch!;
     if (!managed && this.airborne && !this.touchdown && !this.flare && envelope.high===0 && energy.low===0)
       this.pitchBias = clamp(this.pitchBias + (Math.abs(this.inputs.pitch)<.70?pitchError:0)*dt*.007, -0.38, 0.38);

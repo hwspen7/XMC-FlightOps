@@ -142,6 +142,11 @@ function fly(wind: number,loss=0,independent=false) {
       vs += dt * ((v + wind) * Math.sin(((theta - 3) * Math.PI) / 180) - vs) * 0.8;
       alt += dt * vs;
       if (alt <= 0) {
+        // Assert the airborne plant state before contact resets vertical velocity.
+        expect(vs * 60 / 0.3048).toBeGreaterThanOrEqual(-360);
+        expect(vs * 60 / 0.3048).toBeLessThanOrEqual(0);
+        expect(theta).toBeGreaterThanOrEqual(0);
+        expect(theta).toBeLessThanOrEqual(8);
         touch = x;
         alt = 0;
         vs = 0;
