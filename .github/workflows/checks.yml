@@ -2,7 +2,7 @@ name: Quality Checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/live-flight]
   pull_request:
 
 jobs:
@@ -28,6 +28,8 @@ jobs:
         run: pnpm build
       - name: Test
         run: pnpm test
+      - name: Verify published feedback runtime
+        run: node --test scripts/check-physics-feedback.cjs
 
   native-core:
     name: Native core (${{ matrix.os }})
@@ -44,8 +46,8 @@ jobs:
         run: cmake -S native/xplane-plugin -B build/native -A x64
       - name: Configure Unix native tests
         if: runner.os != 'Windows'
-        run: cmake -S native/xplane-plugin -B build/native -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S native/xplane-plugin -B build/native -DCMAKE_BUILD_TYPE=Debug
       - name: Build native tests
-        run: cmake --build build/native --config Release
+        run: cmake --build build/native --config Debug
       - name: Run native tests
-        run: ctest --test-dir build/native -C Release --output-on-failure
+        run: ctest --test-dir build/native -C Debug --output-on-failure

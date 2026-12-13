@@ -105,24 +105,29 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     if (cmd.operation != Operation::Live || f.issued+1500 < utc || f.issued > utc+1500) return;
     if (active()) {
         if (f.session != frame_.session || f.issued <= frame_.issued) return;
+        if (frame_.physics && !placing_ && now-received_>std::chrono::milliseconds(500)) return fail(7);
+        if (frame_.physics && f.issued+450<utc) return;
         if (armed || !compatible(f) || f.physics!=frame_.physics || (f.physics && (f.initialize!=frame_.initialize ||
             f.ops.enabled!=frame_.ops.enabled || f.ops.count!=frame_.ops.count || f.ops.ground!=frame_.ops.ground ||
-            f.lat!=frame_.lat || f.lon!=frame_.lon || f.track!=frame_.track)) || f.cockpit!=frame_.cockpit || f.weather!=frame_.weather || f.pose!=frame_.pose) return stop(true);
+            f.lat!=frame_.lat || f.lon!=frame_.lon || f.track!=frame_.track)) || f.cockpit!=frame_.cockpit || f.weather!=frame_.weather || f.pose!=frame_.pose) return fail(12);
         frame_ = f;
         received_ = now;
         return;
     }
     if (f.session <= frame_.session || f.session+2000 < utc) return;
+    if (f.physics && f.issued+450<utc) return;
     frame_ = f;
+    applied_=0; fault_=10;
     failed_ = true;
     player_=player();
     if (player_.path.empty() || !compatible(f) || (player_.zibo && automation())) return;
     if (armed || (f.weather && !weather_.available()) || !available_ || XPLMGetDatai(paused_) || override_value()!=0) return;
     last_tick_ = grace_ = started_ = received_ = now;
     failed_ = false;
+    fault_=0;
     placing_ = true;
     if (f.physics) {
-        if (!route_.initialize(f,player_.path)) { placing_=false; failed_=true; }
+        if (!route_.initialize(f,player_.path)) { placing_=false; failed_=true; fault_=11; }
         return;
     }
     if (!near_target()) {
@@ -134,7 +139,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
 std::string LiveFlight::operations() const {
     const bool active=physics();
     const int flags=(override_value()==0?1:0) | route_.checks();
-    return route_.telemetry(active,player().zibo)+"|routeChecks="+std::to_string(flags)+
+    return route_.telemetry(active,player().zibo)+"|routeChecks="+std::to_string(flags)+"|routeFault="+std::to_string(fault_)+
         (active && clearance_!=-9999?"|routeClearance="+std::to_string(clearance_):"");
 }
 
@@ -167,27 +172,30 @@ void LiveFlight::tick(Clock::time_point now) {
     const auto current=player();
     // Initialization may unload the ACF temporarily. Never actuate a
     // replacement aircraft, even if both report the same ICAO type.
-    if (current!=player_ && !(placing_ && frame_.initialize && current.path.empty())) return stop(true);
+    if (current!=player_ && !(placing_ && frame_.initialize && current.path.empty())) return fail(1);
     const auto flags=current.zibo ? automation() : 0;
-    if (flags && !(placing_ && frame_.initialize && flags==8)) return stop(true);
+    if (flags && !(placing_ && frame_.initialize && flags==8)) return fail(1);
     if (frame_.physics) {
         // This branch must never reach pose application or path ownership.
-        if (override_value()!=0) return stop(true);
+        if (override_value()!=0) return fail(2);
         if (placing_) {
-            if (now-started_>seconds(180)) return stop(true);
+            if (now-started_>seconds(180)) return fail(3);
             if (now-last_tick_>seconds(1)) grace_=now+seconds(2);
             last_tick_=now;
-            if (now-received_>seconds(3) && now>grace_) return stop(true);
+            if (now-received_>seconds(3) && now>grace_) return fail(4);
             const double north=XPLMGetDatad(latitude_)-frame_.lat;
             const double east=std::remainder(XPLMGetDatad(longitude_)-frame_.lon,360.)*std::cos(rad*frame_.lat);
             if (current!=player_ || flags || XPLMGetDatai(paused_) || now-received_>milliseconds(350) ||
                 std::hypot(north,east)>(frame_.ops.ground ? 8./111195. : .004) || !route_.aligned(frame_)) return;
-            if (!route_.acquire()) return stop(true);
+            if (!route_.acquire()) return fail(5);
             owned_=true;
             placing_=false;
         }
-        if (XPLMGetDatai(paused_) || now-received_>milliseconds(500) ||
-            !weather_.apply(frame_,now) || !route_.apply(frame_,now)) return stop(true);
+        if (XPLMGetDatai(paused_)) return fail(6);
+        if (now-received_>milliseconds(500)) return fail(7);
+        if (!weather_.apply(frame_,now)) return fail(8);
+        if (!route_.apply(frame_,now)) return fail(9);
+        applied_=frame_.issued;
         sample_terrain(now);
         return;
     }
@@ -210,6 +218,7 @@ void LiveFlight::tick(Clock::time_point now) {
     }
     if (now-received_ > milliseconds(1250) || override_value()!=1 ||
         !weather_.apply(frame_,now) || !apply(duration<double>(now-received_).count())) stop(true);
+    else applied_=frame_.issued;
 }
 bool LiveFlight::apply(double dt) {
     // Propagate only between bridge packets. Resolve both points in the
@@ -270,7 +279,9 @@ void LiveFlight::stop(bool failed) {
         XPLMSetDatavi(path_,&zero,0,1);
     }
     placing_ = owned_ = false;
+    applied_=0;
     failed_ = failed;
+    if (!failed) fault_=0;
 }
 std::string LiveFlight::telemetry() const {
     const char* state = !available_ ? "unsupported" : owned_ ? "tracking" : placing_ ? "placing" :

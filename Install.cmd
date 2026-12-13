@@ -6,8 +6,8 @@ if errorlevel 1 (
   echo Node.js 24 or newer is required.
   exit /b 1
 )
-if "%~2"=="" if not exist "runtime\plugin\BUILD-REVISION.txt" (
-  echo The tracked Windows plugin predates the Zibo Laminar Research path fix.
+if "%~2"=="" if not exist "runtime\plugin\FEEDBACK-PROTOCOL.txt" (
+  echo The tracked Windows plugin predates the physics feedback protocol 2 update.
   echo Use a published updated runtime or pass a freshly built plugin as argument 2.
   exit /b 1
 )

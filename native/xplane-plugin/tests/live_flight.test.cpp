@@ -251,11 +251,17 @@ int main(int argc,char** argv){
     assert(f.physics() && f.applied_at()==100000 && initializations==1);
     assert(values["sim/operation/override/override_joystick_pitch"]==1 && !path);
     launch.live.issued+=50; launch.live.pilot.throttle=.9;launch.live.pilot.pitch=.25;
-    f.accept(launch,false,100050,now+50ms);f.tick(now+50ms);
+    f.accept(launch,false,100050,now+50ms);
+    assert(f.applied_at()==100000); // receipt alone is not application
+    f.tick(now+50ms);
+    assert(f.applied_at()==100050);
     assert(values["sim/joystick/yoke_pitch_ratio"]==.25 && initializations==1);
     assert(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]>.89);
-    f.tick(now+600ms);
+    // A fresh datagram after the independent watchdog deadline cannot revive the run.
+    launch.live.issued=100600;
+    f.accept(launch,false,100600,now+600ms);f.tick(now+600ms);
     assert(!f.active() && paused && !values["sim/operation/override/override_joystick_pitch"]);
+    assert(f.operations().find("|routeFault=7")!=std::string::npos && f.applied_at()==0);
     assert(path_sets==prior && writes==prior_writes && prior_loads==loads && !path);
     paused=0;launch.live.session=launch.live.issued=101000;launch.live.pilot.throttle=0;launch.live.pilot.pitch=0;
     values["sim/operation/override/override_toe_brakes"]=1;
