@@ -1,9 +1,9 @@
 @echo off
 setlocal
 cd /d "%~dp0runtime"
-findstr /x /c:"6" "plugin\FEEDBACK-PROTOCOL.txt" >nul 2>&1
+findstr /x /c:"7" "plugin\FEEDBACK-PROTOCOL.txt" >nul 2>&1
 if errorlevel 1 (
-  echo Matching protocol 6 runtime is required. Pull the published runtime and run Install.cmd.
+  echo Matching protocol 7 runtime is required. Pull the published runtime and run Install.cmd.
   exit /b 1
 )
 node -e "process.exit(Number(process.versions.node.split('.')[0])>=24 ? 0 : 1)" >nul 2>&1

@@ -125,3 +125,9 @@ test('bounded energy priority and decrab feedforward',()=>{
  assert.equal(crosswindBlend(100,0,90,1),-2.5);
  assert.equal(crosswindBlend(100,0,90,0),0);
 });
+
+test('trim telemetry is bounded and validated',()=>{
+ const token='TestToken123456789',prefix='XMT1|'+token+'|armed=0|';
+ assert.equal(parseNativeTelemetry(Buffer.from(prefix+'routeTrimReady=1|routeTrimState=2|routeTrimWrites=30'),token).values.routeTrimWrites,30);
+ for(const x of ['routeTrimReady=2','routeTrimState=5','routeTrimWrites=-1','routeTrimWrites=1.5'])assert.equal(parseNativeTelemetry(Buffer.from(prefix+x),token),null);
+});

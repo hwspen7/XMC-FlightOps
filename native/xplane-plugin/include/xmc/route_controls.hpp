@@ -1,5 +1,6 @@
 #pragma once
 #include "xmc/flight_management.hpp"
+#include "xmc/trim_controller.hpp"
 #include "XPLMDataAccess.h"
 #include "XPLMUtilities.h"
 #include <algorithm>
@@ -51,6 +52,26 @@ class RouteControls {
     }};
     XPLMDataRef servos_{},autothrottle_{},global_{},power_{},ground_{},speed_{},heading_{};
     FlightManagement flight_;
+    TrimController trim_;
+    Input trim_ref_{"sim/cockpit2/controls/elevator_trim"};
+    std::array<XPLMDataRef,7> trim_sensors_{};
+    bool trim_ready_{};
+    void update_trim(const LiveFrame& f,bool ground){
+        if(!trim_ready_)return;
+        const bool owns=f.ops.mcp && !f.ops.engage && !flight_.coupled() && ownsAll() &&
+            !XPLMGetDatai(servos_) && !XPLMGetDatai(autothrottle_);
+        std::array<double,7> s{};
+        for(unsigned i=0;i<s.size();i++)s[i]=XPLMGetDataf(trim_sensors_[i]);
+        const bool finite=std::all_of(s.begin(),s.end(),[](double x){return std::isfinite(x);});
+        const auto& p=f.pilot;
+        const bool eligible=finite && !ground && s[1]>500 && s[2]>170 && s[2]<330 &&
+            std::abs(s[3])<1.2 && std::abs(s[4])<12 && std::abs(s[5])<12 && s[6]<0.03 &&
+            p.gear==0 && p.flap==0 && p.spoiler==0 && std::abs(p.roll)<0.20 && p.throttle>0.1 && p.throttle<0.95;
+        if(const auto next=trim_.step(s[0],owns,eligible,XPLMGetDataf(trim_ref_.ref),p.pitch)){
+            XPLMSetDataf(trim_ref_.ref,float(*next));
+            trim_.acknowledge(*next,XPLMGetDataf(trim_ref_.ref));
+        }
+    }
     void free_axes() {
         while(owned_) {
             auto ref=overrides_[--owned_].ref;
@@ -74,6 +95,14 @@ public:
         for (auto& c:overrides_) if (!c.resolve()) ready_=false;
         for (auto& c:inputs_) if (!c.resolve()) ready_=false;
         for (auto& c:lights_) c.resolve();
+        const char* names[]={"sim/time/total_flight_time_sec","sim/flightmodel/position/y_agl",
+            "sim/flightmodel/position/indicated_airspeed","sim/flightmodel/position/Q",
+            "sim/flightmodel/position/phi","sim/flightmodel/position/theta","sim/cockpit2/controls/flap_system_deploy_ratio"};
+        trim_ready_=trim_ref_.resolve();
+        for(unsigned i=0;i<trim_sensors_.size();i++){
+            trim_sensors_[i]=XPLMFindDataRef(names[i]);
+            if(!trim_sensors_[i] || !(XPLMGetDataRefTypes(trim_sensors_[i])&xplmType_Float))trim_ready_=false;
+        }
     }
     bool ownsAll() const {
         if(!ready_ || owned_!=overrides_.size())return false;
@@ -86,7 +115,10 @@ public:
             (ownsAll()?8:0) | ((!owned_ && clear())?16:0);
     }
     std::string telemetry(bool active,bool zibo) const {
-        return flight_.telemetry(active,zibo,autothrottle_ && XPLMGetDatai(autothrottle_));
+        return flight_.telemetry(active,zibo,autothrottle_ && XPLMGetDatai(autothrottle_))+
+          "|routeTrimReady="+std::to_string(!zibo&&trim_ready_?1:0)+
+          "|routeTrimState="+std::to_string(active&&!zibo?trim_.state():0)+
+          "|routeTrimWrites="+std::to_string(trim_.writes());
     }
     int capability() const { return ready_ ? (init_?2:1) : 0; }
     bool clear() const {
@@ -97,6 +129,7 @@ public:
         return true;
     }
     bool initialize(const LiveFrame& f,const std::string& aircraft) {
+        trim_.reset();
         if(!flight_.begin(f.ops))return false;
         const auto& p=f.pilot;
         if (!clear() || !p.gear || p.throttle!=0 || p.brakes!=1 || p.roll!=0 ||
@@ -163,6 +196,7 @@ public:
                             ground?p.spoiler:std::min(.5,p.spoiler)};
         for (unsigned i=flight_.coupled()?7:0;i<std::size(values);i++) XPLMSetDataf(inputs_[i].ref,float(values[i]));
         XPLMSetDatai(inputs_[9].ref,ground?1:int(p.gear));
+        update_trim(f,ground);
         for (unsigned i=0;i<lights_.size();i++)
             if (lights_[i].ref) XPLMSetDatai(lights_[i].ref,(int(p.lights)>>i)&1);
         return true;

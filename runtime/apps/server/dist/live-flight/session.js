@@ -193,8 +193,8 @@ class LiveSession {
         const t = sim.telemetry;
         if (!t.routeCapability || !sim.livePlugin?.replay)
             return 'Install the physics flight plugin.';
-        if (t.routeChecks == null || t.routeHold == null || t.routeClockReady !== 1 || t.routeSimTimeSec == null || (t.routeSceneryStatus == null && !(0, shared_1.playerProfile)(sim).zibo))
-            return 'Install the matching physics feedback protocol 6 plugin (clock lock required).';
+        if (t.routeChecks == null || t.routeHold == null || t.routeClockReady !== 1 || t.routeSimTimeSec == null || ((t.routeSceneryStatus == null || t.routeTrimReady == null) && !(0, shared_1.playerProfile)(sim).zibo))
+            return 'Install the matching physics feedback protocol 7 plugin (clock lock required).';
         if ((t.routeChecks & 25) !== 17)
             return 'Clear path and input overrides before starting.';
         const initialize = request.initialize === true;
@@ -206,7 +206,7 @@ class LiveSession {
           fms = request.fms === true || (stock && request.fms !== false && !!leg.info.fms?.length),
           features = t.routeFeatures ?? 0;
         const cockpitSync = stock && t.routeMcpReady === 1;
-        if (stock && !cockpitSync) return 'Install the matching protocol 6 MCP interface for the Laminar 737-800.';
+        if (stock && !cockpitSync) return 'Install the matching protocol 7 MCP interface for the Laminar 737-800.';
         if ((0, shared_1.playerProfile)(sim).zibo && (fms || native))
             return 'Zibo uses feedback flight only. Disable stock FMS loading and native autopilot.';
         const surface = leg.info.surfaceOptions ?? leg.info.surface;

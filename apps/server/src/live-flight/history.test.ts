@@ -242,6 +242,7 @@ describe('Historical replay', () => {
       routeMcpReady: 1,
       routeSceneryStatus: 1,
       routeEnvironmentReady: 1,
+      routeTrimReady: 1,
       routeClockReady: 1,
       routeSimRateSet: 1,
       routeGroundRateSet: 1,

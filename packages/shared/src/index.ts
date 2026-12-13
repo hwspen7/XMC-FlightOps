@@ -66,6 +66,9 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   routeSimRateSet?: number | null;
   routeGroundRateSet?: number | null;
   routeSimTimeSec?: number | null;
+  routeTrimReady?: number | null;
+  routeTrimState?: number | null;
+  routeTrimWrites?: number | null;
   routeEnvironmentReady?: number | null;
   routeEnvironmentSet?: number | null;
   routeSceneryStatus?: number | null;

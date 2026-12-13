@@ -120,8 +120,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
-      "bytes": 34625,
-      "crc32": "130e95a1"
+      "bytes": 34655,
+      "crc32": "c95930b3"
     },
     {
       "path": "apps/server/dist/live-flight/source.js",
@@ -160,8 +160,8 @@
     },
     {
       "path": "apps/server/dist/native/native-protocol.js",
-      "bytes": 18115,
-      "crc32": "003d1c9d"
+      "bytes": 18532,
+      "crc32": "03739482"
     },
     {
       "path": "apps/server/dist/transport/control-phase.js",
@@ -300,8 +300,8 @@
   ],
   "nativeSourceCommit": "8a4702109b17c29f5ad9c1200d32c41dfabae28f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Adaptive flight quality, energy priority, decrab feedforward and per-stage evidence; protocol 6 unchanged.",
-  "requiredFeedbackProtocol": 6,
+  "serverUpdate": "Protocol 7 native guarded pitch trim unloading and validated trim diagnostics.",
+  "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 6,
   "webSourceCommit": "8a4702109b17c29f5ad9c1200d32c41dfabae28f"
 }

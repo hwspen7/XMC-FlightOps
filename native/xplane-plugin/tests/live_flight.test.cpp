@@ -153,6 +153,24 @@ int replay_stream(){
 }
 int main(int argc,char** argv){
     if(argc==2 && std::string(argv[1])=="--route-stream")return replay_stream();
+    // Check the actual native trim algorithm, including dwell, readback and authority.
+    {
+        TrimController trim;
+        double actual=0.15,clock=0;
+        for(int i=0;i<49;i++){clock+=.1;assert(!trim.step(clock,true,true,actual,.25));}
+        for(int i=0;i<200;i++){clock+=.1;if(auto next=trim.step(clock,true,true,actual,.25)){
+            assert(*next>=actual && *next-actual<=.000301);actual=*next;trim.acknowledge(*next,actual);
+        }}
+        assert(actual>.16 && actual<=.27 && trim.writes()>0);
+        auto count=trim.writes();clock+=.1;assert(!trim.step(clock,true,false,actual,.25));
+        for(int i=0;i<60;i++){clock+=.1;assert(!trim.step(clock,false,true,actual,.25));}
+        assert(trim.writes()==count);
+        for(int i=0;i<70;i++){clock+=.1;if(auto next=trim.step(clock,true,true,actual,-.25)){
+            assert(*next<=actual);trim.acknowledge(*next,actual+.02);break;
+        }}
+        assert(trim.state()==4);
+        clock+=.1;assert(!trim.step(clock,true,true,actual,.25));
+    }
     const std::string token="A_ValidPrivateToken123";
     auto parse=[&](std::string s){return parse_command("XMC1|"+token+"|"+s,token);};
     const auto packet="LIVE|10000|10000|0|0|9000|230|5|90";
