@@ -32,6 +32,8 @@ export class AircraftMonitor{
  private cabinLatched=false;
  private lastMass?:number;
  private fuelStart?:number;
+ private fuelEmptyLatched=false;
+ private fuelRecoverySeconds=0;
  private gearReadback=readback();
  private flapReadback=readback();
  private flowBurn=0;
@@ -65,7 +67,12 @@ export class AircraftMonitor{
   if(massValid)this.lastMass=measuredMass;
   const mass=this.lastMass??65000;
   const massSource:AircraftPerformance['massSource']=massValid?'measured':this.lastMass!==undefined?'last-valid':'nominal';
-  const fuel=valid(t.fuelWeightKg,0,30000)&&(!massValid||t.fuelWeightKg<=mass-35000)?t.fuelWeightKg:null;
+  // Cross-check against the last accepted mass, not a rejected discontinuous sample.
+  const fuel=valid(t.fuelWeightKg,0,30000)&&(massSource==='nominal'||t.fuelWeightKg<=mass-35000)?t.fuelWeightKg:null;
+  // A confirmed empty tank observation cannot be cleared by unavailable telemetry.
+  if(fuel===0){this.fuelEmptyLatched=true;this.fuelRecoverySeconds=0;}
+  else if(fuel!==null&&fuel>0&&step>0){this.fuelRecoverySeconds+=step;if(this.fuelRecoverySeconds>=2)this.fuelEmptyLatched=false;}
+  else this.fuelRecoverySeconds=0;
   if(fuel!==null&&this.fuelStart===undefined)this.fuelStart=fuel;
   const flow=valid(t.fuelFlowLeftKgS,0,5)&&valid(t.fuelFlowRightKgS,0,5)?t.fuelFlowLeftKgS+t.fuelFlowRightKgS:null;
   if(step>0&&flow!==null&&this.lastFlow!==undefined){this.flowBurn+=(flow+this.lastFlow)*.5*step;this.flowSeconds+=step;}
@@ -79,7 +86,7 @@ export class AircraftMonitor{
   if(this.bus.latched)flags.push('Low measured electrical bus');
   if(this.hyd1.latched&&this.hyd2.latched)flags.push('Both hydraulic indications low');
   if(this.cabinLatched)flags.push('High cabin altitude');
-  if(fuel===0)flags.push('Zero measured fuel');
+  if(this.fuelEmptyLatched)flags.push('Zero measured fuel');
   if(this.gearReadback.latched)flags.push('Gear readback mismatch');
   if(this.flapReadback.latched)flags.push('Flap readback mismatch');
   const coverage=[electrical,hydraulic1,hydraulic2,pressurization].filter(x=>x!=='unknown').length;
