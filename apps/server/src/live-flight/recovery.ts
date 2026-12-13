@@ -154,11 +154,6 @@ export class RecoveryMonitor {
   private since?: number;
   private lastReason = '';
   private handled = '';
-  private lowBus?: number;
-  private lowHyd?: number;
-  private highCabin?: number;
-  private baselineHyd?: number;
-  private baselineBus?: number;
   private nextCheck = 0;
   update(t: FlightTelemetry, p: RouteProgress, r: IncidentReport, flight: RoutePilot) {
     const now = r.elapsed;
@@ -166,36 +161,11 @@ export class RecoveryMonitor {
     const air = !p.actual.ground;
     const glide = p.propulsion === 'Unpowered glide';
     const powerLoss = glide || p.propulsion?.endsWith('engine out');
-    const bus = t.electricalBusVolts,
-      h1 = t.hydraulicPressure1Raw,
-      h2 = t.hydraulicPressure2Raw;
-    const hyd = h1 != null && h2 != null ? Math.max(h1, h2) : undefined;
-    if (bus != null && bus > 0) this.baselineBus ??= bus;
-    if (hyd != null && hyd > 0) this.baselineHyd ??= hyd;
-    this.lowBus =
-      air && bus != null && this.baselineBus && bus < this.baselineBus * 0.65
-        ? (this.lowBus ?? now)
-        : undefined;
-    this.lowHyd =
-      air && hyd != null && this.baselineHyd && hyd < this.baselineHyd * 0.45
-        ? (this.lowHyd ?? now)
-        : undefined;
-    this.highCabin =
-      air && t.cabinAltitudeFeet != null && t.cabinAltitudeFeet > 11000 && p.actual.mslM > 4000
-        ? (this.highCabin ?? now)
-        : undefined;
-    const sustained = (from?: number) => from != null && now - from >= 4;
-    const reason = glide
-      ? 'No engine running'
-      : powerLoss
-        ? 'Single engine operation'
-        : sustained(this.lowHyd)
-          ? 'Both hydraulic indications low'
-          : sustained(this.lowBus)
-            ? 'Low bus voltage'
-            : sustained(this.highCabin)
-              ? 'High cabin altitude'
-              : '';
+    const health=p.aircraftHealth;
+    const reason=glide?'No engine running':powerLoss?'Single engine operation':
+      health?.flags.includes('Both hydraulic indications low')?'Both hydraulic indications low':
+      health?.flags.includes('Low measured electrical bus')?'Low bus voltage':
+      health?.flags.includes('High cabin altitude')?'High cabin altitude':'';
     if (reason !== this.lastReason) {
       this.nextCheck = 0;
       this.handled = '';
@@ -282,21 +252,12 @@ export class RecoveryMonitor {
         : Math.abs(p.actual.roll) < 30 && Math.abs(t.sideslipDegrees) < 10,
       'Bank and available slip indication',
     );
-    item(
-      'Electrical supply',
-      bus == null || !this.baselineBus ? undefined : !sustained(this.lowBus),
-      bus == null ? 'Unknown' : bus.toFixed(1) + ' V',
-    );
-    item(
-      'Hydraulics',
-      hyd == null || !this.baselineHyd ? undefined : !sustained(this.lowHyd),
-      'Pressure channels vs baseline',
-    );
-    item(
-      'Pressurization',
-      t.cabinAltitudeFeet == null ? undefined : !sustained(this.highCabin),
-      'Cabin altitude trend',
-    );
+    const ok=(status:'unknown'|'normal'|'suspect'|'degraded'|undefined)=>status==null||status==='unknown'?undefined:status==='normal';
+    item('Electrical supply',ok(health?.electrical),health?.electrical??'Unknown');
+    const h1=ok(health?.hydraulic1),h2=ok(health?.hydraulic2);
+    item('Hydraulics',h1===false||h2===false?false:h1===true&&h2===true?true:undefined,
+      'Channel 1: '+(health?.hydraulic1??'unknown')+' · Channel 2: '+(health?.hydraulic2??'unknown'));
+    item('Pressurization',ok(health?.pressurization),health?.pressurization??'Unknown');
     if (reason)
       item(
         'Recovery route',

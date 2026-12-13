@@ -25,6 +25,7 @@ export class AircraftMonitor{
  private airborne=false;
  observe(t:FlightTelemetry,dt:number):AircraftHealth{
   const step=valid(dt,0,.2)?dt:0;
+  if(step===0){for(const c of [this.bus,this.hyd1,this.hyd2]){c.bad=c.good=0;if(c.baseline===undefined){c.seed=undefined;c.seconds=0;}}this.cabinBad=this.cabinGood=0;}
   if(t.onGround===0)this.airborne=true;
   const learn=!this.airborne&&t.onGround===1&&t.engineRunningLeft===1&&t.engineRunningRight===1&&valid(t.groundSpeedKnots,0,2);
   const bus=valid(t.electricalBusVolts,0,1000)?t.electricalBusVolts:null;

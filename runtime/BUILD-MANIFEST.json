@@ -4,7 +4,7 @@
   "webSourceCommit": "658110091038ee01d8d0b9d4c1264e8b223a14a4",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
-  "serverUpdate": "Measured aircraft health, explicit performance provenance, system authority interlock and mission mass scaling.",
+  "serverUpdate": "Shared aircraft health evidence for autonomous route control and incident recovery.",
   "files": [
     {
       "path": "Flight-Engineering.md",
@@ -38,8 +38,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 58261,
-      "crc32": "bfac4956"
+      "bytes": 58731,
+      "crc32": "c77fd492"
     },
     {
       "path": "README.md",
@@ -191,9 +191,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/recovery.js",
-      "bytes": 13053,
-      "crc32": "97bc37bd",
-      "sha256": "1804e079a3ab3849835d730be2cef1be7f06b6cc7cb33c96473200c34a41285c"
+      "bytes": 12095,
+      "crc32": "1fd602b9"
     },
     {
       "path": "apps/server/dist/live-flight/response-identification.js",
@@ -441,8 +440,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/aircraft-health.js",
-      "bytes": 3513,
-      "crc32": "dde0ca1a"
+      "bytes": 3681,
+      "crc32": "e46a1757"
     }
   ],
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged."

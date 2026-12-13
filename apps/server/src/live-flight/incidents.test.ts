@@ -1,3 +1,4 @@
+import { AircraftMonitor } from './aircraft-health';
 import { failureTemplates, readSchedule, observeFailure } from '@xplane/shared';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -284,12 +285,16 @@ it('keeps a missing signal unavailable and only assesses sustained supply loss w
   p.actual = { ...p.actual, lat: -37, lon: 174.8, mslM: 900 };
   const monitor = new RecoveryMonitor(),
     plan = pilot.plan;
+  const systems=new AircraftMonitor();
+  const stationary={...t,onGround:1,groundSpeedKnots:0,engineRunningLeft:1,engineRunningRight:1};
+  for(let i=0;i<25;i++)systems.observe(stationary,.1);
   scenario.step(t, progress(), 0);
-  for (const s of [0, 1, 4, 5, 8]) {
-    if (s) t.electricalBusVolts = 5;
-    scenario.step(t, p, s);
-    monitor.update(t, p, scenario.report, pilot);
-    if (s < 8) expect(scenario.report.decisions).toBeUndefined();
+  const air={...t,onGround:0,groundSpeedKnots:220,electricalBusVolts:5};
+  for(let i=1;i<=85;i++){
+    p.aircraftHealth=systems.observe(air,.1);
+    scenario.step(air,p,i/10);
+    monitor.update(air,p,scenario.report,pilot);
+    if(i<65)expect(scenario.report.decisions).toBeUndefined();
   }
   expect(scenario.report.decisions?.[0].reason).toBe('Low bus voltage');
   expect(scenario.report.decisions?.[0].track).toBeUndefined();
