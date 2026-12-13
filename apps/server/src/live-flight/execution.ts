@@ -80,13 +80,14 @@ export class RouteExecution {
     readonly flight: RoutePilot,
     readonly fms: RouteFix[],
     readonly surface?: SurfacePlan,
+    readonly cockpitSync = false,
   ) {
     const r = flight.plan.departure;
     this.start = surface
       ? { ...r, ...surface.outbound.nodes[0], course: surface.outbound.heading }
       : { ...r, ...station(r, 55) };
     if (surface) this.driver = new SurfaceDriver(surface.outbound, true);
-    if (surface || fms.length) {
+    if (surface || fms.length || cockpitSync) {
       this.ops = {
         count: fms.length,
         index: 0,
@@ -98,6 +99,7 @@ export class RouteExecution {
         moment: 0,
         park: false,
         ground: !!surface,
+        ...(cockpitSync ? { mcp: true, headingTrue: this.start.course, verticalFpm: 0 } : {}),
       };
     }
   }
@@ -194,6 +196,19 @@ export class RouteExecution {
     const p = f.progress!;
     this.inputs = { ...f.inputs };
     this.progress = { ...p, elapsed: this.elapsed, guidance: 'Feedback control', fmsCount: this.fms.length };
+    if (o?.mcp) {
+      const heading = p.targetCourseTrue ?? target.track;
+      o.headingTrue = ((heading % 360) + 360) % 360;
+      o.knots = clip(Math.round(p.targetKt), 100, 350);
+      o.selected = clip(Math.round((p.targetAltitudeFt ?? target.mslM / 0.3048) / 100) * 100, -1000, 45000);
+      o.verticalFpm = clip(Math.round((p.targetVerticalFpm ?? 0) / 50) * 50, -6000, 6000);
+      if (o.count && !coupled) {
+        // Sequence the verified plan from measured route progress, not elapsed replay time.
+        const next = this.fms.findIndex(fix => fix.distance > p.distanceM + 450);
+        o.index = Math.max(1, next < 1 ? o.count - 1 : next);
+        o.fix = this.fms[o.index];
+      }
+    }
     if (o && f.managed) {
       const confirmed =
         t.routeDirector === 2 &&
@@ -250,9 +265,9 @@ export class RouteExecution {
       o.index = this.fms.findIndex((fix) => fix.distance > p.distanceM + 450);
       if (o.index < 1) o.index = o.count - 1;
       o.fix = this.fms[o.index];
-      o.knots = clip(p.targetKt, 120, 340);
+      if (!o.mcp || o.engage || coupled) o.knots = clip(p.targetKt, 120, 340);
       const next = f.path.sample(p.distanceM + Math.max(10000, p.actual.speedMps * 100));
-      o.selected = clip(Math.round(next.mslM / 0.3048 / 100) * 100, 0, 45000);
+      if (!o.mcp || o.engage || coupled) o.selected = clip(Math.round(next.mslM / 0.3048 / 100) * 100, 0, 45000);
       this.progress.apRequested = o.engage;
       this.progress.releaseReason = this.released || undefined;
       this.progress.guidance =

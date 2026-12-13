@@ -27,7 +27,7 @@ for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrus
         channels.push(`${key}${i}`);
 }
 exports.NATIVE_FIELDS = [
-    ...channels, 'routeClockReady', 'routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet', 'routeSimTimeSec', 'routeHold', 'routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands', 'routeFault', 'routeChecks', 'routeVertical', 'routeRelease', 'routeClearance', 'routeFeatures', 'routeLoaded', 'routeDirector', 'routeNavBits', 'routeLeg', 'routeActive', 'routeCapability', 'groundTrackTrue', 'systemsCapability', 'systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
+    ...channels, 'routeMcpReady', 'routeMcpStatus', 'routeMcpSpeed', 'routeMcpAltitude', 'routeMcpHeading', 'routeMcpVertical', 'routeClockReady', 'routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet', 'routeSimTimeSec', 'routeHold', 'routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands', 'routeFault', 'routeChecks', 'routeVertical', 'routeRelease', 'routeClearance', 'routeFeatures', 'routeLoaded', 'routeDirector', 'routeNavBits', 'routeLeg', 'routeActive', 'routeCapability', 'groundTrackTrue', 'systemsCapability', 'systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
     'engineCount', 'gearRetractable', 'gearSkids', 'airDensity', 'ambientPa', 'windVerticalMs', 'simRate', 'liftN', 'dragN', 'sideN', 'navLateralValid', 'navVerticalValid', 'navAidType', 'localVx', 'localAx', 'localVy', 'localAy', 'localVz', 'localAz', 'rollMomentNm', 'pitchMomentNm', 'yawMomentNm',
     'nativeSampleTimeUs', 'nativeSampleSequence', 'windSpeedKnots', 'windFromTrueDegrees', 'nativePathIssuedMs',
     'engineRunningLeft', 'engineRunningRight', 'selectedHeadingDegrees', 'selectedVerticalSpeedFpm', 'flightDirectorMode', 'autopilotHeadingMode', 'autopilotAltitudeMode', 'autopilotNavMode', 'autopilotApproachMode', 'navDeviationDots', 'glideslopeDeviationDots', 'electricalBusVolts', 'batteryVolts', 'generatorLeftOn', 'generatorRightOn', 'hydraulicPressure1Raw', 'hydraulicPressure2Raw', 'hydraulicFluid1Ratio', 'cabinAltitudeFeet', 'cabinDifferentialPsi', 'cabinVerticalSpeedFpm', 'pitotHeatOn', 'wingAntiIceOn', 'wingIceRatio', 'nativeRiskScore', 'nativeFlightPhase', 'nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk', 'nativeAlertFlags', 'nativeEventCount', 'nativeAnalysisSamples', 'nativeIasTrendKtMin', 'nativeAltitudeTrendFpm', 'nativeBankRmsDegrees',
@@ -145,6 +145,8 @@ function parseNativeTelemetry(packet, token, onReject) {
             if (!Number.isInteger(parsed) || parsed < 0 || parsed > max)
                 return reject('invalid-field:' + key);
         }
+        if (key === 'routeMcpReady' && ![0,1].includes(parsed)) return reject('invalid-field:routeMcpReady');
+        if (key === 'routeMcpStatus' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 15)) return reject('invalid-field:routeMcpStatus');
         if (key === 'routeClockReady' && ![0,1].includes(parsed)) return reject('invalid-field:routeClockReady');
         if (['routeClockCorrections','routeBlockedCommands','routeSimRateSet','routeGroundRateSet'].includes(key) && (!Number.isInteger(parsed) || parsed < 0 || parsed > 1000000000)) return reject('invalid-field:' + key);
         if (key === 'routeSimTimeSec' && (parsed < 0 || parsed > 1000000000)) return reject('invalid-field:routeSimTimeSec');
@@ -243,8 +245,9 @@ function encodeRoute(token, session, at, command, weather) {
         ...[p.roll, p.pitch, p.yaw, p.throttle, p.brakes, p.gear, p.flap, p.spoiler, p.lights].map(v => v.toFixed(6))];
     const o = command.ops;
     if (o) {
-        fields[2] = 'OPS';
+        fields[2] = o.mcp ? 'MCP' : 'OPS';
         fields.push(o.count, o.index, (o.fix?.lat ?? 0).toFixed(7), (o.fix?.lon ?? 0).toFixed(7), o.fix?.altitude ?? 0, Number(o.engage), o.knots.toFixed(2), o.selected, Math.round(o.tow), Math.round(o.moment), Number(o.park), Number(o.ground));
+        if(o.mcp) fields.push((o.headingTrue??0).toFixed(5),Math.round(o.verticalFpm??0));
     }
     if (weather)
         fields.push(...[weather.qnh, weather.seaC, weather.cloud, weather.rain, ...weather.winds.flatMap(w => [w.speed, w.direction])].map(v => v.toFixed(5)));

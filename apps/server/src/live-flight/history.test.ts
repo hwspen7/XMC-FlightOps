@@ -239,6 +239,7 @@ describe('Historical replay', () => {
     Object.assign(sim.telemetry, {
       routeCapability: 2,
       routeHold: 0,
+      routeMcpReady: 1,
       routeClockReady: 1,
       routeSimRateSet: 1,
       routeGroundRateSet: 1,

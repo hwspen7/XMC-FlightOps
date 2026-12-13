@@ -194,13 +194,18 @@ class LiveSession {
         if (!t.routeCapability || !sim.livePlugin?.replay)
             return 'Install the physics flight plugin.';
         if (t.routeChecks == null || t.routeHold == null || t.routeClockReady !== 1 || t.routeSimTimeSec == null)
-            return 'Install the matching physics feedback protocol 4 plugin (clock lock required).';
+            return 'Install the matching physics feedback protocol 5 plugin (clock lock required).';
         if ((t.routeChecks & 25) !== 17)
             return 'Clear path and input overrides before starting.';
         const initialize = request.initialize === true;
         if (initialize && t.routeCapability !== 2)
             return 'Runway initialization unavailable. Line up at ' + plan.departure.name + '.';
-        const ground = request.ground === true, native = request.native === true, fms = request.fms === true, features = t.routeFeatures ?? 0;
+        const stock = !(0, shared_1.playerProfile)(sim).zibo;
+        const ground = request.ground === true, native = request.native === true,
+          fms = request.fms === true || (stock && request.fms !== false && !!leg.info.fms?.length),
+          features = t.routeFeatures ?? 0;
+        const cockpitSync = stock && t.routeMcpReady === 1;
+        if (stock && !cockpitSync) return 'Install the matching protocol 5 MCP interface for the Laminar 737-800.';
         if ((0, shared_1.playerProfile)(sim).zibo && (fms || native))
             return 'Zibo uses feedback flight only. Disable stock FMS loading and native autopilot.';
         if (ground && (!(features & 4) || !leg.info.surface))
@@ -229,7 +234,7 @@ class LiveSession {
         const run = newRun(client, selected, sim);
         run.source = selected;
         run.playback = { leg, path: leg.points, at: selected.at, rate: 1, paused: false, weather };
-        const execution = new execution_1.RouteExecution(pilot, fms ? leg.info.fms : [], ground ? leg.info.surface : undefined);
+        const execution = new execution_1.RouteExecution(pilot, fms ? leg.info.fms : [], ground ? leg.info.surface : undefined, cockpitSync);
         const { start, ops } = execution;
         if (ground &&
             !initialize &&
@@ -462,8 +467,13 @@ class LiveSession {
                 diag.finalSimRateSet = sim.telemetry.routeSimRateSet;
                 diag.finalGroundRateSet = sim.telemetry.routeGroundRateSet;
                 diag.clockCorrections = sim.telemetry.routeClockCorrections ?? 0;
+                if (command.ops?.mcp) {
+                  const status = sim.telemetry.routeMcpStatus ?? 0;
+                  diag.mcpLastStatus = status;
+                  diag.mcpLast = { speed:sim.telemetry.routeMcpSpeed ?? null, altitude:sim.telemetry.routeMcpAltitude ?? null, heading:sim.telemetry.routeMcpHeading ?? null, vertical:sim.telemetry.routeMcpVertical ?? null };
+                }
                 diag.blockedCommands = sim.telemetry.routeBlockedCommands ?? 0;
-                const safeCommand = (!pilot.progress || pilot.progress.stage === 'Preparing') &&
+                const safeCommand = (!pilot.progress || ['Preparing','Loading FMS'].includes(pilot.progress.stage)) &&
                   command.inputs.throttle === 0 && command.inputs.brakes === 1 && command.inputs.gear === 1 &&
                   !command.ops?.ground && !command.ops?.engage && !command.ops?.tow;
                 diag.peakNativeLoopGapMs = Math.max(diag.peakNativeLoopGapMs ?? 0, sim.telemetry.routeLoopGapMs ?? 0);
@@ -524,6 +534,10 @@ class LiveSession {
                       run.recoveryDeadline = 0;
                     }
                     run.warning = '';
+                    if (command.ops?.mcp && command.ops.knots >= 100) {
+                      diag.mcpSamples = (diag.mcpSamples ?? 0) + 1;
+                      if (sim.telemetry.routeMcpStatus === 15) diag.mcpVerifiedSamples = (diag.mcpVerifiedSamples ?? 0) + 1;
+                    }
                     run.route.audit.record(sim.telemetry, pilot.progress, now, issued);
                     }
                   } catch (e) {

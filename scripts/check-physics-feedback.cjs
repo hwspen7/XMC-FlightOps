@@ -88,3 +88,14 @@ test('protocol 4 separates configured rate, flight clock and native correction c
   assert.equal(parseNativeTelemetry(packet('routeClockReady=2'),token),null);
   assert.equal(parseNativeTelemetry(packet('routeSimTimeSec=-1'),token),null);
 });
+
+test('MCP protocol carries real guidance and preserves legacy OPS',()=>{
+ const {encodeRoute,parseNativeTelemetry}=require('../runtime/apps/server/dist/native/native-protocol.js');
+ const token='TestToken123456789', command={start:{lat:0,lon:10,course:90},initialize:false,inputs:{roll:0,pitch:0,yaw:0,throttle:0,brakes:1,gear:1,flap:.375,spoiler:0,lights:15},ops:{count:2,index:1,fix:{lat:0,lon:11,altitude:10000},engage:false,knots:240,selected:12000,tow:0,moment:0,park:false,ground:false,mcp:true,headingTrue:85,verticalFpm:1500}};
+ const fields=encodeRoute(token,1000,1050,command).toString().split('|');
+ assert.equal(fields[2],'MCP');assert.equal(fields.length,32);assert.deepEqual(fields.slice(-2),['85.00000','1500']);
+ command.ops.mcp=false;assert.equal(encodeRoute(token,1000,1050,command).toString().split('|').length,30);
+ const t=parseNativeTelemetry(Buffer.from('XMT1|'+token+'|armed=0|routeMcpReady=1|routeMcpStatus=15|routeMcpSpeed=240|routeMcpHeading=85|routeMcpAltitude=12000|routeMcpVertical=1500'),token);
+ assert.equal(t.values.routeMcpStatus,15);assert.equal(t.values.routeMcpAltitude,12000);
+ assert.equal(parseNativeTelemetry(Buffer.from('XMT1|'+token+'|armed=0|routeMcpStatus=16'),token),null);
+});

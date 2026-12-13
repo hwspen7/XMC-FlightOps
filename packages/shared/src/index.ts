@@ -66,6 +66,12 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   routeSimRateSet?: number | null;
   routeGroundRateSet?: number | null;
   routeSimTimeSec?: number | null;
+  routeMcpReady?: number | null;
+  routeMcpStatus?: number | null;
+  routeMcpSpeed?: number | null;
+  routeMcpAltitude?: number | null;
+  routeMcpHeading?: number | null;
+  routeMcpVertical?: number | null;
   routeHold?: number | null;
   routeHoldCount?: number | null;
   routeLoopGapMs?: number | null;
@@ -268,6 +274,10 @@ export interface PhysicsFeedbackDiagnostics {
   blockedCommands?: number;
   simulatedSeconds?: number;
   clockClampedSteps?: number;
+  mcpSamples?: number;
+  mcpVerifiedSamples?: number;
+  mcpLastStatus?: number;
+  mcpLast?: { speed: number | null; altitude: number | null; heading: number | null; vertical: number | null };
 }
 export interface SimulatorStatus {
   nativeLinkDiagnostics?: NativeLinkDiagnostics;
@@ -548,6 +558,7 @@ export interface RouteFix extends SurfacePoint { altitude:number; distance:numbe
 export interface RouteOperations {
  count:number; index:number; fix?:RouteFix; engage:boolean; knots:number; selected:number;
  tow:number; moment:number; park:boolean; ground:boolean;
+ mcp?: boolean; headingTrue?: number; verticalFpm?: number;
 }
 export interface RouteCommand {
   ops?:RouteOperations;
@@ -579,6 +590,9 @@ export interface RouteProgress {
   lateralM: number;
   verticalM: number;
   targetKt: number;
+  targetCourseTrue?: number;
+  targetAltitudeFt?: number;
+  targetVerticalFpm?: number;
   targetBank: number;
   targetPitch: number;
   actual: LivePoint;

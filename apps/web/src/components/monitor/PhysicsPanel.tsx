@@ -18,7 +18,7 @@ export function PhysicsPanel({
   const [setup, setSetup] = useState(false);
   const [ground, setGround] = useState(false),
     [native, setNative] = useState(false),
-    [fms, setFms] = useState(false);
+    [fms, setFms] = useState(true);
   const caps = sim.telemetry.routeFeatures ?? 0;
   const taxi = leg.surface;
   const canTaxi = !!taxi && !!(caps & 4);
@@ -59,19 +59,19 @@ export function PhysicsPanel({
               </div>
             ))}
           </div>
-          <p>Normal speed · Engines running · Autopilot and autothrottle off at launch.</p>
+          <p>Autonomous · 1× · View only. MCP targets follow XMC guidance. Engines running, AP and A/T off at launch.</p>
           <div className="xlf-options">
             <label>
               <input
                 type="checkbox"
                 disabled={!canLoad}
-                checked={fms}
+                checked={fms && canLoad}
                 onChange={(e) => {
                   setFms(e.target.checked);
                   if (!e.target.checked) setNative(false);
                 }}
               />
-              Load FMS route
+              Load FMS / ND route (recommended)
             </label>
             <label>
               <input
@@ -83,9 +83,9 @@ export function PhysicsPanel({
                   if (e.target.checked) setFms(true);
                 }}
               />
-              Use native autopilot
+              Use native LNAV/VNAV when verified (optional)
             </label>
-            {fms && (
+            {fms && canLoad && (
               <p role="alert">
                 This replaces the active flight plan.{' '}
                 {native ? 'LNAV, VNAV and autothrottle require simulator confirmation.' : ''}
@@ -155,10 +155,10 @@ export function PhysicsPanel({
           <button
             className="xlf-start"
             disabled={
-              !ready || !!issue || (ground && !canTaxi) || (fms && !canLoad) || (native && !(caps & 2))
+              !ready || !!issue || (ground && !canTaxi) || (native && !(caps & 2))
             }
             onClick={() => {
-              launch({ initialize, ground, native, fms });
+              launch({ initialize, ground, native: native && canLoad, fms: fms && canLoad });
               setSetup(false);
             }}
           >
@@ -200,6 +200,7 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
             FMS · {t.routeLoaded ?? 0}/{p.fmsCount} fixes · Active leg {t.routeLeg || '—'}
           </span>
         )}
+        {t.routeMcpReady === 1 && <span>MCP · IAS {n(t.routeMcpSpeed)} kt · ALT {n(t.routeMcpAltitude)} ft · HDG {n(t.routeMcpHeading)}°M · V/S {n(t.routeMcpVertical)} fpm · {t.routeMcpStatus === 15 ? 'Verified' : 'Awaiting readback'}</span>}
         {p.approachChecks && <span role="alert">Approach · {p.approachChecks.join(' · ')}</span>}
         {p.releaseReason && <span>AP release · {p.releaseReason}</span>}
         {p.exitChange && <span>{p.exitChange}</span>}
