@@ -16,3 +16,5 @@ The compiled build has not been qualified in a real X-Plane 12 / Zibo simulator 
 ## Current native runtime: physics feedback protocol 3
 
 The current tracked Windows plugin includes the native stationary command lease and coordinated feedback recovery. Pull the latest feature/live-flight commit, verify the protocol marker contains 3, close X-Plane and the server, and rerun Install.cmd. See Live-Flight.md for the current thresholds and qualification procedure. The earlier ZIP and its embedded plugin remain legacy artifacts and are not suitable for protocol 3. The native runtime has passed automated regression tests; actual sustained Laminar 737-800 flight is not yet qualified.
+
+**Current version: protocol 4.** Pull the published protocol 4 native runtime, close the simulator and server, rerun Install.cmd. 1x clock lock and targeted flight command guards are active only during autonomous physics flight. See Live-Flight.md. The older ZIP is unchanged.

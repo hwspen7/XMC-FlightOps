@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 33950,
-      "crc32": "9a3f14ef"
+      "bytes": 35273,
+      "crc32": "90bd6a24"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -287,7 +287,7 @@
   ],
   "nativeSourceCommit": "e3526be5ccbf853e3e8f7df966902e50d3c6719d",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 4: 1x configured clock checks, bounded native flight clock integration, rate diagnostics. Matching native runtime required.",
+  "serverUpdate": "Protocol 4: native 1x simulation and ground-speed lock, simulator clock integration, targeted input command guards, rate diagnostics. Legacy ZIP unchanged.",
   "requiredFeedbackProtocol": 4,
   "feedbackProtocol": 3
 }

@@ -2,6 +2,7 @@
 #undef NDEBUG
 #endif
 #include "xmc/live_flight.hpp"
+#include "xmc/flight_input_guard.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstring>
@@ -66,6 +67,7 @@ void XPLMSetDatavf(XPLMDataRef r,float* src,int,int n){
 int XPLMIsDataRefGood(XPLMDataRef) {return customValid;}
 int XPLMCanWriteDataRef(XPLMDataRef) {return writable;}
 int XPLMGetDataRefTypes(XPLMDataRef ref) {
+    if(ref==&values["sim/time/sim_speed"]||ref==&values["sim/time/ground_speed"])return xplmType_Int;
     if(ref==&values["sim/cockpit2/controls/gear_handle_down"]||ref==&values["sim/cockpit2/switches/beacon_on"])return xplmType_Int;
     if(ref==&values["sim/cockpit2/engine/indicators/N1_percent"]||ref==&values["sim/aircraft/parts/acf_gear_deploy"])return xplmType_FloatArray;
     for(auto key:{"flight_director_mode","autothrottle_enabled","fms_vnav"})
@@ -249,6 +251,20 @@ int main(int argc,char** argv){
     assert(f.route_capability()==2);
     f.accept(launch,false,100000,now);f.tick(now);
     assert(f.physics() && f.applied_at()==100000 && initializations==1);
+    assert(values["sim/time/sim_speed"]==1 && values["sim/time/ground_speed"]==1);
+    assert(f.operations().find("|routeClockReady=1|")!=std::string::npos);
+    values["sim/time/sim_speed"]=4;values["sim/time/ground_speed"]=2;
+    values["sim/time/total_flight_time_sec"]=17.5;
+    f.tick(now+10ms);
+    assert(values["sim/time/sim_speed"]==1 && values["sim/time/ground_speed"]==1);
+    assert(f.operations().find("|routeSimTimeSec=17.500000")!=std::string::npos);
+    assert(f.operations().find("|routeClockCorrections=2|")!=std::string::npos);
+    assert(block_flight_command("sim/operation/flightmodel_speed_change",true,false));
+    assert(block_flight_command("sim/flight_controls/flaps_down",true,false));
+    assert(!block_flight_command("sim/view/free_camera",true,false));
+    assert(!block_flight_command("sim/operation/pause_toggle",true,false));
+    assert(!block_flight_command("sim/engines/throttle_up",false,false));
+    assert(!block_flight_command("sim/engines/throttle_up",true,true));
     assert(values["sim/operation/override/override_joystick_pitch"]==1 && !path);
     launch.live.issued+=50; launch.live.pilot.throttle=.9;launch.live.pilot.pitch=.25;
     f.accept(launch,false,100050,now+50ms);

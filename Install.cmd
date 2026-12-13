@@ -7,9 +7,9 @@ if errorlevel 1 (
   exit /b 1
 )
 if "%~2"=="" (
-  findstr /x /c:"3" "runtime\plugin\FEEDBACK-PROTOCOL.txt" >nul 2>&1
+  findstr /x /c:"4" "runtime\plugin\FEEDBACK-PROTOCOL.txt" >nul 2>&1
   if errorlevel 1 (
-    echo The tracked Windows plugin predates physics feedback protocol 3.
+    echo The tracked Windows plugin predates physics feedback protocol 4.
     echo Use a published updated runtime or pass a freshly built plugin as argument 2.
     exit /b 1
   )

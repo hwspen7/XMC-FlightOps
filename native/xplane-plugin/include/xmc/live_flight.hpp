@@ -18,6 +18,8 @@ public:
     int route_capability() const { return route_.capability(); }
     std::string operations() const;
     bool physics() const { return active() && frame_.physics; }
+    bool guard_controls() const { return physics() && !player_.zibo; }
+    void note_blocked_command() { if(blocked_commands_<1000000000u) ++blocked_commands_; }
     bool cockpit_supported() const { return !player().zibo; }
     unsigned systems_applied() const { return cockpit_.applied(); }
     void accept(const Command&, bool armed, std::uint64_t utc_ms, Clock::time_point now);
@@ -41,6 +43,10 @@ private:
     bool apply(double dt);
     XPLMDataRef path_{}, icao_{}, paused_{}, latitude_{}, longitude_{};
     XPLMCommandRef pause_{};
+    XPLMDataRef sim_speed_{}, ground_speed_{}, sim_clock_{};
+    bool clock_ready_{};
+    std::uint32_t clock_corrections_{}, blocked_commands_{};
+    bool enforce_clock();
     std::array<XPLMDataRef, 9> refs_{};
     bool available_ = false, placing_ = false, owned_ = false, failed_ = false;
     LiveFrame frame_{};

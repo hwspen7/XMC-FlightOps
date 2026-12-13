@@ -32,6 +32,13 @@ void LiveFlight::resolve() {
     icao_ = XPLMFindDataRef("sim/aircraft/view/acf_ICAO");
     paused_ = XPLMFindDataRef("sim/time/paused");
     pause_ = XPLMFindCommand("sim/operation/pause_toggle");
+    sim_speed_=XPLMFindDataRef("sim/time/sim_speed");
+    ground_speed_=XPLMFindDataRef("sim/time/ground_speed");
+    sim_clock_=XPLMFindDataRef("sim/time/total_flight_time_sec");
+    clock_ready_=sim_speed_ && ground_speed_ && sim_clock_ &&
+        (XPLMGetDataRefTypes(sim_speed_)&xplmType_Int) && XPLMCanWriteDataRef(sim_speed_) &&
+        (XPLMGetDataRefTypes(ground_speed_)&xplmType_Int) && XPLMCanWriteDataRef(ground_speed_) &&
+        (XPLMGetDataRefTypes(sim_clock_)&xplmType_Float);
     latitude_ = XPLMFindDataRef("sim/flightmodel/position/latitude");
     longitude_ = XPLMFindDataRef("sim/flightmodel/position/longitude");
     available_ = path_ && icao_ && paused_ && pause_ && latitude_ && longitude_ &&
@@ -107,6 +114,21 @@ bool LiveFlight::near_target() const {
     const double dlon = std::remainder(XPLMGetDatad(longitude_)-frame_.lon,360.)*std::cos(frame_.lat*rad);
     return std::hypot(dlat,dlon) < 0.45;
 }
+bool LiveFlight::enforce_clock() {
+    if (!clock_ready_) return false;
+    const float clock=XPLMGetDataf(sim_clock_);
+    if (!std::isfinite(clock) || clock<0) return false;
+    bool changed=false;
+    for(auto ref:{sim_speed_,ground_speed_}) {
+        if(XPLMGetDatai(ref)!=1) {
+            XPLMSetDatai(ref,1);
+            changed=true;
+        }
+        if(XPLMGetDatai(ref)!=1) return false;
+    }
+    if(changed && clock_corrections_<1000000000u) ++clock_corrections_;
+    return true;
+}
 bool LiveFlight::stationary_lease(Clock::time_point now) const {
     return preparing_ && owned_ && safe_preparation(frame_) &&
         player()==player_ && !XPLMGetDatai(paused_) && override_value()==0 &&
@@ -159,10 +181,12 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     applied_=0; fault_=10;
     preparing_=false; hold_=false; hold_count_=stale_commands_=loop_gap_ms_=command_gap_ms_=0;
     route_tick_=now;
+    clock_corrections_=blocked_commands_=0;
     failed_ = true;
     player_=player();
     if (player_.path.empty() || !compatible(f) || (player_.zibo && automation())) return;
     if (armed || (f.weather && !weather_.available()) || !available_ || XPLMGetDatai(paused_) || override_value()!=0) return;
+    if(f.physics && !enforce_clock()) { fault_=13; return; }
     last_tick_ = grace_ = started_ = received_ = now;
     failed_ = false;
     fault_=0;
@@ -184,6 +208,13 @@ std::string LiveFlight::operations() const {
         "|routeHold="+std::to_string(hold_?1:0)+"|routeHoldCount="+std::to_string(hold_count_)+
         "|routeLoopGapMs="+std::to_string(loop_gap_ms_)+"|routeCommandGapMs="+std::to_string(command_gap_ms_)+
         "|routeStaleCommands="+std::to_string(stale_commands_)+
+        "|routeClockReady="+std::to_string(clock_ready_?1:0)+
+        "|routeClockCorrections="+std::to_string(clock_corrections_)+
+        "|routeBlockedCommands="+std::to_string(blocked_commands_)+
+        (clock_ready_? "|routeSimRateSet="+std::to_string(XPLMGetDatai(sim_speed_))+
+         "|routeGroundRateSet="+std::to_string(XPLMGetDatai(ground_speed_)) : "")+
+        (clock_ready_ && std::isfinite(XPLMGetDataf(sim_clock_)) && XPLMGetDataf(sim_clock_)>=0?
+         "|routeSimTimeSec="+std::to_string(XPLMGetDataf(sim_clock_)) : "")+
         (active && clearance_!=-9999?"|routeClearance="+std::to_string(clearance_):"");
 }
 
@@ -224,6 +255,7 @@ void LiveFlight::tick(Clock::time_point now) {
         loop_gap_ms_=std::max(loop_gap_ms_,gap_ms(now-route_tick_));
         route_tick_=now;
         if (override_value()!=0) return fail(2);
+        if (current==player_ && !enforce_clock()) return fail(13);
         if (placing_) {
             if (now-started_>seconds(180)) return fail(3);
             if (now-last_tick_>seconds(1)) grace_=now+seconds(2);
