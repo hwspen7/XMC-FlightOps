@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 37430,
-      "crc32": "244623e4"
+      "bytes": 38492,
+      "crc32": "83ebb500"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -90,8 +90,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 5650,
-      "crc32": "25a9bfcc"
+      "bytes": 9781,
+      "crc32": "a7952ce7"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
@@ -295,7 +295,7 @@
   ],
   "nativeSourceCommit": "8a4702109b17c29f5ad9c1200d32c41dfabae28f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Adaptive flight target shaping, gain scheduling and continuous landing transitions. Protocol 6 unchanged.",
+  "serverUpdate": "Adaptive flight quality controller and per-stage measured quality evidence. Protocol 6 unchanged.",
   "requiredFeedbackProtocol": 6,
   "feedbackProtocol": 6,
   "webSourceCommit": "8a4702109b17c29f5ad9c1200d32c41dfabae28f"

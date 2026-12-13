@@ -5,6 +5,7 @@ import { FlightRoute, RoutePilot, initialInputs, measured, onRunway, planRoute, 
 import type { LivePoint, FlightTelemetry } from '@xplane/shared';
 import { RouteExecution, buildFms } from './execution';
 import { groundPlan, SurfaceDriver } from './surface';
+import { FlightAudit } from './evidence';
 
 const runway = { lat: 0, lon: 0, course: 90, length: 3500, width: 50, elevation: 0, name: 'A' };
 const plan = {
@@ -153,6 +154,25 @@ function fly(wind: number) {
 }
 
 describe('Physics flight', () => {
+  it('records measured landing quality without interpolating a missing contact bracket',()=>{
+    const pilot=new RouteExecution(new RoutePilot(path,plan),[]);
+    const audit=new FlightAudit(pilot,'TEST',1000);
+    const p={stage:'Final approach',distanceM:59000,remainingM:1000,lateralM:2,verticalM:1,targetKt:150,targetBank:0,targetPitch:3,actual:{...path[0],ground:false,pitch:3,roll:1,heading:90},inputs:initialInputs(),elapsed:0};
+    const t={...telemetry(),routeSimTimeSec:10,normalLoadG:1,verticalSpeedFpm:-180};
+    audit.record(t,p,1000,950);
+    audit.record({...t,routeSimTimeSec:10.1,pitchRateDegreesPerSecond:2,normalLoadG:1.1},p,1100,1050);
+    const roll={...p,stage:'Rollout',actual:{...p.actual,ground:true,pitch:4}};
+    audit.record({...t,routeSimTimeSec:10.2,normalLoadG:1.3},roll,1200,1150);
+    audit.record({...t,routeSimTimeSec:10.3}, {...roll,actual:{...roll.actual,pitch:1}},1300,1250);
+    expect(audit.report.flightQuality?.touchdown).toMatchObject({pitchDeg:4,bankDeg:1,sinkFpm:-180,normalG:1.3});
+    expect(audit.report.flightQuality?.derotationSeconds).toBeCloseTo(.1);
+    expect(audit.report.flightQuality?.phases['Final approach'].maxAngularAcceleration).toBeCloseTo(20);
+    expect(audit.report.flightQuality?.phases['Final approach'].maxNormalJerkGPerSec).toBeCloseTo(1);
+    const gap=new FlightAudit(pilot,'GAP',1000);
+    gap.record(t,p,1000,950);
+    gap.record({...t,routeSimTimeSec:11},roll,2000,1950);
+    expect(gap.report.flightQuality?.touchdown).toBeUndefined();
+  });
   it('bounds command rates through reversals and schedules gains and flap hysteresis',()=>{
     for(const dt of [.025,.05,.1,.2]){
       const state={value:0,rate:0};

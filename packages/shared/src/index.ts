@@ -455,7 +455,21 @@ export function playerProfile(sim: SimulatorStatus) {
   return { name: 'Zibo 737-800', zibo: true, issue };
 }
 
+export interface FlightQualityPhase {
+  samples:number; seconds:number; maxPitchRate:number; maxRollRate:number; maxYawRate:number;
+  maxAngularAcceleration:number; maxNormalG:number|null; maxNormalJerkGPerSec:number|null;
+  maxPitchTrackingError:number; maxBankTrackingError:number; maxIasError:number;
+  maxGlideErrorM:number|null; maxLateralM:number|null; controlReversals:number; continuityBreaks:number;
+}
+export interface FlightQuality {
+  phases:Record<string,FlightQualityPhase>;
+  touchdown?:{pitchDeg:number;bankDeg:number;headingErrorDeg:number;sinkFpm:number;normalG:number|null};
+  derotationSeconds?:number;
+  derotationSource?:'pitch proxy';
+  warnings:string[];
+}
 export interface FlightEvidence {
+  flightQuality?:FlightQuality;
   feedbackDiagnostics?: PhysicsFeedbackDiagnostics;
   playerModel?: string;
   session:number;

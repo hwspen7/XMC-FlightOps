@@ -12,6 +12,8 @@ class FlightAudit {
     report;
     previous;
     lastStage = '';
+    qualityPrev;
+    contactClock;
     constructor(pilot, callsign, started) {
         this.pilot = pilot;
         const { departure, arrival } = pilot.flight.plan;
@@ -27,6 +29,7 @@ class FlightAudit {
             ground: !!pilot.surface,
             surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
             parking: false,
+            flightQuality: {phases:{},warnings:[]},
             fmsExpected: pilot.fms.length,
             verified: false,
             nativeRequested: pilot.flight.managed,
@@ -52,6 +55,46 @@ class FlightAudit {
             t.autopilotServosOn === 1 &&
             t.autothrottleOn === 1;
         r.samples++;
+        const quality=r.flightQuality;
+        const clock=t.routeSimTimeSec, air=!p.actual.ground;
+        const rates=[t.pitchRateDegreesPerSecond,t.rollRateDegreesPerSecond,t.yawRateDegreesPerSecond];
+        const g=t.normalLoadG, axes=[p.inputs.pitch,p.inputs.roll,p.inputs.yaw];
+        if (clock!=null && Number.isFinite(clock) && rates.every(v=>v!=null && Number.isFinite(v))) {
+          const stage=p.stage.startsWith('Rollout')?'Rollout':p.stage;
+          const m=quality.phases[stage] ??= {samples:0,seconds:0,maxPitchRate:0,maxRollRate:0,maxYawRate:0,maxAngularAcceleration:0,maxNormalG:null,maxNormalJerkGPerSec:null,maxPitchTrackingError:0,maxBankTrackingError:0,maxIasError:0,maxGlideErrorM:null,maxLateralM:null,controlReversals:0,continuityBreaks:0};
+          const rr=rates;
+          const previous=this.qualityPrev;
+          m.samples++;
+          m.maxPitchRate=Math.max(m.maxPitchRate,Math.abs(rr[0]));m.maxRollRate=Math.max(m.maxRollRate,Math.abs(rr[1]));m.maxYawRate=Math.max(m.maxYawRate,Math.abs(rr[2]));
+          m.maxPitchTrackingError=Math.max(m.maxPitchTrackingError,Math.abs(p.targetPitch-(p.actual.pitch??0)));
+          m.maxBankTrackingError=Math.max(m.maxBankTrackingError,Math.abs(p.targetBank-(p.actual.roll??0)));
+          if (air && t.indicatedAirspeedKnots!=null) m.maxIasError=Math.max(m.maxIasError,Math.abs(p.targetKt-t.indicatedAirspeedKnots));
+          if (g!=null && Number.isFinite(g)) m.maxNormalG=Math.max(m.maxNormalG??-Infinity,g);
+          if (stage==='Final approach' || stage==='Flare') {
+            m.maxGlideErrorM=Math.max(m.maxGlideErrorM??0,Math.abs(p.verticalM));
+            m.maxLateralM=Math.max(m.maxLateralM??0,Math.abs(p.lateralM));
+          }
+          if(previous) {
+            const dt=clock-previous.clock;
+            if(dt>0 && dt<=0.3) {
+              if(stage===previous.stage) {
+                m.seconds+=dt;
+                m.maxAngularAcceleration=Math.max(m.maxAngularAcceleration,...rr.map((v,i)=>Math.abs(v-previous.rates[i])/dt));
+                if(g!=null && previous.g!=null && Number.isFinite(g)) m.maxNormalJerkGPerSec=Math.max(m.maxNormalJerkGPerSec??0,Math.abs(g-previous.g)/dt);
+                m.controlReversals+=axes.filter((v,i)=>v*previous.axes[i]<0 && Math.abs(v)>0.04 && Math.abs(previous.axes[i])>0.04).length;
+              }
+              if(previous.air && !air && stage==='Rollout' && !quality.touchdown) {
+                quality.touchdown={pitchDeg:p.actual.pitch??0,bankDeg:p.actual.roll??0,headingErrorDeg:Math.abs(((p.actual.heading??0)-this.pilot.flight.plan.arrival.course+540)%360-180),sinkFpm:previous.sink,normalG:g!=null && Number.isFinite(g)?g:null};
+                this.contactClock=clock;
+              }
+            } else if(dt!==0) m.continuityBreaks++;
+          }
+          if(this.contactClock!=null && quality.derotationSeconds==null && !air && Math.abs(p.actual.pitch??0)<=1.5) {
+            quality.derotationSeconds=clock-this.contactClock;quality.derotationSource='pitch proxy';
+          }
+          if(air && this.contactClock!=null && quality.derotationSeconds==null)this.contactClock=undefined;
+          this.qualityPrev={clock,stage,rates:rr,g:g!=null && Number.isFinite(g)?g:null,axes,air,sink:t.verticalSpeedFpm??0};
+        } else this.qualityPrev=undefined;
         r.maxAckMs = Math.max(r.maxAckMs, now - issued);
         if (p.stage !== this.lastStage) {
             if (r.stages.length < 256)
@@ -115,6 +158,14 @@ class FlightAudit {
             this.flag('No observed final approach');
         if (!r.stages.some((s) => s.name === 'Takeoff roll'))
             this.flag('No observed takeoff roll');
+        if(r.flightQuality) {
+          const quality=r.flightQuality;
+          if(!quality.touchdown)quality.warnings.push('No continuous touchdown quality bracket');
+          if(quality.touchdown && Math.abs(quality.touchdown.sinkFpm)>360)quality.warnings.push('Touchdown sink exceeded project target (360 fpm)');
+          if(quality.touchdown && Math.abs(quality.touchdown.bankDeg)>5)quality.warnings.push('Touchdown bank exceeded project target (5 deg)');
+          if(quality.touchdown && quality.derotationSeconds==null)quality.warnings.push('Derotation pitch proxy unavailable');
+          if(Object.values(quality.phases).some(m=>m.continuityBreaks>0))quality.warnings.push('Quality metrics contain sampling gaps');
+        }
         return r;
     }
 }
