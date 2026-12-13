@@ -174,8 +174,8 @@ export class FlightAudit {
             if(g!=null && previous.g!=null && Number.isFinite(g)) m.maxNormalJerkGPerSec=Math.max(m.maxNormalJerkGPerSec??0,Math.abs(g-previous.g)/dt);
             m.controlReversals+=axes.filter((v,i)=>v*previous.axes[i]<0 && Math.abs(v)>0.04 && Math.abs(previous.axes[i])>0.04).length;
           }
-          if(previous.air && !air && stage==='Rollout' && !quality.touchdown && previous.sink!=null && Number.isFinite(previous.sink)) {
-            quality.touchdown={pitchDeg:p.actual.pitch??0,bankDeg:p.actual.roll??0,headingErrorDeg:Math.abs(((p.actual.heading??0)-this.pilot.flight.plan.arrival.course+540)%360-180),sinkFpm:previous.sink,normalG:g!=null && Number.isFinite(g)?g:null};
+          if(previous.air && !air && stage==='Rollout' && !quality.touchdown && previous.sink!=null && Number.isFinite(previous.sink) && [p.actual.pitch,p.actual.roll,p.actual.heading].every(v=>typeof v==='number'&&Number.isFinite(v))) {
+            quality.touchdown={pitchDeg:p.actual.pitch!,bankDeg:p.actual.roll!,headingErrorDeg:Math.abs(((p.actual.heading!)-this.pilot.flight.plan.arrival.course+540)%360-180),sinkFpm:previous.sink,normalG:g!=null && Number.isFinite(g)?g:null};
             this.contactClock=clock;
           }
         } else if(dt!==0) m.continuityBreaks++;
