@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 46470,
-      "crc32": "8856b99d"
+      "bytes": 47305,
+      "crc32": "a5dc1d22"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -90,8 +90,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 13850,
-      "crc32": "1fbb8be6"
+      "bytes": 14891,
+      "crc32": "b328d6f6"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
@@ -330,7 +330,7 @@
   ],
   "nativeSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 7 bounded protection and continuous measured arrival-exit braking.",
+  "serverUpdate": "Protocol 7 protection interlocks, measured arrival-exit braking and actual flight evidence matrix.",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "webSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f"

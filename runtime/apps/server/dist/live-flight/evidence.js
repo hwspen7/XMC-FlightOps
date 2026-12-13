@@ -68,6 +68,14 @@ class FlightAudit {
         this.coupledIdentifier.observe(t);
         const quality=r.flightQuality;
         const clock=t.routeSimTimeSec, air=!p.actual.ground;
+        if(air&&['Final approach','Flare'].includes(p.stage)&&t.windSpeedKnots!=null&&t.windFromTrueDegrees!=null&&Number.isFinite(t.windSpeedKnots+t.windFromTrueDegrees)&&t.windSpeedKnots>=0){
+          const angle=(t.windFromTrueDegrees-this.pilot.flight.plan.arrival.course)*Math.PI/180;
+          const cross=t.windSpeedKnots*Math.sin(angle),head=t.windSpeedKnots*Math.cos(angle);
+          const m=quality.observedEnvironment??={finalSamples:0,minCrosswindKt:cross,maxCrosswindKt:cross,minHeadwindKt:head,maxHeadwindKt:head,minWeightKg:null,maxWeightKg:null};
+          m.finalSamples++;m.minCrosswindKt=Math.min(m.minCrosswindKt,cross);m.maxCrosswindKt=Math.max(m.maxCrosswindKt,cross);
+          m.minHeadwindKt=Math.min(m.minHeadwindKt,head);m.maxHeadwindKt=Math.max(m.maxHeadwindKt,head);
+          if(t.grossWeightKg!=null&&Number.isFinite(t.grossWeightKg)&&t.grossWeightKg>0){m.minWeightKg=Math.min(m.minWeightKg??t.grossWeightKg,t.grossWeightKg);m.maxWeightKg=Math.max(m.maxWeightKg??t.grossWeightKg,t.grossWeightKg);}
+        }
         if(p.recovery?.startsWith('Sustained bounce'))quality.bounceRecovery=true;
         const rates=[t.pitchRateDegreesPerSecond,t.rollRateDegreesPerSecond,t.yawRateDegreesPerSecond];
         const g=t.normalLoadG, axes=[p.inputs.pitch,p.inputs.roll,p.inputs.yaw];

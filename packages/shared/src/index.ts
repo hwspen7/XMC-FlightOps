@@ -491,6 +491,7 @@ export interface ResponseIdentification {
 }
 export interface LandingQualification {status:'pass'|'fail'|'unverified';failures:string[];missing:string[];scope:string;}
 export interface FlightQuality {
+  observedEnvironment?:{finalSamples:number;minCrosswindKt:number;maxCrosswindKt:number;minHeadwindKt:number;maxHeadwindKt:number;minWeightKg:number|null;maxWeightKg:number|null};
   bounceRecovery?:boolean;
   landingQualification?:LandingQualification;
   responseIdentification?:ResponseIdentification;

@@ -249,3 +249,17 @@ test('arrival exit closed-loop brake and thrust exclusion',()=>{
  assert.equal(exitControl(s,45,100,500,.1,true).brake,1);
  assert.deepEqual(exitControl(s,45,100,500,.1,false),{brake:0,throttle:0,spoiler:0});
 });
+
+test('actual flight evidence matrix does not equate route completion with qualification',()=>{
+ const {review,suite}=require('./qualify-actual-flight.cjs');
+ const q=landingFixture();
+ const r={session:1,playerModel:'Test simulator model',completed:true,stopConfirmed:true,gaps:[],terrainSamples:100,feedbackDiagnostics:{finalSimRateSet:1,finalGroundRateSet:1,finalNativeFault:'none'},flightQuality:{...q,observedEnvironment:{finalSamples:200,minCrosswindKt:0,maxCrosswindKt:0,minHeadwindKt:0,maxHeadwindKt:0}}};
+ assert.equal(review(r).status,'PASS');assert.equal(suite([r]).status,'UNVERIFIED');
+ assert.equal(review({...r,stopConfirmed:false}).status,'FAIL');
+ assert.equal(review({...r,feedbackDiagnostics:{}}).status,'UNVERIFIED');
+ assert.equal(review({...r,flightQuality:{...q,observedEnvironment:undefined}}).status,'UNVERIFIED');
+ const winds=[[9,11,0,1],[-11,-9,0,1],[0,1,9,11],[0,1,-5,-4]];
+ const other=winds.map((w,i)=>({...r,session:i+2,flightQuality:{...r.flightQuality,observedEnvironment:{finalSamples:200,minCrosswindKt:w[0],maxCrosswindKt:w[1],minHeadwindKt:w[2],maxHeadwindKt:w[3]}}}));
+ assert.equal(suite([r,...other]).status,'PASS');
+ assert.equal(suite([r,...other.map(x=>({...x,session:1}))]).status,'UNVERIFIED');
+});
