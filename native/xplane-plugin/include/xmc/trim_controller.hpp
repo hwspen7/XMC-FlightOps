@@ -28,11 +28,11 @@ public:
         if(!std::isfinite(trim)||std::abs(trim)>1||!std::isfinite(elevator)||!std::isfinite(clock)){
             reject();return {};
         }
-        if(!anchored_){anchor_=expected_=trim;anchored_=true;}
-        if(std::abs(trim-expected_)>0.015){reject();return {};}
+        if(anchored_ && std::abs(trim-expected_)>0.015){reject();return {};}
         if(!eligible||dt<=0||dt>0.2||std::abs(elevator)>0.45){
             stable_=filtered_=0;state_=0;return {};
         }
+        if(!anchored_){anchor_=expected_=trim;anchored_=true;}
         if(std::abs(elevator)<0.025){stable_=filtered_=0;state_=1;return {};}
         // Reset dwell on sign reversal; trim never chases short-term corrections.
         if(filtered_*elevator<0){stable_=0;filtered_=0;}

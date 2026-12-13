@@ -275,6 +275,7 @@ export class RoutePilot {
   private flapDwell = 0;
   private lastFlapDemand = 3;
   private gearLatched = true;
+  private managedWasActive = false;
   resetPreparation() {
     if (!this.rolling) this.readyTime = 0;
   }
@@ -310,6 +311,22 @@ export class RoutePilot {
     const p = measured(t, 0, this.managed);
     dt = clamp(dt, 0, 0.2);
     this.elapsed += dt;
+    const nativeActive=this.managed && (t.routeDirector===1 || t.routeDirector===2);
+    if(this.managedWasActive && !nativeActive && !p.ground){
+      // Re-seed the feedback states from measured motion at the authority boundary.
+      // Do not copy total control deflections (they may include trim and servo).
+      this.pitchDemand={value:clamp(p.pitch!,-12,18),rate:0};
+      this.bankDemand={value:clamp(p.roll!,-27,27),rate:0};
+      this.speedDemand={value:t.indicatedAirspeedKnots!,rate:0};
+      this.verticalDemand={value:clamp(p.climbMps,-17,18),rate:0};
+      this.pitchBias=this.speedBias=0;
+      this.lastSpeed=t.indicatedAirspeedKnots!;this.acceleration=0;
+      if(t.throttleRatio!=null && Number.isFinite(t.throttleRatio))this.inputs.throttle=clamp(t.throttleRatio,0,1);
+      if(t.simJoystickPitchRatio!=null && Number.isFinite(t.simJoystickPitchRatio))this.inputs.pitch=clamp(t.simJoystickPitchRatio,-.75,.8);
+      if(t.simJoystickRollRatio!=null && Number.isFinite(t.simJoystickRollRatio))this.inputs.roll=clamp(t.simJoystickRollRatio,-.78,.78);
+      if(t.rudderRatio!=null && Number.isFinite(t.rudderRatio))this.inputs.yaw=clamp(t.rudderRatio,-.72,.72);
+    }
+    this.managedWasActive=nativeActive;
     const agl = t.aglFeet! * ft,
       ias = t.indicatedAirspeedKnots!,
       gs = p.speedMps;

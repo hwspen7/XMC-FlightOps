@@ -1,3 +1,4 @@
+import { gearContact } from './gear-evidence';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { settings } from '../configuration/settings';
 import { resolve } from 'node:path';
@@ -11,6 +12,8 @@ export class FlightAudit {
   private lastStage = '';
   private qualityPrev: { clock:number; stage:string; rates:number[]; g:number|null; axes:number[]; air:boolean; sink:number } | undefined;
   private contactClock?:number;
+  private wheelPrev?:{clock:number;contact:NonNullable<ReturnType<typeof gearContact>>};
+  private wheelMainClock?:number;
   constructor(
     private pilot: RouteExecution,
     callsign: string,
@@ -60,6 +63,42 @@ export class FlightAudit {
     const clock=t.routeSimTimeSec, air=!p.actual.ground;
     const rates=[t.pitchRateDegreesPerSecond,t.rollRateDegreesPerSecond,t.yawRateDegreesPerSecond];
     const g=t.normalLoadG, axes=[p.inputs.pitch,p.inputs.roll,p.inputs.yaw];
+    const trim=t.elevatorTrimRatio;
+    if(trim!=null && Number.isFinite(trim) && Math.abs(trim)<=1){
+      const m=quality.trim??={samples:0,minRatio:trim,maxRatio:trim,verifiedWrites:0,fault:false};
+      m.samples++;m.minRatio=Math.min(m.minRatio,trim);m.maxRatio=Math.max(m.maxRatio,trim);
+      m.verifiedWrites=Math.max(m.verifiedWrites,t.routeTrimWrites??0);m.fault ||= t.routeTrimState===4;
+    }
+    // Collect contact evidence only near arrival, never during departure or taxi.
+    if(clock!=null && Number.isFinite(clock) && (['Final approach','Flare'].includes(p.stage)||p.stage.startsWith('Rollout'))){
+      const contact=gearContact(t), prevWheel=this.wheelPrev;
+      if(contact){
+        const m=quality.gearEvidence??={layout:contact.layout,bounces:0,continuityBreaks:0,noseFirst:false};
+        const same=(a:typeof contact.layout,b:typeof contact.layout)=>a.nose===b.nose&&a.left===b.left&&a.right===b.right;
+        if(!same(m.layout,contact.layout)){m.continuityBreaks++;this.wheelPrev=undefined;this.wheelMainClock=undefined;}
+        else {
+          if(prevWheel && same(prevWheel.contact.layout,contact.layout)){
+            const dt=clock-prevWheel.clock, before=prevWheel.contact, main=contact.left||contact.right, oldMain=before.left||before.right;
+            if(dt>0&&dt<=.3){
+              if(!oldMain&&main){
+                if(m.mainContactSeconds==null){m.mainContactSeconds=clock;m.bracketMs=dt*1000;}
+                this.wheelMainClock=clock;
+                if(contact.nose)m.noseFirst=true;
+              }
+              if(!(before.left&&before.right)&&contact.left&&contact.right&&m.bothMainContactSeconds==null)m.bothMainContactSeconds=clock;
+              if(oldMain&&!main){m.bounces++;this.wheelMainClock=undefined;}
+              if(!before.nose&&contact.nose){
+                if(m.noseContactSeconds==null)m.noseContactSeconds=clock;
+                if(this.wheelMainClock!=null&&main&&!m.noseFirst){
+                  quality.derotationSeconds=clock-this.wheelMainClock;quality.derotationSource='wheel contact';
+                }else if(!main)m.noseFirst=true;
+              }
+            }else if(dt!==0){m.continuityBreaks++;this.wheelMainClock=undefined;}
+          }
+          this.wheelPrev={clock,contact};
+        }
+      }else {if(this.wheelPrev&&quality.gearEvidence)quality.gearEvidence.continuityBreaks++;this.wheelPrev=undefined;this.wheelMainClock=undefined;}
+    }else {this.wheelPrev=undefined;this.wheelMainClock=undefined;}
     if (clock!=null && Number.isFinite(clock) && rates.every(v=>v!=null && Number.isFinite(v))) {
       const stage=p.stage.startsWith('Rollout')?'Rollout':p.stage;
       const m:FlightQualityPhase=quality.phases[stage] ??= {samples:0,seconds:0,maxPitchRate:0,maxRollRate:0,maxYawRate:0,maxAngularAcceleration:0,maxNormalG:null,maxNormalJerkGPerSec:null,maxPitchTrackingError:0,maxBankTrackingError:0,maxIasError:0,maxGlideErrorM:null,maxLateralM:null,controlReversals:0,continuityBreaks:0};
@@ -148,7 +187,9 @@ export class FlightAudit {
       if(!quality.touchdown)quality.warnings.push('No continuous touchdown quality bracket');
       if(quality.touchdown && Math.abs(quality.touchdown.sinkFpm)>360)quality.warnings.push('Touchdown sink exceeded project target (360 fpm)');
       if(quality.touchdown && Math.abs(quality.touchdown.bankDeg)>5)quality.warnings.push('Touchdown bank exceeded project target (5 deg)');
-      if(quality.touchdown && quality.derotationSeconds==null)quality.warnings.push('Derotation pitch proxy unavailable');
+      if(quality.touchdown && quality.derotationSource!=='wheel contact')quality.warnings.push('Independent nose-wheel contact not verified');
+      if(quality.trim?.fault)quality.warnings.push('Trim readback or external trim conflict; trim inhibited');
+      if(quality.gearEvidence?.noseFirst)quality.warnings.push('Nose contact observed before or with first main contact');
       if(Object.values(quality.phases).some(m=>m.continuityBreaks>0))quality.warnings.push('Quality metrics contain sampling gaps');
     }
     return r;

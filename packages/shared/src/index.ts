@@ -468,7 +468,9 @@ export interface FlightQuality {
   phases:Record<string,FlightQualityPhase>;
   touchdown?:{pitchDeg:number;bankDeg:number;headingErrorDeg:number;sinkFpm:number;normalG:number|null};
   derotationSeconds?:number;
-  derotationSource?:'pitch proxy';
+  derotationSource?:'pitch proxy'|'wheel contact';
+  gearEvidence?: { layout:{nose:number;left:number;right:number}; mainContactSeconds?:number; bothMainContactSeconds?:number; noseContactSeconds?:number; bracketMs?:number; bounces:number; continuityBreaks:number; noseFirst:boolean };
+  trim?:{samples:number;minRatio:number;maxRatio:number;verifiedWrites:number;fault:boolean};
   warnings:string[];
 }
 export interface FlightEvidence {

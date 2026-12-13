@@ -82,6 +82,7 @@ jobs:
           for file in sorted((root/"apps/web/dist").rglob("*")):
               if file.is_file():
                   raw=file.read_bytes()
+                  if file.suffix=='.html': raw=raw.replace(b'\r\n',b'\n') # canonical Git text blob
                   data["files"].append({"path":file.relative_to(root).as_posix(),"bytes":len(raw),"crc32":format(zlib.crc32(raw)&0xffffffff,"08x"),"sha256":hashlib.sha256(raw).hexdigest()})
           data["webSourceCommit"]=os.environ["GITHUB_SHA"]
           data["nativeSourceCommit"]=os.environ["GITHUB_SHA"]

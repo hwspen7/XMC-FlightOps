@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 39027,
-      "crc32": "ade52258"
+      "bytes": 40100,
+      "crc32": "54cfd20b"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -90,8 +90,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 9781,
-      "crc32": "a7952ce7"
+      "bytes": 12717,
+      "crc32": "609292e7"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
@@ -115,8 +115,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 34408,
-      "crc32": "f22ce5b2"
+      "bytes": 35723,
+      "crc32": "fa4812ae"
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
@@ -288,19 +288,28 @@
     },
     {
       "path": "apps/web/dist/index.html",
-      "bytes": 647,
-      "crc32": "0101c3d4",
-      "sha256": "2b1add70931809606c5d593cdf93513b04d8df6d9cd8be6c4cfcc792e957e99c"
+      "bytes": 635,
+      "crc32": "dfc303c9"
     },
     {
       "path": "apps/server/dist/live-flight/guidance-shaping.js",
       "bytes": 2138,
       "crc32": "f2fa8672"
+    },
+    {
+      "path": "apps/server/dist/live-flight/gear-evidence.js",
+      "bytes": 901,
+      "crc32": "077a4d77"
+    },
+    {
+      "path": "README.md",
+      "bytes": 4247,
+      "crc32": "2636c813"
     }
   ],
   "nativeSourceCommit": "8a4702109b17c29f5ad9c1200d32c41dfabae28f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 7 native guarded pitch trim unloading and validated trim diagnostics.",
+  "serverUpdate": "Protocol 7 guarded native trim, measured feedback handoff, independent wheel contact evidence and cockpit quality panel.",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 6,
   "webSourceCommit": "8a4702109b17c29f5ad9c1200d32c41dfabae28f"

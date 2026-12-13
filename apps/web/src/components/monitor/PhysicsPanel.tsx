@@ -213,6 +213,7 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
             FMS · {t.routeLoaded ?? 0}/{p.fmsCount} fixes · Active leg {t.routeLeg || '—'}
           </span>
         )}
+        {t.routeTrimReady!=null && <span>Pitch trim · {n(t.elevatorTrimRatio,3)} · {t.routeTrimReady===0?'Unavailable':['Standby','Monitoring','Tracking','Limited','Inhibited'][t.routeTrimState??0]??'Unknown'} · {n(t.routeTrimWrites)} verified writes</span>}
         {t.routeMcpReady === 1 && <span>MCP · IAS {n(t.routeMcpSpeed)} kt · ALT {n(t.routeMcpAltitude)} ft · HDG {n(t.routeMcpHeading)}°M · V/S {n(t.routeMcpVertical)} fpm · {t.routeMcpStatus === 15 ? 'Verified' : 'Awaiting readback'}</span>}
         {p.approachChecks && <span role="alert">Approach · {p.approachChecks.join(' · ')}</span>}
         {p.releaseReason && <span>AP release · {p.releaseReason}</span>}
@@ -360,6 +361,12 @@ export function FlightResult({ report: r }: { report: FlightEvidence }) {
           {r.approachCount} final approaches{' '}
           {r.ground && (r.parking ? ' · Parking verified' : ' · Parking unconfirmed')}
         </p>
+        {r.flightQuality && <div>
+          <p>Flight quality · {Object.keys(r.flightQuality.phases).length} phases · {r.flightQuality.derotationSource??'Derotation unverified'} {n(r.flightQuality.derotationSeconds,2)} s</p>
+          {r.flightQuality.touchdown && <p>Touchdown pitch {n(r.flightQuality.touchdown.pitchDeg,1)}° · bank {n(r.flightQuality.touchdown.bankDeg,1)}° · sink {n(r.flightQuality.touchdown.sinkFpm)} fpm · normal load {n(r.flightQuality.touchdown.normalG,2)} G</p>}
+          {r.flightQuality.trim && <p>Pitch trim {n(r.flightQuality.trim.minRatio,3)}–{n(r.flightQuality.trim.maxRatio,3)} · {r.flightQuality.trim.verifiedWrites} verified writes</p>}
+          {r.flightQuality.warnings.length>0 && <p>{r.flightQuality.warnings.join(' · ')}</p>}
+        </div>}
         {r.touchdown && (
           <p>
             First ground sample {n(r.touchdown.along)} m past threshold, {n(r.touchdown.lateral, 1)} m signed

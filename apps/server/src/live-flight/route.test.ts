@@ -6,6 +6,7 @@ import type { LivePoint, FlightTelemetry } from '@xplane/shared';
 import { RouteExecution, buildFms } from './execution';
 import { groundPlan, SurfaceDriver } from './surface';
 import { FlightAudit } from './evidence';
+import { gearContact } from './gear-evidence';
 import { energyGuard, crosswindBlend } from './guidance-shaping';
 
 const runway = { lat: 0, lon: 0, course: 90, length: 3500, width: 50, elevation: 0, name: 'A' };
@@ -155,6 +156,36 @@ function fly(wind: number) {
 }
 
 describe('Physics flight', () => {
+  it('seeds feedback at the measured authority release without a target or throttle step',()=>{
+    const pilot=new RoutePilot(path,plan,true),t=telemetry();
+    for(let i=0;i<30;i++)pilot.update(t,dt);
+    const air={...t,onGround:0,aglFeet:500,altitudeFeet:500,groundSpeedKnots:170,indicatedAirspeedKnots:170,pitchDegrees:5,rollDegrees:3,throttleRatio:.6,simJoystickPitchRatio:.12,simJoystickRollRatio:.08,routeDirector:2,autopilotServosOn:1,autothrottleOn:1};
+    pilot.update(air,dt);
+    pilot.update({...air,routeDirector:3,autopilotServosOn:0,autothrottleOn:0},dt);
+    expect(Math.abs(pilot.progress!.targetPitch-5)).toBeLessThan(.3);
+    expect(Math.abs(pilot.progress!.targetBank-3)).toBeLessThan(.3);
+    expect(Math.abs(pilot.inputs.throttle-.6)).toBeLessThanOrEqual(.026);
+    expect(Math.abs(pilot.inputs.pitch-.12)).toBeLessThanOrEqual(.061);
+  });
+  it('distinguishes main and nose contact using geometry rather than array order',()=>{
+    const t=telemetry();
+    for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:0,['wheelDeploy'+i]:0,['wheelGround'+i]:0,['wheelX'+i]:0});
+    for(const [i,x] of [[2,4],[5,0],[8,-4]])Object.assign(t,{['wheelRadius'+i]:.5,['wheelDeploy'+i]:1,['wheelX'+i]:x});
+    expect(gearContact(t)?.layout).toEqual({nose:5,left:8,right:2});
+    expect(gearContact({...t,wheelGround8:1})?.left).toBe(true);
+    expect(gearContact({...t,wheelRadius9:null})).toBeUndefined();
+    expect(gearContact({...t,wheelX5:3})).toBeUndefined();
+    const audit=new FlightAudit(new RouteExecution(new RoutePilot(path,plan),[]),'GEAR',1000);
+    const p={stage:'Flare',distanceM:60000,remainingM:350,lateralM:0,verticalM:0,targetKt:150,targetBank:0,targetPitch:4,actual:{...path[0],ground:false,pitch:4,roll:0,heading:90},inputs:initialInputs(),elapsed:0};
+    audit.record({...t,routeSimTimeSec:10},p,1000,950);
+    const rollout={...p,stage:'Rollout',actual:{...p.actual,ground:true}};
+    audit.record({...t,routeSimTimeSec:10.1,wheelGround8:1},rollout,1100,1050);
+    audit.record({...t,routeSimTimeSec:10.2,wheelGround8:1,wheelGround2:1},rollout,1200,1150);
+    audit.record({...t,routeSimTimeSec:10.3,wheelGround8:1,wheelGround2:1,wheelGround5:1},rollout,1300,1250);
+    expect(audit.report.flightQuality?.derotationSource).toBe('wheel contact');
+    expect(audit.report.flightQuality?.derotationSeconds).toBeCloseTo(.2);
+    expect(audit.report.flightQuality?.gearEvidence?.bothMainContactSeconds).toBe(10.2);
+  });
   it('prioritizes energy recovery and applies symmetric bounded decrab feedforward',()=>{
     expect(energyGuard(150,150,143,true).low).toBe(0);
     const low=energyGuard(117,150,143,true);
