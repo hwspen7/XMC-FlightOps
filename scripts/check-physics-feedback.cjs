@@ -24,7 +24,27 @@ test('reject future, stale heartbeat and out-of-order feedback',()=>{
 });
 
 const {recoveryMode,nativeFaultName} = require('../runtime/apps/server/dist/live-flight/feedback.js');
+// This test runs on a clean checkout before Install.cmd copies the vendored
+// shared package. Resolve that exact package for the runtime protocol import.
+const sharedPath = require.resolve('../runtime/vendor/xplane-shared');
+const hook = require('node:module').registerHooks({
+  resolve(specifier, context, nextResolve) {
+    return nextResolve(specifier === '@xplane/shared' ? sharedPath : specifier, context);
+  },
+});
 const {parseNativeTelemetry} = require('../runtime/apps/server/dist/native/native-protocol.js');
+hook.deregister();
+test('published failure IDs and digest agree with native sources and telemetry',()=>{
+  const {failures,failureDigest,catalogDigits,canSchedule}=require(sharedPath);
+  const header=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../native/xplane-plugin/include/xmc/failure_catalog.hpp'),'utf8');
+  const ids=failures.map(f=>f[0]);
+  assert.deepEqual([...header.matchAll(/"(rel_\w+)"/g)].map(m=>m[1]),ids);
+  assert.ok(header.includes('"'+failureDigest+'"'));
+  const catalog=failureDigest+'f'.repeat(catalogDigits);
+  const buf=Buffer.from('XMT1|token|armed=0|incidentCatalog='+catalog+'|incidentApplied=64');
+  assert.ok(parseNativeTelemetry(buf,'token'));
+  assert.ok(canSchedule({incidentCatalog:catalog},ids.length-1));
+});
 test('314 ms preparing heartbeat is held safely; expiry is bounded',()=>{
   assert.equal(recoveryMode(t,314,0,314,'Heartbeat stale (314 ms)',false,true),'brake-hold');
   assert.equal(recoveryMode(t,1801,500,1801,'Heartbeat stale',false,true),'stop');

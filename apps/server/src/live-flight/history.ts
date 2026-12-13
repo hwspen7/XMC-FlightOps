@@ -1,3 +1,4 @@
+import {readRecorder} from './recorder';
 import { planRoute } from './route';
 import { route, landing } from './review';
 import { configure } from './systems';
@@ -43,11 +44,16 @@ export function decode(bytes: Buffer) {
 }
 
 export async function loadHistory(
-  request: { hex?: unknown; day?: unknown; file?: unknown; catalogId?: unknown; scenarioId?: unknown },
+  request: { hex?: unknown; day?: unknown; file?: unknown; catalogId?: unknown; scenarioId?: unknown; recorder?:unknown },
   save?: (raw: unknown, legs: Leg[], day?: string) => void,
 ) {
   if (typeof request.file === 'string') {
     if (request.file.length > (limit * 4) / 3 + 4) throw new Error('Choose a trace smaller than 8 MiB.');
+    if(request.recorder!==undefined){
+      const content=Buffer.from(request.file,'base64');
+      if(content.length>limit)throw Error('Recording exceeds 8 MiB.');
+      return [readRecorder(content.toString('utf8'),request.day,request.recorder)];
+    }
     const raw = decode(Buffer.from(request.file, 'base64'));
     const legs = parseTrace(raw);
     save?.(raw, legs);

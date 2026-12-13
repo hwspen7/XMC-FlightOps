@@ -59,6 +59,7 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   routeFeatures?:number|null;
   routeLoaded?:number|null;
   routeChecks?: number | null;
+  incidentCatalog?:string|null;
   incidentAvailable?:number|null;
   incidentApplied?:number|null;
   incidentDirty?:number|null;
@@ -382,6 +383,7 @@ export interface HistoricalWeather {
   winds: {speed:number; direction:number}[];
 }
 export interface FlightLeg {
+  recorder?:{samples:number;maxGapSec:number;columns:string[]};
   scenarioId?:string;
   surface?:SurfacePlan;
   surfaceOptions?: { outbound?: SurfaceLeg; inbound?: SurfaceLeg; alternatives?: SurfaceLeg[]; departureError?: string; arrivalError?: string };
@@ -415,6 +417,7 @@ export interface ReplayStatus {
   weather: boolean;
 }
 export interface LivePoint {
+  recorded?:Record<string,number>;
   systems?:AircraftSystems;
   ground?: boolean;
   terrain?: number;
@@ -622,7 +625,7 @@ export interface RouteOperations {
  mcp?: boolean; headingTrue?: number; verticalFpm?: number;
 }
 export interface RouteCommand {
-  incident?:{allowed:number;mask:number};
+  incident?:{allowed:number;mask:number;slots?:number[]};
   ops?:RouteOperations;
   historicalClock?: { day: number; seconds: number };
   start: RouteRunway;

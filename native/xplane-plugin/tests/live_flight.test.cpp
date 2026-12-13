@@ -275,6 +275,21 @@ int main(int argc,char** argv){
     Incidents replacement;replacement.resolve();
     assert(replacement.apply(3,1) && replacement.apply(3,3));
     replacement.release(false);assert(left==6 && right==6);left=right=0;
+    const std::string prefix=pilot+"|INC:"+std::string(failure_digest)+":";
+    assert(!parse(prefix+"1,1|3|0") && !parse(prefix+"3,2|3|0") && !parse(prefix+"500|1|1"));
+    assert(!parse(prefix+"1,2|1|1") && !parse(pilot+"|INC:bad:6|1|1") && !parse(prefix+"6,|1|0"));
+    Incidents extended;extended.resolve();
+    for(unsigned i=0;i<failure_catalog.size();++i){
+        auto packet=parse(prefix+std::to_string(i)+"|1|0");assert(packet);
+        assert(extended.ready(1,packet->live.slots));
+        auto& value=values[std::string("sim/operation/failures/")+failure_catalog[i]];
+        assert(extended.apply(1,1) && value==6);
+        extended.release(true);assert(value==0);
+    }
+    auto many=parse(prefix+"2,6,220,373|15|5");assert(many);
+    assert(extended.ready(15,many->live.slots) && extended.apply(15,5) && extended.apply(15,15));
+    assert(extended.telemetry().find("|incidentApplied=15|")!=std::string::npos);
+    assert(!extended.apply(15,7));extended.release(true);
     auto launch=*parse(pilot+"|INC|1|0");
     position("psi")=90;values["sim/flightmodel/failures/onground_any"]=1;
     assert(f.route_capability()==2);

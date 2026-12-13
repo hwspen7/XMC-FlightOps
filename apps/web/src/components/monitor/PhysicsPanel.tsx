@@ -10,12 +10,12 @@ export function PhysicsPanel({
   leg,
   sim,
   ready,
-  launch,record,
+  launch,record,weatherEnabled,
 }: {
   leg: FlightLeg;
   sim: SimulatorStatus;
   ready: boolean;
-  record:IncidentCase;
+  record:IncidentCase;weatherEnabled?:boolean;
   launch: (options: { armedFailures?:boolean; incident?:IncidentPlan; initialize: boolean; ground: boolean; departureTaxi: boolean; arrivalTaxi: boolean; historicalTime: boolean; native: boolean; fms: boolean }) => void;
 }) {
   const [incident,setIncident]=useState<IncidentPlan|undefined>(leg.scenarioId?{mode:'historical',caseId:leg.scenarioId}:undefined),[armed,arm]=useState(false);
@@ -29,11 +29,12 @@ export function PhysicsPanel({
   const taxi = leg.surfaceOptions ?? leg.surface;
   const canTaxi = !!taxi?.outbound && !!(caps & 4);
   const canArrival = !!taxi?.inbound && !!sim.telemetry.routeCapability;
-  const canLoad = !!(caps & 1) && !!leg.fms?.length;
+  const autoDiversion=incident?.mode==='scheduled' && incident.automaticDiversion;
+  const canLoad = !autoDiversion && !!(caps & 1) && !!leg.fms?.length;
   const t = sim.telemetry,
     plan = leg.plan;
   const initialize = t.routeCapability === 2 && setup;
-  const issue = (leg.scenarioId&&leg.scenarioId!==record.id?'Load the new case route or reselect its record.':'') || incidentIssue(incident,t) || (incident&&!armed?"Arm the selected scenario before starting.":"") || (
+  const issue = (autoDiversion&&weatherEnabled?"Switch to simulator weather before starting.":"") || (leg.scenarioId&&leg.scenarioId!==record.id?'Load the new case route or reselect its record.':'') || incidentIssue(incident,t) || (incident&&!armed?"Arm the selected scenario before starting.":"") || (
     t.routeChecks == null
       ? 'Update the simulator plugin to enable flight verification.'
       : (t.routeChecks & 25) !== 17
@@ -97,7 +98,7 @@ export function PhysicsPanel({
                 {native ? 'LNAV, VNAV and autothrottle require simulator confirmation.' : ''}
               </p>
             )}
-            {!canLoad && <footer>Connect the updated plugin to load the FMS.</footer>}
+            {!canLoad && !autoDiversion && <footer>Connect the updated plugin to load the FMS.</footer>}
             {leg.fms && (
               <details>
                 <summary>{leg.fms.length} route fixes · preview</summary>
@@ -166,6 +167,7 @@ export function PhysicsPanel({
           <IncidentEditor record={record} leg={leg} t={t} plan={incident} armed={armed} arm={arm} change={next=>{
             setIncident(next);arm(false);if(next){setNative(false);setArrivalTaxi(false);}
           }}/>
+          {autoDiversion&&<p role="alert">Automatic rerouting uses simulator weather and leaves the FMS unchanged. Disable historical weather to start.</p>}
           {initialize && <p role="alert">Starting replaces your current simulator flight.</p>}
           {issue && <p role="alert">{issue}</p>}
           <button

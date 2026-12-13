@@ -1,5 +1,9 @@
 import {
   failureNames,
+  observeFailure,
+  canSchedule,
+  failureDigest,
+  failures,
   resolvePlan,
   type FlightTelemetry,
   type IncidentPlan,
@@ -12,7 +16,7 @@ import { delta } from './route';
 
 export class IncidentRun {
   readonly report: IncidentReport;
-  readonly command: { allowed: number; mask: number };
+  readonly command: { allowed: number; mask: number; slots?: number[] };
   private start?: number;
   private altitude?: number;
   private confirmed = 0;
@@ -20,17 +24,21 @@ export class IncidentRun {
   private pendingSince?: number;
 
   constructor(plan: unknown, t: FlightTelemetry, route: string) {
-    const { reference, entries, allowed } = resolvePlan(plan as IncidentPlan);
+    const { reference, entries, allowed, slots } = resolvePlan(plan as IncidentPlan);
     if (
       t.incidentDirty !== 0 ||
       t.incidentApplied !== 0 ||
       t.incidentAvailable == null ||
-      (allowed & t.incidentAvailable) !== allowed
+      entries.some((e) => !canSchedule(t, e.channel))
     )
       throw Error('Failure channels unavailable or already set. Check the plugin and simulator failures.');
-    this.command = { allowed, mask: 0 };
+    this.command = { allowed, mask: 0, slots };
     this.report = {
       reference,
+      catalog: failureDigest,
+      automaticDiversion:
+        (plan as IncidentPlan).mode === 'scheduled' &&
+        (plan as { automaticDiversion?: boolean }).automaticDiversion === true,
       mode: (plan as IncidentPlan).mode,
       route,
       events: entries,
@@ -44,6 +52,10 @@ export class IncidentRun {
   private due(trigger: Trigger, p: RouteProgress, t: FlightTelemetry) {
     const r = this.report;
     switch (trigger.kind) {
+      case 'after': {
+        const parent = r.events.find((e) => e.channel === trigger.channel)?.[trigger.when];
+        return !!parent && r.elapsed - parent.seconds >= trigger.delay;
+      }
       case 'stage':
         return p.stage === trigger.stage;
       case 'area':
@@ -68,6 +80,8 @@ export class IncidentRun {
   step(t: FlightTelemetry, p: RouteProgress, clock: number) {
     const r = this.report,
       applied = t.incidentApplied;
+    if (this.command.slots && !t.incidentCatalog?.startsWith(failureDigest))
+      throw Error('Failure catalog changed.');
     if (t.incidentDirty !== 0 || applied == null || applied & ~this.command.mask || this.confirmed & ~applied)
       throw Error('Failure readback lost or changed externally.');
     if (!Number.isFinite(clock) || (this.start != null && clock < this.start + r.elapsed - 1e-6))
@@ -90,17 +104,11 @@ export class IncidentRun {
       slip: t.sideslipDegrees,
       propulsion: p.propulsion,
     };
-    const signals = [
-      t.engineRunningLeft,
-      t.engineRunningRight,
-      t.generatorLeftOn,
-      t.generatorRightOn,
-      t.hydraulicPressure1Raw,
-      t.hydraulicPressure2Raw,
-    ];
     for (const e of r.events) {
-      const bit = 1 << e.channel,
-        signal = signals[e.channel];
+      const bit = 1 << (this.command.slots?.indexOf(e.channel) ?? e.channel);
+      const observation = observeFailure(failures[e.channel][0], t);
+      const signal = observation?.value;
+      e.signalLabel = observation?.label;
       if (
         !e.requested &&
         !['Rejected takeoff', 'Landing bounce'].includes(p.stage) &&
@@ -115,12 +123,7 @@ export class IncidentRun {
         e.confirmed ??= { ...sample, signal };
         const initial = e.requested.signal;
         // A switch change or a pressure drop is evidence, not a diagnosis.
-        if (
-          initial != null &&
-          initial > 0 &&
-          signal != null &&
-          (e.channel < 4 ? signal === 0 : signal < 0.8 * initial)
-        )
+        if (initial != null && signal != null && observation?.changed(initial, signal))
           e.response ??= { ...sample, signal };
       }
     }
@@ -149,9 +152,11 @@ export class IncidentRun {
         ? 'trigger not reached'
         : !e.confirmed
           ? 'native failure unconfirmed'
-          : !e.response
-            ? 'independent response unobserved'
-            : '';
+          : !e.signalLabel
+            ? 'selector only, no independent response channel'
+            : !e.response
+              ? 'independent response unobserved'
+              : '';
       if (reason) gaps.push(failureNames[e.channel] + ' · ' + reason);
     }
   }

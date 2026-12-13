@@ -103,8 +103,8 @@ export function reconstruct(points: LivePoint[], at: number): LivePoint {
     const path = Math.atan2(p.climbMps, p.speedMps) / rad;
     return {
       heading: p.heading ?? p.track,
-      roll: level ? 0 : (p.roll ?? Math.max(-35, Math.min(35, bank))),
-      pitch: level ? 0 : (p.pitch ?? Math.max(-12, Math.min(20, path + 2))),
+      roll: level && !p.recorded ? 0 : (p.roll ?? Math.max(-35, Math.min(35, bank))),
+      pitch: level && !p.recorded ? 0 : (p.pitch ?? Math.max(-12, Math.min(20, path + 2))),
     };
   };
   const x = pose(a, prev ?? a, b),
@@ -115,6 +115,7 @@ export function reconstruct(points: LivePoint[], at: number): LivePoint {
     crabB = shortest(y.heading - b.track);
   return {
     at,
+    ...(a.recorded && b.recorded ? {recorded:f<.5?a.recorded:b.recorded}:{}),
     ...(a.systems && b.systems ? { systems: interpolateSystems(a.systems, b.systems, f) } : {}),
     terrain: surface(a) + smooth * (surface(b) - surface(a)),
     lat: curve('lat'),

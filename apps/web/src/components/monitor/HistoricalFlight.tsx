@@ -102,16 +102,16 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
     if (active && seek != null) controls({ at: seek });
     setSeek(null);
   }
-  const request = (file?: string, catalogId?: string,scenarioId?:string) => {
+  const request = (file?: string, catalogId?: string,scenarioId?:string,recorder?:string) => {
     setError('');
-    if (send('flight-history', { pairingCode: code.trim(), hex: hex.trim(), day, file, catalogId,scenarioId }))
+    if (send('flight-history', { pairingCode: code.trim(), hex: hex.trim(), day, file, catalogId,scenarioId,recorder }))
       setPending(true);
   };
-  function upload(file?: File) {
+  function upload(file?: File,recorder?:string) {
     if (!file) return;
     if (file.size > 8 * 1024 * 1024) return setError('Choose a trace smaller than 8 MiB.');
     const reader = new FileReader();
-    reader.onload = () => request(String(reader.result).split(',')[1]);
+    reader.onload = () => request(String(reader.result).split(',')[1],undefined,undefined,recorder);
     reader.onerror = () => setError('Could not read this trace.');
     reader.readAsDataURL(file);
   }
@@ -182,6 +182,12 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
             <button onClick={() => request()} disabled={!pair || busy || !/^[a-f0-9]{6}$/i.test(hex) || !day}>
               Find history
             </button>
+            <small>DECODED B738 RECORDER · CSV / FDR</small>
+            <p>Select the recording date above. CSV seconds start at UTC midnight. Legacy FDR uses TIME plus DATA offsets.</p>
+            <a download="b738-recorder.csv" href={'data:text/csv;charset=utf-8,'+encodeURIComponent('time_s,lat,lon,altitude_ft,heading_deg,pitch_deg,roll_deg,ground,gs_kt,track_deg,vs_fpm,ias_kt,n1_left,n1_right,load_g\n')}>Download CSV header</a>
+            <input aria-label="Open B738 recorder" type="file" disabled={!pair||busy} accept=".csv,.fdr" onChange={e=>{
+              const file=e.target.files?.[0];if(file)upload(file,file.name.toLowerCase().endsWith('.fdr')?'fdr':'csv');e.target.value='';
+            }}/>
             <small>IMPORT A READSB TRACE · SAVED ON SERVER</small>
             <input
               aria-label="Open trace"
@@ -257,6 +263,11 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               {active ? (replay.paused ? 'HOLDING' : live?.phase.toUpperCase()) : leg ? 'PREVIEW' : 'ARCHIVE'}
             </strong>
           </div>
+          {leg?.recorder&&<div className="xinc">
+             <small>RECORDER · {leg.count} SAMPLES · LARGEST GAP {leg.recorder.maxGapSec.toFixed(3)} S</small>
+             <p>Full sample stream for pose replay. Preview uses downsampled points. Missing ground speed, track and vertical speed are derived from positions. Validate placeholder values before use.</p>
+             {p?.recorded&&<details open><summary>Nearest source sample</summary><div className="xlf-values">{Object.entries(p.recorded).map(([name,v])=><div key={name}><small>{name}</small><b>{v}</b></div>)}</div></details>}
+          </div>}
           {leg?.scenarioId&&<p role="alert">Synthetic route · simulated guidance and times. No recorded flight track. {leg.scenarioId==='AO-2023-007'?'Runways assumed.':'Runways from the investigation.'}</p>}
           {p ? (
             <AviationChart
@@ -264,7 +275,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               initialMode="street"
               routeTrack={p.track}
               live={true}
-              history={leg?.preview.map((x) => ({ at: x.at, latitude: x.lat, longitude: x.lon })) ?? []}
+              history={progress?.incident?.decisions?.slice().reverse().find(d=>d.track)?.track?.map((x,i)=>({at:i,latitude:x.lat,longitude:x.lon})) ?? leg?.preview.map((x) => ({ at: x.at, latitude: x.lat, longitude: x.lon })) ?? []}
               t={{
                 latitudeDegrees: p.lat,
                 longitudeDegrees: p.lon,
@@ -352,8 +363,8 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               </div>
               {!physics && (
                 <footer>
-                  Estimated attitude ·{' '}
-                  {leg?.scenarioId?'Modeled fixes':leg?.ground ? 'Terrain-aligned ground fixes' : 'Airborne coverage only'}
+                  {leg?.recorder?'Recorded attitude · ': 'Estimated attitude · '}
+                  {leg?.recorder?'Decoded source':leg?.scenarioId?'Modeled fixes':leg?.ground ? 'Terrain-aligned ground fixes' : 'Airborne coverage only'}
                   {leg?.barometric ? ' · Includes pressure altitude estimates' : ''} ·{' '}
                   {active ? 'Seek within 30 km' : 'Preview uses nearest route sample'}
                 </footer>
@@ -437,7 +448,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
           {!busy && leg?.route?.aircraft === 'B738' && (
             <PhysicsPanel
               key={leg.id + profile.name + JSON.stringify(record)}
-              record={record}
+              record={record} weatherEnabled={weather}
               leg={leg}
               sim={sim}
               ready={!!ready && (!weather || !!sim.livePlugin?.weather)}

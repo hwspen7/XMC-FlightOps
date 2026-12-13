@@ -62,6 +62,12 @@ class RouteControls {
     bool handoff_active_{};
     void update_trim(const LiveFrame& f,bool ground){
         if(!trim_ready_)return;
+        // Leave the elevator trim to the simulator during trim faults.
+        for (unsigned i=0; i<f.slots.size() && (f.incident_mask>>i); ++i) {
+            if (!(f.incident_mask & (1u<<i)) || f.slots[i]>=failure_catalog.size()) continue;
+            const std::string_view selector=failure_catalog[f.slots[i]];
+            if (selector=="rel_trim_elv" || selector=="rel_elv_trim_run") return;
+        }
         const bool owns=f.ops.mcp && !f.ops.engage && !flight_.coupled() && ownsAll() &&
             !XPLMGetDatai(servos_) && !XPLMGetDatai(autothrottle_);
         std::array<double,7> s{};

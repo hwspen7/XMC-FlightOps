@@ -1,3 +1,4 @@
+import {RecoveryMonitor} from './recovery';
 import {caseRoute} from './case-route';
 import {IncidentRun} from './incidents';
 import { FlightAudit, stopped, saveEvidence } from './evidence';
@@ -257,6 +258,7 @@ export class LiveSession {
       catch(e){return (e as Error).message;}
       if(leg.info.scenarioId && scenario.report.reference?.id!==leg.info.scenarioId)return 'Selected case does not match the synthetic route.';
       if(leg.info.scenarioId)scenario.report.syntheticRoute=true;
+      if(scenario.report.automaticDiversion && (fms||weather))return 'Automatic diversion requires simulator weather and an unloaded route FMS option.';
     }
     const pilot = new RoutePilot(leg.points, plan, native);
     if (pilot.path.points.length < 4) return 'Too few consistent airborne fixes for physics flight.';
@@ -283,7 +285,7 @@ export class LiveSession {
     run.route = {
       pilot: execution,
       audit: new FlightAudit(execution, callsign, run.started),
-      scenario,
+      scenario,recovery:scenario?new RecoveryMonitor():undefined,
       command: { incident:scenario?.command, start, initialize, inputs: initialInputs(), ops, historicalClock },
     };
     if(scenario)run.route.audit.report.incident=scenario.report;
@@ -563,7 +565,12 @@ export class LiveSession {
             run.lastSimTime = clock!;
             diag.simulatedSeconds = (diag.simulatedSeconds ?? 0) + dt;
             target = pilot.update(sim.telemetry, dt);
-            run.route.scenario?.step(sim.telemetry,pilot.progress!,clock!);
+            if(run.route.scenario){
+              const {scenario,recovery,audit}=run.route;
+              scenario.step(sim.telemetry,pilot.progress!,clock!);
+              recovery?.update(sim.telemetry,pilot.progress!,scenario.report,pilot.flight);
+              audit.report.arrival=pilot.flight.plan.arrival.name;
+            }
             run.lastStamp = stamp;
             run.lastApplied = issued!;
             run.lastFeedback = now;
@@ -663,7 +670,7 @@ function newRun(owner: object, selected: LiveAircraft, sim: SimulatorStatus) {
     lastApplied: 0,
     lastSent: 0,
     feedbackDiagnostics: { peakHeartbeatAgeMs: 0, peakAckAgeMs: 0, maxFeedbackGapMs: 0, degradedTicks: 0, recoveries: 0, events: [], nativeLinkStart: sim.nativeLinkDiagnostics } as PhysicsFeedbackDiagnostics,
-    route: null as { scenario?:IncidentRun; audit: FlightAudit; pilot: RouteExecution; command: RouteCommand } | null,
+    route: null as { scenario?:IncidentRun; recovery?:RecoveryMonitor; audit: FlightAudit; pilot: RouteExecution; command: RouteCommand } | null,
     playback: null as {
       leg: Leg;
       path: LivePoint[];

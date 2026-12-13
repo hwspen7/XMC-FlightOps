@@ -98,3 +98,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.xlf .xinc input[type=search] { width:100%; flex:1; }
+.xlf .xinc select { min-width:0; max-width:100%; text-overflow:ellipsis; }
+.xlf .xinc-event { margin-top:14px; border-color:#2d596f; }
+.xlf .xinc details { margin:12px 0; }

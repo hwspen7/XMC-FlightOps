@@ -1,3 +1,4 @@
+import {failureDigest,catalogDigits,maxEvents} from '@xplane/shared';
 import type { FlightTelemetry, NativeArmError } from '@xplane/shared';
 
 // Wire metrics are distinct from flight model DataRefs. Unknown keys still fail closed.
@@ -19,7 +20,7 @@ for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrus
   for (let i=0;i<(key.startsWith('eng')?16:10);i++) channels.push(`${key}${i}`);
 }
 export const NATIVE_FIELDS = [
-  ...channels, 'incidentAvailable', 'incidentApplied', 'incidentDirty', 'routeTrimReady', 'routeTrimState', 'routeTrimWrites', 'routeEnvironmentReady', 'routeEnvironmentSet', 'routeSceneryStatus', 'routeMcpReady', 'routeMcpStatus', 'routeMcpSpeed', 'routeMcpAltitude', 'routeMcpHeading', 'routeMcpVertical', 'routeClockReady', 'routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet', 'routeSimTimeSec', 'routeHold', 'routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands', 'routeFault', 'routeChecks', 'routeVertical','routeRelease','routeClearance','routeFeatures','routeLoaded','routeDirector','routeNavBits','routeLeg','routeActive','routeCapability','groundTrackTrue','systemsCapability','systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
+  ...channels, 'incidentCatalog','incidentAvailable', 'incidentApplied', 'incidentDirty', 'routeTrimReady', 'routeTrimState', 'routeTrimWrites', 'routeEnvironmentReady', 'routeEnvironmentSet', 'routeSceneryStatus', 'routeMcpReady', 'routeMcpStatus', 'routeMcpSpeed', 'routeMcpAltitude', 'routeMcpHeading', 'routeMcpVertical', 'routeClockReady', 'routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet', 'routeSimTimeSec', 'routeHold', 'routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands', 'routeFault', 'routeChecks', 'routeVertical','routeRelease','routeClearance','routeFeatures','routeLoaded','routeDirector','routeNavBits','routeLeg','routeActive','routeCapability','groundTrackTrue','systemsCapability','systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
   'engineCount', 'gearRetractable', 'gearSkids', 'airDensity', 'ambientPa', 'windVerticalMs', 'simRate', 'liftN', 'dragN', 'sideN', 'navLateralValid', 'navVerticalValid', 'navAidType', 'localVx', 'localAx', 'localVy', 'localAy', 'localVz', 'localAz', 'rollMomentNm', 'pitchMomentNm', 'yawMomentNm',
   'nativeSampleTimeUs', 'nativeSampleSequence', 'windSpeedKnots', 'windFromTrueDegrees', 'nativePathIssuedMs',
   'engineRunningLeft', 'engineRunningRight', 'selectedHeadingDegrees', 'selectedVerticalSpeedFpm', 'flightDirectorMode', 'autopilotHeadingMode', 'autopilotAltitudeMode', 'autopilotNavMode', 'autopilotApproachMode', 'navDeviationDots', 'glideslopeDeviationDots', 'electricalBusVolts', 'batteryVolts', 'generatorLeftOn', 'generatorRightOn', 'hydraulicPressure1Raw', 'hydraulicPressure2Raw', 'hydraulicFluid1Ratio', 'cabinAltitudeFeet', 'cabinDifferentialPsi', 'cabinVerticalSpeedFpm', 'pitotHeatOn', 'wingAntiIceOn', 'wingIceRatio', 'nativeRiskScore', 'nativeFlightPhase', 'nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk', 'nativeAlertFlags', 'nativeEventCount', 'nativeAnalysisSamples', 'nativeIasTrendKtMin', 'nativeAltitudeTrendFpm', 'nativeBankRmsDegrees',
@@ -113,6 +114,11 @@ export function parseNativeTelemetry(packet: Buffer, token: string, onReject?: (
       seenMetrics.add(key);
       continue;
     }
+    if(key==='incidentCatalog'){
+      if(values.incidentCatalog!=null || !/^[0-9a-f]{12,512}$/.test(value))return reject('invalid-field:'+key);
+      values.incidentCatalog=value.startsWith(failureDigest) && value.length===failureDigest.length+catalogDigits?value:'';
+      continue;
+    }
     if (key === 'aircraftIcao') {
       if (Object.prototype.hasOwnProperty.call(values, key) || !/^[A-Za-z0-9-]{2,8}$/.test(value)) return reject('invalid-field:' + key);
       values.aircraftIcao = value.toUpperCase();
@@ -132,7 +138,7 @@ export function parseNativeTelemetry(packet: Buffer, token: string, onReject?: (
       const max={routeChecks:31,routeVertical:3,routeRelease:4,routeFeatures:7,routeLoaded:96,routeDirector:4,routeNavBits:7,routeLeg:100}[key];
       if(!Number.isInteger(parsed)||parsed<0||parsed>max)return reject('invalid-field:' + key);
     }
-    if (key.startsWith('incident') && (!Number.isInteger(parsed) || parsed<0 || parsed>63)) return reject('invalid-field:'+key);
+    if (key.startsWith('incident') && (!Number.isInteger(parsed) || parsed<0 || parsed>(key==='incidentAvailable'?63:2**maxEvents-1))) return reject('invalid-field:'+key);
     if (key==='routeTrimReady' && ![0,1].includes(parsed)) return reject('invalid-field:'+key);
     if (key==='routeTrimState' && (!Number.isInteger(parsed)||parsed<0||parsed>4)) return reject('invalid-field:'+key);
     if (key==='routeTrimWrites' && (!Number.isSafeInteger(parsed)||parsed<0||parsed>1000000000)) return reject('invalid-field:'+key);
@@ -162,6 +168,7 @@ export function parseNativeTelemetry(packet: Buffer, token: string, onReject?: (
     if ((key === 'engineRunningLeft' || key === 'engineRunningRight' || key === 'generatorLeftOn' || key === 'generatorRightOn') && parsed !== 0 && parsed !== 1) return reject('invalid-field:' + key);
     (values as Record<string, string | number | null>)[key] = parsed;
   }
+  if(!values.incidentCatalog && ((values.incidentApplied??0)>63 || (values.incidentDirty??0)>63))return reject('invalid-field:incidentCatalog');
   if (fields[2] === 'armed=1' && armError !== null && armError !== 'none') return reject('inconsistent-arm-state');
   const pauseCount = Object.keys(pauseFields).length;
   if (pauseCount !== 0 && pauseCount !== 3) return reject('incomplete-pause-state');
@@ -236,6 +243,9 @@ export function encodeRoute(token:string,session:number,at:number,command:import
     if (o.mcp && command.historicalClock) { fields[2]='ENV'; fields.push(command.historicalClock.day,command.historicalClock.seconds); }
   }
   if(weather)fields.push(...[weather.qnh,weather.seaC,weather.cloud,weather.rain,...weather.winds.flatMap(w=>[w.speed,w.direction])].map(v=>v.toFixed(5)));
-  if(command.incident)fields.push('INC',command.incident.allowed,command.incident.mask);
+  if(command.incident){
+    const {slots,allowed,mask}=command.incident;
+    fields.push(slots?'INC:'+failureDigest+':'+slots.join(','):'INC',allowed,mask);
+  }
   return Buffer.from(fields.join('|'),'ascii');
 }

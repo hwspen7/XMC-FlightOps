@@ -100,7 +100,7 @@ The default configuration has `XPLANE_OUTPUT_ENABLED=false`. Monitoring can be u
 
 ### Real-World Flight Operations
 
-[Windows x64 runtime](runtime/README.md) · [Scheduled failures and accident reconstruction](docs/live-flight.md#failure-scenarios-and-accident-reconstruction)
+[Windows x64 runtime](runtime/README.md) · [B738 failure scenarios, recovery guidance and decoded recorder playback](docs/live-flight.md#failure-scenarios-and-accident-reconstruction)
 
 Use a direct checkout of `feature/live-flight`. Install Node.js 24. With X-Plane and the previous server closed, run **Install.cmd** and then **Start.cmd** from the repository root. Reinstall the tracked plugin after a runtime update.
 

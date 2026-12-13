@@ -1,6 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import {
   failureNames,
+  failureDigest,
+  failureTemplates,
+  readSchedule,
+  observeFailure,
+  failures,
+  maxEvents,
+  canSchedule,
   incidentCases,
   parseCase,
   resolvePlan,
@@ -192,18 +199,103 @@ export function IncidentArchive({
 export function incidentIssue(plan: IncidentPlan | undefined, t: FlightTelemetry) {
   if (!plan) return '';
   try {
-    const { allowed } = resolvePlan(plan);
+    const { entries } = resolvePlan(plan);
+    if (
+      entries.some(
+        ({ trigger }) =>
+          trigger.kind === 'after' &&
+          trigger.when === 'response' &&
+          !observeFailure(failures[trigger.channel][0], {}),
+      )
+    )
+      return 'The parent has no independent signal. Select confirmation or a different parent.';
     if (t.incidentAvailable == null || t.incidentApplied !== 0 || t.incidentDirty !== 0)
       return 'Check native failure support and reset any unresolved session.';
-    if ((t.incidentAvailable & allowed) !== allowed)
+    if (entries.some((e) => !canSchedule(t, e.channel)))
       return 'Selected failures are unavailable or already configured in X-Plane.';
   } catch {
-    return 'Select distinct failures with valid triggers. Imported timelines need at least one channel.';
+    return 'Check event limits and dependencies. Each chain must reference an earlier event.';
   }
   return '';
 }
 const defaultTrigger: Trigger = { kind: 'stage', stage: 'Cruise' };
-function TriggerField({ trigger: t, change }: { trigger: Trigger; change: (v: Trigger) => void }) {
+const systems = [...new Set(failures.map((f) => f[1]))].sort();
+function FailurePicker({
+  channel,
+  t,
+  used,
+  choose,
+}: {
+  channel: number;
+  t: FlightTelemetry;
+  used: string;
+  choose: (ch: number) => void;
+}) {
+  const [query, search] = useState(''),
+    [system, filter] = useState(''),
+    [ready, onlyReady] = useState(false);
+  const { incidentAvailable, incidentCatalog } = t;
+  const options = useMemo(() => {
+    const taken = used.split(',').map(Number);
+    const available = (i: number) => canSchedule({ incidentAvailable, incidentCatalog }, i);
+    return failures
+      .map(([key, group, label], i) => {
+        if (
+          channel !== i &&
+          ((system && group !== system) ||
+            ![key, group, label].join(' ').toLowerCase().includes(query.trim().toLowerCase()) ||
+            (ready && !available(i)))
+        )
+          return null;
+        return (
+          <option key={key} disabled={i !== channel && taken.includes(i)} value={i}>
+            {label}
+            {available(i) ? '' : ' · unavailable'}
+          </option>
+        );
+      })
+      .filter(Boolean);
+  }, [query, system, ready, channel, used, incidentAvailable, incidentCatalog]);
+  return (
+    <>
+      <select aria-label="Failure system" value={system} onChange={(e) => filter(e.target.value)}>
+        <option value="">All systems</option>
+        {systems.map((g) => (
+          <option key={g}>{g}</option>
+        ))}
+      </select>
+      <label>
+        <input
+          type="search"
+          aria-label="Find failure"
+          placeholder="Search name or selector"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+      </label>
+      <label>
+        <input type="checkbox" checked={ready} onChange={(e) => onlyReady(e.target.checked)} />
+        Available only
+      </label>
+      <select aria-label="Failure channel" value={channel} onChange={(e) => choose(+e.target.value)}>
+        {options}
+      </select>
+      <small>
+        #{channel} · {failures[channel][1]} · {failures[channel][0]} ·{' '}
+        {observeFailure(failures[channel][0], t)?.label ?? 'Selector only'}
+      </small>
+    </>
+  );
+}
+function TriggerField({
+  trigger: t,
+  change,
+  parents,
+}: {
+  parents: number[];
+  trigger: Trigger;
+  change: (v: Trigger) => void;
+}) {
   const num = (name: string, value: number, min: number, max: number, update: (v: number) => void) => (
     <label key={name}>
       {name}
@@ -228,14 +320,17 @@ function TriggerField({ trigger: t, change }: { trigger: Trigger; change: (v: Tr
           change(
             kind === 'stage'
               ? defaultTrigger
-              : kind === 'area'
-                ? { kind, lat: 0, lon: 0, radiusKm: 5 }
-                : { kind, value: Math.min(triggerRanges[kind][2], 60) },
+              : kind === 'after'
+                ? { kind, channel: parents[0], when: 'confirmed', delay: 10 }
+                : kind === 'area'
+                  ? { kind, lat: 0, lon: 0, radiusKm: 5 }
+                  : { kind, value: Math.min(triggerRanges[kind][2], 60) },
           );
         }}
       >
         <option value="stage">Flight stage</option>
         <option value="area">Geographic radius</option>
+        {parents.length > 0 && <option value="after">After another failure</option>}
         {Object.entries(triggerRanges).map(([key, [label]]) => (
           <option key={key} value={key}>
             {label}
@@ -252,6 +347,34 @@ function TriggerField({ trigger: t, change }: { trigger: Trigger; change: (v: Tr
             <option key={s}>{s}</option>
           ))}
         </select>
+      ) : t.kind === 'after' ? (
+        <>
+          <select
+            aria-label="Parent failure"
+            value={t.channel}
+            onChange={(e) => change({ ...t, channel: +e.target.value })}
+          >
+            {parents.map((id) => (
+              <option key={id} value={id}>
+                {failureNames[id]}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Chain condition"
+            value={t.when}
+            onChange={(e) => change({ ...t, when: e.target.value === 'response' ? 'response' : 'confirmed' })}
+          >
+            <option value="confirmed">Selector confirmed</option>
+            <option disabled={!observeFailure(failures[t.channel][0], {})} value="response">
+              Measured change
+            </option>
+          </select>
+          {num('Delay · s', t.delay, 0, 86400, (delay) => change({ ...t, delay }))}
+          {t.when === 'response' && (
+            <p>Waits indefinitely without a matching independent signal. No secondary failure is inferred.</p>
+          )}
+        </>
       ) : t.kind === 'area' ? (
         <>
           {num('Latitude', t.lat, -85, 85, (lat) => change({ ...t, lat }))}
@@ -264,6 +387,107 @@ function TriggerField({ trigger: t, change }: { trigger: Trigger; change: (v: Tr
         )
       )}
     </>
+  );
+}
+function ScheduleTools({
+  plan,
+  change,
+  telemetry,
+}: {
+  telemetry: FlightTelemetry;
+  plan: Extract<IncidentPlan, { mode: 'scheduled' }>;
+  change: (v: IncidentPlan) => void;
+}) {
+  const [error, setError] = useState('');
+  const [preset, setPreset] = useState(0);
+  const { incidentCatalog, incidentAvailable } = telemetry;
+  const availability = useMemo(
+    () =>
+      'data:text/csv;charset=utf-8,' +
+      encodeURIComponent(
+        'id,system,label,selector,available,monitor\n' +
+          failures
+            .map(([key, group, name], i) =>
+              [
+                i,
+                group,
+                name,
+                key,
+                canSchedule({ incidentCatalog, incidentAvailable }, i),
+                observeFailure(key, {})?.label ?? 'Selector only',
+              ]
+                .map((x) => JSON.stringify(x))
+                .join(','),
+            )
+            .join('\n'),
+      ),
+    [incidentCatalog, incidentAvailable],
+  );
+  let url = '';
+  try {
+    const schedule = readSchedule({ catalog: failureDigest, events: plan.events });
+    url =
+      'data:application/json;charset=utf-8,' +
+      encodeURIComponent(JSON.stringify({ catalog: failureDigest, events: schedule.events }, null, 2));
+  } catch {
+    /* Keep incomplete edits on screen. */
+  }
+  return (
+    <details>
+      <summary>Scenario templates and saved schedules</summary>
+      <p>
+        Loading replaces the event list and clears arming and automatic rerouting. Templates describe simulated
+        events only.
+      </p>
+      <select aria-label="Scenario template" value={preset} onChange={(e) => setPreset(+e.target.value)}>
+        {failureTemplates.map(({ title }, i) => (
+          <option key={title} value={i}>
+            {title}
+          </option>
+        ))}
+      </select>
+      <button
+        onClick={() => {
+          change({ mode: 'scheduled', events: failureTemplates[preset].events });
+          setError('');
+        }}
+      >
+        Load template
+      </button>
+      <p>
+        {url ? (
+          <a download="b738-failures.json" href={url}>
+            Save event schedule
+          </a>
+        ) : (
+          'Correct the schedule before saving.'
+        )}
+      </p>
+      <label>
+        Load event schedule
+        <input
+          type="file"
+          accept=".json"
+          aria-label="Load event schedule"
+          onChange={async (e) => {
+            const file = e.currentTarget.files?.[0];
+            e.currentTarget.value = '';
+            if (!file) return;
+            try {
+              if (file.size > 65536) throw Error('Choose a schedule under 64 KiB.');
+              change(readSchedule(JSON.parse(await file.text())));
+              setError('');
+            } catch (err) {
+              setError(err instanceof Error ? err.message : 'Invalid schedule.');
+            }
+          }}
+        />
+      </label>
+      <a download="b738-selector-availability.csv" href={availability}>
+        Export selector availability
+      </a>
+      {error && <p role="alert">{error}</p>}
+    </details>
   );
 }
 export function IncidentEditor({
@@ -284,7 +508,10 @@ export function IncidentEditor({
   arm: (v: boolean) => void;
 }) {
   const events = plan?.mode === 'scheduled' ? plan.events : [];
-  const next = failureNames.findIndex((_, i) => !events.some((e) => e.channel === i));
+  const usable = failures.filter((_, i) => canSchedule(t, i)).length;
+  const unused = (i: number) => !events.some((e) => e.channel === i);
+  const first = failures.findIndex((_, i) => canSchedule(t, i) && unused(i));
+  const next = first < 0 ? failures.findIndex((_, i) => unused(i)) : first;
   return (
     <div className="xinc">
       <small>FLIGHT SCENARIO</small>
@@ -297,7 +524,7 @@ export function IncidentEditor({
             e.target.value === 'off'
               ? undefined
               : e.target.value === 'scheduled'
-                ? { mode: 'scheduled', events: [{ channel: 0, trigger: defaultTrigger }] }
+                ? { mode: 'scheduled', events: [{ channel: Math.max(0, next), trigger: defaultTrigger }] }
                 : incidentCases.includes(record)
                   ? { mode: 'historical', caseId: record.id }
                   : { mode: 'imported', record },
@@ -312,37 +539,70 @@ export function IncidentEditor({
         <>
           {plan.mode === 'scheduled' ? (
             <>
+              <p>
+                {usable} of {failures.length} selectors available · {systems.length} systems · {events.length}/
+                {maxEvents} events
+              </p>
+              <ScheduleTools plan={plan} change={change} telemetry={t} />
+              <p>Availability describes writable, clear selectors. The aircraft may not model every effect.</p>
+              <label>
+                <input
+                  type="checkbox"
+                  aria-label="Automatic diversion"
+                  checked={!!plan.automaticDiversion}
+                  onChange={(e) => change({ ...plan, automaticDiversion: e.target.checked })}
+                />
+                Automatic return or diversion
+              </label>
+              <p>
+                {plan.automaticDiversion
+                  ? 'Experimental · may replace the guidance route.'
+                  : 'Advisory only · the original route stays active.'}{' '}
+                Airport scoring uses local wind and runway geometry. Terrain clearance, runway closures and
+                traffic are unverified.
+              </p>
               {events.map((ev, i) => {
                 const patch = (value: Partial<typeof ev>) =>
                   change({ ...plan, events: events.map((v, j) => (i === j ? { ...v, ...value } : v)) });
                 return (
                   <div className="xinc-event" key={i}>
-                    <select
-                      aria-label="Failure channel"
-                      value={ev.channel}
-                      onChange={(e) => patch({ channel: +e.target.value })}
-                    >
-                      {failureNames.map((name, ch) => (
-                        <option
-                          key={name}
-                          value={ch}
-                          disabled={events.some((v, j) => i !== j && v.channel === ch)}
-                        >
-                          {name}
-                          {(t.incidentAvailable ?? 0) & (1 << ch) ? '' : ' · unavailable'}
-                        </option>
-                      ))}
-                    </select>
-                    <TriggerField trigger={ev.trigger} change={(trigger) => patch({ trigger })} />
+                    <FailurePicker
+                      t={t}
+                      channel={ev.channel}
+                      used={events.map((e) => e.channel).join(',')}
+                      choose={(channel) =>
+                        change({
+                          ...plan,
+                          events: events.map((e, j) =>
+                            j === i
+                              ? { ...e, channel }
+                              : e.trigger.kind === 'after' && e.trigger.channel === ev.channel
+                                ? { ...e, trigger: { ...e.trigger, channel } }
+                                : e,
+                          ),
+                        })
+                      }
+                    />
+                    <TriggerField
+                      parents={events.slice(0, i).map((e) => e.channel)}
+                      trigger={ev.trigger}
+                      change={(trigger) => patch({ trigger })}
+                    />
                     {events.length > 1 && (
-                      <button onClick={() => change({ ...plan, events: events.filter((_, j) => j !== i) })}>
+                      <button
+                        disabled={events.some(
+                          (e) => e.trigger.kind === 'after' && e.trigger.channel === ev.channel,
+                        )}
+                        title="Remove dependent events first"
+                        onClick={() => change({ ...plan, events: events.filter((_, j) => j !== i) })}
+                      >
                         Remove event
                       </button>
                     )}
                   </div>
                 );
               })}
-              {next >= 0 && (
+              {next >= 0 && events.length < maxEvents && (
                 <button
                   onClick={() =>
                     change({ ...plan, events: [...events, { channel: next, trigger: defaultTrigger }] })
@@ -401,9 +661,50 @@ export function IncidentStatus({ report: r }: { report: IncidentReport }) {
       </small>
       {r.syntheticRoute && <p>Synthetic guidance route</p>}
       {r.reference && source(r.reference)}
+      {r.decisions?.map((d, index) => (
+        <div key={index}>
+          <b>
+            {d.track ? 'Guidance updated' : 'Assessment'} · {d.action} {d.selected}
+          </b>
+          <p>
+            T+{clock(d.at)} · {d.reason}
+          </p>
+          {d.candidates.length ? (
+            <details>
+              <summary>Ranked runways · local wind estimate</summary>
+              {d.candidates.map((c) => (
+                <p key={c.runway}>
+                  {c.runway} · {c.distanceKm.toFixed(1)} km route · {Math.round(c.lengthM)} m runway · crosswind{' '}
+                  {c.crosswindKt?.toFixed(1) ?? '—'} kt · tailwind {c.tailwindKt?.toFixed(1) ?? '—'} kt
+                </p>
+              ))}
+            </details>
+          ) : (
+            <p role="alert">No suitable runway in the search area. Current guidance retained.</p>
+          )}
+        </div>
+      ))}
+      {r.checklist && (
+        <details open>
+          <summary>Automated simulator checks</summary>
+          {r.checklist.map((c) => (
+            <p key={c.name} role={c.status === 'warning' ? 'alert' : undefined}>
+              <strong>
+                {c.name} · {c.status}
+              </strong>{' '}
+              · {c.detail}
+            </p>
+          ))}
+        </details>
+      )}
       {r.events.map((e) => (
         <div key={e.channel} className="xinc-event">
           <b>{failureNames[e.channel]}</b>
+          {e.trigger.kind === 'after' && (
+            <small>
+              {e.trigger.delay} s after {failureNames[e.trigger.channel]} · {e.trigger.when}
+            </small>
+          )}
           {e.referenceSecond != null && (
             <p>
               Reported T+{clock(e.referenceSecond)}{' '}
@@ -435,8 +736,7 @@ export function IncidentStatus({ report: r }: { report: IncidentReport }) {
           </p>
           <p>
             {e.response ? 'Signal change at T+' + clock(e.response.seconds) : 'No independent signal change'} ·{' '}
-            {e.channel < 2 ? 'Running' : e.channel < 4 ? 'Switch' : 'Pressure (raw)'}{' '}
-            {e.requested?.signal ?? '—'} → {e.latestSignal ?? '—'}
+            {e.signalLabel ?? 'Selector only'} {e.requested?.signal ?? '—'} → {e.latestSignal ?? '—'}
           </p>
         </div>
       ))}

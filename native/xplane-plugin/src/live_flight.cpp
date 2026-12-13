@@ -155,7 +155,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     }
     if (active()) {
         if (f.session != frame_.session || f.issued <= frame_.issued) return;
-        if (armed || f.incident_allowed!=frame_.incident_allowed || (frame_.incident_mask & ~f.incident_mask) || f.physics!=frame_.physics || (f.physics && (f.initialize!=frame_.initialize ||
+        if (armed || f.slots!=frame_.slots || f.incident_allowed!=frame_.incident_allowed || (frame_.incident_mask & ~f.incident_mask) || f.physics!=frame_.physics || (f.physics && (f.initialize!=frame_.initialize ||
             f.ops.enabled!=frame_.ops.enabled || f.ops.mcp!=frame_.ops.mcp || f.historical_clock!=frame_.historical_clock || f.utc_day!=frame_.utc_day || f.utc_seconds!=frame_.utc_seconds || f.ops.count!=frame_.ops.count || f.ops.ground!=frame_.ops.ground ||
             f.lat!=frame_.lat || f.lon!=frame_.lon || f.track!=frame_.track)) || f.cockpit!=frame_.cockpit || f.weather!=frame_.weather || f.pose!=frame_.pose) return fail(12);
         if (frame_.physics) {
@@ -187,7 +187,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     failed_ = true;
     player_=player();
     if (player_.path.empty()) return;
-    if(f.incident_mask || (f.incident_allowed && !incidents_.ready(f.incident_allowed))) {fault_=15;return;}
+    if(f.incident_mask || (f.incident_allowed && !incidents_.ready(f.incident_allowed,f.slots))) {fault_=15;return;}
     if (armed || (f.weather && !weather_.available()) || !available_ || XPLMGetDatai(paused_) || override_value()!=0) return;
     if(f.physics && !enforce_clock()) { fault_=13; return; }
     last_tick_ = grace_ = started_ = received_ = now;

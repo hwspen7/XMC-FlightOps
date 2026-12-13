@@ -88,6 +88,7 @@ export class FlightRoute {
   constructor(
     path: LivePoint[],
     readonly plan: RoutePlan,
+    airborneStart=false,
   ) {
     const { first, last, departure, arrival } = plan;
     const a = path[first - 1],
@@ -110,7 +111,7 @@ export class FlightRoute {
         continue;
       fixes.push(p);
     }
-    this.points = [
+    this.points = airborneStart ? path : [
       {
         ...a,
         ...station(departure, 0),
@@ -233,7 +234,8 @@ export function measured(t: FlightTelemetry, at: number, managed = false): LiveP
 // Simulator-only feedback controller. The archived flight defines a spatial
 // corridor. X-Plane supplies motion, engine response, energy and ground contact.
 export class RoutePilot {
-  readonly path: FlightRoute;
+  path: FlightRoute;
+  private redirected=false;
   readonly inputs = initialInputs();
   progress?: RouteProgress;
   private elapsed = 0;
@@ -311,10 +313,22 @@ export class RoutePilot {
   }
   constructor(
     path: LivePoint[],
-    readonly plan: RoutePlan,
+    public plan: RoutePlan,
     readonly managed = false,
   ) {
     this.path = new FlightRoute(path, plan);
+  }
+  redirect(arrival:RouteRunway,points:LivePoint[]){
+    if(!this.airborne || this.final || this.circuit || this.touchdown || this.managed || points.length<4)
+      throw Error('Recovery route unavailable in the current control state.');
+    const plan={...this.plan,arrival,first:1,last:points.length-2};
+    const next=new FlightRoute(points,plan,true);
+    if(!Number.isFinite(next.total) || next.total<12000)throw Error('Invalid recovery geometry.');
+    plan.distanceM=next.total;
+    this.plan=plan;
+    this.path=next;
+    this.redirected=true;
+    this.lastDistance=this.noProgress=this.rejoin=0;
   }
   get finished() {
     return this.stopped >= 2;
@@ -558,7 +572,7 @@ export class RoutePilot {
       const wheels=gearContact(t);
       if(wheels?.nose&&(wheels.left||wheels.right))this.noseContactLatched=true;
     }
-    const initial = this.airborne && !this.final && s < 6000 && agl < 460;
+    const initial = !this.redirected && this.airborne && !this.final && s < 6000 && agl < 460;
     const look = clamp(gs * (this.final ? 6 : 12), 300, 4000);
     const ahead = route.sample(s + look),
       behind = route.sample(s - look * 0.45);
@@ -831,7 +845,7 @@ export class RoutePilot {
       propulsion:glide?'Unpowered glide':direction>0?'Left engine out':direction<0?'Right engine out':'Normal',
       attempts: this.circuit ? 1 : 0,
       circuitLeg: this.circuit || undefined,
-      approachChecks: checks.length ? checks : undefined,
+      approachChecks: this.final && !this.touchdown ? checks : undefined,
       recovery: this.reason || undefined,
       maxThrust: this.availableThrust ? this.availableThrust / 1000 : undefined,
       response: this.response,

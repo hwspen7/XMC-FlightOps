@@ -1,3 +1,4 @@
+import { RecoveryMonitor } from './recovery';
 import { expect, it } from 'vitest';
 import { RoutePilot, station, offset } from './route';
 import { caseRoute } from './case-route';
@@ -6,14 +7,20 @@ import { emptyTelemetry } from '../xplane/telemetry';
 // Offline regression plant only. Integrate commands, including a turn response,
 // without reading the planned track, phase, altitude or position as feedback.
 // This does not model transport aircraft performance or asymmetric yaw.
-it.each(['AO-2024-057', 'AO-2023-007'])(
-  'completes the simulated case route %s with a power loss',
-  (caseId) => {
+it.each([
+  ['AO-2024-057', false],
+  ['AO-2023-007', false],
+  ['AO-2024-057', true],
+  ['AO-2023-007', true],
+] as const)(
+  'completes the simulated case route %s with a power loss (automatic rerouting %s)',
+  (caseId, auto) => {
     const leg = caseRoute(caseId),
       plan = leg.info.plan!,
       pilot = new RoutePilot(leg.points, plan),
       dep = plan.departure,
-      arr = plan.arrival;
+      monitor = new RecoveryMonitor();
+    let arr = plan.arrival;
     const t = {
       ...emptyTelemetry(),
       incidentAvailable: 63,
@@ -25,7 +32,17 @@ it.each(['AO-2024-057', 'AO-2023-007'])(
       autopilotServosOn: 0,
       autothrottleOn: 0,
     };
-    const inc = new IncidentRun({ mode: 'historical', caseId }, t, caseId);
+    const inc = new IncidentRun(
+      auto
+        ? {
+            mode: 'scheduled',
+            automaticDiversion: true,
+            events: [{ channel: 0, trigger: { kind: 'airborne', value: 180 } }],
+          }
+        : { mode: 'historical', caseId },
+      t,
+      caseId,
+    );
     let pos = station(dep, 55),
       hdg = dep.course,
       v = 0,
@@ -74,6 +91,10 @@ it.each(['AO-2024-057', 'AO-2023-007'])(
       });
       pilot.update(t, dt);
       inc.step(t, pilot.progress!, time);
+      if (auto) {
+        monitor.update(t, pilot.progress!, inc.report, pilot);
+        arr = pilot.plan.arrival;
+      }
       stages.add(pilot.progress!.stage);
       if (pilot.finished) break;
       q += dt * (12 * u.pitch - 2 * q - 0.05 * theta);
@@ -112,7 +133,13 @@ it.each(['AO-2024-057', 'AO-2023-007'])(
     }
     expect(pilot.finished && touch).toBe(true);
     expect(inc.report.events[0].response?.signal).toBe(0);
-    expect(inc.command.mask).toBe(caseId === 'AO-2024-057' ? 2 : 1);
+    if (auto) {
+      expect(inc.report.decisions?.map((d) => d.action)).toEqual([
+        caseId === 'AO-2024-057' ? 'Divert' : 'Return',
+      ]);
+      expect(inc.report.decisions?.[0].selected).toBe(arr.name);
+    }
+    expect(inc.command.mask).toBe(!auto && caseId === 'AO-2024-057' ? 2 : 1);
     expect([...stages]).toEqual(
       expect.arrayContaining(['Rotation', 'Initial climb', 'Final approach', 'Flare', 'Rollout']),
     );

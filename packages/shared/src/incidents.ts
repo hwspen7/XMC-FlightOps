@@ -1,12 +1,6 @@
-/** Order is shared with the native six-bit failure selector. Append only. */
-export const failureNames = [
-  'Left engine',
-  'Right engine',
-  'Generator 1',
-  'Generator 2',
-  'Hydraulic pump 1',
-  'Hydraulic pump 2',
-] as const;
+import type { FlightTelemetry } from './index';
+import { failures, maxEvents, failureDigest } from './failures';
+export * from './failures';
 export const triggerStages = [
   'Takeoff roll',
   'Rotation',
@@ -31,6 +25,7 @@ export const triggerRanges = {
 } as const;
 export type Trigger =
   | { kind: keyof typeof triggerRanges; value: number }
+  | { kind: 'after'; channel: number; delay: number; when: 'confirmed' | 'response' }
   | { kind: 'stage'; stage: string }
   | { kind: 'area'; lat: number; lon: number; radiusKm: number };
 export interface IncidentEvent {
@@ -108,7 +103,7 @@ export const incidentCases: IncidentCase[] = [
   },
 ];
 export type IncidentPlan =
-  | { mode: 'scheduled'; events: IncidentEvent[] }
+  | { mode: 'scheduled'; events: IncidentEvent[]; automaticDiversion?: boolean }
   | { mode: 'historical'; caseId: string }
   | { mode: 'imported'; record: IncidentCase };
 export interface IncidentSample {
@@ -128,9 +123,30 @@ export interface IncidentEntry extends IncidentEvent {
   requested?: IncidentSample;
   confirmed?: IncidentSample;
   response?: IncidentSample;
+  selector?: string;
+  signalLabel?: string;
   latestSignal?: number | null;
 }
+export interface RecoveryDecision {
+  action: 'Continue' | 'Return' | 'Divert' | 'Hold route' | 'Glide';
+  reason: string;
+  at: number;
+  selected?: string;
+  candidates: {
+    runway: string;
+    distanceKm: number;
+    lengthM: number;
+    crosswindKt?: number;
+    tailwindKt?: number;
+    score: number;
+  }[];
+  track?: { lat: number; lon: number }[];
+}
 export interface IncidentReport {
+  automaticDiversion?: boolean;
+  decisions?: RecoveryDecision[];
+  checklist?: { name: string; status: 'verified' | 'pending' | 'warning' | 'unavailable'; detail: string }[];
+  catalog?: string;
   syntheticRoute?: boolean;
   mode: IncidentPlan['mode'];
   reference?: IncidentCase;
@@ -194,7 +210,9 @@ export function parseCase(data: unknown): IncidentCase {
       (p.altitudeFt === undefined || bounded(p.altitudeFt, -1500, 50000)) &&
         (p.iasKt === undefined || bounded(p.iasKt, 0, 500)),
     );
-    check(p.channel === undefined || (Number.isInteger(p.channel) && bounded(p.channel, 0, 5)));
+    check(
+      p.channel === undefined || (Number.isInteger(p.channel) && bounded(p.channel, 0, failures.length - 1)),
+    );
     const { second, text, lat, lon, altitudeFt, iasKt, channel } = p;
     return { second, text, lat, lon, altitudeFt, iasKt, channel, approximate: p.approximate === true };
   });
@@ -228,15 +246,24 @@ export function resolvePlan(plan: IncidentPlan) {
                 },
               ],
         ) ?? []);
-  check(Array.isArray(events) && events.length > 0 && events.length <= 6);
-  let allowed = 0;
+  check(Array.isArray(events) && events.length > 0 && events.length <= maxEvents);
+  if (plan.mode === 'scheduled')
+    check(plan.automaticDiversion === undefined || typeof plan.automaticDiversion === 'boolean');
+  const seen = new Set<number>();
   const entries = events.map((e) => {
-    check(e && Number.isInteger(e.channel) && bounded(e.channel, 0, 5) && !(allowed & (1 << e.channel)));
-    allowed |= 1 << e.channel;
+    check(
+      e && Number.isInteger(e.channel) && bounded(e.channel, 0, failures.length - 1) && !seen.has(e.channel),
+    );
+
     const t = e.trigger;
     check(t && typeof t.kind === 'string');
     let trigger: Trigger;
-    if (t.kind === 'stage') {
+    if (t.kind === 'after') {
+      check(
+        seen.has(t.channel) && bounded(t.delay, 0, 86400) && (t.when === 'confirmed' || t.when === 'response'),
+      );
+      trigger = { kind: t.kind, channel: t.channel, delay: t.delay, when: t.when };
+    } else if (t.kind === 'stage') {
       check(triggerStages.some((s) => t.stage === s));
       trigger = { kind: t.kind, stage: t.stage };
     } else if (t.kind === 'area') {
@@ -248,7 +275,125 @@ export function resolvePlan(plan: IncidentPlan) {
       check(bounded(t.value, min, max));
       trigger = { kind: t.kind, value: t.value };
     }
-    return { channel: e.channel, trigger, referenceSecond: reference ? e.referenceSecond : undefined };
+    seen.add(e.channel);
+    return {
+      channel: e.channel,
+      selector: failures[e.channel][0],
+      trigger,
+      referenceSecond: reference ? e.referenceSecond : undefined,
+    };
   });
-  return { reference, entries, allowed };
+  const ids = [...seen].sort((a, b) => a - b);
+  const slots = ids.some((i) => i >= 6) ? ids : undefined;
+  const allowed = slots ? 2 ** ids.length - 1 : ids.reduce((mask, i) => mask | (1 << i), 0);
+  return { reference, entries, allowed, slots };
+}
+
+// Indicate a measured change only. A simulator selector and the physical effect
+// are separate evidence, particularly on redundant systems and instrument faults.
+export function observeFailure(key: string, t: Partial<FlightTelemetry>) {
+  const drop = (a: number, b: number) => a > 0 && b >= 0 && b < 0.8 * a;
+  const off = (a: number, b: number) => a === 1 && b === 0;
+  const read = (label: string, value: number | null | undefined, changed = drop) => ({ label, value, changed });
+  const left = key.endsWith('0');
+  if (/^rel_(engfai|engfla|seize_|engsep)[01]$/.test(key))
+    return read('Running', left ? t.engineRunningLeft : t.engineRunningRight, off);
+  if (/^rel_genera[01]$/.test(key)) return read('Switch', left ? t.generatorLeftOn : t.generatorRightOn, off);
+  if (/^rel_hyd(pmp|leak|overp|sys)/.test(key))
+    return read(
+      'Pressure (raw)',
+      key.endsWith('2') ? t.hydraulicPressure2Raw : t.hydraulicPressure1Raw,
+      key.includes('overp') ? (a, b) => a > 0 && b > 1.2 * a : drop,
+    );
+  if (/^rel_oilpmp/.test(key))
+    return read('Oil pressure (psi)', left ? t.oilPressureLeftPsi : t.oilPressureRightPsi);
+  if (/^rel_(eng_lo|.*fuepmp|fuelfl)/.test(key))
+    return read('Fuel flow (kg/s)', left ? t.fuelFlowLeftKgS : t.fuelFlowRightKgS);
+  if (/^rel_(airres|comsta|fadec_)/.test(key)) return read('N1 (%)', left ? t.n1LeftPercent : t.n1RightPercent);
+  if (/^rel_(gen_esys|esys|invert|gen[01]_lo)/.test(key)) return read('Bus voltage', t.electricalBusVolts);
+  if (/^rel_e_bus[01]_/.test(key))
+    return read(
+      'Bus voltage',
+      t.electricalBusVolts,
+      key.endsWith('_hi') ? (a, b) => a > 0 && b > a * 1.15 : drop,
+    );
+  if (/^rel_(bat|lobatt)/.test(key))
+    return read(
+      'Battery voltage',
+      t.batteryVolts,
+      key.endsWith('_hi') ? (a, b) => a > 0 && b > 1.15 * a : drop,
+    );
+  if (/^rel_(depres|bleed_air)/.test(key)) return read('Cabin differential (psi)', t.cabinDifferentialPsi);
+  if (/^rel_ice_surf/.test(key)) return read('Wing ice fraction', t.wingIceRatio, (a, b) => b - a > 0.02);
+  if (key === 'rel_wind_shear') return read('Wind (kt)', t.windSpeedKnots, (a, b) => Math.abs(a - b) > 10);
+  if (key.startsWith('rel_bird_strike'))
+    return read('Load factor', t.normalLoadG, (a, b) => Math.abs(a - b) > 0.5);
+  if (key === 'rel_loc') return read('Localizer signal', t.navLateralValid, off);
+  if (key === 'rel_gls') return read('Vertical signal', t.navVerticalValid, off);
+  return undefined;
+}
+
+type Schedule = Extract<IncidentPlan, { mode: 'scheduled' }>;
+const idOf = (key: string) => failures.findIndex((f) => f[0] === key);
+const atStage = (key: string, stage: (typeof triggerStages)[number]): IncidentEvent => ({
+  channel: idOf(key),
+  trigger: { kind: 'stage', stage },
+});
+const after = (
+  key: string,
+  parent: string,
+  delay: number,
+  when: 'confirmed' | 'response' = 'confirmed',
+): IncidentEvent => ({
+  channel: idOf(key),
+  trigger: { kind: 'after', channel: idOf(parent), when, delay },
+});
+// Editable simulated events. No action is armed by loading a template.
+export const failureTemplates: { title: string; events: IncidentEvent[] }[] = [
+  {
+    title: 'Engine loss during takeoff roll',
+    events: [{ channel: idOf('rel_engfai0'), trigger: { kind: 'ias', value: 70 } }],
+  },
+  {
+    title: 'Single engine after departure',
+    events: [{ channel: idOf('rel_engfai1'), trigger: { kind: 'airborne', value: 180 } }],
+  },
+  {
+    title: 'Dual engine loss in cruise',
+    events: [atStage('rel_engfai0', 'Cruise'), after('rel_engfai1', 'rel_engfai0', 20, 'response')],
+  },
+  {
+    title: 'Generators in sequence',
+    events: [atStage('rel_genera0', 'Climb'), after('rel_genera1', 'rel_genera0', 60)],
+  },
+  {
+    title: 'Hydraulic leak and secondary pump loss',
+    events: [atStage('rel_hydleak', 'Cruise'), after('rel_hydpmp_el2', 'rel_hydleak', 45, 'response')],
+  },
+  {
+    title: 'Progressive depressurization',
+    events: [atStage('rel_depres_slow', 'Cruise'), after('rel_depres_fast', 'rel_depres_slow', 90)],
+  },
+  {
+    title: 'Air data disagreement',
+    events: [atStage('rel_pitot', 'Climb'), after('rel_static2', 'rel_pitot', 30)],
+  },
+  {
+    title: 'Wing anti-ice unavailable',
+    events: [atStage('rel_ice_surf_heat', 'Climb'), atStage('rel_ice_surf_heat2', 'Climb')],
+  },
+  { title: 'Flap drive on descent', events: [atStage('rel_flap_act', 'Descent')] },
+  { title: 'Landing gear actuation', events: [atStage('rel_gear_act', 'Approach')] },
+  {
+    title: 'Localizer and glide signal loss',
+    events: [atStage('rel_loc', 'Approach'), after('rel_gls', 'rel_loc', 10)],
+  },
+  { title: 'Asymmetric braking on rollout', events: [atStage('rel_lbrakes', 'Rollout')] },
+];
+export function readSchedule(data: unknown): Schedule {
+  const body = data as { catalog?: unknown; events?: IncidentEvent[] };
+  if (body?.catalog !== failureDigest || !Array.isArray(body.events))
+    throw Error('Choose a matching exported schedule.');
+  const { entries } = resolvePlan({ mode: 'scheduled', events: body.events });
+  return { mode: 'scheduled', events: entries.map(({ channel, trigger }) => ({ channel, trigger })) };
 }

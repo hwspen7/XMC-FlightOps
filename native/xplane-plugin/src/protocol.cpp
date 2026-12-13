@@ -54,9 +54,29 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
     if (count < 3 || parts[0] != "XMC1" || !token_equals(parts[1], token)) return std::nullopt;
     if (count==parts.size()) return std::nullopt;
     std::uint64_t allowed{},mask{};
-    if(count>=6 && parts[count-3]=="INC"){
-        if(!parse_sequence(parts[count-2],allowed) || allowed==0 || allowed>63 ||
+    FailureMap slots=default_failures;
+    if(count>=6 && (parts[count-3]=="INC" || parts[count-3].starts_with("INC:"))){
+        if(!parse_sequence(parts[count-2],allowed) || !allowed ||
            !parse_sequence(parts[count-1],mask) || (mask & ~allowed)) return std::nullopt;
+        if(parts[count-3]=="INC"){
+            if(allowed>63)return std::nullopt;
+        }else{
+            auto ids=parts[count-3].substr(4);
+            if(!ids.starts_with(failure_digest) || ids.size()<=failure_digest.size() ||
+                ids[failure_digest.size()]!=':')return std::nullopt;
+            ids.remove_prefix(failure_digest.size()+1);
+            unsigned used=0;
+            for(;;){
+                const auto end=ids.find(',');
+                std::uint64_t id{};
+                if(used>=slots.size() || !parse_sequence(ids.substr(0,end),id) ||
+                   id>=failure_catalog.size() || (used && id<=slots[used-1]))return std::nullopt;
+                slots[used++]=unsigned(id);
+                if(end==std::string_view::npos)break;
+                ids.remove_prefix(end+1);
+            }
+            if(allowed!=((1u<<used)-1))return std::nullopt;
+        }
         count-=3;
     }
     const bool pose=(count==16 || count==28 || count==27 || count==39) && parts[2]=="PATH";
@@ -81,7 +101,7 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
             return input && input.eof() && std::isfinite(value) && value >= min && value <= max;
         };
         if (physics) {
-            f.incident_allowed=unsigned(allowed);f.incident_mask=unsigned(mask);
+            f.slots=slots;f.incident_allowed=unsigned(allowed);f.incident_mask=unsigned(mask);
             auto& p=f.pilot;
             if (!read(5,f.lat,-85,85) || !read(6,f.lon,-180,180) || !read(7,f.track,0,360)
                 || (parts[8]!="0" && parts[8]!="1")
