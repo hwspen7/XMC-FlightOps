@@ -3,6 +3,7 @@ import {RecoveryMonitor} from './recovery';
 import {caseRoute} from './case-route';
 import {IncidentRun} from './incidents';
 import { FlightAudit, stopped, saveEvidence } from './evidence';
+import { landingCompletionMessage } from './landing-qualification';
 import { feedbackIssue, recoveryMode, nativeFaultName, flightClockStep } from './feedback';
 import { playerProfile, type FlightEvidence } from '@xplane/shared';
 import { onlineSearch, onlineTrack, type ProviderResult } from './flight-provider';
@@ -423,6 +424,8 @@ export class LiveSession {
     if (!run) return;
     if (run.route) {
       const report = run.route.audit.end(Date.now(), message);
+      message=landingCompletionMessage(message,report.completed,report.flightQuality?.landingQualification);
+      report.message=message;
       run.route.scenario?.finish(report.gaps);
       report.session = run.session || run.started;
       const finalSim = this.bridge.status();
