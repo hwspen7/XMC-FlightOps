@@ -52,7 +52,8 @@ LiveFlight::Player LiveFlight::player() const {
     if (!base.empty() && lower(relative).starts_with(lower(base))) relative.erase(0,base.size());
     const auto model=lower(relative);
     if (model=="aircraft/laminar research/boeing 737-800/b738.acf") return {relative,false};
-    for (auto dir : {"aircraft/b737-800x/", "aircraft/extra aircraft/b737-800x/"}) {
+    for (auto dir : {"aircraft/b737-800x/", "aircraft/extra aircraft/b737-800x/",
+                     "aircraft/laminar research/b737-800x/"}) {
         if (model==std::string(dir)+"b738.acf" || model==std::string(dir)+"b738_4k.acf")
             return {relative,true};
     }

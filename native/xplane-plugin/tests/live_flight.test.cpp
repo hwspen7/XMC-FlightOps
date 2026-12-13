@@ -355,6 +355,24 @@ int main(int argc,char** argv){
     LiveFlight z;z.resolve();
     assert(z.telemetry()=="|live=ready:0:2:1:0" && !z.cockpit_supported());
     assert(z.operations().find("|routeFeatures=4|")!=std::string::npos);
+    // The same two ACF variants are supported under Laminar Research.
+    for (const auto& candidate : {
+        R"(C:\X-Plane 12\Aircraft\Laminar Research\B737-800X\b738.acf)",
+        "Aircraft/Laminar Research/B737-800X/b738_4k.acf",
+        "AIRCRAFT/LAMINAR RESEARCH/B737-800X/B738.ACF"}) {
+        model=candidate;
+        assert(z.telemetry()=="|live=ready:0:2:1:0" && !z.cockpit_supported());
+        assert(z.operations().find("|routeFeatures=4|")!=std::string::npos);
+    }
+    for (const auto& candidate : {
+        "Aircraft/Laminar Research/Boeing 737-MAX9/b738.acf",
+        "Aircraft/Laminar Research/Boeing 737-MAX10/b738.acf",
+        "Aircraft/Laminar Research/B737-800X/../Boeing 737-MAX9/b738.acf",
+        "C:/Other/Aircraft/Laminar Research/B737-800X/b738.acf"}) {
+        model=candidate;
+        assert(z.telemetry()=="|live=ready:0:0:1");
+    }
+    model="Aircraft/Laminar Research/B737-800X/b738.acf";
     auto& a=values["laminar/B738/autopilot/cmd_a_status"];
     auto& b=values["laminar/B738/autopilot/cmd_b_status"];
     auto& at=values["laminar/B738/autopilot/autothrottle_status"];

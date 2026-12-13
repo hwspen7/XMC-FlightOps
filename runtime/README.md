@@ -12,3 +12,7 @@ From the repository root, with X-Plane and any previous XMC server closed:
 Node.js 24 or newer and network access to the npm registry are required for installation. Re-run Install.cmd after runtime updates. The installer creates runtime/.env, backs up the old plugin and configuration in runtime/live-flight-backups, and copies win.xpl into the simulator. The server runs from runtime/apps/server; see console output and docs/live-flight.md for test procedure. A source change does not automatically update these compiled files; publish matching runtime files whenever the application or plugin changes. The existing ZIP is retained as a legacy offline deployment alternative.
 
 The compiled build has not been qualified in a real X-Plane 12 / Zibo simulator session. Follow the supervised acceptance procedure in [Live-Flight.md](Live-Flight.md).
+
+## Native compatibility update
+
+The source adds recognition of Zibo under `Aircraft/Laminar Research/B737-800X/`. Until the Windows plugin is rebuilt and the tracked runtime is published, the previous binary does not support this layout. `Install.cmd` refuses to install the stale default plugin; an explicitly supplied rebuilt plugin path may be used as the second argument. The original ZIP is unchanged.

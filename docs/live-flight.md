@@ -11,6 +11,7 @@ Install Zibo separately. Update the XMC plugin and server together. Use one of t
 | Laminar Research | `Aircraft/Laminar Research/Boeing 737-800/b738.acf` |
 | Zibo | `Aircraft/B737-800X/b738.acf` or `Aircraft/B737-800X/b738_4k.acf` |
 | Zibo in Extra Aircraft | `Aircraft/Extra Aircraft/B737-800X/b738.acf` or `Aircraft/Extra Aircraft/B737-800X/b738_4k.acf` |
+| Zibo in Laminar Research | `Aircraft/Laminar Research/B737-800X/b738.acf` or `Aircraft/Laminar Research/B737-800X/b738_4k.acf` |
 
 Open **Real-World Flight Ops**. Check that **Zibo 737-800** appears in the simulator checklist. Wait for the aircraft systems to finish loading. Disengage both CMD channels and turn A/T ARM off. The plugin reads `cmd_a_status`, `cmd_b_status` and `autothrottle_status` under `laminar/B738/autopilot/`. A missing or invalid indication blocks startup. Losing the indications, engaging automation or changing the aircraft during tracking stops control. Older stock-only plugins cannot identify Zibo. Renamed folders and other B738 models are excluded. The path check cannot detect a modification made in place.
 
