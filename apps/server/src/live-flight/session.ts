@@ -444,7 +444,7 @@ export class LiveSession {
       plugin = sim.livePlugin;
     const placing = run.phase === 'positioning';
     // Simulator initialization can temporarily block the flight loop during scenery loading.
-    if (placing && now - run.session > 180000) return this.stop('Scenery load timed out.');
+    if (placing && now - run.session > 180000) return this.stop('Scenery load timed out. Native terrain probe: ' + (sim.telemetry.routeSceneryStatus===2?'water':sim.telemetry.routeSceneryStatus===1?'land':'no hit') + '. Check installed scenery.');
     if (now < run.lastTick || now - run.lastTick > 1500)
       return this.stop('Server clock or scheduler interrupted.');
     const elapsed = now - run.lastTick;

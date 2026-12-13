@@ -63,6 +63,7 @@ class RouteExecution {
     hadAP = false;
     inbound = false;
     propulsion = false;
+    engineWait = 0;
     fuel;
     deviationSeconds = 0;
     progress;
@@ -173,11 +174,12 @@ class RouteExecution {
             if (d) {
                 const actual = (0, route_1.measured)(t, 0);
                 if (t.engineRunningLeft !== 1 || t.engineRunningRight !== 1) {
-                    if (this.propulsion || this.elapsed > 65)
+                    if (this.propulsion || (this.engineWait += dt) > 65)
                         throw Error('Ground engine confirmation lost.');
                     return this.onGround(actual, 'Waiting for engines', this.start, this.start.course);
                 }
                 this.propulsion = true;
+                this.engineWait = 0;
                 const goal = d.step(t, actual, dt);
                 this.inputs = { ...d.input };
                 o.tow = d.tow;
@@ -320,6 +322,7 @@ class RouteExecution {
             this.progress.stage = 'Rollout · taxi exit';
             if (gap >= -5 && gap < 8 && speed <= 4) {
                 this.inbound = true;
+                this.propulsion = false;
                 this.driver = new surface_1.SurfaceDriver(this.chosenExit, false);
             }
         }

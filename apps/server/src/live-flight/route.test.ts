@@ -443,6 +443,40 @@ describe('Simulator verification and interruptions', () => {
       }
     }
   });
+  it('keeps departure and arrival taxi independently selectable and starts runway-to-gate on runway', () => {
+    const inbound = {gate:'Arrival',heading:90,nodes:[station(plan.arrival,1400),station(plan.arrival,1455)],via:['Alpha']};
+    const outbound = {gate:'Departure',heading:90,nodes:[station(plan.departure,-100),station(plan.departure,55)],via:['Bravo']};
+    const e = new RouteExecution(new RoutePilot(path,plan),[],{inbound});
+    expect(e.start.lon).toBeCloseTo(station(plan.departure,55).lon,8);
+    expect(e.gate).toBe('Arrival');
+    expect(e.ops?.ground).toBe(true);
+    e.update({...telemetry(),routeFeatures:4},dt);
+    expect(e.progress?.stage).toBe('Preparing');
+    const g = new RouteExecution(new RoutePilot(path,plan),[],{outbound});
+    expect(g.start.lon).toBeCloseTo(outbound.nodes[0].lon,8);
+    expect(g.gate).toBeUndefined();
+    const both = new RouteExecution(new RoutePilot(path,plan),[],{inbound,outbound});
+    expect(both.start.lon).toBeCloseTo(outbound.nodes[0].lon,8);
+    expect(both.gate).toBe('Arrival');
+    const neither = new RouteExecution(new RoutePilot(path,plan),[]);
+    expect(neither.ops).toBeUndefined();
+  });
+  it('hands off a runway-only departure to arrival taxi without ending on the runway', () => {
+    const a=plan.arrival;
+    const inbound={gate:'Arrival',heading:90,nodes:[station(a,1400),station(a,1455),station(a,1510)],via:['Alpha']};
+    const f=new RoutePilot(path,plan),e=new RouteExecution(f,[],{inbound});
+    const p={...path[0],...station(a,1396),speedMps:3,heading:90,ground:true};
+    Object.assign(f,{update:()=>p,progress:{stage:'Rollout',actual:p}});
+    const t={...telemetry(),routeFeatures:4,longitudeDegrees:p.lon,latitudeDegrees:p.lat,groundSpeedKnots:3*kt};
+    e.update(t,dt);
+    expect(e.finished).toBe(false);
+    expect(e.progress?.stage).toBe('Rollout · taxi exit');
+    e.update(t,dt);
+    expect(e.progress?.stage).toBe('Taxi in');
+    expect(e.progress?.gate).toBe('Arrival');
+    expect(e.inputs.flap).toBe(0);
+    expect(e.inputs.spoiler).toBe(0);
+  });
   it('uses later directed exits when the first exit cannot be reached at taxi speed', () => {
     const a = plan.arrival;
     const inbound = (x: number) => ({
