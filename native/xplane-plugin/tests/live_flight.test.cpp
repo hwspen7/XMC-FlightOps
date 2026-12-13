@@ -21,6 +21,8 @@ std::string model=stock;
 std::string initialized;
 bool writable=true;
 bool ignore_pitch_write=false;
+bool ignore_system_write=false;
+std::map<void*,std::array<int,16>> system_arrays;
 double& position(std::string name) {return values["sim/flightmodel/position/"+name];}
 }
 std::array<std::array<float,3>,100> fixes{};
@@ -51,6 +53,7 @@ int XPLMProbeTerrainXYZ(XPLMProbeRef,float,float,float,XPLMProbeInfo_t* p){p->lo
 void XPLMSetDatai(XPLMDataRef r,int v){
     if(r==&values["sim/cockpit2/autopilot/flight_director_mode"]) values["sim/cockpit2/autopilot/servos_on"]=v==2;
     if(r==&values["sim/cockpit2/autopilot/autothrottle_enabled"]) values["sim/cockpit2/autopilot/autothrottle_on"]=v>0;
+    if(ignore_system_write && r==&values["sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump_on"])return;
     *static_cast<double*>(r)=v;}
 int XPLMGetDatavf(XPLMDataRef r,float* dst,int,int n){
     if (!dst) return 3;
@@ -76,6 +79,8 @@ int XPLMGetDataRefTypes(XPLMDataRef ref) {
     if(ref==&region("change_mode") || ref==&region("update_immediately"))return xplmType_Int;
     for (auto name:{"wind_speed_msc","wind_direction_degt","wind_altitude_msl_m","cloud_coverage_percent"})
         if(ref==&region(name))return xplmType_FloatArray;
+    for(auto name:{"sim/cockpit2/electrical/battery_on","sim/cockpit2/electrical/generator_on","sim/cockpit2/hydraulics/actuators/engine_pump","sim/cockpit2/engine/actuators/fuel_pump_on","sim/flightmodel/engine/ENGN_running"})if(ref==&values[name])return xplmType_IntArray;
+    for(auto name:{"sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump_on","sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump2_on","sim/cockpit2/ice/ice_pitot_heat_on_pilot","sim/cockpit2/ice/ice_pitot_heat_on_copilot","sim/cockpit2/ice/ice_pitot_heat_on_stby","sim/cockpit2/ice/ice_surface_hot_bleed_air_on"})if(ref==&values[name])return xplmType_Int;
     if(ref==&values["sim/operation/override/override_planepath"])return xplmType_IntArray;
     return ref==&position("local_x")||ref==&position("local_y")||ref==&position("local_z") ? xplmType_Double : xplmType_Float;
 }
@@ -83,8 +88,14 @@ int XPLMGetDatab(XPLMDataRef,void* out,int,int) {std::memcpy(out,type.c_str(),5)
 int XPLMGetDatai(XPLMDataRef r){return r==&values["sim/time/paused"]?paused:int(*static_cast<double*>(r));}
 float XPLMGetDataf(XPLMDataRef ref){return float(*static_cast<double*>(ref));}
 double XPLMGetDatad(XPLMDataRef ref){return *static_cast<double*>(ref);}
-int XPLMGetDatavi(XPLMDataRef,int* out,int i,int n){assert(!i && n==1);*out=path;return 1;}
-void XPLMSetDatavi(XPLMDataRef,int* in,int i,int n){assert(!i && n==1);path=*in;path_sets++;}
+int XPLMGetDatavi(XPLMDataRef r,int* out,int i,int n){
+ if(r==&values["sim/operation/override/override_planepath"]){assert(!i && n==1);*out=path;return 1;}
+ if(!out)return 16;assert(i>=0&&n>=0&&i+n<=16);std::copy_n(system_arrays[r].begin()+i,n,out);return n;
+}
+void XPLMSetDatavi(XPLMDataRef r,int* in,int i,int n){
+ if(r==&values["sim/operation/override/override_planepath"]){assert(!i && n==1);path=*in;path_sets++;return;}
+ assert(i>=0&&n>=0&&i+n<=16);std::copy_n(in,n,system_arrays[r].begin()+i);
+}
 void XPLMSetDatad(XPLMDataRef ref,double v){assert(path==1);*static_cast<double*>(ref)=v;writes++;}
 void XPLMSetDataf(XPLMDataRef ref,float v){
     if(path==0){
@@ -152,6 +163,28 @@ int replay_stream(){
     return 0;
 }
 int main(int argc,char** argv){
+    {
+        SubsystemManager s;s.resolve();s.reset(true);
+        auto running=&values["sim/flightmodel/engine/ENGN_running"];
+        system_arrays[running][0]=system_arrays[running][1]=1;
+        ignore_system_write=true;
+        s.step(true,0,0,1,false);
+        assert(s.telemetry(true).find("routeSystemsExpected=4095")!=std::string::npos);
+        assert(s.telemetry(true).find("routeSystemsMismatch=32")!=std::string::npos);
+        ignore_system_write=false;
+        // No repeated startup writes after mismatch; do not hide a failure.
+        s.step(true,0,0,1,false);
+        assert(s.telemetry(true).find("routeSystemsMismatch=32")!=std::string::npos);
+        values["sim/flightmodel/failures/frm_ice"]=.1;
+        s.step(false,120,.5,0,false);
+        assert(s.telemetry(true).find("routeSystemsExpected=8191")!=std::string::npos);
+        assert(values["sim/cockpit2/ice/ice_surface_hot_bleed_air_on"]==1);
+        s.reset(true);s.step(true,0,0,1,true);
+        assert(s.telemetry(true).find("routeSystemsExpected=0")!=std::string::npos);
+        assert(s.telemetry(true).find("routeSystemsInhibited=1")!=std::string::npos);
+        s.release();system_arrays.clear();values["sim/flightmodel/failures/frm_ice"]=0;
+    }
+
     if(argc==2 && std::string(argv[1])=="--route-stream")return replay_stream();
     // Check the actual native trim algorithm, including dwell, readback and authority.
     {

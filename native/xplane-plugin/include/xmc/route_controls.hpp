@@ -1,6 +1,7 @@
 #pragma once
 #include "xmc/flight_management.hpp"
 #include "xmc/trim_controller.hpp"
+#include "xmc/subsystem_manager.hpp"
 #include "XPLMDataAccess.h"
 #include "XPLMUtilities.h"
 #include <algorithm>
@@ -53,6 +54,7 @@ class RouteControls {
     XPLMDataRef servos_{},autothrottle_{},global_{},power_{},ground_{},speed_{},heading_{};
     FlightManagement flight_;
     TrimController trim_;
+    SubsystemManager systems_;
     Input trim_ref_{"sim/cockpit2/controls/elevator_trim"};
     std::array<XPLMDataRef,7> trim_sensors_{};
     bool trim_ready_{};
@@ -105,6 +107,7 @@ class RouteControls {
 public:
     void resolve() {
         flight_.resolve();
+        systems_.resolve();
         init_=reinterpret_cast<Init>(XPLMFindSymbol("XPLMInitFlight"));
         servos_=XPLMFindDataRef("sim/cockpit2/autopilot/servos_on");
         autothrottle_=XPLMFindDataRef("sim/cockpit2/autopilot/autothrottle_on");
@@ -143,6 +146,7 @@ public:
     }
     std::string telemetry(bool active) const {
         return flight_.telemetry(active,autothrottle_ && XPLMGetDatai(autothrottle_))+
+          systems_.telemetry(active)+
           "|routeTrimReady="+std::to_string(trim_ready_?1:0)+
           "|routeTrimState="+std::to_string(active?trim_.state():0)+
           "|routeTrimWrites="+std::to_string(trim_.writes())+
@@ -160,6 +164,7 @@ public:
     }
     bool initialize(const LiveFrame& f,const std::string& aircraft) {
         trim_.reset();
+        systems_.reset(f.initialize);
         requested_=matched_=mismatched_=0;
         handoff_active_=false;
         if(!flight_.begin(f.ops))return false;
@@ -230,6 +235,7 @@ public:
         } else flight_.disconnect(f.ops.engage);
         if(!flight_.coupled() && !owned_ && !acquire())return false;
         if(!clear() || !flight_.tow(f.ops,ground,speed))return false;
+        systems_.step(ground,speed,p.throttle,p.brakes,f.incident_allowed!=0);
         if(f.ops.park && (!ground || speed>1))return false;
         if(f.ops.ground && ground && flight_.attached())return false;
         const double brakes=ground?p.brakes:0;
@@ -273,6 +279,7 @@ public:
         return true;
     }
     void release(bool same_aircraft) {
+        systems_.release();
         if(same_aircraft)flight_.disconnect(false);
         else flight_.forget();
         if (same_aircraft && owned_==overrides_.size() && clear()) {

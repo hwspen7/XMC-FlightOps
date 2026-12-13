@@ -76,6 +76,10 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   routeControlExpected?: number | null;
   routeControlMatched?: number | null;
   routeControlMismatch?: number | null;
+  routeSystemsExpected?:number|null;
+  routeSystemsMatched?:number|null;
+  routeSystemsMismatch?:number|null;
+  routeSystemsInhibited?:number|null;
   routeEnvironmentReady?: number | null;
   routeEnvironmentSet?: number | null;
   routeSceneryStatus?: number | null;
@@ -543,7 +547,12 @@ export interface WeatherQuality {
  disturbance?:{triggerClock:number;minAglFt:number;positiveClimbSeconds:number;rejoined:boolean;continuousSeconds:number;gaps:number};
  verdict:LandingQualification;
 }
+export interface SubsystemEvidence {
+ samples:number; unavailableSamples:number; invalidSamples:number; inhibitedSamples:number;
+ channels:Record<string,ControlReadbackChannel>;
+}
 export interface FlightQuality {
+ subsystemManagement?:SubsystemEvidence;
  weatherQuality?:WeatherQuality;
  runwayPerformance?:RunwayEvidence;
  performanceTrace?:PerformanceTrace;

@@ -20,7 +20,7 @@ for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrus
   for (let i=0;i<(key.startsWith('eng')?16:10);i++) channels.push(`${key}${i}`);
 }
 export const NATIVE_FIELDS = [
-  ...channels, 'incidentCatalog','incidentAvailable', 'incidentApplied', 'incidentDirty', 'routeTrimReady', 'routeTrimState', 'routeTrimWrites', 'routeControlExpected', 'routeControlMatched', 'routeControlMismatch', 'routeEnvironmentReady', 'routeEnvironmentSet', 'routeSceneryStatus', 'routeMcpReady', 'routeMcpStatus', 'routeMcpSpeed', 'routeMcpAltitude', 'routeMcpHeading', 'routeMcpVertical', 'routeClockReady', 'routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet', 'routeSimTimeSec', 'routeHold', 'routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands', 'routeFault', 'routeChecks', 'routeVertical','routeRelease','routeClearance','routeFeatures','routeLoaded','routeDirector','routeNavBits','routeLeg','routeActive','routeCapability','groundTrackTrue','systemsCapability','systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
+  ...channels, 'incidentCatalog','incidentAvailable', 'incidentApplied', 'incidentDirty', 'routeTrimReady', 'routeTrimState', 'routeTrimWrites', 'routeControlExpected', 'routeControlMatched', 'routeControlMismatch', 'routeSystemsExpected', 'routeSystemsMatched', 'routeSystemsMismatch', 'routeSystemsInhibited', 'routeEnvironmentReady', 'routeEnvironmentSet', 'routeSceneryStatus', 'routeMcpReady', 'routeMcpStatus', 'routeMcpSpeed', 'routeMcpAltitude', 'routeMcpHeading', 'routeMcpVertical', 'routeClockReady', 'routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet', 'routeSimTimeSec', 'routeHold', 'routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands', 'routeFault', 'routeChecks', 'routeVertical','routeRelease','routeClearance','routeFeatures','routeLoaded','routeDirector','routeNavBits','routeLeg','routeActive','routeCapability','groundTrackTrue','systemsCapability','systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
   'engineCount', 'gearRetractable', 'gearSkids', 'airDensity', 'ambientPa', 'windVerticalMs', 'simRate', 'liftN', 'dragN', 'sideN', 'navLateralValid', 'navVerticalValid', 'navAidType', 'localVx', 'localAx', 'localVy', 'localAy', 'localVz', 'localAz', 'rollMomentNm', 'pitchMomentNm', 'yawMomentNm',
   'nativeSampleTimeUs', 'nativeSampleSequence', 'windSpeedKnots', 'windFromTrueDegrees', 'nativePathIssuedMs',
   'engineRunningLeft', 'engineRunningRight', 'selectedHeadingDegrees', 'selectedVerticalSpeedFpm', 'flightDirectorMode', 'autopilotHeadingMode', 'autopilotAltitudeMode', 'autopilotNavMode', 'autopilotApproachMode', 'navDeviationDots', 'glideslopeDeviationDots', 'electricalBusVolts', 'batteryVolts', 'generatorLeftOn', 'generatorRightOn', 'hydraulicPressure1Raw', 'hydraulicPressure2Raw', 'hydraulicFluid1Ratio', 'cabinAltitudeFeet', 'cabinDifferentialPsi', 'cabinVerticalSpeedFpm', 'pitotHeatOn', 'wingAntiIceOn', 'wingIceRatio', 'nativeRiskScore', 'nativeFlightPhase', 'nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk', 'nativeAlertFlags', 'nativeEventCount', 'nativeAnalysisSamples', 'nativeIasTrendKtMin', 'nativeAltitudeTrendFpm', 'nativeBankRmsDegrees',
@@ -141,6 +141,8 @@ export function parseNativeTelemetry(packet: Buffer, token: string, onReject?: (
     if (key.startsWith('incident') && (!Number.isInteger(parsed) || parsed<0 || parsed>(key==='incidentAvailable'?63:2**maxEvents-1))) return reject('invalid-field:'+key);
     if (['routeControlExpected','routeControlMatched','routeControlMismatch'].includes(key) && (!Number.isInteger(parsed)||parsed<0||parsed>32767)) return reject('invalid-field:'+key);
     if (key==='regionRunwayFrictionCode' && (!Number.isInteger(parsed)||parsed<0||parsed>15)) return reject('invalid-field:'+key);
+    if (['routeSystemsExpected','routeSystemsMatched','routeSystemsMismatch'].includes(key) && (!Number.isInteger(parsed)||parsed<0||parsed>8191)) return reject('invalid-field:'+key);
+    if (key==='routeSystemsInhibited' && ![0,1].includes(parsed)) return reject('invalid-field:'+key);
     if (key==='routeTrimReady' && ![0,1].includes(parsed)) return reject('invalid-field:'+key);
     if (key==='routeTrimState' && (!Number.isInteger(parsed)||parsed<0||parsed>4)) return reject('invalid-field:'+key);
     if (key==='routeTrimWrites' && (!Number.isSafeInteger(parsed)||parsed<0||parsed>1000000000)) return reject('invalid-field:'+key);
@@ -169,6 +171,10 @@ export function parseNativeTelemetry(packet: Buffer, token: string, onReject?: (
     if (key === 'hydraulicFluid1Ratio' && (parsed < 0 || parsed > 1.01)) return reject('invalid-field:' + key);
     if ((key === 'engineRunningLeft' || key === 'engineRunningRight' || key === 'generatorLeftOn' || key === 'generatorRightOn') && parsed !== 0 && parsed !== 1) return reject('invalid-field:' + key);
     (values as Record<string, string | number | null>)[key] = parsed;
+  }
+  const se=values.routeSystemsExpected,sm=values.routeSystemsMatched,sf=values.routeSystemsMismatch,si=values.routeSystemsInhibited;
+  if([se,sm,sf,si].some(x=>x!=null)){
+    if(se==null||sm==null||sf==null||si==null||(sm&sf)!==0||((sm|sf)&~se)!==0||(si===1&&(se!==0||sm!==0||sf!==0)))return reject('inconsistent-subsystem-readback');
   }
   const expected=values.routeControlExpected,matched=values.routeControlMatched,mismatch=values.routeControlMismatch;
   if(expected!=null||matched!=null||mismatch!=null){

@@ -2,6 +2,7 @@ import { screenResponse } from './gain-screening';
 import { ControlReadbackAudit } from './control-readback';
 import { HandlingAudit } from './handling-audit';
 import { WeatherAudit } from './weather-audit';
+import { SubsystemAudit } from './subsystem-audit';
 import { PerformanceRecorder } from './performance-model';
 import { RunwayAudit } from './runway-audit';
 import { CoupledIdentifier } from './coupled-identification';
@@ -24,6 +25,7 @@ export class FlightAudit {
   private readonly controlReadback=new ControlReadbackAudit();
   private readonly handling=new HandlingAudit();
   private readonly weatherAudit=new WeatherAudit();
+  private readonly subsystemAudit=new SubsystemAudit();
   private readonly performance=new PerformanceRecorder();
   private readonly runwayAudit=new RunwayAudit();
   private readonly coupledIdentifier=new CoupledIdentifier();
@@ -81,6 +83,8 @@ export class FlightAudit {
     const quality=r.flightQuality!;
     this.handling.observe(t,p);
     this.weatherAudit.observe(t,p,this.pilot.flight.plan.arrival.course);
+    this.subsystemAudit.observe(t);
+    quality.subsystemManagement=this.subsystemAudit.report;
     this.performance.observe(t,p);
     this.runwayAudit.observe(t,p,this.pilot.flight.plan.departure,this.pilot.flight.plan.arrival);
     if(p.fuelPlan){
