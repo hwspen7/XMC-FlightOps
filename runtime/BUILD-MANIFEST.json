@@ -270,9 +270,9 @@
     },
     {
       "path": "plugin/64/win.xpl",
-      "bytes": 192000,
-      "crc32": "70b5797f",
-      "sha256": "92950b1f8da511567aa5cf69ee145d563fdf09d32f5239f6c568cff7e78fd6fb"
+      "bytes": 199680,
+      "crc32": "0c48ddb0",
+      "sha256": "0c193b9b032d746011a3a0c5204fb7424ee9e25f36a95910ea93b088ff66622c"
     },
     {
       "path": "scripts/install-live-flight.cjs",
@@ -285,9 +285,9 @@
       "crc32": "f56c56db"
     }
   ],
-  "nativeSourceCommit": "e3526be5ccbf853e3e8f7df966902e50d3c6719d",
+  "nativeSourceCommit": "4665b6ad5a0a8f27306e40e29d95a6820a02f2ad",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
   "serverUpdate": "Protocol 4: native 1x simulation and ground-speed lock, simulator clock integration, targeted input command guards, rate diagnostics. Legacy ZIP unchanged.",
   "requiredFeedbackProtocol": 4,
-  "feedbackProtocol": 3
+  "feedbackProtocol": 4
 }
