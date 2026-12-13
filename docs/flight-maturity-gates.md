@@ -2,29 +2,29 @@
 
 Scope: Laminar Research 737-800, X-Plane 12 only. No actual aircraft use. A completed route, source build, or surrogate test does not qualify real simulator flight quality. All gates are conjunctive and must be satisfied by the same tested build.
 
-All 19 gates below are P0. Implementation status is not simulator qualification. Initial engineering statuses are transcribed from the maintainer's 2026-12-13 checklist; none is a new independent test result.
+All 19 gates below are P0. Code acceptance is separate from actual simulator qualification. The only successful code-gate label is **IMPLEMENTED AND TEST PASSED** (已实现并通过测试). It requires the complete software scope of that gate, passing gate-specific tests, and successful CI at the referenced source revision. A partial regression pass, build, observation-only implementation, or surrogate result does not close an incomplete code gate.
 
-| ID | Gap | Priority | Engineering status | Required closure evidence | Simulator verdict |
+| ID | Gap | Priority | Code acceptance | Required closure evidence | Simulator verdict |
 | --- | --- | --- | --- | --- | --- |
-| FC-01 | Hard landing and flare control | P0 | Surrogate tests pass | Independent simulator landing matrix; measured pre-contact sink, attitude, wheel order, no bounce | UNVERIFIED |
-| FC-02 | Measured control gain calibration | P0 | Awaiting simulator tests | Independent identification, candidate comparison and closed-loop qualification | UNVERIFIED |
-| FC-03 | Complex-weather control quality | P0 | Awaiting simulator tests | Distinct wind matrix sessions and disturbed-flight evidence | UNVERIFIED |
-| FC-04 | Attitude continuity and control smoothness | P0 | Partially verified | Continuous measured attitude, rates, actuator slew and phase-transition evidence; predefined limits | UNVERIFIED |
-| SYS-01 | Active aircraft subsystem management | P0 | Partially implemented | Supported subsystem command/readback and unavailable-state handling across phases | UNVERIFIED |
-| SYS-02 | Actuator command readback | P0 | Partially implemented | Timestamped command/readback, mismatch and unavailable-state verification | UNVERIFIED |
-| SYS-03 | Fault retention during telemetry loss | P0 | Focused tests pass | Confirmed fault persists across unknown/stale telemetry; simulator loss/recovery evidence | UNVERIFIED |
-| FTC-01 | Sensor redundancy and fault isolation | P0 | Open | Independent fault injection, isolation correctness and false-positive evidence | UNVERIFIED |
-| FTC-02 | Residual control authority identification | P0 | Open | Measured available authority under each supported simulator failure | UNVERIFIED |
-| FTC-03 | Fault-tolerant control-law reconfiguration | P0 | Open | Independent degraded-mode transition and outcome evidence per supported failure | UNVERIFIED |
-| PERF-01 | Mass data continuity | P0 | Focused tests pass | Measured mass continuity, validity and simulator cross-check | UNVERIFIED |
-| PERF-02 | Center-of-gravity performance model | P0 | Open | Simulator-calibrated CG observations and independent validation | UNVERIFIED |
-| PERF-03 | Thrust performance model | P0 | Partially implemented | Measured thrust response across tested simulator conditions and validation | UNVERIFIED |
-| PERF-04 | Complete fuel planning | P0 | Partially implemented | Measured fuel use and independent route fuel prediction validation | UNVERIFIED |
-| PERF-05 | Takeoff and runway performance | P0 | Open | Simulator-calibrated takeoff/landing and runway-condition evidence | UNVERIFIED |
-| MIS-01 | Archive-free independent route | P0 | Basic implementation | Archive-free route generation and completed simulator mission | UNVERIFIED |
-| MIS-02 | Complete airway and terrain planning | P0 | Open | Validated navigation data, route and scenery coverage with independent simulator execution | UNVERIFIED |
-| QA-01 | Mandatory landing-quality qualification | P0 | Implemented | Negative-test evidence, independent report review and simulator landing matrix | UNVERIFIED |
-| QA-02 | Integrated actual simulator qualification | P0 | Awaiting simulator tests | All 19 gates on same source/runtime build, CI and actual simulator reports | UNVERIFIED |
+| FC-01 | Hard landing and flare control | P0 | IN PROGRESS — surrogate landing tests | Independent simulator landing matrix; measured pre-contact sink, attitude, wheel order, no bounce | UNVERIFIED |
+| FC-02 | Measured control gain calibration | P0 | OPEN — calibration workflow | Independent identification, candidate comparison and closed-loop qualification | UNVERIFIED |
+| FC-03 | Complex-weather control quality | P0 | IN PROGRESS — disturbance rejection | Distinct wind matrix sessions and disturbed-flight evidence | UNVERIFIED |
+| FC-04 | Attitude continuity and control smoothness | P0 | IN PROGRESS — continuity checks | Continuous measured attitude, rates, actuator slew and phase-transition evidence; predefined limits | UNVERIFIED |
+| SYS-01 | Active aircraft subsystem management | P0 | IN PROGRESS — subsystem management | Supported subsystem command/readback and unavailable-state handling across phases | UNVERIFIED |
+| SYS-02 | Actuator command readback | P0 | IMPLEMENTED AND TEST PASSED | Timestamped command/readback, mismatch and unavailable-state verification | UNVERIFIED |
+| SYS-03 | Fault retention during telemetry loss | P0 | IMPLEMENTED AND TEST PASSED | Confirmed fault persists across unknown/stale telemetry; simulator loss/recovery evidence | UNVERIFIED |
+| FTC-01 | Sensor redundancy and fault isolation | P0 | IN PROGRESS — three-source IAS isolation | Independent fault injection, isolation correctness and false-positive evidence | UNVERIFIED |
+| FTC-02 | Residual control authority identification | P0 | OPEN — authority identification | Measured available authority under each supported simulator failure | UNVERIFIED |
+| FTC-03 | Fault-tolerant control-law reconfiguration | P0 | IN PROGRESS — isolated IAS fallback | Independent degraded-mode transition and outcome evidence per supported failure | UNVERIFIED |
+| PERF-01 | Mass data continuity | P0 | IMPLEMENTED AND TEST PASSED | Measured mass continuity, validity and simulator cross-check | UNVERIFIED |
+| PERF-02 | Center-of-gravity performance model | P0 | IN PROGRESS — native CG observation | Simulator-calibrated CG observations and independent validation | UNVERIFIED |
+| PERF-03 | Thrust performance model | P0 | IN PROGRESS — thrust model | Measured thrust response across tested simulator conditions and validation | UNVERIFIED |
+| PERF-04 | Complete fuel planning | P0 | IN PROGRESS — fuel continuity | Measured fuel use and independent route fuel prediction validation | UNVERIFIED |
+| PERF-05 | Takeoff and runway performance | P0 | OPEN — runway performance | Simulator-calibrated takeoff/landing and runway-condition evidence | UNVERIFIED |
+| MIS-01 | Archive-free independent route | P0 | IN PROGRESS — archive-free route generation | Archive-free route generation and completed simulator mission | UNVERIFIED |
+| MIS-02 | Complete airway and terrain planning | P0 | OPEN — airway and terrain planning | Validated navigation data, route and scenery coverage with independent simulator execution | UNVERIFIED |
+| QA-01 | Mandatory landing-quality qualification | P0 | IMPLEMENTED AND TEST PASSED | Negative-test evidence, independent report review and simulator landing matrix | UNVERIFIED |
+| QA-02 | Integrated actual simulator qualification | P0 | OPEN — integrated qualification workflow | All 19 gates on same source/runtime build, CI and actual simulator reports | UNVERIFIED |
 
 ## Rules
 
@@ -41,17 +41,15 @@ Confirmed health faults persist through missing telemetry; an unknown channel ca
 - Each gate requires its own evidence; build success or flight completion alone does not close a gate.
 - A gate may be marked PASS only after its independent evidence is reviewed against predefined criteria on the exact tested build. QA-02 requires all other 18 gates to pass.
 
-## Code regression evidence (not simulator qualification)
+## Code acceptance evidence (not simulator qualification)
 
-Verified source revision: [592bed7](https://github.com/hwspen7/XMC-FlightOps/commit/592bed7ebb0a40b72f1b572027f33f38ab2d1860). [Quality Checks run 49177768899](https://github.com/hwspen7/XMC-FlightOps/actions/runs/49177768899) succeeded: web 145/145, server 182/182, native core jobs on Linux, macOS and Windows succeeded. Windows runtime publication is not established by this run.
+Verified source: [d7eac07](https://github.com/hwspen7/XMC-FlightOps/commit/d7eac07aa9d9c39fc7477177a4fdbb4e8646069d). [Quality Checks 49178848849](https://github.com/hwspen7/XMC-FlightOps/actions/runs/49178848849): web 145/145, server 201/201, native Linux/macOS/Windows jobs succeeded. [Windows runtime publication 49178848801](https://github.com/hwspen7/XMC-FlightOps/actions/runs/49178848801) succeeded and produced [runtime commit 3a5647b](https://github.com/hwspen7/XMC-FlightOps/commit/3a5647b0170a60e0c5e2e9db0e5f162586e85350).
 
-| Gate | Verified software regression scope | Result |
+| Gate | Accepted software scope | Code acceptance |
 | --- | --- | --- |
-| FC-03 | Invalid disturbance telemetry/time rejection | TEST PASSED (focused scope) |
-| FC-04 | Invalid guidance demand/time rejection | TEST PASSED (focused scope) |
-| SYS-03 | Gear mismatch retention on missing telemetry | TEST PASSED (focused scope) |
-| PERF-01 | Discontinuous airborne mass rejection | TEST PASSED (focused scope) |
-| PERF-04 | Fuel-flow integration continuity | TEST PASSED (focused scope) |
-| QA-01 | Six synthetic landing evidence cases, including hard touchdown, bounce and invalid wheel evidence | TEST PASSED (focused scope) |
+| SYS-02 | Native readback of 15 supported control-request registers; matched, mismatched, unavailable and non-requested states; simulator-time evidence; AP exclusion; existing configuration feedback; native and protocol negative tests. This does not establish physical control-surface position. | IMPLEMENTED AND TEST PASSED |
+| SYS-03 | Confirmed tracked health faults retained across unavailable telemetry, including configuration mismatch and empty fuel; recovery requires valid evidence. | IMPLEMENTED AND TEST PASSED |
+| PERF-01 | Mass validity, continuity rejection, accepted-mass consistency checks, and measured/last-valid/nominal provenance. | IMPLEMENTED AND TEST PASSED |
+| QA-01 | Mandatory landing outcome qualification, independent measured touchdown evidence and negative cases; completed route message and report explicitly carry PASS, FAIL or UNVERIFIED. | IMPLEMENTED AND TEST PASSED |
 
-These regression results do not close the full engineering or simulator gates. Remaining functionality and integration evidence must be tracked separately. A later source revision requires fresh CI evidence.
+Code gates accepted: 4/19. Actual simulator gates accepted: 0/19. Every other gate remains OPEN or IN PROGRESS until its entire software scope passes tests. In particular, the IAS voter does not close general sensor redundancy or fault-tolerant control, and native CG observations do not constitute a calibrated CG model. Independent route generation does not yet establish full integrated mission acceptance. All 19 actual simulator verdicts remain UNVERIFIED pending the maintainer's simulator sessions.
