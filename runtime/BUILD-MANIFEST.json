@@ -270,13 +270,16 @@
     },
     {
       "path": "plugin/64/win.xpl",
-      "bytes": 943104,
-      "zipCrc32": "a3963cee"
+      "bytes": 186880,
+      "crc32": "606ff7f2",
+      "sha256": "4f76f158af4a2940ad45e64c73467c50bb31949bd66f1fa453d7fe9fd7aea54a"
     },
     {
       "path": "scripts/install-live-flight.cjs",
       "bytes": 4041,
       "zipCrc32": "329c12be"
     }
-  ]
+  ],
+  "nativeSourceCommit": "da738eec96ed1e970a5b79c28374854a01eddb4f",
+  "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged."
 }
