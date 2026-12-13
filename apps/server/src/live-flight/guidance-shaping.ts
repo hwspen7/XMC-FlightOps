@@ -1,5 +1,5 @@
 export function smoothTarget(state:{value:number;rate:number}, demand:number, dt:number, rate:number, accel:number, lag:number) {
-    if (!(dt > 0)) return state.value;
+    if (!Number.isFinite(dt) || dt <= 0 || dt > .3 || !Number.isFinite(demand)) return state.value;
     const desired = Math.max(-rate, Math.min(rate, (demand-state.value)/lag));
     state.rate = Math.max(state.rate-accel*dt,Math.min(state.rate+accel*dt,desired));
     state.value += state.rate*dt;
@@ -78,8 +78,8 @@ export function goAroundFlap(previous:number,demand:number,actual:number,climb:n
 }
 
 export function disturbanceStep(s:{ias?:number;wind?:number;iasRate:number;windRate:number;seconds:number},dt:number,ias:number,headwind:number,reference:number,climb:number,active:boolean){
-  if(active&&Number.isFinite(headwind)&&dt===0)return s.seconds>=.75;
-  if(!active||!Number.isFinite(headwind)||dt<0||dt>.2){s.ias=undefined;s.wind=undefined;s.iasRate=s.windRate=s.seconds=0;return false;}
+  if(active&&[ias,headwind,reference,climb].every(Number.isFinite)&&dt===0)return s.seconds>=.75;
+  if(!active||![ias,headwind,reference,climb,dt].every(Number.isFinite)||dt<0||dt>.2){s.ias=undefined;s.wind=undefined;s.iasRate=s.windRate=s.seconds=0;return false;}
   if(s.ias===undefined||s.wind===undefined){s.ias=ias;s.wind=headwind;return false;}
   const a=dt/(.65+dt);
   s.iasRate+=a*((ias-s.ias)/dt-s.iasRate);
@@ -138,7 +138,7 @@ export function exitControl(s:{speed?:number;decel:number;brake:number;throttle:
 export function verticalDisturbanceStep(s:{filtered?:number;seconds:number},dt:number,climb:number,expected:number,active:boolean){
  // Simulator-specific approach monitor, separate from horizontal wind data.
  // Do not infer meteorological cause from observed flight response.
- if(!active||!Number.isFinite(climb)||!Number.isFinite(expected)||dt<0||dt>.2){s.filtered=undefined;s.seconds=0;return false;}
+ if(!active||![climb,expected,dt].every(Number.isFinite)||dt<0||dt>.2){s.filtered=undefined;s.seconds=0;return false;}
  if(dt===0)return s.seconds>=1;
  if(s.filtered===undefined){s.filtered=climb;return false;}
  s.filtered+=dt/(.5+dt)*(climb-s.filtered);
