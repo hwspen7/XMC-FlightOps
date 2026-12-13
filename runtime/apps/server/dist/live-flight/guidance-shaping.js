@@ -26,3 +26,18 @@ function scheduledFlap(previous,demand,ias,approach,missed) {
     return ias<extend-3?Math.min(next,demand):previous;
 }
 exports.smoothTarget=smoothTarget;exports.controlGains=controlGains;exports.flareBlend=flareBlend;exports.scheduledFlap=scheduledFlap;
+
+function energyGuard(ias, target, reference, final) {
+  // Only act outside the ordinary tracking band. The approach reference
+  // remains a modeled reference, not an aircraft-certified Vref schedule.
+  const floor=final?reference-8:Math.max(reference, target-24);
+  const low=Math.max(0,Math.min(1,(floor-ias)/18));
+  return {low, maxClimbMps:18-22*low, minThrottle:0.78*low};
+}
+function crosswindBlend(wind, fromTrue, courseTrue, blend) {
+  const cross=wind*Math.sin((fromTrue-courseTrue)*Math.PI/180);
+  // Small, bounded bank feedforward only during decrab. Ground-track
+  // feedback still provides the primary correction.
+  return Math.max(-2.5,Math.min(2.5,cross*.12))*Math.max(0,Math.min(1,blend));
+}
+exports.energyGuard=energyGuard;exports.crosswindBlend=crosswindBlend;

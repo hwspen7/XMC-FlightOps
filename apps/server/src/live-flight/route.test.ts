@@ -6,6 +6,7 @@ import type { LivePoint, FlightTelemetry } from '@xplane/shared';
 import { RouteExecution, buildFms } from './execution';
 import { groundPlan, SurfaceDriver } from './surface';
 import { FlightAudit } from './evidence';
+import { energyGuard, crosswindBlend } from './guidance-shaping';
 
 const runway = { lat: 0, lon: 0, course: 90, length: 3500, width: 50, elevation: 0, name: 'A' };
 const plan = {
@@ -154,6 +155,16 @@ function fly(wind: number) {
 }
 
 describe('Physics flight', () => {
+  it('prioritizes energy recovery and applies symmetric bounded decrab feedforward',()=>{
+    expect(energyGuard(150,150,143,true).low).toBe(0);
+    const low=energyGuard(117,150,143,true);
+    expect(low.low).toBe(1);expect(low.maxClimbMps).toBe(-4);
+    expect(low.minThrottle).toBeGreaterThan(.7);
+    expect(crosswindBlend(20,180,90,0)).toBe(0);
+    expect(crosswindBlend(20,180,90,1)).toBeCloseTo(2.4);
+    expect(crosswindBlend(20,0,90,1)).toBeCloseTo(-2.4);
+    expect(crosswindBlend(100,180,90,1)).toBe(2.5);
+  });
   it('records measured landing quality without interpolating a missing contact bracket',()=>{
     const pilot=new RouteExecution(new RoutePilot(path,plan),[]);
     const audit=new FlightAudit(pilot,'TEST',1000);

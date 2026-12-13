@@ -210,7 +210,7 @@ function measured(t, at, managed = false) {
 }
 // Simulator-only feedback controller. The archived flight defines a spatial
 // corridor. X-Plane supplies motion, engine response, energy and ground contact.
-const {smoothTarget,controlGains,flareBlend,scheduledFlap}=require("./guidance-shaping");
+const {smoothTarget,controlGains,flareBlend,scheduledFlap,energyGuard,crosswindBlend}=require("./guidance-shaping");
 exports.smoothTarget=smoothTarget;exports.controlGains=controlGains;exports.flareBlend=flareBlend;exports.scheduledFlap=scheduledFlap;
 class RoutePilot {
     plan;
@@ -476,6 +476,10 @@ class RoutePilot {
         if (this.rejoin > 0)
             course = delta(p, route.sample(s + Math.max(look, separation * 1.4))).course;
         let aimAltitude = target.mslM;
+        if(this.airborne && !this.final && !this.circuit && s>look && remaining>look){
+          const radius=Math.min(look*.45,600);
+          aimAltitude=.5*target.mslM+.25*(route.sample(s-radius).mslM+route.sample(s+radius).mslM);
+        }
         let slope = (ahead.mslM - behind.mslM) / Math.max(100, Math.min(look, remaining) + Math.min(s, look * 0.45));
         if (departureRoll || (initial && agl < 90)) {
             course = departure.course;
@@ -544,6 +548,7 @@ class RoutePilot {
             targetKt = 0;
         if(departureRoll || this.touchdown || missed || this.speedDemand.value===0)this.speedDemand={value:targetKt,rate:0};
         else targetKt=smoothTarget(this.speedDemand,targetKt,dt,5,4,1);
+        const energy=energyGuard(ias,targetKt,reference,this.final);
         const speedError = targetKt - ias;
         const a = (ias - (this.lastSpeed ?? ias)) / Math.max(0.02, dt);
         this.lastSpeed = ias;
@@ -558,11 +563,14 @@ class RoutePilot {
             : clamp(Math.atan2(2 * gs * gs * Math.sin((courseError - turnLead) * rad), 9.81 * look) / rad, -bankLimit, bankLimit);
         if(departureRoll || this.touchdown)this.bankDemand={value:0,rate:0};
         else bank=clamp(smoothTarget(this.bankDemand,bank,dt,this.final?7:12,24,.5),-bankLimit,bankLimit);
+        if(this.flare&&!this.touchdown && t.windSpeedKnots!=null && t.windFromTrueDegrees!=null)
+          bank=clamp(bank+crosswindBlend(t.windSpeedKnots,t.windFromTrueDegrees,arrival.course,flareBlend(agl,this.flareHeight)),-bankLimit,bankLimit);
         const gains=controlGains(ias,mass,clamp(t.flapDeployRatio??0,0,1));
         const roll=clamp(.033*gains.p*(bank-p.roll)-.042*gains.d*t.rollRateDegreesPerSecond,-.78,.78);
         let vs = missed
             ? clamp(vertical / 20, -8, 14)
             : clamp(slope * gs + vertical / (this.final ? 9 : 26), -17, 18);
+        if(this.airborne&&!this.touchdown&&!this.flare&&!initial&&!missed && energy.low>0)vs=Math.min(vs,energy.maxClimbMps);
         if(departureRoll || this.touchdown || missed || this.flare)this.verticalDemand={value:vs,rate:0};
         else vs=smoothTarget(this.verticalDemand,vs,dt,this.final?4:5,10,.35);
         const managed = this.managed && (t.routeDirector === 1 || t.routeDirector === 2);
@@ -598,7 +606,7 @@ class RoutePilot {
             (vs * 0.025 + speedError * 0.022) / Math.sqrt(this.response) -
             0.065 * this.acceleration +
             this.speedBias, 0.01, 1);
-        const throttle=!this.rolling||this.touchdown?0:this.flare?this.flareThrust*(1-clamp(this.flareElapsed/3,0,1)):departureRoll||initial||(missed&&agl<300)?clamp(.96/Math.sqrt(this.response),.88,1):power;
+        const throttle=!this.rolling||this.touchdown?0:this.flare?this.flareThrust*(1-clamp(this.flareElapsed/3,0,1)):departureRoll||initial||(missed&&agl<300)?clamp(.96/Math.sqrt(this.response),.88,1):Math.max(power,energy.minThrottle);
         const rudder = departureRoll || this.touchdown
             ? clamp(0.045 * (0, trajectory_1.shortest)((this.touchdown ? arrival : departure).course - p.heading) -
                 0.025 * lateral -
@@ -625,7 +633,7 @@ class RoutePilot {
                                 : 7
                 : 0;
         if(flap!==this.lastFlapDemand){this.flapDwell=0;this.lastFlapDemand=flap;}else this.flapDwell+=dt;
-        if(departureRoll||missed||!approach||this.flapDwell>=.7||flap<this.flapDetent)this.flapDetent=departureRoll?flap:scheduledFlap(this.flapDetent,flap,ias,approach,missed);
+        if(!this.touchdown && (departureRoll||missed||!approach||this.flapDwell>=.7||flap<this.flapDetent))this.flapDetent=departureRoll?flap:scheduledFlap(this.flapDetent,flap,ias,approach,missed);
         if(departureRoll||missed||this.touchdown)this.gearLatched=gear;
         else if(approach)this.gearLatched=this.gearLatched||gear;
         else this.gearLatched=gear;

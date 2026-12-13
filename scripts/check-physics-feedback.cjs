@@ -116,3 +116,12 @@ test('adaptive flight target shaping and detent hysteresis',()=>{
  assert.equal(flareBlend(15,15),0);assert.equal(flareBlend(0,15),1);
  assert.equal(scheduledFlap(3,5,184,true,false),3);assert.equal(scheduledFlap(3,5,180,true,false),5);
 });
+
+test('bounded energy priority and decrab feedforward',()=>{
+ const {energyGuard,crosswindBlend}=require('../runtime/apps/server/dist/live-flight/guidance-shaping.js');
+ assert.equal(energyGuard(150,150,143,true).low,0);
+ assert.equal(energyGuard(117,150,143,true).maxClimbMps,-4);
+ assert.equal(crosswindBlend(100,180,90,1),2.5);
+ assert.equal(crosswindBlend(100,0,90,1),-2.5);
+ assert.equal(crosswindBlend(100,0,90,0),0);
+});

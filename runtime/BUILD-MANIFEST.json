@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 38492,
-      "crc32": "83ebb500"
+      "bytes": 39027,
+      "crc32": "ade52258"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -115,8 +115,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 33643,
-      "crc32": "513af7c9"
+      "bytes": 34408,
+      "crc32": "f22ce5b2"
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
@@ -294,13 +294,13 @@
     },
     {
       "path": "apps/server/dist/live-flight/guidance-shaping.js",
-      "bytes": 1356,
-      "crc32": "0650f892"
+      "bytes": 2138,
+      "crc32": "f2fa8672"
     }
   ],
   "nativeSourceCommit": "8a4702109b17c29f5ad9c1200d32c41dfabae28f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Adaptive flight quality controller and per-stage measured quality evidence. Protocol 6 unchanged.",
+  "serverUpdate": "Adaptive flight quality, energy priority, decrab feedforward and per-stage evidence; protocol 6 unchanged.",
   "requiredFeedbackProtocol": 6,
   "feedbackProtocol": 6,
   "webSourceCommit": "8a4702109b17c29f5ad9c1200d32c41dfabae28f"
