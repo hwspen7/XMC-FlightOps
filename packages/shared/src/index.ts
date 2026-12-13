@@ -516,7 +516,7 @@ export interface AirDataState {
 }
 export interface HandlingEvidence {
   samples:number; continuousSeconds:number; continuityBreaks:number; invalidSamples:number;
-  phases:Record<string,{samples:number;seconds:number;maxRate:number;maxAcceleration:number;maxAttitudeStep:number;maxCommandSlew:number;maxJerk:number;transitions:number;violations:string[]}>;
+  phases:Record<string,{samples:number;seconds:number;maxRate:number;maxAcceleration:number;maxAttitudeStep:number;maxCommandSlew:number;maxJerk:number;transitions:number;measuredSamples:number;missingReadback:number;maxMeasuredSlew:number;ownershipTransitions:number;violations:string[]}>;
   verdict:LandingQualification;
 }
 export interface PerformanceObservation {
