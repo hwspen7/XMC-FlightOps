@@ -741,7 +741,7 @@ class RoutePilot {
             if (this.verticalDemand.value > cap)
                 (0, guidance_shaping_1.boundTarget)(this.verticalDemand, -17, cap);
         }
-        const managed = !degraded && this.managed && (t.routeDirector === 1 || t.routeDirector === 2);
+        const managed = !degraded && !aircraftHealth.flags.length && this.managed && (t.routeDirector === 1 || t.routeDirector === 2);
         const pitchBase = Math.atan2(vs, Math.max(gs, 55)) / rad + clamp(t.angleOfAttackDegrees ?? 3, 0, 7);
         let pitch = clamp(pitchBase + (vs - p.climbMps) * 0.38, -6, 15);
         if (initial) {

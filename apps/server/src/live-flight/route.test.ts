@@ -222,6 +222,23 @@ function nonlinearFixture(CoupledIdentifier:typeof import('./coupled-identificat
  return id.report();
 }
 describe('Physics flight', () => {
+ it('preserves confirmed faults across missing telemetry and rejects discontinuous airborne mass samples',()=>{
+ const eq=(a:unknown,b:unknown)=>expect(a).toBe(b);
+ const m=new AircraftMonitor();
+ const ground={...telemetry(),onGround:1,groundSpeedKnots:0,engineRunningLeft:1,engineRunningRight:1,electricalBusVolts:28,hydraulicPressure1Raw:3000,hydraulicPressure2Raw:3000,grossWeightKg:68000};
+ for(let i=0;i<25;i++)m.observe(ground,.1);
+ const air={...ground,onGround:0,groundSpeedKnots:230,altitudeFeet:20000,cabinAltitudeFeet:7000};
+ for(let i=0;i<45;i++)m.observe({...air,electricalBusVolts:5,hydraulicPressure1Raw:500,hydraulicPressure2Raw:500},.1);
+ const lost=m.observe({...air,electricalBusVolts:null,hydraulicPressure1Raw:null,hydraulicPressure2Raw:null,grossWeightKg:42000},.1);
+ eq(lost.electrical,'unknown');eq(lost.hydraulic1,'unknown');
+ eq(lost.flags.includes('Low measured electrical bus'),true);eq(lost.flags.includes('Both hydraulic indications low'),true);
+ eq(lost.performance.massSource,'last-valid');eq(lost.performance.massKg,68000);eq(lost.performance.massDiscontinuity,true);
+ for(let i=0;i<40;i++)m.observe(air,.1);
+ eq(m.observe(air,.1).flags.length,2);
+ for(let i=0;i<45;i++)m.observe(air,.1);
+ eq(m.observe({...air,grossWeightKg:67999},.1).flags.length,0);
+ eq(m.observe({...air,grossWeightKg:67999},.1).performance.massSource,'measured');
+ });
  it('distinguishes pending configuration, sustained mismatch, missing readback and recovery',()=>{
  const eq=(a:unknown,b:unknown)=>expect(a).toBe(b);
  const m=new AircraftMonitor();

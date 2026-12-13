@@ -21,3 +21,5 @@ Scope: Laminar Research 737-800, X-Plane 12 only. No actual aircraft use. A comp
 - Do not infer real aircraft airworthiness or certification from any of these tests.
 
 Landing reports include a bounded measured trace for debugging. The offline landing matrix rejects missing current flare revision and duplicate session coverage; the revision label is not cryptographic build authentication.
+
+Confirmed health faults persist through missing telemetry; an unknown channel cannot clear a prior confirmed fault. This is fault-evidence integrity, not full degraded-control qualification.

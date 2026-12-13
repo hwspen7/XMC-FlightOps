@@ -4,7 +4,7 @@
   "webSourceCommit": "7ed8a7d7184498e40764004d3fc2500a1f6954d3",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
-  "serverUpdate": "Flare-response-2, diagnostic landing trace and versioned landing qualification.",
+  "serverUpdate": "Flare-response-2, measured landing trace, fault-latch and mass continuity protection.",
   "files": [
     {
       "path": "Flight-Engineering.md",
@@ -38,8 +38,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 61434,
-      "crc32": "e971d251"
+      "bytes": 61972,
+      "crc32": "f763bacc"
     },
     {
       "path": "README.md",
@@ -208,8 +208,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 48866,
-      "crc32": "eb9a1765"
+      "bytes": 48898,
+      "crc32": "89b461de"
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
@@ -392,8 +392,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/aircraft-health.js",
-      "bytes": 5036,
-      "crc32": "53322ca6"
+      "bytes": 5310,
+      "crc32": "f2cc522d"
     },
     {
       "path": "apps/server/dist/live-flight/mission.js",

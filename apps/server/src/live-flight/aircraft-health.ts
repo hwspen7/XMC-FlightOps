@@ -57,7 +57,10 @@ export class AircraftMonitor{
   else if(cabin! <10000){this.cabinBad=0;this.cabinGood+=step;if(this.cabinGood>=8)this.cabinLatched=false;}
   else{this.cabinBad=this.cabinGood=0;}
   const pressurization:AircraftHealthStatus=!cabinApplicable?'unknown':this.cabinLatched?'degraded':cabin! >11000?'suspect':'normal';
-  const massValid=valid(t.grossWeightKg,42000,82000);
+  const massInRange=valid(t.grossWeightKg,42000,82000);
+  // A single discontinuous airborne mass sample cannot retune the simulation controller.
+  const massDiscontinuity=massInRange&&this.airborne&&this.lastMass!==undefined&&Math.abs(t.grossWeightKg-this.lastMass)>500;
+  const massValid=massInRange&&!massDiscontinuity;
   if(massValid)this.lastMass=t.grossWeightKg!;
   const mass=this.lastMass??65000;
   const massSource:AircraftPerformance['massSource']=massValid?'measured':this.lastMass!==undefined?'last-valid':'nominal';
@@ -69,14 +72,14 @@ export class AircraftMonitor{
   this.lastFlow=flow??undefined;
   const gear=compareReadback(this.gearReadback,command?.gear,[t.gearDeploy0Ratio,t.gearDeploy1Ratio,t.gearDeploy2Ratio],step,18,.12);
   const flap=compareReadback(this.flapReadback,command?.flap,[t.flapDeployRatio],step,25,.08);
-  const performance:AircraftPerformance={massKg:mass,massSource,flowIntegratedKg:this.flowBurn,flowObservedSeconds:this.flowSeconds,flowGapSamples:this.flowGaps,fuelKg:fuel,fuelFlowKgS:flow,fuelUsedKg:fuel!==null&&this.fuelStart!==undefined&&fuel<=this.fuelStart?this.fuelStart-fuel:null,instantEnduranceMin:fuel!==null&&flow!==null&&flow>.05?fuel/flow/60:null};
+  const performance:AircraftPerformance={massKg:mass,massSource,massDiscontinuity,flowIntegratedKg:this.flowBurn,flowObservedSeconds:this.flowSeconds,flowGapSamples:this.flowGaps,fuelKg:fuel,fuelFlowKgS:flow,fuelUsedKg:fuel!==null&&this.fuelStart!==undefined&&fuel<=this.fuelStart?this.fuelStart-fuel:null,instantEnduranceMin:fuel!==null&&flow!==null&&flow>.05?fuel/flow/60:null};
   const flags:string[]=[];
-  if(electrical==='degraded')flags.push('Low measured electrical bus');
-  if(hydraulic1==='degraded'&&hydraulic2==='degraded')flags.push('Both hydraulic indications low');
-  if(pressurization==='degraded')flags.push('High cabin altitude');
+  if(this.bus.latched)flags.push('Low measured electrical bus');
+  if(this.hyd1.latched&&this.hyd2.latched)flags.push('Both hydraulic indications low');
+  if(this.cabinLatched)flags.push('High cabin altitude');
   if(fuel===0)flags.push('Zero measured fuel');
-  if(gear==='degraded')flags.push('Gear readback mismatch');
-  if(flap==='degraded')flags.push('Flap readback mismatch');
+  if(this.gearReadback.latched)flags.push('Gear readback mismatch');
+  if(this.flapReadback.latched)flags.push('Flap readback mismatch');
   const coverage=[electrical,hydraulic1,hydraulic2,pressurization].filter(x=>x!=='unknown').length;
   return {electrical,hydraulic1,hydraulic2,pressurization,coverage,flags,performance,gear,flap};
  }

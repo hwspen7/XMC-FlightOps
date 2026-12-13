@@ -386,3 +386,21 @@ test('configuration readback and observed fuel integration are independently bou
  h=m.observe({...t,fuelFlowLeftKgS:null},.1,command);
  eq(h.performance.flowIntegratedKg,old);eq(h.performance.flowGapSamples>0,true);
 });
+
+test('confirmed system faults survive missing telemetry and mass discontinuities cannot retune flight',()=>{
+ const {AircraftMonitor}=require('../runtime/apps/server/dist/live-flight/aircraft-health.js'),eq=assert.equal;
+ const m=new AircraftMonitor();
+ const ground={onGround:1,groundSpeedKnots:0,engineRunningLeft:1,engineRunningRight:1,electricalBusVolts:28,hydraulicPressure1Raw:3000,hydraulicPressure2Raw:3000,grossWeightKg:68000};
+ for(let i=0;i<25;i++)m.observe(ground,.1);
+ const air={...ground,onGround:0,groundSpeedKnots:230,altitudeFeet:20000,cabinAltitudeFeet:7000};
+ for(let i=0;i<45;i++)m.observe({...air,electricalBusVolts:5,hydraulicPressure1Raw:500,hydraulicPressure2Raw:500},.1);
+ const lost=m.observe({...air,electricalBusVolts:null,hydraulicPressure1Raw:null,hydraulicPressure2Raw:null,grossWeightKg:42000},.1);
+ eq(lost.electrical,'unknown');eq(lost.hydraulic1,'unknown');
+ eq(lost.flags.includes('Low measured electrical bus'),true);eq(lost.flags.includes('Both hydraulic indications low'),true);
+ eq(lost.performance.massSource,'last-valid');eq(lost.performance.massKg,68000);eq(lost.performance.massDiscontinuity,true);
+ for(let i=0;i<40;i++)m.observe(air,.1);
+ eq(m.observe(air,.1).flags.length,2);
+ for(let i=0;i<45;i++)m.observe(air,.1);
+ eq(m.observe({...air,grossWeightKg:67999},.1).flags.length,0);
+ eq(m.observe({...air,grossWeightKg:67999},.1).performance.massSource,'measured');
+});

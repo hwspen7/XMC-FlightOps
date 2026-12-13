@@ -640,6 +640,7 @@ export interface RouteCommand {
 }
 export type AircraftHealthStatus='unknown'|'normal'|'suspect'|'degraded';
 export interface AircraftPerformance {
+ massDiscontinuity?:boolean;
  flowIntegratedKg?:number;flowObservedSeconds?:number;flowGapSamples?:number;
  massKg:number;massSource:'measured'|'last-valid'|'nominal';
  fuelKg:number|null;fuelFlowKgS:number|null;fuelUsedKg:number|null;instantEnduranceMin:number|null;
