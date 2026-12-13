@@ -477,6 +477,19 @@ describe('Simulator verification and interruptions', () => {
     expect(e.inputs.flap).toBe(0);
     expect(e.inputs.spoiler).toBe(0);
   });
+  it('brakes to a stop instead of turning or claiming parking when no verified exit is reachable', () => {
+    const a=plan.arrival;
+    const inbound={gate:'Arrival',heading:90,nodes:[station(a,1400),station(a,1455)],via:['Alpha']};
+    const f=new RoutePilot(path,plan),e=new RouteExecution(f,[],{inbound});
+    const p={...path[0],...station(a,1415),speedMps:12,heading:90,ground:true};
+    Object.assign(f,{update:()=>p,progress:{stage:'Rollout',actual:p}});
+    e.update({...telemetry(),routeFeatures:4},dt);
+    expect(e.inputs.throttle).toBe(0);
+    expect(e.inputs.brakes).toBe(1);
+    expect(e.finished).toBe(false);
+    p.speedMps=0;
+    expect(()=>e.update({...telemetry(),routeFeatures:4},dt)).toThrow(/arrival taxi incomplete/);
+  });
   it('uses later directed exits when the first exit cannot be reached at taxi speed', () => {
     const a = plan.arrival;
     const inbound = (x: number) => ({

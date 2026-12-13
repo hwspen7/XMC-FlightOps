@@ -420,15 +420,17 @@ int main(int argc,char** argv){
     op=*parse(ops);op.live.session=op.live.issued=111000;
     f.accept(op,false,111000,now+11s);f.tick(now+11s);
     f.tick(now+12s);
-    assert(paused && size_fms==2 && fixes[1][2]==10000 && !path);
+    assert(f.active() && !paused && size_fms==2 && fixes[1][2]==10000 && !path);
+    f.tick(now+13500ms);
+    assert(paused && !f.active() && size_fms==2 && fixes[1][2]==10000 && !path);
     paused=0;
-    op=*parse(ops);op.live.session=op.live.issued=113000;
-    f.accept(op,false,113000,now+13s);f.tick(now+13s);
-    op.live.ops.index=1;op.live.ops.lon=12;op.live.issued=113050;
-    f.accept(op,false,113050,now+13050ms);f.tick(now+13050ms);
+    op=*parse(ops);op.live.session=op.live.issued=114000;
+    f.accept(op,false,114000,now+14s);f.tick(now+14s);
+    op.live.ops.index=1;op.live.ops.lon=12;op.live.issued=114050;
+    f.accept(op,false,114050,now+14050ms);f.tick(now+14050ms);
     assert(f.physics() && f.operations().find("routeChecks=11")!=std::string::npos);
     fixes[1][1]=13;
-    f.tick(now+13100ms);f.tick(now+13150ms);
+    f.tick(now+14100ms);f.tick(now+14150ms);
     assert(!f.active() && paused && !path);
     // A hold without VNAV must expire and return the axes to feedback control.
     paused=0;op=*parse(ops);op.live.session=op.live.issued=115000;

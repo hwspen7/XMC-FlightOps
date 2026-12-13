@@ -60,6 +60,7 @@ class RouteExecution {
     chosenExit;
     exitChange;
     exitTime = 0;
+    exitUnavailable = false;
     hadAP = false;
     inbound = false;
     propulsion = false;
@@ -308,8 +309,16 @@ class RouteExecution {
                 throw Error('Runway exit tracking timed out.');
             if (!p.actual.ground)
                 throw Error('Runway contact lost during deceleration.');
-            if (gap < -10 || (gap < 22 && speed > 8))
-                throw Error('No reachable verified runway exit. Flight stopped before unsafe turn.');
+            if (gap < -10 || (gap < 22 && speed > 8)) this.exitUnavailable = true;
+      if (this.exitUnavailable) {
+        this.inputs.throttle=0;
+        this.inputs.brakes=1;
+        this.inputs.spoiler=1;
+        this.progress.inputs={...this.inputs};
+        this.progress.stage='Rollout · stopping (no verified exit)';
+        if (speed<0.35) throw Error('No reachable verified runway exit. Aircraft stopped; arrival taxi incomplete.');
+        return target;
+      }
             if (speed < 7) {
                 this.inputs.spoiler = 0;
                 this.inputs.brakes = clip((speed - 4) * 0.3, 0, 1);
@@ -320,7 +329,7 @@ class RouteExecution {
             }
             this.progress.inputs = { ...this.inputs };
             this.progress.stage = 'Rollout · taxi exit';
-            if (gap >= -5 && gap < 8 && speed <= 4) {
+            if (gap >= -5 && gap < 8 && speed <= 5) {
                 this.inbound = true;
                 this.propulsion = false;
                 this.driver = new surface_1.SurfaceDriver(this.chosenExit, false);
