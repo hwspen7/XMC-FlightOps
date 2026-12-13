@@ -233,3 +233,5 @@ The six-state identifier fits a 15-column sparse input-interaction model alongsi
 
 ### Cross-session controller evidence gate
 `node scripts/qualify-controller.cjs <report.json> [more reports...]` compares validated clean-configuration nonlinear fits and recomputed pitch/roll gain screens across distinct same-model sessions of the current evidence schema. It records consistency, not permission to activate gains; activation is always BLOCKED pending independently qualified candidate flight tests. The evidence schema is not a cryptographic build identity. Wind-loss recovery now records observed trigger height, minimum height and IAS, climb coverage, gaps and final rejoin; these are measurements, not a certified windshear escape assessment.
+
+The approach disturbance monitor now independently detects sustained abnormal vertical response without assuming a meteorological cause or requiring horizontal wind telemetry. It requests the existing simulated recovery circuit, excludes the ordinary flare, and resets outside its monitoring window. This is not a dedicated certified windshear escape controller. Actual disturbed-flight tests remain mandatory.

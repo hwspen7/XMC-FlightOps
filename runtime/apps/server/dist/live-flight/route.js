@@ -210,7 +210,7 @@ function measured(t, at, managed = false) {
 }
 // Simulator-only feedback controller. The archived flight defines a spatial
 // corridor. X-Plane supplies motion, engine response, energy and ground contact.
-const {smoothTarget,controlGains,flareBlend,scheduledFlap,energyGuard,crosswindBlend,speedEnvelope,limitSpeedTarget,landingReserve,energyAllocation,goAroundFlap,disturbanceStep,rolloutBrake,bounceRecoverable,boundTarget,flapExtensionAllowed}=require("./guidance-shaping");
+const {smoothTarget,controlGains,flareBlend,scheduledFlap,energyGuard,crosswindBlend,speedEnvelope,limitSpeedTarget,landingReserve,energyAllocation,goAroundFlap,disturbanceStep,rolloutBrake,bounceRecoverable,boundTarget,flapExtensionAllowed,verticalDisturbanceStep}=require("./guidance-shaping");
 const {gearContact}=require("./gear-evidence");
 exports.smoothTarget=smoothTarget;exports.controlGains=controlGains;exports.flareBlend=flareBlend;exports.scheduledFlap=scheduledFlap;
 class RoutePilot {
@@ -246,6 +246,7 @@ class RoutePilot {
     missedFrom;
     terrainTime = 0;
     bounceTime = 0;
+    verticalDisturbance={seconds:0};
     windGuard={iasRate:0,windRate:0,seconds:0};
     rolloutState={decel:0};
     bankDemand = {value:0,rate:0};
@@ -284,7 +285,7 @@ class RoutePilot {
         this.terrainTime = 0;
         this.final = this.flare = false;
         this.bleedSeconds=0;this.flareElapsed=0;
-        this.noseContactLatched=false;this.contactElapsed=0;this.windGuard={iasRate:0,windRate:0,seconds:0};
+        this.noseContactLatched=false;this.contactElapsed=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
         this.pitchBias = this.speedBias = this.noProgress = 0;
     }
     constructor(path, plan, managed = false) {
@@ -416,6 +417,7 @@ class RoutePilot {
         const wind=t.windSpeedKnots,windFrom=t.windFromTrueDegrees;
         const observedHeadwind=wind!=null&&windFrom!=null&&Number.isFinite(wind+windFrom)?wind*Math.cos((windFrom-arrival.course)*rad):NaN;
         const loss=disturbanceStep(this.windGuard,dt,ias,observedHeadwind,reference,p.climbMps,this.final&&!this.touchdown&&agl<300);
+        const verticalLoss=verticalDisturbanceStep(this.verticalDisturbance,dt,p.climbMps,-gs*Math.tan(3*rad),this.final&&!this.touchdown&&!this.flare&&agl<300&&agl>25);
         // The projected path is intentionally allowed to meet the arrival
         // runway. Treat early contact projections separately from that flare.
         const projected = t.routeClearance;
@@ -440,6 +442,7 @@ class RoutePilot {
             }
             if (this.terrainTime >= 0.4) checks.push('Projected terrain conflict');
           if(loss)checks.push('Observed rapid wind / airspeed loss');
+          if(verticalLoss)checks.push('Observed abnormal approach descent');
             if(arr.along>0 && this.flare && (landingReserve(arr.along,arrival.length,gs)<0 || this.flareElapsed>12))checks.push('Landing distance / flare time margin');
           if(this.flare && (ias<reference-24 || ias>reference+40 || p.climbMps < -10))checks.push('Flare energy / sink margin');
           const unsafe = !!checks.length;

@@ -12,7 +12,7 @@ import { RouteExecution, buildFms } from './execution';
 import { groundPlan, SurfaceDriver } from './surface';
 import { FlightAudit } from './evidence';
 import { gearContact } from './gear-evidence';
-import { energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, exitControl } from './guidance-shaping';
+import { energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, exitControl, verticalDisturbanceStep } from './guidance-shaping';
 
 const runway = { lat: 0, lon: 0, course: 90, length: 3500, width: 50, elevation: 0, name: 'A' };
 const plan = {
@@ -213,6 +213,15 @@ function nonlinearFixture(CoupledIdentifier:typeof import('./coupled-identificat
  return id.report();
 }
 describe('Physics flight', () => {
+ it('detects sustained abnormal descent independently of horizontal wind telemetry',()=>{
+  const s={seconds:0};let detected=false;
+  for(let i=0;i<40;i++)expect(verticalDisturbanceStep(s,.05,-4,-4,true)).toBe(false);
+  for(let i=0;i<10;i++)expect(verticalDisturbanceStep(s,.05,-10,-4,true)).toBe(false);
+  for(let i=0;i<60;i++){const d=verticalDisturbanceStep(s,.05,-11,-4,true);detected=detected||d;}
+  expect(detected).toBe(true);
+  expect(verticalDisturbanceStep(s,0,-11,-4,true)).toBe(true);
+  expect(verticalDisturbanceStep(s,.05,-11,-4,false)).toBe(false);
+ });
  it('validates sparse nonlinear interactions against a linear baseline',()=>{
   const m=nonlinearFixture(CoupledIdentifier).regimes['clean/180-250/60-72t'];
   expect(m.nonlinear?.status).toBe('observed-fit');expect(m.preferred).toBe('nonlinear');

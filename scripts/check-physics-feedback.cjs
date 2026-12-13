@@ -308,3 +308,11 @@ test('controller cross-session gate never activates gains from supplied reports'
  assert.equal(a.activation,'BLOCKED');assert.equal(a.regimes[0].nonlinearFitCoverage,'REPEATED OBSERVATIONAL FIT');
  const b=analyze([base,base,base]);assert.equal(b.regimes[0].sessions.length,1);assert.equal(b.rejected.length,2);
 });
+
+test('vertical disturbance monitoring is independent of horizontal wind and rejects transients',()=>{
+ const {verticalDisturbanceStep}=require('../runtime/apps/server/dist/live-flight/guidance-shaping.js');
+ const s={seconds:0};for(let i=0;i<40;i++)assert.equal(verticalDisturbanceStep(s,.05,-4,-4,true),false);
+ for(let i=0;i<10;i++)assert.equal(verticalDisturbanceStep(s,.05,-10,-4,true),false);
+ let detected=false;for(let i=0;i<60;i++){const d=verticalDisturbanceStep(s,.05,-11,-4,true);detected=detected||d;}
+ assert.equal(detected,true);assert.equal(verticalDisturbanceStep(s,0,-11,-4,true),true);assert.equal(verticalDisturbanceStep(s,.05,-11,-4,false),false);
+});

@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 48543,
-      "crc32": "d237f779"
+      "bytes": 48955,
+      "crc32": "54c91638"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -115,8 +115,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 39369,
-      "crc32": "b894af37"
+      "bytes": 39714,
+      "crc32": "d3c47369"
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
@@ -246,8 +246,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/guidance-shaping.js",
-      "bytes": 7914,
-      "crc32": "d1eeefbf"
+      "bytes": 8580,
+      "crc32": "244b0443"
     },
     {
       "path": "apps/server/dist/live-flight/gear-evidence.js",
@@ -330,7 +330,7 @@
   ],
   "nativeSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 7 sparse nonlinear candidate and cross-session controller evidence gate.",
+  "serverUpdate": "Protocol 7 sparse nonlinear response, cross-session qualification and independent vertical disturbance detection.",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "webSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f"

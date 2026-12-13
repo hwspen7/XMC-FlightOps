@@ -143,3 +143,16 @@ function exitControl(s,speed,gap,runwayRemaining,dt,ground){
  return {brake:s.brake,throttle:s.throttle,spoiler:speed>=7?1:0};
 }
 exports.exitControl=exitControl;
+
+function verticalDisturbanceStep(s,dt,climb,expected,active){
+ // Simulator-specific approach monitor, separate from horizontal wind data.
+ // Do not infer meteorological cause from observed flight response.
+ if(!active||!Number.isFinite(climb)||!Number.isFinite(expected)||dt<0||dt>.2){s.filtered=undefined;s.seconds=0;return false;}
+ if(dt===0)return s.seconds>=1;
+ if(s.filtered===undefined){s.filtered=climb;return false;}
+ s.filtered+=dt/(.5+dt)*(climb-s.filtered);
+ const abnormal=s.filtered<Math.min(-8,expected-4);
+ s.seconds=abnormal?s.seconds+dt:Math.max(0,s.seconds-2*dt);
+ return s.seconds>=1;
+}
+exports.verticalDisturbanceStep=verticalDisturbanceStep;
