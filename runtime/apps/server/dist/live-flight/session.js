@@ -191,8 +191,8 @@ class LiveSession {
         const t = sim.telemetry;
         if (!t.routeCapability || !sim.livePlugin?.replay)
             return 'Install the physics flight plugin.';
-        if (t.routeChecks == null)
-            return 'Install the matching flight verification plugin.';
+        if (t.routeChecks == null || t.routeHold == null)
+            return 'Install the matching physics feedback protocol 3 plugin.';
         if ((t.routeChecks & 25) !== 17)
             return 'Clear path and input overrides before starting.';
         const initialize = request.initialize === true;

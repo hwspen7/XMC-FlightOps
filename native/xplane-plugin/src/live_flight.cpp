@@ -9,6 +9,19 @@ namespace xmc {
 namespace {
 constexpr double rad = std::numbers::pi / 180;
 constexpr double e2 = 0.00669437999014;
+constexpr auto moving_watchdog = std::chrono::milliseconds(500);
+constexpr auto stationary_watchdog = std::chrono::milliseconds(2500);
+constexpr auto command_freshness = std::chrono::milliseconds(450);
+bool safe_preparation(const LiveFrame& f) {
+    const auto& p=f.pilot;
+    return f.physics && p.throttle==0 && p.brakes==1 && p.gear==1 &&
+        p.spoiler==0 && !f.ops.ground && !f.ops.engage && !f.ops.park &&
+        f.ops.tow==0 && f.ops.moment==0;
+}
+std::uint32_t gap_ms(std::chrono::steady_clock::duration d) {
+    return static_cast<std::uint32_t>(std::clamp<std::int64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(d).count(),0,1000000000));
+}
 constexpr const char* names[] = {"local_x","local_y","local_z","local_vx","local_vy","local_vz","psi","theta","phi"};
 }
 void LiveFlight::resolve() {
@@ -94,6 +107,17 @@ bool LiveFlight::near_target() const {
     const double dlon = std::remainder(XPLMGetDatad(longitude_)-frame_.lon,360.)*std::cos(frame_.lat*rad);
     return std::hypot(dlat,dlon) < 0.45;
 }
+bool LiveFlight::stationary_lease(Clock::time_point now) const {
+    return preparing_ && owned_ && safe_preparation(frame_) &&
+        player()==player_ && !XPLMGetDatai(paused_) && override_value()==0 &&
+        now>=received_ && now-received_<stationary_watchdog && route_.stationary_hold_ready();
+}
+void LiveFlight::enter_hold() {
+    if (!hold_) {
+        hold_=true;
+        if (hold_count_<1000000000u) ++hold_count_;
+    }
+}
 void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock::time_point now) {
     const auto& f = cmd.live;
     if (cmd.operation == Operation::LiveStop) {
@@ -102,14 +126,29 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
         if (!active() && f.session > frame_.session && f.session <= utc+1500) frame_.session = f.session;
         return;
     }
-    if (cmd.operation != Operation::Live || f.issued+1500 < utc || f.issued > utc+1500) return;
+    if (cmd.operation != Operation::Live || f.issued+1500 < utc || f.issued > utc+1500) {
+        if (cmd.operation==Operation::Live && active() && f.session==frame_.session && frame_.physics && stale_commands_<1000000000u) ++stale_commands_;
+        return;
+    }
     if (active()) {
         if (f.session != frame_.session || f.issued <= frame_.issued) return;
-        if (frame_.physics && !placing_ && now-received_>std::chrono::milliseconds(500)) return fail(7);
-        if (frame_.physics && f.issued+450<utc) return;
         if (armed || !compatible(f) || f.physics!=frame_.physics || (f.physics && (f.initialize!=frame_.initialize ||
             f.ops.enabled!=frame_.ops.enabled || f.ops.count!=frame_.ops.count || f.ops.ground!=frame_.ops.ground ||
             f.lat!=frame_.lat || f.lon!=frame_.lon || f.track!=frame_.track)) || f.cockpit!=frame_.cockpit || f.weather!=frame_.weather || f.pose!=frame_.pose) return fail(12);
+        if (frame_.physics) {
+            command_gap_ms_=std::max(command_gap_ms_,gap_ms(now-received_));
+            if (!placing_ && (hold_ || now-received_>moving_watchdog)) {
+                if (!stationary_lease(now)) return fail(7);
+                enter_hold();
+                // Motion may never restart a lapsed session. Require a new safe
+                // stationary command to be applied before accepting motion.
+                if (!safe_preparation(f)) { if(stale_commands_<1000000000u) ++stale_commands_; return; }
+            }
+            if (f.issued+command_freshness.count()<utc) {
+                if(stale_commands_<1000000000u) ++stale_commands_;
+                return;
+            }
+        }
         frame_ = f;
         received_ = now;
         return;
@@ -118,6 +157,8 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     if (f.physics && f.issued+450<utc) return;
     frame_ = f;
     applied_=0; fault_=10;
+    preparing_=false; hold_=false; hold_count_=stale_commands_=loop_gap_ms_=command_gap_ms_=0;
+    route_tick_=now;
     failed_ = true;
     player_=player();
     if (player_.path.empty() || !compatible(f) || (player_.zibo && automation())) return;
@@ -140,6 +181,9 @@ std::string LiveFlight::operations() const {
     const bool active=physics();
     const int flags=(override_value()==0?1:0) | route_.checks();
     return route_.telemetry(active,player().zibo)+"|routeChecks="+std::to_string(flags)+"|routeFault="+std::to_string(fault_)+
+        "|routeHold="+std::to_string(hold_?1:0)+"|routeHoldCount="+std::to_string(hold_count_)+
+        "|routeLoopGapMs="+std::to_string(loop_gap_ms_)+"|routeCommandGapMs="+std::to_string(command_gap_ms_)+
+        "|routeStaleCommands="+std::to_string(stale_commands_)+
         (active && clearance_!=-9999?"|routeClearance="+std::to_string(clearance_):"");
 }
 
@@ -177,6 +221,8 @@ void LiveFlight::tick(Clock::time_point now) {
     if (flags && !(placing_ && frame_.initialize && flags==8)) return fail(1);
     if (frame_.physics) {
         // This branch must never reach pose application or path ownership.
+        loop_gap_ms_=std::max(loop_gap_ms_,gap_ms(now-route_tick_));
+        route_tick_=now;
         if (override_value()!=0) return fail(2);
         if (placing_) {
             if (now-started_>seconds(180)) return fail(3);
@@ -192,10 +238,26 @@ void LiveFlight::tick(Clock::time_point now) {
             placing_=false;
         }
         if (XPLMGetDatai(paused_)) return fail(6);
-        if (now-received_>milliseconds(500)) return fail(7);
+        command_gap_ms_=std::max(command_gap_ms_,gap_ms(now-received_));
+        if (now-received_>moving_watchdog || hold_) {
+            if (!stationary_lease(now)) return fail(7);
+            enter_hold();
+            if (frame_.issued==applied_ || now-received_>moving_watchdog) {
+                // Maintain only the verified idle/brakes. No synthetic ACK,
+                // FMS step, weather update, trajectory write or pilot advance.
+                if (!route_.hold_stationary()) return fail(9);
+                return;
+            }
+            if (!safe_preparation(frame_)) return fail(7);
+        }
+        const bool first=applied_==0;
         if (!weather_.apply(frame_,now)) return fail(8);
         if (!route_.apply(frame_,now)) return fail(9);
         applied_=frame_.issued;
+        // Once propulsion, movement or another non-preparation mode starts,
+        // the extended lease is permanently disabled for this session.
+        preparing_=(first || preparing_) && safe_preparation(frame_) && route_.stationary_hold_ready();
+        hold_=false;
         sample_terrain(now);
         return;
     }
@@ -280,6 +342,7 @@ void LiveFlight::stop(bool failed) {
     }
     placing_ = owned_ = false;
     applied_=0;
+    preparing_=false; hold_=false;
     failed_ = failed;
     if (!failed) fault_=0;
 }

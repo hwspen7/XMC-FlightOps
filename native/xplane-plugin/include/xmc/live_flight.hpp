@@ -45,6 +45,11 @@ private:
     bool available_ = false, placing_ = false, owned_ = false, failed_ = false;
     LiveFrame frame_{};
     std::uint64_t applied_{};
+    bool preparing_{}, hold_{};
+    std::uint32_t hold_count_{}, stale_commands_{}, loop_gap_ms_{}, command_gap_ms_{};
+    Clock::time_point route_tick_{};
+    bool stationary_lease(Clock::time_point now) const;
+    void enter_hold();
     int fault_{};
     void fail(int reason) { fault_=reason; stop(true); }
     RegionalWeather weather_;

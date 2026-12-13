@@ -116,6 +116,21 @@ public:
         return XPLMGetDatai(ground_) && XPLMGetDataf(speed_)<2.1f &&
           std::abs(std::remainder(XPLMGetDataf(heading_)-f.track,360.))<8.;
     }
+    // A lease is possible only with verified physical brake/idle readback and exclusive inputs.
+    bool stationary_hold_ready() const {
+        if (!ownsAll() || !clear() || XPLMGetDatai(servos_) || XPLMGetDatai(autothrottle_) ||
+            !XPLMGetDatai(ground_)) return false;
+        const float speed=XPLMGetDataf(speed_), thrust=XPLMGetDataf(inputs_[3].ref);
+        return std::isfinite(speed) && speed>=0 && speed<2.1f &&
+            std::isfinite(thrust) && thrust>=-0.01f && thrust<=0.02f &&
+            XPLMGetDataf(inputs_[4].ref)>=0.95f && XPLMGetDataf(inputs_[5].ref)>=0.95f;
+    }
+    bool hold_stationary() {
+        if (!stationary_hold_ready()) return false;
+        for(unsigned i=0;i<4;i++) XPLMSetDataf(inputs_[i].ref,0);
+        XPLMSetDataf(inputs_[4].ref,1); XPLMSetDataf(inputs_[5].ref,1);
+        return stationary_hold_ready();
+    }
     bool acquire() {
         if (!clear()) return false;
         for (const auto& item:overrides_) {

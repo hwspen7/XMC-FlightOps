@@ -1,4 +1,4 @@
-name: Publish Windows native feedback runtime
+name: Publish Windows native stationary feedback runtime
 on:
   push:
     branches: [feature/live-flight]
@@ -17,6 +17,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify published feedback runtime
+        run: node --test scripts/check-physics-feedback.cjs
       - name: Download official SDK
         shell: pwsh
         run: |
@@ -44,7 +49,7 @@ jobs:
           if (-not (Test-Path build/native/Release/win.xpl)) { throw 'Windows plugin missing' }
           Copy-Item build/native/Release/win.xpl runtime/plugin/64/win.xpl -Force
           Set-Content runtime/plugin/BUILD-REVISION.txt $env:GITHUB_SHA -Encoding ascii
-          Set-Content runtime/plugin/FEEDBACK-PROTOCOL.txt '2' -Encoding ascii
+          Set-Content runtime/plugin/FEEDBACK-PROTOCOL.txt '3' -Encoding ascii
       - name: Update runtime manifest
         shell: pwsh
         run: |
@@ -61,6 +66,7 @@ jobs:
                   item["crc32"]=format(zlib.crc32(binary)&0xffffffff,"08x")
                   item["sha256"]=hashlib.sha256(binary).hexdigest()
           data["nativeSourceCommit"]=os.environ["GITHUB_SHA"]
+          data["feedbackProtocol"]=3
           data["nativeArchiveNote"]="Native plugin rebuilt independently; legacy ZIP remains unchanged."
           manifest.write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
           '@ | python -

@@ -6,10 +6,13 @@ if errorlevel 1 (
   echo Node.js 24 or newer is required.
   exit /b 1
 )
-if "%~2"=="" if not exist "runtime\plugin\FEEDBACK-PROTOCOL.txt" (
-  echo The tracked Windows plugin predates the physics feedback protocol 2 update.
-  echo Use a published updated runtime or pass a freshly built plugin as argument 2.
-  exit /b 1
+if "%~2"=="" (
+  findstr /x /c:"3" "runtime\plugin\FEEDBACK-PROTOCOL.txt" >nul 2>&1
+  if errorlevel 1 (
+    echo The tracked Windows plugin predates physics feedback protocol 3.
+    echo Use a published updated runtime or pass a freshly built plugin as argument 2.
+    exit /b 1
+  )
 )
 if "%~2"=="" if not exist "runtime\plugin\64\win.xpl" (
   echo Missing tracked runtime plugin. Check your Git checkout.

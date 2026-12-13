@@ -237,6 +237,7 @@ describe('Historical replay', () => {
     };
     Object.assign(sim.telemetry, {
       routeCapability: 2,
+      routeHold: 0,
       routeChecks: 17,
       autopilotServosOn: 0,
       autothrottleOn: 0,

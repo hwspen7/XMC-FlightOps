@@ -13,6 +13,7 @@
 #include "XPLMDataAccess.h"
 #include "XPLMProcessing.h"
 #include "XPLMUtilities.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -51,6 +52,7 @@ void maybe_hide_mouse() {
 }
 std::chrono::steady_clock::time_point last_telemetry{};
 std::uint64_t telemetry_sequence = 0;
+std::uint32_t previous_loop_work_us=0;
 std::string override_state() {
     // Read-only diagnostics. Never change override ownership while probing.
     const auto read = [](const char* name) -> std::string {
@@ -71,6 +73,7 @@ void log_override_state(const char* context) {
 
 float flight_loop(float, float, int, void*) {
     if (!running || !config) return -1.0f;
+    const auto callback_started=std::chrono::steady_clock::now();
     if (!resolved) {
         control.resolve();
         telemetry.resolve();
@@ -187,6 +190,7 @@ float flight_loop(float, float, int, void*) {
         // Timestamp the actual native snapshot, independent of network arrival jitter.
         const auto capture_us = std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count();
         packet += live.telemetry()+live.operations();
+        packet += "|routeLoopWorkUs="+std::to_string(previous_loop_work_us);
         packet += "|routeCapability="+std::to_string(live.route_capability())+"|routeActive="+(live.physics()?"1":"0");
         packet += std::string("|systemsCapability=")+(live.cockpit_supported()?"1":"0")+"|systemsApplied=" + std::to_string(live.systems_applied());
         packet += "|nativeSampleTimeUs=" + std::to_string(capture_us);
@@ -213,6 +217,8 @@ float flight_loop(float, float, int, void*) {
         udp_link.send(packet);
         last_telemetry = now;
     }
+    const auto work_us=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-callback_started).count();
+    previous_loop_work_us=static_cast<std::uint32_t>(std::clamp<std::int64_t>(work_us,0,1000000000));
     return -1.0f;
 }
 }

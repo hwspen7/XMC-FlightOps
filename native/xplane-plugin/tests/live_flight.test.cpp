@@ -288,6 +288,46 @@ int main(int argc,char** argv){
     assert(!f.active() && paused && !values["sim/operation/override/override_joystick_roll"]);
     assert(path_sets==prior && writes==prior_writes && prior_loads==loads && !path);
     paused=0;
+    // Real reported stalls: no new packet for 563 ms and 1430 ms while
+    // stationary. Maintain the brakes without acknowledging a phantom frame.
+    {
+        LiveFlight held; held.resolve();
+        auto h=*parse("FLY|104000|104000|0|10|90|0|0|0|0|0|1|1|0.375|0|15");
+        position("psi")=90; position("groundspeed")=0;
+        values["sim/flightmodel/failures/onground_any"]=1;
+        held.accept(h,false,104000,now+4s);held.tick(now+4s);
+        assert(held.applied_at()==104000);
+        held.tick(now+4563ms);
+        assert(held.active() && !paused && held.applied_at()==104000);
+        assert(held.operations().find("|routeHold=1|routeHoldCount=1|")!=std::string::npos);
+        assert(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]==0);
+        assert(values["sim/cockpit2/controls/left_brake_ratio"]==1);
+        auto unsafe=h;unsafe.live.issued=104600;unsafe.live.pilot.throttle=.9;unsafe.live.pilot.brakes=0;
+        held.accept(unsafe,false,104600,now+4600ms);held.tick(now+4600ms);
+        assert(held.applied_at()==104000 && held.active() && !paused);
+        h.live.issued=104650;
+        held.accept(h,false,104650,now+4650ms);held.tick(now+4650ms);
+        assert(held.applied_at()==104650 && held.operations().find("|routeHold=0|routeHoldCount=1|")!=std::string::npos);
+        held.tick(now+6080ms);
+        assert(held.active() && !paused && held.applied_at()==104650);
+        assert(held.operations().find("|routeHold=1|routeHoldCount=2|")!=std::string::npos);
+        // A stale queued safe packet cannot renew the native lease.
+        h.live.issued=104700;
+        held.accept(h,false,106080,now+6080ms);
+        assert(held.applied_at()==104650);
+        held.tick(now+7150ms);
+        assert(!held.active() && paused && held.operations().find("|routeFault=7")!=std::string::npos);
+        paused=0;
+        h.live.session=h.live.issued=108000;
+        held.accept(h,false,108000,now+8s);held.tick(now+8s);
+        held.tick(now+8563ms);
+        assert(held.active());
+        position("groundspeed")=5;
+        held.tick(now+8600ms);
+        assert(!held.active() && paused);
+        position("groundspeed")=0;paused=0;
+        assert(path_sets==prior && writes==prior_writes && initializations==1);
+    }
     const std::string ops="OPS|110000|110000|0|10|90|0|0|0|0|0|1|1|0.375|0|15|2|0|0|10|0|0|0|0|0|0|0|1";
     assert(!parse(ops+"|0"));
     assert(parse(ops+"|1013|15|0|0|0|0|0|0|0|0|0|0")->live.weather);
