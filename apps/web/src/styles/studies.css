@@ -1,0 +1,264 @@
+.xpd-workspace-nav {
+  flex-wrap: wrap;
+}
+.fs {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  font-variant-numeric: tabular-nums;
+}
+.fs aside {
+  display: grid;
+  gap: 3px;
+  position: sticky;
+  top: 70px;
+  max-height: calc(100vh - 84px);
+  overflow: auto;
+  padding: 10px;
+  background: #0a1c2b;
+  border: 1px solid #24445b;
+  border-radius: 9px;
+}
+.fs aside small {
+  letter-spacing: 0.14em;
+  color: #81a4c0;
+  font-weight: 700;
+  padding: 8px;
+}
+.fs aside button {
+  text-align: left;
+  border-color: transparent;
+  background: transparent;
+  color: #bcd2e4;
+  font-size: 13px;
+  padding: 9px;
+}
+.fs aside hr {
+  border: 0;
+  border-bottom: 1px solid #28475e;
+  width: 100%;
+}
+.fs aside button[aria-pressed='true'],
+.fs button:hover:not(:disabled) {
+  background: #113c51;
+  color: #7be5fb;
+  border-color: #337898;
+}
+.fs button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.fs-main {
+  min-width: 0;
+}
+.fs h2 {
+  margin: 4px 0;
+  font-size: 21px;
+}
+.fs h3 {
+  font-size: 16px;
+}
+.fs p {
+  line-height: 1.55;
+}
+.fs header,
+.fs footer,
+.fs-actions,
+.fs-tools,
+.fs-settings form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fs header,
+.fs footer {
+  justify-content: space-between;
+}
+.fs fieldset {
+  border: 0;
+  padding: 0;
+  margin: 12px 0;
+}
+.fs summary,
+.fs svg {
+  cursor: pointer;
+}
+.fs summary {
+  color: #82cbde;
+  font-size: 13px;
+}
+.fs-settings label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: #afc8d9;
+}
+.fs-settings input {
+  width: 105px;
+  background: #132f43;
+  border: 1px solid #35586d;
+  padding: 6px;
+  color: #fff;
+}
+.fs-settings input[type='checkbox'] {
+  width: auto;
+  accent-color: #56bbcb;
+}
+.fs-settings form {
+  align-items: end;
+  margin: 12px 0;
+}
+.fs-kpi,
+.fs-charts {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+}
+.fs-kpi div {
+  display: grid;
+  gap: 6px;
+  background: #10273a;
+  border-radius: 6px;
+  padding: 12px;
+  border-top: 2px solid #287286;
+}
+.fs-kpi b {
+  font-size: 17px;
+  color: #82ddda;
+}
+.fs-charts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.fs .fs-trace {
+  color: #62d8d0;
+  margin: 0;
+}
+.fs-trace:nth-child(even) {
+  color: #77bfff;
+}
+.fs-trace header b,
+.fs-trace footer {
+  color: #d5e4ef;
+}
+.fs article {
+  margin: 12px 0;
+  max-height: 520px;
+}
+.fs article thead {
+  position: sticky;
+  top: -12px;
+  background: #132334;
+}
+.fs td {
+  white-space: normal;
+}
+.fs .fs-time,
+.fs-trace button {
+  border: 0;
+  background: transparent;
+  color: #77d8ed;
+  padding: 2px 0;
+  font: inherit;
+}
+.fs .fs-warn,
+.fs [role='alert'] {
+  color: #ffcc81;
+}
+.fs-tools,
+.fs footer {
+  font-size: 12px;
+  color: #b0cadd;
+}
+.fs-tools button,
+.fs-actions button {
+  font-size: 12px;
+  padding: 6px 9px;
+}
+.fs-tools {
+  margin: 8px 0;
+}
+@media (max-width: 1000px) {
+  .fs {
+    grid-template-columns: 1fr;
+  }
+  .fs aside {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+  .fs aside small,
+  .fs aside hr {
+    display: none;
+  }
+  .fs aside button {
+    padding: 6px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 720px) {
+  .fs-charts {
+    grid-template-columns: 1fr;
+  }
+  .fs-actions input {
+    max-width: 180px;
+  }
+}
+@media print {
+  body:has(.fs) .xpd-workspace-nav,
+  .fs aside,
+  .fs-actions,
+  .fs fieldset,
+  .fs-tools button,
+  .fs footer button:not(.fs-trace button),
+  .xfr:has(.fs) > .xfr-toolbar {
+    display: none !important;
+  }
+  .fs {
+    display: block;
+  }
+  .xfr:has(.fs),
+  .fs * {
+    background: white !important;
+    color: #113244 !important;
+    box-shadow: none !important;
+  }
+  .fs article,
+  .fs-main,
+  .xpd-workspace,
+  .xpd-workspace-page,
+  .xfr {
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+  }
+  .fs article thead {
+    position: static;
+  }
+  .fs tr,
+  .fs-trace,
+  .fs-kpi {
+    break-inside: avoid;
+  }
+  .fs h3 {
+    break-after: avoid;
+  }
+  .fs td,
+  .fs th {
+    font-size: 9px;
+    padding: 4px;
+  }
+  .fs section {
+    break-before: auto;
+  }
+}
+.fs-axis {
+  display: flex;
+  justify-content: space-between;
+  color: #93b4c8;
+  font-size: 11px;
+  margin: 2px 6px 8px;
+}

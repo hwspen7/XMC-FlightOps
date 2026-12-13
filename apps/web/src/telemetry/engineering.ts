@@ -1,3 +1,4 @@
+import { totalFuel as fuel, gearMinimum, engines } from './airframe';
 import type { FlightTelemetry as T } from '@xplane/shared';
 import { advisories } from './flightAnalytics';
 import {
@@ -72,9 +73,8 @@ export function gateObservation(s: FlightSample, index: number, gate: number, li
   check('bank', t.rollDegrees, (v) => Math.abs(v) > limits.bank);
   if (limits.target == null) missing.push('IAS target');
   else check('IAS', t.indicatedAirspeedKnots, (v) => Math.abs(v - limits.target!) > limits.tolerance);
-  const gear = [t.gearDeploy0Ratio, t.gearDeploy1Ratio, t.gearDeploy2Ratio];
-  const minGear = gear.every(finite) ? Math.min(...gear) : null;
-  if (limits.gear) check('gear', minGear, (v) => v < 0.97);
+  const minGear = gearMinimum(t);
+  if (limits.gear && t.gearRetractable !== 0) check('gear', minGear, (v) => v < 0.97);
   return {
     index,
     at: s.at,
@@ -84,8 +84,8 @@ export function gateObservation(s: FlightSample, index: number, gate: number, li
     vertical: num(t.verticalSpeedFpm),
     bank: num(t.rollDegrees),
     minGear,
-    navDots: num(t.navDeviationDots),
-    gsDots: num(t.glideslopeDeviationDots),
+    navDots: t.navLateralValid === 0 ? null : num(t.navDeviationDots),
+    gsDots: t.navVerticalValid === 0 ? null : num(t.glideslopeDeviationDots),
     issues,
     missing,
     state: issues.length ? 'Review' : missing.length ? 'Partial' : 'Within settings',
@@ -205,10 +205,6 @@ const segment = (label: string, i: number): Segment => ({
   fuelKg: 0,
   fuelSeconds: 0,
 });
-const fuel = (t: T) =>
-  finite(t.fuelFlowLeftKgS) && finite(t.fuelFlowRightKgS) && t.fuelFlowLeftKgS >= 0 && t.fuelFlowRightKgS >= 0
-    ? t.fuelFlowLeftKgS + t.fuelFlowRightKgS
-    : null;
 const difference = (a: unknown, b: unknown) => (finite(a) && finite(b) ? a - b : null);
 const absolute = (x: unknown) => (finite(x) ? Math.abs(x) : null);
 function drivenError(s: FlightSample) {
@@ -430,10 +426,10 @@ export function reviewFlight(
     stat('aoa').add(t.angleOfAttackDegrees, i);
     stat('beta').add(absolute(t.sideslipDegrees), i);
     stat('load').add(t.normalLoadG, i);
-    stat('n1').add(absolute(difference(t.n1LeftPercent, t.n1RightPercent)), i);
-    stat('egt').add(absolute(difference(t.egtLeftC, t.egtRightC)), i);
+    if ((engines(t) ?? 2) === 2) stat('n1').add(absolute(difference(t.n1LeftPercent, t.n1RightPercent)), i);
+    if ((engines(t) ?? 2) === 2) stat('egt').add(absolute(difference(t.egtLeftC, t.egtRightC)), i);
     stat('e1').add(t.egtLeftC, i);
-    stat('e2').add(t.egtRightC, i);
+    if ((engines(t) ?? 2) > 1) stat('e2').add(t.egtRightC, i);
     stat('wind').add(positive(t.windSpeedKnots), i);
     stat('oat').add(t.outsideAirTempC, i);
     for (const axis of ['Roll', 'Pitch'] as const)

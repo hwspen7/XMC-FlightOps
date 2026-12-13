@@ -14,7 +14,13 @@ export const NATIVE_METRIC_FIELDS = {
 export type NativeMetricField = keyof typeof NATIVE_METRIC_FIELDS;
 export type NativeMetricValues = Partial<Record<(typeof NATIVE_METRIC_FIELDS)[NativeMetricField], number>>;
 
+const channels: import('@xplane/shared').IndexedSignal[] = [];
+for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrust', 'engThrottle', 'wheelGround', 'wheelX', 'wheelRadius', 'wheelForce', 'wheelDeploy'] as const) {
+  for (let i=0;i<(key.startsWith('eng')?16:10);i++) channels.push(`${key}${i}`);
+}
 export const NATIVE_FIELDS = [
+  ...channels, 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
+  'engineCount', 'gearRetractable', 'gearSkids', 'airDensity', 'ambientPa', 'windVerticalMs', 'simRate', 'liftN', 'dragN', 'sideN', 'navLateralValid', 'navVerticalValid', 'navAidType', 'localVx', 'localAx', 'localVy', 'localAy', 'localVz', 'localAz', 'rollMomentNm', 'pitchMomentNm', 'yawMomentNm',
   'nativeSampleTimeUs', 'nativeSampleSequence', 'windSpeedKnots', 'windFromTrueDegrees', 'nativePathIssuedMs',
   'engineRunningLeft', 'engineRunningRight', 'selectedHeadingDegrees', 'selectedVerticalSpeedFpm', 'flightDirectorMode', 'autopilotHeadingMode', 'autopilotAltitudeMode', 'autopilotNavMode', 'autopilotApproachMode', 'navDeviationDots', 'glideslopeDeviationDots', 'electricalBusVolts', 'batteryVolts', 'generatorLeftOn', 'generatorRightOn', 'hydraulicPressure1Raw', 'hydraulicPressure2Raw', 'hydraulicFluid1Ratio', 'cabinAltitudeFeet', 'cabinDifferentialPsi', 'cabinVerticalSpeedFpm', 'pitotHeatOn', 'wingAntiIceOn', 'wingIceRatio', 'nativeRiskScore', 'nativeFlightPhase', 'nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk', 'nativeAlertFlags', 'nativeEventCount', 'nativeAnalysisSamples', 'nativeIasTrendKtMin', 'nativeAltitudeTrendFpm', 'nativeBankRmsDegrees',
   'normalLoadG', 'outsideAirTempC', 'n2LeftPercent', 'n2RightPercent', 'egtLeftC', 'egtRightC', 'fuelFlowLeftKgS', 'fuelFlowRightKgS', 'oilPressureLeftPsi', 'oilPressureRightPsi', 'grossWeightKg', 'fuelWeightKg',
@@ -66,7 +72,7 @@ export interface NativeSample {
 }
 
 export function parseNativeTelemetry(packet: Buffer, token: string): NativeSample | null {
-  if (packet.length > 8192 || packet.length < token.length + 12) return null;
+  if (packet.length > 12288 || packet.length < token.length + 12) return null;
   const fields = packet.toString('utf8').split('|');
   if (fields[0] !== 'XMT1' || fields[1] !== token || !/^armed=[01]$/.test(fields[2] ?? '')) return null;
   const values: NativeSample['values'] = {};
@@ -119,6 +125,8 @@ export function parseNativeTelemetry(packet: Buffer, token: string): NativeSampl
         ((key === 'rollOverrideState' || key === 'pitchOverrideState' || key === 'rudderOverrideState' ||
           key === 'reverseActive' || key === 'onGround' || key === 'autothrottleOn' || key === 'mouseYokeActive' ||
           key === 'mouseYokeHideAvailable') && parsed !== 0 && parsed !== 1)) return null;
+    if (key === 'engineCount' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 16)) return null;
+    if ((key.startsWith('wheelGround') || ['gearRetractable','gearSkids','navVerticalValid','navLateralValid'].includes(key)) && parsed!==0 && parsed!==1) return null;
     if (key === 'flapDetentCount' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 10)) return null;
     if (key === 'nativeFlightPhase' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 12)) return null;
     if (key==='windSpeedKnots' && (parsed<0 || parsed>600)) return null;

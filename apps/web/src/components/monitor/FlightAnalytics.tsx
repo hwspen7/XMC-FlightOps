@@ -1,3 +1,4 @@
+import { totalFuel,engine,engines } from '../../telemetry/airframe';
 import { useEffect, useMemo, useState, type PointerEvent } from 'react';
 import {energyHeight,windComponents} from '../../telemetry/engineering';
 import type { ServerStatus } from '@xplane/shared';
@@ -84,8 +85,12 @@ export function FlightAnalytics({status,connected}:{status:ServerStatus;connecte
  {live&&<div className="xmc-pro-kpis">{[
    ['ENERGY HEIGHT · FT',value(power)],['WIND FROM · °T',value(t.windFromTrueDegrees)],
    ['HEADWIND · KT',value(wind?.head,1)],['FROM RIGHT · KT',value(wind?.cross,1)],
-   ['TWIN FLOW · KG/H',finite(t.fuelFlowLeftKgS)&&finite(t.fuelFlowRightKgS)?value(3600*(t.fuelFlowLeftKgS+t.fuelFlowRightKgS)):'—']
+   ['FUEL FLOW · KG/H',totalFuel(t)!=null?value(3600*totalFuel(t)!):'—']
  ].map(([k,v])=><div key={k}><small>{k}</small><strong>{v}</strong></div>)}</div>}
+ {live&&<article style={{overflowX:'auto'}}><h3>{t.aircraftIcao??'Aircraft'} · {engines(t)??'Unknown'} engines</h3>
+ <table><thead><tr><th>Engine</th><th>Throttle</th><th>RPM</th><th>N1 %</th><th>Thrust N</th><th>Power W</th><th>EGT °C</th><th>Fuel kg/s</th></tr></thead>
+ <tbody>{Array.from({length:engines(t)??2},(_,i)=><tr key={i}><td>{i+1}</td>{(['engThrottle','engRPM','engN1','engThrust','engPower','engEgt','engFlow'] as const).map(k=><td key={k}>{value(engine(t,k,i),k==='engFlow'?4:2)}</td>)}</tr>)}</tbody></table>
+ <p>Lift {value(t.liftN)} N · Drag {value(t.dragN)} N · Air density {value(t.airDensity,3)} kg/m³ · Simulation rate {value(t.simRate,2)}×</p></article>}
  <p>Wind components use aircraft heading. Open Flight Reconstruction for a runway reference and full-flight review.</p>
  <SpeedEnvelope t={t}/><MultiTrack points={points} events={native}/><div className="xmc-advanced-grid"><EngineCrossplot points={points}/><HeadingRose t={t}/></div>
  <div className="xmc-advanced-card"><div className="xmc-card-head"><div><b>OBSERVED EXCEPTIONS</b><small>Explicit source evidence · unverified heuristics are not aircraft warnings</small></div></div><div className="xmc-evidence">{situation.evidence.length?situation.evidence.map(e=><div key={e.name}><b>{e.level} · {e.name}</b><span>{e.observed}</span><small>{e.context}</small></div>):<p>None flagged from the available advisory rules. This does not imply all aircraft systems are healthy.</p>}</div></div>

@@ -1,17 +1,65 @@
-# Flight engineering review
+# Flight Analytics for X-Plane 12
 
-Use this workspace to investigate a simulator flight, check how closely X-Plane followed a commanded path, or compare two recordings. The target configuration is the stock Laminar Research Boeing 737-800 in X-Plane 12. The review is for simulator analysis. Its thresholds are project settings and carry no Boeing or operational approval.
+Open [Flight Analytics](http://127.0.0.1:3000/?view=desktop&page=analytics) in the desktop app. The analyzer reads X-Plane telemetry without an aircraft whitelist. Live and historical control of the player aircraft remain limited to the stock Boeing 737-800. The controls for path synchronization are independent of flight recording.
 
-## Review a flight
+## Start here
+
+1. Update the plugin and the server together. Load your chosen aircraft and start a normal simulator flight. Open **Flight Analytics** to see the live feed, installed engine channels, energy and wind. Close a recording to return to the live feed.
+2. After recording, choose **Open flight package**. Use **Load time segment** before import for long flights. Use the sidebar for the 13 analysis panels. Select a chart or an event time to move the shared cursor. Use **Start at cursor** and **End at cursor** to recompute the selected interval. **Full range** restores the imported window. Changes to settings or bounds clear comparisons.
+3. In **Review settings**, enter the target IAS and adjust limits for the airframe and test. Verify the zero-based left and right main gear slots. Automatic selection uses the outermost laterally separated wheels with positive tire radius. It can select outriggers on a nonstandard aircraft. Select **Set runway** to import apt.dat or enter endpoints and width. Return to **Flight Analytics**. Choose a separate runway for each departure or arrival as needed.
+4. **Inspect in replay** preserves the sample cursor. Flight Reconstruction also retains its own Engineering Review and local control diagnostics. Review limits in the two workspaces are independent. **Study JSON** and **Study CSV** cover the Flight Analytics selection. **Print / PDF** opens the full preview and the browser print dialog.
+
+![Approach Analysis with synthetic four-engine telemetry](flight-analytics.png)
+
+## Coverage and acceptance matrix
+
+The browser regression opens every panel using artificial telemetry. The right column lists checks that require a running simulator and the chosen model. No real-aircraft or simulator interoperability certification is implied.
+
+| Panel | Implemented and visible in the desktop app | In-simulator acceptance check |
+| --- | --- | --- |
+| Flight Overview | Source, coverage, segments, clock breaks, fuel and performance measurements | Compare native time and aircraft metadata across aircraft changes and pauses |
+| Flight Performance | Climb gradient, observed load versus IAS, speed margins, lift/drag, cruise NM/kg | Compare available reference speeds and force signs with the installed model |
+| Flight Dynamics | Three local velocities, accelerations, body rates, moments, angles, moment slopes and oscillatory modes | Compare with a reference maneuver and simulator data output |
+| Flight Control | Rate identification, input coefficients, readback error, time to 90%, overshoot and settling time | Compare manual excitation and closed-loop segments separately |
+| Energy Management | Potential and kinetic height, specific power, power shares, energy change per kg of fuel, descent and approach energy residual | Check a climb, level flight and descent at normal speed |
+| Takeoff Analysis | Observed roll above 5 kt, rotation split, acceleration, liftoff and first 50 ft | Compare telemetry with the replay time bracket |
+| Approach Analysis | Continuous final segment, adjustable checks, gate events, NAV1 deviations and reference path | Verify the selected aid, terrain, speed target and gear configuration |
+| Landing Analysis | Contact brackets, independent wheel transitions and loads, deceleration, reverse delay and runway usage | Confirm actual main gear indices, assigned runway and observed stop |
+| Propulsion Analysis | Indexed engine outputs, temperatures, thrust response, fuel efficiency and engine spread | Verify channel availability on piston, turboprop, jet, electric and multi-engine models |
+| Atmospheric Analysis | Density, dynamic pressure, vertical wind, wind variations and nearest layer shear and turbulence | Check layer altitude and changes against configured weather |
+| Flight Comparison | Signed differences, 101 route stations, history, confidence intervals and trends | Compare similar flights by aircraft, duration, mass and conditions |
+| Event Analysis | Native episodes, approach excursions, gaps, score and event cursor | Confirm event onset, persistence and resolution in replay |
+| Engineering Reports | Cross-panel JSON, CSV, report preview and printable charts | Retain the recording, settings and exported evidence together |
+
+## How to interpret the estimates
+
+- Native collection supports up to 16 engine indices and 10 gear slots. Fuel requires all installed flow channels. Unpowered aircraft have no fuel total. Legacy archives without an engine count use the two recorded flow channels only if both are available. Fixed gear bypasses deployment checks. Individual wheel timing needs a transition in the selected slot. Skids have no wheel timing. Conventional runway and approach assumptions may not apply to rotorcraft, seaplanes or vertical operations.
+- The analyzer uses standard [X-Plane datarefs](https://developer.x-plane.com/datarefs/). Some add-ons supply partial data, private channels or constant placeholder values. A displayed zero may be a model default. A dash indicates no usable result. Coverage in trace tables is relative to the entire selection, including time outside the applicable segment.
+- Climb gradient divides vertical speed by horizontal ground speed above 5 kt. Lift/drag uses the flight-path force channels with positive drag. The speed envelope shows observed load extrema per 5 kt band. Speed references are simulator values. No type-specific structural limits are inferred.
+- Pitch and yaw slopes regress aerodynamic moment divided by dynamic pressure against angle of attack or sideslip. They require at least 30 airborne near-neutral samples with low angular rate, servos off and angle variation. These observational slopes are sensitive to trim, control surface motion and configuration. They cannot establish static stability on their own.
+- For dynamic identification, select a single manual airborne maneuver with at least 64 samples and three seconds of regular capture. The model predicts each angular rate from two previous rates, an intercept and a lagged control input when it varies sufficiently. Constant input gives an output-only estimate. Poles map to continuous time through their complex logarithm. Missing signals, clock breaks, active servos, weak excitation, singular fits and in-sample R² below 0.85 suppress estimates. Frequency and damping need a resolved complex pair with at least two observed cycles. These are candidate single-axis modes, not a six-axis aerodynamic derivative model. Step checks use recorded native commands and joystick readback.
+- The reference profile uses horizontal distance before the selected threshold, path angle and threshold height. Comparison with AGL includes terrain changes. The energy target approximates target TAS from the local TAS/IAS ratio. Power ratios and energy gain per fuel mass are descriptive measures affected by wind, kinetic energy and propulsion type.
+- Continuous approach checks start on descent at or below 1,000 ft AGL and exclude samples below threshold height. A climb above 300 ft/min lasting over two seconds ends a run. Only NAV1 signals marked valid are used for dot checks. Missing guidance is excluded. A missing required input with no other exceedance is reported separately and excluded from the assessed fraction.
+- Relative wind changes use up to 10 seconds of recent observations. Height-normalized change needs at least 50 ft of vertical separation. Load standard deviation is affected by maneuvers. The nearest configured weather layer is separate from the effective wind at the aircraft. Neither is an operational hazard detector.
+- **Historical baseline** reads two or more distinct, complete, checksum-verified, matching archives. Select comparable prior flights. The table uses a sample standard deviation, a two-sided Student interval for the mean and a least-squares slope over ordered valid flights. Beyond 30 degrees of freedom the critical value is conservatively held at the 30-degree value. A standardized deviation requires nonzero spread. Amber at two standard deviations is a review cue. Unrelated flight segments can invalidate these comparisons.
+- Externally driven archives retain geometry and tracking diagnostics. The other panels are disabled because the source cannot support the same physical interpretation.
+
+## Reproduce the software checks
+
+Run `pnpm typecheck`, `pnpm test`, `pnpm build`, the native CTest suite and `node --test scripts/install-live-flight.test.cjs`. With the local server running, install Python Playwright and Chromium, then run `python scripts/verify-flight-analytics.py`. Set PORT or CHROMIUM_PATH for a non-default server port or Chromium executable. The script generates temporary synthetic records and exercises navigation, cursor selection, all three comparison modes and exports without commanding a simulator.
+
+## Recording and reconstruction
+
+### Review a flight
 
 1. Install Node.js 24. Extract the full Windows package into a writable folder. Close X-Plane and the previous server, run **Install.cmd** to update the native plugin, then run **Start.cmd**. Keep the server running.
-2. Load the stock aircraft. For a simulator flight, capture at normal speed from before taxi through parking. Movement at 2 kt or an airborne sample starts recording with a bounded pre-roll. After a flight, the recorder normally finalizes after two minutes below 1 kt with engines off, or five minutes with an engine running. Paused frames are skipped. An external session is recorded separately and ends when the plugin releases the path.
+2. Load the aircraft you intend to analyze. For a simulator flight, capture at normal speed from before taxi through parking. Movement at 2 kt or an airborne sample starts recording with a bounded pre-roll. After a flight, the recorder normally finalizes after two minutes below 1 kt with engines off, or five minutes with an engine running. Paused frames are skipped. An external session is recorded separately and ends when the plugin releases the path.
 3. Open [Flight Reconstruction](http://127.0.0.1:3000/?view=desktop&page=reconstruction). Select **Open Flight Package** and choose a finalized .xmc.jsonl.gz or .xmc.jsonl file from the installation's flight-archives directory. A custom XMC_FLIGHT_ARCHIVE_DIR overrides the default. Raw provider traces belong in Historical Flight. The review reads XMC recordings locally.
 4. Check the source, integrity, elapsed coverage and continuity breaks first. For a long archive, enable **Load time segment** before opening and select a start and duration in minutes. Each import retains up to 500,000 samples. Time segments exclude events outside the selected interval. A readable unfinished JSONL file has incomplete status. A failed declared checksum blocks import. A legacy file can lack source markers, so confirm how it was recorded before interpreting it.
 5. Use **Engineering Review** to select a metric, gate, contact or advisory time. The replay cursor moves to the corresponding sample. Use **Takeoff & Landing** to select the correct runway direction from airport data or enter both endpoints and width. Return to the review to see runway-relative measurements. Verify the threshold displacement and direction before drawing conclusions.
 6. Use **Export JSON** for the structured review and sampled profile or **Export CSV** for tabular results. Preserve the original recording with the export. Sample indices are zero-based within each imported window. Capture timestamps use epoch milliseconds. Reports can include flight identity and position information.
 
-## Read the results
+### Read the results
 
 | Measurement | Interpretation |
 | --- | --- |

@@ -65,6 +65,13 @@ int main() {
     monitor.reset();
     result = feed(monitor, "", start, 5);
     assert(result.alerts == 0 && result.risk_score == 0);
+    monitor.reset();
+    const std::string piston="onGround=0|aglFeet=3000|generatorNominalV=14|electricalBusVolts=13|engineCount=1|"
+        "throttleRatio=0.9|n1LeftPercent=85|n1RightPercent=0|maxCabinDifferentialPa=0|cabinAltitudeFeet=12000";
+    assert(feed(monitor,piston,start,10).alerts==0);
+    monitor.reset();
+    const std::string extra="onGround=0|aglFeet=900|gearRetractable=1|gearHandleDown=1|wheelRadius5=0.4|wheelDeploy5=0";
+    assert(feed(monitor,extra,start,31).alerts & (1u<<5));
     // Lack of DataRefs never means low pressure or low voltage.
     monitor.reset();
     for (int i = 0; i < 9200; ++i) {

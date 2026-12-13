@@ -22,7 +22,38 @@ export interface PathReference {
   hex: string;
   target: LivePoint;
 }
-export interface FlightTelemetry {
+export type EngineSignal = 'engFlow' | 'engEgt' | 'engN1' | 'engRPM' | 'engPower' | 'engThrust' | 'engThrottle';
+export type WheelSignal = 'wheelGround' | 'wheelX' | 'wheelRadius' | 'wheelForce' | 'wheelDeploy';
+export type IndexedSignal = `${EngineSignal | WheelSignal}${number}`;
+export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | null>> {
+  generatorNominalV?: number | null;
+  maxCabinDifferentialPa?: number | null;
+  windLayerM?: number | null;
+  layerShearKt?: number | null;
+  layerTurbulence?: number | null;
+  engineCount?: number | null;
+  gearRetractable?: number | null;
+  gearSkids?: number | null;
+  airDensity?: number | null;
+  ambientPa?: number | null;
+  windVerticalMs?: number | null;
+  simRate?: number | null;
+  liftN?: number | null;
+  dragN?: number | null;
+  sideN?: number | null;
+  navLateralValid?: number | null;
+  navVerticalValid?: number | null;
+  navAidType?: number | null;
+  localVx?: number | null;
+  localAx?: number | null;
+  localVy?: number | null;
+  localAy?: number | null;
+  localVz?: number | null;
+  localAz?: number | null;
+  rollMomentNm?: number | null;
+  pitchMomentNm?: number | null;
+  yawMomentNm?: number | null;
+
   windSpeedKnots?: number | null;
   windFromTrueDegrees?: number | null;
   nativePathIssuedMs?: number | null;

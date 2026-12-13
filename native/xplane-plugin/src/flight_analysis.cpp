@@ -98,10 +98,23 @@ AnalysisResult FlightAnalysis::process(std::string_view packet, Clock::time_poin
     const auto anti_ice = get(v, "wingAntiIceOn");
     const auto pitot = get(v, "pitotHeatOn");
     const auto vsi = get(v, "verticalSpeedFpm");
-    const bool have_gear = gear && g0 && g1 && g2;
-    const bool gear_conflict = have_gear && (*gear > 0.5
+    const bool have_gear = get(v,"gearRetractable").value_or(1)>0 && gear && g0 && g1 && g2;
+    bool gear_conflict = have_gear && (*gear > 0.5
         ? (*g0 < 0.9 || *g1 < 0.9 || *g2 < 0.9)
         : (*g0 > 0.1 || *g1 > 0.1 || *g2 > 0.1));
+    if(gear && get(v,"gearRetractable").value_or(0)>0) {
+        bool indexed=false, conflict=false;
+        for(int i=0;i<10;i++){
+            const auto slot=std::to_string(i);
+            if(!greater(v,"wheelRadius"+slot,0)) continue;
+            indexed=true;
+            const auto down=get(v,"wheelDeploy"+slot);
+            if(down && (*gear>.5 ? *down<.9 : *down>.1)) conflict=true;
+        }
+        if(indexed) gear_conflict=conflict;
+    }
+    const auto nominal=get(v,"generatorNominalV");
+    const bool undervoltage = bus && *bus>=0 && (nominal ? (*nominal>0 && *bus<.7 * *nominal) : *bus<19);
     const auto phase=phase_analysis_.update({get(v,"onGround"),agl,ias,vsi,get(v,"groundSpeedKnots")},now);
     const bool on_approach = airborne && agl && *agl > 200 && *agl <= 1000 && vsi &&
         (*vsi< -150 || phase==FlightPhase::Approach) && phase!=FlightPhase::GoAround;
@@ -110,12 +123,12 @@ AnalysisResult FlightAnalysis::process(std::string_view packet, Clock::time_poin
         airborne && agl && *agl > 100 && stall && *stall > 30 && speed > 25 && speed < *stall * 1.1,
         airborne && bank && std::fabs(*bank) > 50,
         airborne && agl && *agl < 600 && vsi && *vsi < -1500,
-        airborne && n1l && n1r && greater(v, "throttleRatio", 0.5) &&
+        airborne && get(v,"engineCount").value_or(2)==2 && n1l && n1r && greater(v, "throttleRatio", 0.5) &&
             std::max(*n1l, *n1r) > 35 && std::fabs(*n1l - *n1r) > 25,
         airborne && agl && *agl < 2500 && gear_conflict,
-        airborne && bus && *bus >= 0 && *bus < 19,
+        airborne && undervoltage,
         airborne && hydraulic_fluid && *hydraulic_fluid >= 0 && *hydraulic_fluid < 0.15,
-        airborne && agl && *agl > 2500 && cabin && *cabin > 10000,
+        airborne && get(v,"maxCabinDifferentialPa").value_or(1)>0 && agl && *agl > 2500 && cabin && *cabin > 10000,
         airborne && wing_ice && *wing_ice > 0.1 && anti_ice && pitot && *anti_ice < 0.5 && *pitot < 0.5,
         on_approach && ((vsi && (*vsi < -1300 || *vsi > 500)) || (bank && std::fabs(*bank) > 30))
     };

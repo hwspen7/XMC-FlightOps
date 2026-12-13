@@ -12,6 +12,8 @@ namespace {
 float raw_roll = 0.2f;
 float pilot_roll = 0.15f;
 float total_roll = 0.45f;
+int engines=4;
+float thrust[4]={200,300,400,500};
 int override_roll = 1;
 int generator_states[2] = {1, 0};
 float hydraulic_fluid = 0.08f;
@@ -26,11 +28,13 @@ float gear_ratios[3] = {1.0f, 0.55f, 0.0f};
 char aircraft_icao[] = "B738";
 }
 XPLMDataRef XPLMFindDataRef(const char* name) {
+    if (!std::strcmp(name, "sim/aircraft/engine/acf_num_engines")) return &engines;
+    if (!std::strcmp(name, "sim/cockpit2/engine/indicators/thrust_n")) return thrust;
     if (std::strcmp(name, "sim/aircraft/view/acf_Vs") == 0) return &speed_vs;
     if (std::strcmp(name, "sim/flightmodel2/misc/gforce_normal") == 0) return &normal_g;
     if (std::strcmp(name, "sim/cockpit2/electrical/generator_on") == 0) return generator_states;
     if (std::strcmp(name, "sim/cockpit2/hydraulics/indicators/hydraulic_fluid_ratio_1") == 0) return &hydraulic_fluid;
-    if (std::strcmp(name, "sim/cockpit2/engine/indicators/EGT_deg_C") == 0) return egt_pair;
+    if (std::strcmp(name, "sim/flightmodel2/engines/EGT_deg_cel") == 0) return egt_pair;
     if (std::strcmp(name, "sim/cockpit2/autopilot/altitude_dial_ft") == 0) return &selected_alt;
     if (std::strcmp(name, "sim/aircraft/controls/acf_flap_detents") == 0) return &flap_detents;
     if (std::strcmp(name, "sim/cockpit2/controls/flap_handle_request_ratio") == 0) return &flap_handle;
@@ -43,11 +47,12 @@ XPLMDataRef XPLMFindDataRef(const char* name) {
     if (std::strcmp(name, "sim/operation/override/override_joystick_roll") == 0) return &override_roll;
     return nullptr;
 }
-int XPLMGetDataRefTypes(XPLMDataRef ref) { return ref == &override_roll || ref == &flap_detents ? xplmType_Int : ref == generator_states ? xplmType_IntArray : ref == aircraft_icao ? xplmType_Data : (ref == gear_ratios || ref == egt_pair) ? xplmType_FloatArray : xplmType_Float; }
+int XPLMGetDataRefTypes(XPLMDataRef ref) { return ref==thrust ? xplmType_FloatArray : ref==&engines ? xplmType_Int : ref == &override_roll || ref == &flap_detents ? xplmType_Int : ref == generator_states ? xplmType_IntArray : ref == aircraft_icao ? xplmType_Data : (ref == gear_ratios || ref == egt_pair) ? xplmType_FloatArray : xplmType_Float; }
 int XPLMGetDatai(XPLMDataRef ref) { return *static_cast<int*>(ref); }
 float XPLMGetDataf(XPLMDataRef ref) { return *static_cast<float*>(ref); }
 double XPLMGetDatad(XPLMDataRef) { return 0.0; }
 int XPLMGetDatavf(XPLMDataRef ref, float* out, int index, int count) {
+    if (ref==thrust && count<=4 && !index) {std::memcpy(out,thrust,sizeof(float)*count);return count;}
     if (!out || count != 1 || index < 0 || (ref != gear_ratios && ref != egt_pair)) return 0;
     if (ref == gear_ratios && index >= 3) return 0;
     if (ref == egt_pair && index >= 2) return 0;
@@ -82,5 +87,11 @@ int main() {
     assert(snapshot.find("|effectiveRollRatio=0.45") != std::string::npos);
     assert(snapshot.find("|rollOverrideState=1") != std::string::npos);
     assert(snapshot.find("|cockpitYokePitchRatio=") == std::string::npos);
+    assert(snapshot.find("|engThrust3=500") != std::string::npos);
+    engines=1;
+    const auto single=telemetry.packet("test",false);
+    assert(single.find("|engThrust0=200") != std::string::npos);
+    assert(single.find("|engThrust1=") == std::string::npos);
+    assert(single.find("|egtRightC=") == std::string::npos);
     std::cout << "Telemetry tests passed\n";
 }
