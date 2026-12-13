@@ -110,7 +110,7 @@ The Windows package includes the native plugin and compiled application. Install
 
 [Live Flight](docs/live-flight.md) follows one airborne B738 from adsb.lol in the X-Plane 12 player aircraft. Open the desktop **Real-World Flight Ops** tab to select a flight. Player synchronization requires the updated native plugin and explicit simulator output. Stop requests a pause. Reload the flight before resuming.
 
-[Historical Flight](docs/live-flight.md#historical-flight) loads B738 segments by ICAO hex and UTC date or from a local readsb JSON or gzip file. Preview the route, choose a start time and optionally load Open-Meteo weather. The player follows a smoothed path with estimated attitude. Use the updated plugin for replay controls and regional weather restoration.
+[Historical Flight](docs/live-flight.md#historical-flight) indexes worldwide public ADS-B days. Search by flight number, operator, registration, route, date and aircraft type. Select a segment to review the altitude profile, runway estimates and landing evidence. Stock B738 playback adds modeled cockpit channels with plugin readback. Optional online lookup uses your Flightradar24 subscription.
 
 ### Optional native plugin
 

@@ -83,6 +83,14 @@ export class ControlGateway implements OnGatewayConnection, OnGatewayDisconnect,
     }
   }
 
+  @SubscribeMessage('flight-catalog')
+  async catalog(@ConnectedSocket() client:WebSocket, @MessageBody() data:unknown) {
+    try {
+      if (!this.live.isPaired(client) && !this.validPairing(client,data)) throw new Error('Check the server pairing code.');
+      this.send(client,'flight-catalog',await this.live.search(client,(data??{}) as Record<string,unknown>));
+    } catch (e) { this.send(client,'flight-catalog',{rows:[],days:[],count:0,offset:0,error:e instanceof Error?e.message:'Search failed.'}); }
+  }
+
   @SubscribeMessage('flight-history')
   async history(@ConnectedSocket() client:WebSocket, @MessageBody() data:unknown) {
     try {

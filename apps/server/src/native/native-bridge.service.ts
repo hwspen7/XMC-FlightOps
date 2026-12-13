@@ -155,6 +155,9 @@ export class NativeBridgeService implements OnModuleInit, OnModuleDestroy {
       fields.push(target.heading,target.pitch??0,target.roll??0,target.rate??1,target.terrain??0);
       const w=target.weather;
       if (w) fields.push(w.qnh,w.seaC,w.cloud,w.rain,...w.winds.flatMap(l=>[l.speed,l.direction]));
+      const s=target.systems;
+      if(s && this.lastReport.systemsCapability===1)
+        fields.push(s.gear,s.flap,s.brake,s.spoiler,s.lights,s.throttle,s.n1,s.n2,s.thrustKN,s.flowKgS,s.iasKt);
       for (let i=3;i<fields.length;i++) fields[i]=Number(fields[i]).toFixed(i<=4?8:5);
     }
     this.send(Buffer.from(['XMC1', settings.nativeToken, ...fields].join('|'), 'ascii'));

@@ -13,6 +13,7 @@ constexpr const char* names[] = {"local_x","local_y","local_z","local_vx","local
 }
 void LiveFlight::resolve() {
     weather_.resolve();
+    cockpit_.resolve();
     path_ = XPLMFindDataRef("sim/operation/override/override_planepath");
     icao_ = XPLMFindDataRef("sim/aircraft/view/acf_ICAO");
     paused_ = XPLMFindDataRef("sim/time/paused");
@@ -69,7 +70,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     if (cmd.operation != Operation::Live || f.issued+1500 < utc || f.issued > utc+1500) return;
     if (active()) {
         if (f.session != frame_.session || f.issued <= frame_.issued) return;
-        if (armed || f.weather!=frame_.weather || f.pose!=frame_.pose) return stop(true);
+        if (armed || f.cockpit!=frame_.cockpit || f.weather!=frame_.weather || f.pose!=frame_.pose) return stop(true);
         frame_ = f;
         received_ = now;
         return;
@@ -153,12 +154,14 @@ bool LiveFlight::apply(double dt) {
     XPLMSetDataf(refs_[6],float(frame_.pose?frame_.heading:frame_.track));
     XPLMSetDataf(refs_[7],float(frame_.pose?frame_.pitch:std::atan2(frame_.climb,frame_.speed)/rad));
     XPLMSetDataf(refs_[8],float(frame_.bank));
+    if (frame_.cockpit) cockpit_.apply(frame_);
     return true;
 }
 void LiveFlight::stop(bool failed) {
     if (!active()) return;
     if (!XPLMGetDatai(paused_)) XPLMCommandOnce(pause_);
     weather_.restore();
+    cockpit_.restore(owned_ && player_is_b738() && override_value()==1);
     if (probe_) { XPLMDestroyProbe(probe_); probe_=nullptr; }
     if (owned_ && override_value()==1) {
         int zero=0;

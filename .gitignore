@@ -27,3 +27,6 @@ flight-archives/
 
 # Local plugin and bridge configuration backups
 live-flight-backups/
+
+# Local worldwide flight index
+flight-history/

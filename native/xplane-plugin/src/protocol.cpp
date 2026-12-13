@@ -43,7 +43,7 @@ bool valid_token(std::string_view token) {
 }
 std::optional<Command> parse_command(std::string_view packet, std::string_view token) {
     if (packet.size() > 768 || !valid_token(token)) return std::nullopt;
-    std::array<std::string_view, 29> parts{};
+    std::array<std::string_view, 40> parts{};
     std::size_t count = 0, offset = 0;
     while (offset <= packet.size() && count < parts.size()) {
         const auto end = packet.find('|', offset);
@@ -52,7 +52,7 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
         offset = end + 1;
     }
     if (count < 3 || parts[0] != "XMC1" || !token_equals(parts[1], token)) return std::nullopt;
-    const bool pose=(count==16 || count==28) && parts[2]=="PATH";
+    const bool pose=(count==16 || count==28 || count==27 || count==39) && parts[2]=="PATH";
     if (pose || (count == 11 && parts[2] == "LIVE") || (count == 4 && parts[2] == "LSTOP")) {
         Command cmd{count == 4 ? Operation::LiveStop : Operation::Live};
         auto& f = cmd.live;
@@ -73,7 +73,17 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
         f.pose=pose;
         if (pose && (!read(11,f.heading,0,360) || !read(12,f.pitch,-20,25) || !read(13,f.bank,-60,60)
             || !read(14,f.rate,0,4) || !read(15,f.terrain,0,1))) return std::nullopt;
-        f.weather=count==28;
+        f.weather=count==28 || count==39;
+        f.cockpit=count==27 || count==39;
+        if (f.cockpit) {
+            const int i=f.weather?28:16;
+            auto& s=f.systems;
+            if (!read(i,s.gear,0,1) || !read(i+1,s.flap,0,1) || !read(i+2,s.brake,0,1)
+                || !read(i+3,s.spoiler,0,1) || !read(i+4,s.lights,0,31) || std::floor(s.lights)!=s.lights
+                || !read(i+5,s.throttle,0,1) || !read(i+6,s.n1,0,110) || !read(i+7,s.n2,0,110)
+                || !read(i+8,s.thrust,0,150) || !read(i+9,s.flow,0,4) || !read(i+10,s.ias,0,760))
+                return std::nullopt;
+        }
         if (f.weather) {
             if (!read(16,f.qnh,800,1100) || !read(17,f.sea_c,-90,65) || !read(18,f.cloud,0,1)
                 || !read(19,f.rain,0,1)) return std::nullopt;

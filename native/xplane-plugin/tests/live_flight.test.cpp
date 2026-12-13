@@ -30,16 +30,18 @@ int XPLMProbeTerrainXYZ(XPLMProbeRef,float,float,float,XPLMProbeInfo_t* p){p->lo
 void XPLMSetDatai(XPLMDataRef r,int v){*static_cast<double*>(r)=v;}
 int XPLMGetDatavf(XPLMDataRef r,float* dst,int,int n){
     if (!dst) return 3;
-    assert(n==3);
-    std::copy_n(weather[r].data(),3,dst);
-    return 3;
+    assert(n==3||n==2);
+    std::copy_n(weather[r].data(),n,dst);
+    return n;
 }
 void XPLMSetDatavf(XPLMDataRef r,float* src,int,int n){
-    assert(n==3);
-    std::copy_n(src,3,weather[r].data());
+    assert(n==3||n==2);
+    std::copy_n(src,n,weather[r].data());
 }
 int XPLMCanWriteDataRef(XPLMDataRef) {return writable;}
 int XPLMGetDataRefTypes(XPLMDataRef ref) {
+    if(ref==&values["sim/cockpit2/controls/gear_handle_down"]||ref==&values["sim/cockpit2/switches/beacon_on"])return xplmType_Int;
+    if(ref==&values["sim/cockpit2/engine/indicators/N1_percent"]||ref==&values["sim/aircraft/parts/acf_gear_deploy"])return xplmType_FloatArray;
     if(ref==&region("change_mode") || ref==&region("update_immediately"))return xplmType_Int;
     for (auto name:{"wind_speed_msc","wind_direction_degt","wind_altitude_msl_m","cloud_coverage_percent"})
         if(ref==&region(name))return xplmType_FloatArray;
@@ -139,5 +141,19 @@ int main(){
     f.tick(now+2s);
     assert(!path && !probes && paused && region("change_mode")==7 && region("update_immediately")==0);
     assert(region("sealevel_pressure_pas")==101325 && weather[&region("wind_speed_msc")][1]==13);
+    paused=0;
+    const std::string aux="|1|0.875|0|1|15|0.4|62|84|39|0.8|141";
+    assert(parse(replay+"|999|15|0.8|0.4|3|355|5|5|10|5|8|0"+aux)->live.cockpit);
+    assert(!parse(replay+aux+"|1") && !parse(replay+"|1|0.5|0|1|32|0.5|62|84|39|1|141"));
+    auto visual=parse("PATH|90000|90000|0|10|150|72|-2|90|93|2|9|1|0"+aux);
+    auto& n1=weather[&values["sim/cockpit2/engine/indicators/N1_percent"]];
+    auto& flap=values["sim/cockpit2/controls/flap_handle_request_ratio"];
+    n1={30,31,32};flap=.25;
+    f.accept(*visual,false,90000,now);f.tick(now);
+    assert(path && flap==.875 && n1[0]==62 && n1[1]==62 && n1[2]==32);
+    assert(values["sim/cockpit2/switches/beacon_on"]==1 && (f.systems_applied()&(1<<13)));
+    assert(position("indicated_airspeed")==141);
+    f.tick(now+2s);
+    assert(!path && paused && flap==.25 && n1[0]==30 && n1[1]==31 && f.systems_applied()==0);
     std::cout<<"Live Flight lifecycle passed\n";
 }

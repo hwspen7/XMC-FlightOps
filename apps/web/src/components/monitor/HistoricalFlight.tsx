@@ -1,3 +1,5 @@
+import { FlightCatalog } from './FlightCatalog';
+import { FlightReview, SystemsPanel, RouteProfile } from './FlightReview';
 import { useEffect, useState, type ReactNode } from 'react';
 import { CheckCircle2, Circle, History, Pause, Play, Square } from 'lucide-react';
 import type { FlightLeg, LivePoint } from '@xplane/shared';
@@ -74,7 +76,9 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
   useEffect(() => {
     setPending(false);
     setFilter('');
-    setId('');
+    const only = archive?.legs.length === 1 ? archive.legs[0] : undefined;
+    setId(only?.id ?? '');
+    if (only) setCursor(only.start);
     setWeather(false);
   }, [archive]);
   useEffect(() => {
@@ -91,9 +95,10 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
     if (active && seek != null) controls({ at: seek });
     setSeek(null);
   }
-  const request = (file?: string) => {
+  const request = (file?: string, catalogId?: string) => {
     setError('');
-    if (send('flight-history', { pairingCode: code.trim(), hex: hex.trim(), day, file })) setPending(true);
+    if (send('flight-history', { pairingCode: code.trim(), hex: hex.trim(), day, file, catalogId }))
+      setPending(true);
   };
   function upload(file?: File) {
     if (!file) return;
@@ -126,13 +131,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
             <h2>Flight archive</h2>
             <small>B738 · UTC</small>
           </div>
-          <form
-            className="xlf-fields"
-            onSubmit={(e) => {
-              e.preventDefault();
-              request();
-            }}
-          >
+          <div className="xlf-fields">
             {!live?.paired && (
               <label>
                 <input
@@ -147,15 +146,6 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
             )}
             <label>
               <input
-                aria-label="Aircraft address"
-                placeholder="ICAO hex, e.g. A35CFE"
-                maxLength={6}
-                value={hex}
-                onChange={(e) => setHex(e.target.value.toUpperCase())}
-              />
-            </label>
-            <label>
-              <input
                 aria-label="UTC date"
                 type="date"
                 value={day}
@@ -163,8 +153,28 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                 onChange={(e) => setDay(e.target.value)}
               />
             </label>
-            <button disabled={!pair || busy || !/^[a-f0-9]{6}$/i.test(hex) || !day}>Find history</button>
-            <small>OR OPEN A READSB TRACE · JSON / GZIP</small>
+            <FlightCatalog
+              socket={socket}
+              changeDay={setDay}
+              pairing={code}
+              day={day}
+              disabled={!pair || busy}
+              open={(key) => request(undefined, key)}
+            />
+            <small>DIRECT LOOKUP · OPTIONAL</small>
+            <label>
+              <input
+                aria-label="Aircraft address"
+                placeholder="ICAO hex, e.g. A35CFE"
+                maxLength={6}
+                value={hex}
+                onChange={(e) => setHex(e.target.value.toUpperCase())}
+              />
+            </label>
+            <button onClick={() => request()} disabled={!pair || busy || !/^[a-f0-9]{6}$/i.test(hex) || !day}>
+              Find history
+            </button>
+            <small>IMPORT A READSB TRACE · SAVED ON SERVER</small>
             <input
               aria-label="Open trace"
               type="file"
@@ -175,14 +185,12 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                 e.target.value = '';
               }}
             />
-          </form>
+          </div>
           {(error || archive?.error) && <p role="alert">{error || archive?.error}</p>}
           {pending ? (
             <p role="status">Reading trace…</p>
           ) : !archive?.legs.length ? (
-            <p>
-              Select an aircraft in Live Flight to copy its hex here, or enter an address. Coverage varies by day.
-            </p>
+            <p>Choose a date and index it once. You can also import a local B738 trace.</p>
           ) : (
             <>
               <label>
@@ -220,7 +228,10 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                   </button>
                 ))}
               </div>
-              <footer>{rows.length} segments · Gaps over two minutes split the trace.</footer>
+              <footer>
+                {rows.length} {rows.length === 1 ? 'segment' : 'segments'} · Gaps over two minutes split the
+                trace.
+              </footer>
             </>
           )}
         </section>
@@ -261,6 +272,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
           )}
           {leg && (
             <div className="xlf-timeline">
+              <RouteProfile leg={leg} at={at} />
               <div>
                 <small>{utc(leg.start)}</small>
                 <b>{utc(at)} UTC</b>
@@ -274,7 +286,9 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                 step={1}
                 value={Math.min(at, leg.end - 1)}
                 disabled={active && !canControl}
-                onChange={(e) => (active ? setSeek(e.target.valueAsNumber) : setCursor(e.target.valueAsNumber))}
+                onChange={(e) =>
+                  active ? setSeek(e.target.valueAsNumber) : setCursor(e.target.valueAsNumber)
+                }
                 onKeyUp={commitSeek}
                 onPointerUp={commitSeek}
                 onPointerCancel={() => setSeek(null)}
@@ -331,6 +345,8 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               </footer>
             </>
           )}
+          <SystemsPanel point={p} sim={sim} active={active && seek === null} />
+          {leg && <FlightReview leg={leg} weather={samples} jump={active ? undefined : setCursor} />}
         </section>
         <section className="xlf-sync">
           <div className="xlf-heading">
@@ -382,6 +398,9 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               replay.
             </footer>
           </div>
+          {leg && leg.route?.aircraft !== 'B738' && (
+            <p>Analysis only. Stock B738 replay requires a matching flight.</p>
+          )}
           {weather && !sim.livePlugin?.weather && (
             <p role="alert">Weather controls unavailable. Check the plugin or use simulator weather.</p>
           )}
@@ -407,7 +426,13 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
           ) : (
             <button
               className="xlf-start"
-              disabled={busy || !ready || !leg || (weather && !sim.livePlugin?.weather)}
+              disabled={
+                busy ||
+                !ready ||
+                !leg ||
+                leg.route?.aircraft !== 'B738' ||
+                (weather && !sim.livePlugin?.weather)
+              }
               onClick={() => send('replay-start', { id, at: cursor, rate, weather })}
             >
               <Play size={16} />

@@ -56,6 +56,8 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
 
   windSpeedKnots?: number | null;
   windFromTrueDegrees?: number | null;
+  systemsCapability?:number|null;
+  systemsApplied?:number|null;
   nativePathIssuedMs?: number | null;
   rollDegrees: number | null;
   pitchDegrees: number | null;
@@ -297,6 +299,8 @@ export interface HistoricalWeather {
   winds: {speed:number; direction:number}[];
 }
 export interface FlightLeg {
+  route?:FlightRoute;
+  landing?:LandingReview;
   id: string;
   callsign: string;
   registration: string;
@@ -318,6 +322,7 @@ export interface ReplayStatus {
   weather: boolean;
 }
 export interface LivePoint {
+  systems?:AircraftSystems;
   ground?: boolean;
   terrain?: number;
   heading?: number;
@@ -359,4 +364,31 @@ export interface LiveFlightStatus {
 export interface LiveDirectory {
   aircraft: LiveAircraft[];
   error?: string;
+}
+
+export interface AircraftSystems {
+  stage:string; guidance:string; n1:number; n2:number; thrustKN:number; throttle:number;
+  gear:number; flap:number; brake:number; spoiler:number; lights:number;
+  flowKgS:number; burnedKg:number; fuelKg:number; massKg:number; iasKt:number;
+}
+export interface FlightRoute {
+  origin:string; destination:string; departure:boolean; arrival:boolean;
+  departureGap?:number; arrivalGap?:number; maxGap:number; aircraft:string; airline:string; number:string;
+}
+export interface LandingReview {
+  at:number; bracket:number; lat:number; lon:number; runway?:string; bearing?:number;
+  station?:number; lateral?:number; spread?:number; sink?:number; flareSeconds?:number;
+  flareHeight?:number; rollSeconds?:number; deceleration?:number; crosswind?:number; energyLoss?:number;
+  gates:{height:number;at:number;vertical:number;lateral:number;angle:number;sink:number;speed:number;trackError:number;flags:string[]}[];
+}
+export interface CatalogItem extends FlightRoute {
+  key:string; callsign:string; registration:string; start:number; end:number;
+}
+export interface IndexProgress {
+  day:string; state:'running'|'stopped'|'finished'|'failed'; bytes:number; total:number;
+  traces:number; segments:number; skipped:number; error?:string;
+}
+export interface FlightCatalog {
+  online?:boolean; rows:CatalogItem[]; offset:number; count:number; days:string[];
+  job?:IndexProgress; error?:string;
 }

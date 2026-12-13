@@ -1,3 +1,4 @@
+import { interpolateSystems } from './systems';
 import type { LivePoint } from '@xplane/shared';
 import { FRESH_MS } from './source';
 
@@ -25,7 +26,10 @@ export class Trajectory {
     if (previous) {
       const dt = (point.at - previous.at) / 1000;
       if (dt <= 0) return false;
-      if (separationM(previous, point) > 420 * dt + 180 || Math.abs(point.mslM - previous.mslM) > 65 * dt + 60) {
+      if (
+        separationM(previous, point) > 420 * dt + 180 ||
+        Math.abs(point.mslM - previous.mslM) > 65 * dt + 60
+      ) {
         throw new Error('Implausible change in ADS-B position or altitude.');
       }
     }
@@ -45,7 +49,10 @@ export class Trajectory {
         p = last.lat * rad,
         t = last.track * rad;
       const lat = Math.asin(Math.sin(p) * Math.cos(d) + Math.cos(p) * Math.sin(d) * Math.cos(t));
-      const dl = Math.atan2(Math.sin(t) * Math.sin(d) * Math.cos(p), Math.cos(d) - Math.sin(p) * Math.sin(lat));
+      const dl = Math.atan2(
+        Math.sin(t) * Math.sin(d) * Math.cos(p),
+        Math.cos(d) - Math.sin(p) * Math.sin(lat),
+      );
       return {
         ...reconstruct(this.points, last.at),
         at,
@@ -108,6 +115,7 @@ export function reconstruct(points: LivePoint[], at: number): LivePoint {
     crabB = shortest(y.heading - b.track);
   return {
     at,
+    ...(a.systems && b.systems ? { systems: interpolateSystems(a.systems, b.systems, f) } : {}),
     terrain: surface(a) + smooth * (surface(b) - surface(a)),
     lat: curve('lat'),
     lon: shortest(curve('lon')),

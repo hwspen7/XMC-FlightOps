@@ -1,3 +1,5 @@
+import { route, landing } from './review';
+import { configure } from './systems';
 import { randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { ellipsoidToEgm96 } from 'egm96-universal';
@@ -8,7 +10,8 @@ export interface Leg {
   info: FlightLeg;
   points: LivePoint[];
 }
-const valid = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && v >= min && v <= max;
+const valid = (v: unknown, min: number, max: number): v is number =>
+  typeof v === 'number' && v >= min && v <= max;
 const identifier = (s: unknown) => typeof s === 'string' && /^[a-f0-9]{6}$/i.test(s);
 const limit = 8 * 1024 * 1024;
 
@@ -29,7 +32,7 @@ export async function boundedJson(response: Response) {
   }
   return decode(Buffer.concat(chunks));
 }
-function decode(bytes: Buffer) {
+export function decode(bytes: Buffer) {
   try {
     if (bytes[0] === 31 && bytes[1] === 139) bytes = gunzipSync(bytes, { maxOutputLength: limit });
     return JSON.parse(bytes.toString('utf8')) as unknown;
@@ -38,10 +41,16 @@ function decode(bytes: Buffer) {
   }
 }
 
-export async function loadHistory(request: { hex?: unknown; day?: unknown; file?: unknown }) {
+export async function loadHistory(
+  request: { hex?: unknown; day?: unknown; file?: unknown; catalogId?: unknown },
+  save?: (raw: unknown, legs: Leg[], day?: string) => void,
+) {
   if (typeof request.file === 'string') {
     if (request.file.length > (limit * 4) / 3 + 4) throw new Error('Choose a trace smaller than 8 MiB.');
-    return parseTrace(decode(Buffer.from(request.file, 'base64')));
+    const raw = decode(Buffer.from(request.file, 'base64'));
+    const legs = parseTrace(raw);
+    save?.(raw, legs);
+    return legs;
   }
   const { hex, day } = request;
   const today = new Date().toISOString().slice(0, 10);
@@ -56,20 +65,33 @@ export async function loadHistory(request: { hex?: unknown; day?: unknown; file?
     throw new Error('Enter a six-digit ICAO hex address and a valid UTC date.');
   const address = String(hex).toLowerCase();
   const path = day === today ? 'data' : 'globe_history/' + day.replaceAll('-', '/');
-  const url = 'https://adsb.lol/' + path + '/traces/' + address.slice(-2) + '/trace_full_' + address + '.json';
+  const url =
+    'https://adsb.lol/' + path + '/traces/' + address.slice(-2) + '/trace_full_' + address + '.json';
   const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(45000) }).catch(() => {
     throw new Error('ADS-B archive unavailable. Try again or open a local trace.');
   });
-  const legs = parseTrace(await boundedJson(response), day);
+  const raw = await boundedJson(response);
+  const legs = parseTrace(raw, day);
   if (legs[0].info.hex !== address) throw new Error('Archive returned a different aircraft.');
+  save?.(raw, legs, day);
   return legs;
 }
 
 // readsb timestamps are offsets in seconds. Details are sparse and the
 // callsign may change within the same UTC file.
-export function parseTrace(input: unknown, day?: string): Leg[] {
+export function parseTrace(
+  input: unknown,
+  day?: string,
+  mode: 'player' | 'index' | 'review' = 'player',
+): Leg[] {
   const data = input as { icao: string; t: string; r?: string; timestamp: number; trace: unknown[] };
-  if (data?.t !== 'B738' || !identifier(data.icao))
+  if (
+    !data ||
+    typeof data.t !== 'string' ||
+    !/^([A-Z0-9]{2,4})$/.test(data.t) ||
+    (mode === 'player' && data.t !== 'B738') ||
+    !identifier(data.icao)
+  )
     throw new Error('A Boeing 737-800 (B738) trace with an ICAO address is required.');
   if (
     !valid(data.timestamp, 946684800, Date.now() / 1000 + 60) ||
@@ -83,6 +105,7 @@ export function parseTrace(input: unknown, day?: string): Leg[] {
   let callsign = '',
     barometric = false;
   type Fix = LivePoint & {
+    wind?: { from: number; kt: number };
     geometric: boolean;
     pressure?: number;
     noTrack: boolean;
@@ -129,22 +152,29 @@ export function parseTrace(input: unknown, day?: string): Leg[] {
           separationM(a, b) < 1
             ? (fixes[i - 1]?.track ?? 0)
             : wrap(
-                (Math.atan2(shortest(b.lon - a.lon) * Math.cos((p.lat * Math.PI) / 180), b.lat - a.lat) * 180) /
+                (Math.atan2(shortest(b.lon - a.lon) * Math.cos((p.lat * Math.PI) / 180), b.lat - a.lat) *
+                  180) /
                   Math.PI,
               );
       if (p.noClimb) p.climbMps = Math.min(60, Math.max(-60, (b.mslM - a.mslM) / dt));
       if (p.ground) p.climbMps = 0;
     });
-    const path = smoothHistory(fixes);
+    const summary = route(fixes, data.t, callsign);
+    const path = mode === 'index' ? [] : smoothHistory(fixes);
+    if (path.length && data.t === 'B738') configure(path);
     const start = fixes[0].at,
       end = fixes[last].at,
       n = Math.min(120, last);
-    const preview = Array.from({ length: n + 1 }, (_, i) =>
-      reconstruct(path, Math.round(start + ((end - start) * i) / n)),
-    );
+    const preview = !path.length
+      ? []
+      : Array.from({ length: n + 1 }, (_, i) =>
+          reconstruct(path, Math.round(start + ((end - start) * i) / n)),
+        );
     legs.push({
       points: path,
       info: {
+        route: summary,
+        landing: path.length ? landing(fixes) : undefined,
         id: randomUUID(),
         start,
         end,
@@ -195,6 +225,7 @@ export function parseTrace(input: unknown, day?: string): Leg[] {
       lon,
       mslM,
       ground,
+      wind: valid(meta?.wd, 0, 360) && valid(meta?.ws, 0, 250) ? { from: meta.wd, kt: meta.ws } : undefined,
       geometric,
       noHeight: ground && !geometric,
       pressure: !(flags & 8) && valid(alt, -1500, 50000) ? alt * 0.3048 : undefined,
@@ -217,7 +248,9 @@ export function parseTrace(input: unknown, day?: string): Leg[] {
         (!ground &&
           !prev.ground &&
           Math.abs(prev.mslM - mslM) > dt * 65 + 100 &&
-          (prev.pressure == null || p.pressure == null || Math.abs(prev.pressure - p.pressure) > dt * 65 + 100))
+          (prev.pressure == null ||
+            p.pressure == null ||
+            Math.abs(prev.pressure - p.pressure) > dt * 65 + 100))
       )
         finish();
     }
@@ -225,6 +258,6 @@ export function parseTrace(input: unknown, day?: string): Leg[] {
     points.push(p);
   }
   finish();
-  if (!legs.length) throw new Error('No continuous B738 segment of at least five seconds found for this date.');
+  if (!legs.length) throw new Error('No continuous segment of at least five seconds found for this date.');
   return legs;
 }

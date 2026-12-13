@@ -1,3 +1,4 @@
+import {SystemsPanel} from './FlightReview';
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Radio, RefreshCw, Search, Square, Plane, CheckCircle2, Circle } from 'lucide-react';
 import type { LiveAircraft, LivePoint } from '@xplane/shared';
@@ -97,6 +98,7 @@ export function LiveFlight({socket,visible}:{socket:ReturnType<typeof useControl
           {[['ALTITUDE · FT MSL',feet(point)],['GROUND SPEED · KT',knots(point)],['TRUE TRACK · °',fmt(point?.track,1)],
             ['VERTICAL · FT/MIN', point ? fmt(point.climbMps*60/.3048) : '—']].map(([k,v])=><div key={k}><small>{k}</small><b>{v}</b></div>)}
         </div>
+        <SystemsPanel point={target} sim={sim} active={!!tracking}/>
         {target && <footer>Estimated attitude · HDG {fmt(target.heading,1)}° · Pitch {fmt(target.pitch,1)}° · Bank {fmt(target.roll,1)}°</footer>}
         <footer>{target?'Commanded path · '+live!.delayMs/1000+' s delay':aircraft?'ADS-B snapshot · '+utc(aircraft.at):'ADS-B observations'}
           {live?.ageMs != null && ' · Last fix '+fmt(live.ageMs/1000,1)+' s ago'}

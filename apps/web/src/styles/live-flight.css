@@ -65,3 +65,35 @@
 .xlf-weather p,.xlf-weather footer{margin-top:8px}
 .xlf .xlf-fields small{margin-top:7px}
 @media(max-width:900px){.xlf header{gap:12px}}
+.xlf .xc-search,.xc-job{display:grid;gap:9px;min-width:0;grid-template-columns:100%}
+.xc-search{padding-bottom:15px;border-bottom:1px solid #24465b}
+.xc-search progress{width:100%;accent-color:#54e6bf}
+.xc-search .xc-complete{background:none;padding:5px 0;font-size:12px;border:0}
+.xc-search .xc-complete input{width:15px;height:16px;accent-color:#67d6ed}
+.xc-inputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.xc-inputs label{display:block;padding:0 7px}
+.xc-inputs input{font-size:13px;height:30px}
+.xc-inputs small{font-size:9px;letter-spacing:0}
+.xc-search button.xc-row{display:grid;gap:4px;background:transparent;text-align:left;justify-content:stretch;width:100%;padding:10px 4px;border:0;border-top:1px solid #22455d;color:#afd0ea;font-size:13px;overflow-wrap:anywhere}
+.xc-search button.xc-row:hover{background:#12344a}
+.xc-row strong{color:#eaf9ff;font-size:13px}
+.xc-search .xc-row small{margin:0;letter-spacing:0}
+.xc-search [role=alert]{font-size:12px;line-height:1.5}
+.xc-search [role=alert] button,.xc-search details button{margin-top:6px;width:100%}
+.xc-panel{margin-top:20px;border-top:1px solid #26465c;padding-top:18px}
+.xc-panel .xlf-heading{margin-bottom:12px}
+.xc-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(122px,1fr));gap:14px 10px}
+.xc-metrics dt,.xc-read{font-size:11px;color:#92b6ce}
+.xc-metrics dd{margin:3px 0;color:#e6f4ff;font-size:14px;font-weight:600}
+.xc-read{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.xc-read small{width:100%}
+.xc-table{overflow-x:auto}
+.xc-table table{width:100%;border-collapse:collapse;font-size:11px}
+.xc-table td,.xc-table th{text-align:left;white-space:nowrap;border-bottom:1px solid #24465b;padding:6px}
+.xc-table th{color:#90aec5}
+.xc-table button{font-size:11px;min-height:26px;padding:4px}
+.xlf .xlf-fields{gap:9px}.xc-search summary{color:#add0e3;font-size:12px;cursor:pointer}
+.xc-profile{width:100%;height:58px;display:block;background:#061726;margin:6px 0 9px}
+.xc-scale{flex-wrap:wrap}
+.xlf .xc-scale small{font-size:9px}
+.xlf .xc-days{font-size:12px;width:100%;min-height:30px;background:#102e43;color:#acd9ea;border:1px solid #294f64;border-radius:4px}

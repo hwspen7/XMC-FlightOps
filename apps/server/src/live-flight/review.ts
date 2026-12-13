@@ -1,0 +1,227 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+import type { LivePoint, FlightRoute, LandingReview } from '@xplane/shared';
+import { shortest, wrap } from './trajectory';
+
+type End = [string, number, number, number, number, number | null, number, number | null];
+type Field = [string, string, string, number, number, number | null, End[]];
+type Fix = LivePoint & { noClimb?: boolean; noSpeed?: boolean; wind?: { from: number; kt: number } };
+const reference = (name: string) =>
+  JSON.parse(gunzipSync(readFileSync(resolve(__dirname, '../../data', name + '.json.gz'))).toString());
+const carriers: Record<string, [string, string]> = reference('airlines');
+const grid = new Map<number, Field[]>();
+const cell = (lat: number, lon: number) => Math.floor(lat) * 360 + Math.floor(wrap(lon));
+for (const field of reference('airfields') as Field[]) {
+  const key = cell(field[3], field[4]);
+  if (!grid.has(key)) grid.set(key, []);
+  grid.get(key)!.push(field);
+}
+const rad = Math.PI / 180;
+function xy(lat: number, lon: number, x: number, y: number) {
+  return [shortest(y - lon) * 111195 * Math.cos(lat * rad), (x - lat) * 111195];
+}
+function near(p: LivePoint) {
+  let field: Field | undefined,
+    best = p.ground ? 6000 : 9500;
+  for (let i = -1; i <= 1; i++)
+    for (let j = -1; j <= 1; j++) {
+      for (const a of grid.get(cell(p.lat + i, p.lon + j)) ?? []) {
+        if (!p.ground && (a[5] == null || Math.abs(p.mslM - a[5] * 0.3048) > 500)) continue;
+        const d = Math.hypot(...xy(a[3], a[4], p.lat, p.lon));
+        if (d < best) {
+          best = d;
+          field = a;
+        }
+      }
+    }
+  return field;
+}
+const label = (a?: Field) => (a ? a.slice(0, 3).filter(Boolean).join(' ') : '');
+// Both transitions must bracket the same sustained airborne interval.
+function airborne(points: LivePoint[]) {
+  let begin = -1,
+    end = -1,
+    duration = 0,
+    gap = 0;
+  for (let i = 0; i < points.length;) {
+    if (i) gap = Math.max(gap, points[i].at - points[i - 1].at);
+    if (points[i].ground) {
+      i++;
+      continue;
+    }
+    const first = i;
+    while (i + 1 < points.length && !points[i + 1].ground) {
+      gap = Math.max(gap, points[i + 1].at - points[i].at);
+      i++;
+    }
+    const elapsed = points[i].at - points[first].at;
+    if (elapsed > duration) {
+      duration = elapsed;
+      begin = first;
+      end = i;
+    }
+    i++;
+  }
+  const before =
+    begin > 0 && points[begin].speedMps > 15 ? (points[begin].at - points[begin - 1].at) / 1000 : undefined;
+  const after =
+    end >= 0 && end + 1 < points.length && points[end].speedMps > 15
+      ? (points[end + 1].at - points[end].at) / 1000
+      : undefined;
+  return { end, duration, before, after, maxGap: gap / 1000 };
+}
+export function route(points: LivePoint[], aircraft: string, callsign: string): FlightRoute {
+  const { before, after, maxGap, duration } = airborne(points);
+  const departure = duration >= 5000 && before != null && before <= 30;
+  const arrival = duration >= 5000 && after != null && after <= 30;
+  const match = /^([A-Z]{3})([0-9]{1,4}[A-Z]?)$/.exec(callsign);
+  const code = /^[A-Z]{3}/.exec(callsign)?.[0] ?? '';
+  const [iata = '', name = ''] = carriers[code] ?? [];
+  const first = points[0],
+    last = points.at(-1)!;
+  return {
+    departure,
+    arrival,
+    departureGap: before,
+    arrivalGap: after,
+    maxGap,
+    aircraft,
+    airline: [code, iata, name].filter(Boolean).join(' '),
+    number: match && iata ? iata + match[2] : '',
+    origin: first.ground || first.climbMps > 0 ? label(near(first)) : '',
+    destination: last.ground || last.climbMps < 0 ? label(near(last)) : '',
+  };
+}
+
+// Local tangent plane. Station starts at the displaced threshold, positive
+// lateral displacement is to the right. Bearings are true.
+function axis(r: End, p: Fix, track: number) {
+  const [id, lat, lon, endLat, endLon, elevation, displaced, width] = r;
+  const [x, y] = xy(lat, lon, endLat, endLon);
+  const length = Math.hypot(x, y);
+  const bearing = wrap(Math.atan2(x, y) / rad);
+  const angle = Math.abs(shortest(track - bearing));
+  const project = (q: { lat: number; lon: number }) => {
+    const [east, north] = xy(lat, lon, q.lat, q.lon);
+    return {
+      station: (x * east + y * north) / length - displaced * 0.3048,
+      lateral: (y * east - x * north) / length,
+    };
+  };
+  const { station, lateral } = project(p);
+  if (
+    length < 300 ||
+    angle > 18 ||
+    Math.abs(lateral) > Math.max(65, (width ?? 150) * 0.3048) ||
+    station < -250 ||
+    station > length - displaced * 0.3048 + 100
+  )
+    return;
+  return { id, project, bearing, elevation, score: Math.abs(lateral) + angle * 5 };
+}
+
+export function landing(points: Fix[]): LandingReview | undefined {
+  const { end: last, after, duration } = airborne(points);
+  if (after == null || after > 30 || duration < 5000) return;
+  const i = last + 1;
+  const a = points[i - 1],
+    b = points[i],
+    bracket = (b.at - a.at) / 1000;
+  const review: LandingReview = {
+    at: (a.at + b.at) / 2,
+    bracket,
+    lat: (a.lat + b.lat) / 2,
+    lon: shortest(a.lon + shortest(b.lon - a.lon) / 2),
+    sink: a.noClimb ? undefined : (a.climbMps * 60) / 0.3048,
+    gates: [],
+  };
+  let end = i;
+  while (
+    end + 1 < points.length &&
+    points[end + 1].ground &&
+    points[end + 1].at - points[end].at <= 10000 &&
+    points[end + 1].at - b.at <= 90000 &&
+    points[end].speedMps > 15
+  )
+    end++;
+  const roll = points[end],
+    dt = (roll.at - b.at) / 1000;
+  if (dt >= 3 && !b.noSpeed && !roll.noSpeed) {
+    review.deceleration = (b.speedMps - roll.speedMps) / dt;
+    review.rollSeconds = dt;
+  }
+  const airport = near(b);
+  if (!airport) return review;
+  const axes = airport[6]
+    .map((r) => axis(r, b, a.track))
+    .filter((x) => x != null)
+    .sort((x, y) => x.score - y.score);
+  const best = axes[0];
+  if (!best || (axes[1] && axes[1].score - best.score < 15)) return review;
+  Object.assign(review, { runway: airport[0] + ' ' + best.id, bearing: best.bearing });
+  const spread = Math.abs(best.project(b).station - best.project(a).station);
+  review.spread = spread;
+  if (bracket <= 5 && spread < 400) Object.assign(review, best.project(review));
+  let start = i - 1;
+  while (
+    start > 0 &&
+    !points[start - 1].ground &&
+    a.at - points[start - 1].at <= 180000 &&
+    points[start].at - points[start - 1].at <= 15000
+  )
+    start--;
+  const approach = points.slice(start, i);
+  const wind = approach
+    .slice()
+    .reverse()
+    .find((x) => x.wind && b.at - x.at < 30000)?.wind;
+  if (wind) review.crosswind = wind.kt * Math.sin((wind.from - best.bearing) * rad);
+  const elev = best.elevation ?? airport[5];
+  if (elev == null) return review;
+  const altitude = (p: Fix) => p.mslM / 0.3048 - elev;
+  for (const height of [1000, 500, 200]) {
+    const p = approach
+      .filter((q) => Math.abs(altitude(q) - height) <= Math.min(75, height * 0.15) && q.climbMps < 0)
+      .sort((x, y) => Math.abs(altitude(x) - height) - Math.abs(altitude(y) - height))[0];
+    if (!p) continue;
+    const { station, lateral } = best.project(p);
+    if (station >= 0 || station < -12000) continue;
+    const vertical = altitude(p) - (50 - (station * Math.tan(3 * rad)) / 0.3048);
+    const angle = Math.atan2(lateral, -station) / rad;
+    const trackError = shortest(p.track - best.bearing),
+      sink = (p.climbMps * 60) / 0.3048,
+      speed = p.speedMps * 1.943844;
+    const flags: string[] = [];
+    if (Math.abs(vertical) > Math.max(50, 0.15 * height)) flags.push('vertical path');
+    if (Math.abs(angle) > 1.25) flags.push('lateral path');
+    if (Math.abs(trackError) > 10) flags.push('track');
+    if (sink < -1000) flags.push('sink');
+    if (p.noClimb || p.noSpeed) flags.push('derived rate or speed');
+    review.gates.push({ height, at: p.at, vertical, lateral, angle, sink, speed, trackError, flags });
+    if (review.energyLoss == null && !p.noSpeed && !a.noSpeed)
+      review.energyLoss = 9.80665 * (p.mslM - a.mslM) + (p.speedMps ** 2 - a.speedMps ** 2) / 2;
+  }
+  const dense = approach.filter((p) => a.at - p.at < 10000);
+  if (
+    bracket <= 1 &&
+    dense.length >= 5 &&
+    dense.every((p, j) => !p.noClimb && (!j || p.at - dense[j - 1].at <= 1000))
+  ) {
+    const flare = dense.find(
+      (p, j) =>
+        j <= dense.length - 4 &&
+        altitude(p) > 0 &&
+        altitude(p) <= 60 &&
+        p.climbMps < -2 &&
+        dense[j + 1].climbMps > p.climbMps &&
+        dense[j + 2].climbMps > dense[j + 1].climbMps &&
+        a.climbMps - p.climbMps > 1,
+    );
+    if (flare) {
+      review.flareSeconds = (review.at - flare.at) / 1000;
+      review.flareHeight = altitude(flare);
+    }
+  }
+  return review;
+}
