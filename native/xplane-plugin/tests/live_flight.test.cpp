@@ -344,6 +344,34 @@ int main(int argc,char** argv){
         position("groundspeed")=0;paused=0;
         assert(path_sets==prior && writes==prior_writes && initializations==1);
     }
+    // Protocol 5: the verified feedback path updates real MCP selectors and
+    // active FMS destination without engaging native servos.
+    {
+        LiveFlight m; m.resolve();
+        const std::string raw="MCP|109000|109000|0|10|90|0|0|0|0|0|1|1|0.375|0|15|3|0|0|10|0|0|0|0|0|0|0|0|90|0";
+        auto c=*parse(raw);
+        assert(c.live.ops.mcp && c.live.ops.count==3);
+        assert(!parse(raw+"|0"));
+        assert(parse(raw+"|1013|15|0|0|0|0|0|0|0|0|0|0")->live.weather);
+        values["sim/flightmodel/position/mag_psi"]=85;
+        position("psi")=90;
+        m.accept(c,false,109000,now+9s);m.tick(now+9s);
+        c.live.ops.index=1;c.live.ops.lon=11;c.live.ops.altitude=10000;c.live.issued=109050;
+        m.accept(c,false,109050,now+9050ms);m.tick(now+9050ms);
+        c.live.ops.index=2;c.live.ops.lon=12;c.live.ops.altitude=12000;c.live.issued=109100;
+        m.accept(c,false,109100,now+9100ms);m.tick(now+9100ms);
+        assert(size_fms==3 && destination==1);
+        c.live.ops.knots=240;c.live.ops.selected=12000;c.live.ops.heading_true=100;c.live.ops.vertical_fpm=1500;c.live.issued=109150;
+        m.accept(c,false,109150,now+9150ms);m.tick(now+9150ms);
+        assert(m.active() && destination==2 && m.operations().find("|routeMcpStatus=15|")!=std::string::npos);
+        assert(values["sim/cockpit2/autopilot/airspeed_dial_kts"]==240);
+        assert(values["sim/cockpit2/autopilot/altitude_dial_ft"]==12000);
+        assert(values["sim/cockpit2/autopilot/heading_dial_deg_mag_pilot"]==95);
+        assert(values["sim/cockpit2/autopilot/vvi_dial_fpm"]==1500);
+        assert(!values["sim/cockpit2/autopilot/servos_on"]);
+        m.stop();paused=0;
+        while(size_fms)XPLMClearFMSEntry(size_fms-1);
+    }
     const std::string ops="OPS|110000|110000|0|10|90|0|0|0|0|0|1|1|0.375|0|15|2|0|0|10|0|0|0|0|0|0|0|1";
     assert(!parse(ops+"|0"));
     assert(parse(ops+"|1013|15|0|0|0|0|0|0|0|0|0|0")->live.weather);

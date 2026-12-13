@@ -13,9 +13,9 @@ struct LiveFrame {
         double roll{},pitch{},yaw{},throttle{},brakes{},gear{},flap{},spoiler{},lights{};
     } pilot;
     struct Operations {
-        bool enabled{}, ground{}, park{}, engage{};
+        bool enabled{}, ground{}, park{}, engage{}, mcp{};
         int count{}, index{}, altitude{}, selected{};
-        double lat{},lon{},knots{},tow{},moment{};
+        double lat{},lon{},knots{},tow{},moment{},heading_true{},vertical_fpm{};
     } ops;
     bool pose=false, weather=false, cockpit=false;
     struct {

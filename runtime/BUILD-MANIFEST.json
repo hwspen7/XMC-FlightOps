@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 35273,
-      "crc32": "90bd6a24"
+      "bytes": 36379,
+      "crc32": "2f029414"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -287,7 +287,7 @@
   ],
   "nativeSourceCommit": "4665b6ad5a0a8f27306e40e29d95a6820a02f2ad",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 5: MCP guidance and feedback-mode FMS sequencing; native publication required.",
+  "serverUpdate": "Protocol 5 cockpit MCP targets and verified FMS sequencing, matched Windows and web runtime required.",
   "requiredFeedbackProtocol": 5,
   "feedbackProtocol": 4
 }

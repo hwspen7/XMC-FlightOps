@@ -103,7 +103,7 @@ unsigned LiveFlight::automation() {
 bool LiveFlight::compatible(const LiveFrame& f) const {
     // The stock FMS, servo commands and modeled indicator writes are not
     // valid interfaces to Zibo's custom avionics.
-    return !player_.zibo || (!f.cockpit && !f.ops.count && !f.ops.engage);
+    return !player_.zibo || (!f.cockpit && !f.ops.count && !f.ops.engage && !f.ops.mcp);
 }
 int LiveFlight::override_value() const {
     int flag = -1;
@@ -155,7 +155,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     if (active()) {
         if (f.session != frame_.session || f.issued <= frame_.issued) return;
         if (armed || !compatible(f) || f.physics!=frame_.physics || (f.physics && (f.initialize!=frame_.initialize ||
-            f.ops.enabled!=frame_.ops.enabled || f.ops.count!=frame_.ops.count || f.ops.ground!=frame_.ops.ground ||
+            f.ops.enabled!=frame_.ops.enabled || f.ops.mcp!=frame_.ops.mcp || f.ops.count!=frame_.ops.count || f.ops.ground!=frame_.ops.ground ||
             f.lat!=frame_.lat || f.lon!=frame_.lon || f.track!=frame_.track)) || f.cockpit!=frame_.cockpit || f.weather!=frame_.weather || f.pose!=frame_.pose) return fail(12);
         if (frame_.physics) {
             command_gap_ms_=std::max(command_gap_ms_,gap_ms(now-received_));

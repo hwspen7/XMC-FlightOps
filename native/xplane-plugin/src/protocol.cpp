@@ -43,7 +43,7 @@ bool valid_token(std::string_view token) {
 }
 std::optional<Command> parse_command(std::string_view packet, std::string_view token) {
     if (packet.size() > 768 || !valid_token(token)) return std::nullopt;
-    std::array<std::string_view, 43> parts{};
+    std::array<std::string_view, 45> parts{};
     std::size_t count = 0, offset = 0;
     while (offset <= packet.size() && count < parts.size()) {
         const auto end = packet.find('|', offset);
@@ -53,7 +53,8 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
     }
     if (count < 3 || parts[0] != "XMC1" || !token_equals(parts[1], token)) return std::nullopt;
     const bool pose=(count==16 || count==28 || count==27 || count==39) && parts[2]=="PATH";
-    const bool ops=(count==30 || count==42) && parts[2]=="OPS";
+    const bool mcp=(count==32 || count==44) && parts[2]=="MCP";
+    const bool ops=mcp || ((count==30 || count==42) && parts[2]=="OPS");
     const bool physics=ops || ((count==18 || count==30) && parts[2]=="FLY");
     if (physics || pose || (count == 11 && parts[2] == "LIVE") || (count == 4 && parts[2] == "LSTOP")) {
         Command cmd{count == 4 ? Operation::LiveStop : Operation::Live};
@@ -95,7 +96,8 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
                    || !integer(28,0,1,park) || !integer(29,0,1,ground)
                    || (ap && (!o.count || o.knots<120 || park || o.moment || o.tow))
                    || ((park || o.tow || o.moment) && (!ground || p.throttle!=0))) return std::nullopt;
-                o.enabled=true;o.engage=ap;o.ground=ground;o.park=park;
+                o.enabled=true;o.engage=ap;o.ground=ground;o.park=park;o.mcp=mcp;
+                if(mcp && (!read(30,o.heading_true,0,360) || !read(31,o.vertical_fpm,-6000,6000))) return std::nullopt;
             }
             f.physics=true;
             f.initialize=parts[8]=="1";
@@ -104,7 +106,7 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
         f.pose=pose;
         if (pose && (!read(11,f.heading,0,360) || !read(12,f.pitch,-20,25) || !read(13,f.bank,-60,60)
             || !read(14,f.rate,0,4) || !read(15,f.terrain,0,1))) return std::nullopt;
-        f.weather=ops ? count==42 : count==28 || count==39 || count==30;
+        f.weather=ops ? (mcp ? count==44 : count==42) : count==28 || count==39 || count==30;
         f.cockpit=count==27 || count==39;
         if (f.cockpit) {
             const int i=f.weather?28:16;
@@ -116,7 +118,7 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
                 return std::nullopt;
         }
         if (f.weather) {
-            const int k=ops?30:physics?18:16;
+            const int k=mcp?32:ops?30:physics?18:16;
             if (!read(k,f.qnh,800,1100) || !read(k+1,f.sea_c,-90,65) || !read(k+2,f.cloud,0,1)
                 || !read(k+3,f.rain,0,1)) return std::nullopt;
             for (int j=0;j<4;j++)

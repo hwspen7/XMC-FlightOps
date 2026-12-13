@@ -1,4 +1,4 @@
-name: Publish Windows native 1x clock runtime
+name: Publish Windows cockpit synchronization runtime
 on:
   push:
     branches: [feature/live-flight]
@@ -22,6 +22,17 @@ jobs:
           node-version: '24'
       - name: Verify published feedback runtime
         run: node --test scripts/check-physics-feedback.cjs
+      - uses: pnpm/action-setup@v4
+      - name: Build current desktop web interface
+        shell: pwsh
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path apps/web/dist/index.html)) { throw 'Web build missing' }
+          Remove-Item runtime/apps/web/dist -Recurse -Force
+          Copy-Item apps/web/dist runtime/apps/web/dist -Recurse
       - name: Download official SDK
         shell: pwsh
         run: |
@@ -49,7 +60,7 @@ jobs:
           if (-not (Test-Path build/native/Release/win.xpl)) { throw 'Windows plugin missing' }
           Copy-Item build/native/Release/win.xpl runtime/plugin/64/win.xpl -Force
           Set-Content runtime/plugin/BUILD-REVISION.txt $env:GITHUB_SHA -Encoding ascii
-          Set-Content runtime/plugin/FEEDBACK-PROTOCOL.txt '4' -Encoding ascii
+          Set-Content runtime/plugin/FEEDBACK-PROTOCOL.txt '5' -Encoding ascii
       - name: Update runtime manifest
         shell: pwsh
         run: |
@@ -65,8 +76,14 @@ jobs:
                   item.pop("zipCrc32",None)
                   item["crc32"]=format(zlib.crc32(binary)&0xffffffff,"08x")
                   item["sha256"]=hashlib.sha256(binary).hexdigest()
+          data["files"]=[item for item in data["files"] if not item["path"].startswith("apps/web/dist/")]
+          for file in sorted((root/"apps/web/dist").rglob("*")):
+              if file.is_file():
+                  raw=file.read_bytes()
+                  data["files"].append({"path":file.relative_to(root).as_posix(),"bytes":len(raw),"crc32":format(zlib.crc32(raw)&0xffffffff,"08x"),"sha256":hashlib.sha256(raw).hexdigest()})
+          data["webSourceCommit"]=os.environ["GITHUB_SHA"]
           data["nativeSourceCommit"]=os.environ["GITHUB_SHA"]
-          data["feedbackProtocol"]=4
+          data["feedbackProtocol"]=5
           data["nativeArchiveNote"]="Native plugin rebuilt independently; legacy ZIP remains unchanged."
           manifest.write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
           '@ | python -
@@ -76,7 +93,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add runtime/plugin/64/win.xpl runtime/plugin/BUILD-REVISION.txt runtime/plugin/FEEDBACK-PROTOCOL.txt runtime/BUILD-MANIFEST.json
+          git add -A runtime/apps/web/dist runtime/plugin/64/win.xpl runtime/plugin/BUILD-REVISION.txt runtime/plugin/FEEDBACK-PROTOCOL.txt runtime/BUILD-MANIFEST.json
           git commit -m "Publish tested Windows native feedback runtime"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git push origin HEAD:refs/heads/feature/live-flight

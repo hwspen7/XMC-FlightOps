@@ -17,7 +17,9 @@ class FlightManagement {
     struct Waypoint {float lat,lon;int feet;};
     std::array<Waypoint,96> fixes_{};
     int loaded_{}, director_{}, reason_{}, audit_{};
-    bool ready_{}, tug_{}, programmed_{};
+    bool ready_{}, tug_{}, programmed_{}, mcp_ready_{};
+    int mcp_status_{};
+    XPLMDataRef hdg_{},vsi_{},true_heading_{},mag_heading_{};
     Clock::time_point requested_{};
     XPLMCommandRef gpss_{};
     XPLMDataRef fd_{},at_{},dial_{},speed_{},vnav_{},gps_{},vs_{},path_{},hold_{},force_{},moment_{},attached_{},agl_{};
@@ -38,6 +40,12 @@ public:
         at_=writable("sim/cockpit2/autopilot/autothrottle_enabled",xplmType_Int);
         dial_=writable("sim/cockpit2/autopilot/altitude_dial_ft",xplmType_Float);
         speed_=writable("sim/cockpit2/autopilot/airspeed_dial_kts",xplmType_Float);
+        hdg_=writable("sim/cockpit2/autopilot/heading_dial_deg_mag_pilot",xplmType_Float);
+        vsi_=writable("sim/cockpit2/autopilot/vvi_dial_fpm",xplmType_Float);
+        true_heading_=XPLMFindDataRef("sim/flightmodel/position/psi");
+        mag_heading_=XPLMFindDataRef("sim/flightmodel/position/mag_psi");
+        mcp_ready_=dial_ && speed_ && hdg_ && vsi_ && true_heading_ && mag_heading_ &&
+            (XPLMGetDataRefTypes(true_heading_)&xplmType_Float) && (XPLMGetDataRefTypes(mag_heading_)&xplmType_Float);
         vnav_=writable("sim/cockpit2/autopilot/fms_vnav",xplmType_Int);
         gps_=XPLMFindDataRef("sim/cockpit2/autopilot/gpss_status");
         vs_=XPLMFindDataRef("sim/cockpit2/autopilot/vnav_speed_status");
@@ -53,8 +61,8 @@ public:
     }
     bool begin(const LiveFrame::Operations& o) {
         loaded_=director_=reason_=audit_=0;
-        programmed_=false;
-        return !o.engage && !o.index && !o.tow && !o.moment && !o.park && (!o.ground || tug_);
+        programmed_=false; mcp_status_=0;
+        return (!o.mcp || mcp_ready_) && !o.engage && !o.index && !o.tow && !o.moment && !o.park && (!o.ground || tug_);
     }
     bool load(const LiveFrame::Operations& o,bool stationary){
         if(!o.count) return true;
@@ -90,6 +98,37 @@ public:
         if(XPLMGetDestinationFMSEntry()!=1){programmed_=false;director_=4;return false;}
         return true;
     }
+    // Targets are real writable selector values, never fabricated PFD mode or servo status.
+    bool sync_mcp(const LiveFrame::Operations& o) {
+        if(!o.mcp) return true;
+        if(!mcp_ready_) return false;
+        if(o.knots<100) {mcp_status_=0; return true;} // transfer/setup has no guidance yet
+        const double truth=XPLMGetDataf(true_heading_), magnetic=XPLMGetDataf(mag_heading_);
+        if(!std::isfinite(truth) || !std::isfinite(magnetic)) return false;
+        const float heading=float(std::fmod(o.heading_true+std::remainder(magnetic-truth,360.)+360.,360.));
+        const auto write=[](XPLMDataRef ref,float target,float tolerance,bool angle=false){
+            const auto diff=[&](float actual){return angle?std::abs(std::remainder(actual-target,360.f)):std::abs(actual-target);};
+            if(!std::isfinite(XPLMGetDataf(ref)) || diff(XPLMGetDataf(ref))>tolerance) XPLMSetDataf(ref,target);
+            const float actual=XPLMGetDataf(ref);
+            return std::isfinite(actual) && diff(actual)<=tolerance;
+        };
+        mcp_status_=(write(speed_,float(o.knots),1.f)?1:0) |
+            (write(dial_,float(o.selected),50.f)?2:0) |
+            (write(hdg_,heading,1.f,true)?4:0) |
+            (write(vsi_,float(o.vertical_fpm),50.f)?8:0);
+        // Do not steal active-leg authority from the native autopilot.
+        if(programmed_ && !coupled() && !o.engage && o.index>0 && o.index<loaded_) {
+            if(!matches(o.index)) return false;
+            if(XPLMGetDestinationFMSEntry()!=o.index) {
+                XPLMSetDestinationFMSEntry(o.index);
+                XPLMSetDisplayedFMSEntry(o.index);
+            }
+            if(XPLMGetDestinationFMSEntry()!=o.index) return false;
+        }
+        // A selector can be inhibited by native avionics in a captured mode;
+        // report actual readback rather than claiming success or interrupting safe feedback.
+        return true;
+    }
     bool confirmed() const { return programmed_; }
     int vertical() const {
         if(!ready_)return 0;
@@ -107,7 +146,7 @@ public:
             (throttle?4:0);
     }
     void forget() {
-        programmed_=false;loaded_=director_=reason_=audit_=0;
+        programmed_=false;loaded_=director_=reason_=audit_=mcp_status_=0;
     }
     void disconnect(bool failed) {
         if(!coupled())return;
@@ -161,13 +200,18 @@ public:
     }
     std::string telemetry(bool active,bool zibo,bool throttle) const {
         int leg=active && programmed_ ? XPLMGetDestinationFMSEntry():-1;
+        const auto field=[](const char* key,XPLMDataRef ref){const float v=XPLMGetDataf(ref); return std::isfinite(v)?std::string("|")+key+"="+std::to_string(v):std::string{};};
         return "|routeFeatures="+std::to_string((zibo?0:1+(ready_?2:0))+(tug_?4:0))+
             "|routeLoaded="+std::to_string(active?loaded_:0)+
             "|routeDirector="+std::to_string(active?director_:0)+
             "|routeNavBits="+std::to_string(active?bits(throttle):0)+
             "|routeVertical="+std::to_string(active?vertical():0)+
             "|routeRelease="+std::to_string(active?reason_:0)+
-            "|routeLeg="+std::to_string(leg>=0 && leg<loaded_?leg+1:0);
+            "|routeLeg="+std::to_string(leg>=0 && leg<loaded_?leg+1:0)+
+            "|routeMcpReady="+std::to_string(!zibo && mcp_ready_?1:0)+
+            "|routeMcpStatus="+std::to_string(active && !zibo ? mcp_status_:0)+
+            (!zibo && mcp_ready_ ? field("routeMcpSpeed",speed_)+field("routeMcpAltitude",dial_)+
+              field("routeMcpHeading",hdg_)+field("routeMcpVertical",vsi_) : "");
     }
 };
 }
