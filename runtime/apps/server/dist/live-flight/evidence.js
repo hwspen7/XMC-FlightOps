@@ -69,7 +69,7 @@ class FlightAudit {
         this.coupledIdentifier.observe(t);
         const quality=r.flightQuality;
         const clock=t.routeSimTimeSec, air=!p.actual.ground;
-        if(clock!=null && Number.isFinite(clock) && air && p.recovery?.includes('Observed rapid wind / airspeed loss')){
+        if(clock!=null && Number.isFinite(clock) && air && (p.recovery?.includes('Observed rapid wind / airspeed loss')||p.recovery?.includes('Observed abnormal approach descent'))){
           const measured=(v)=>v!=null&&Number.isFinite(v)?v:null;
           const agl=measured(t.aglFeet),ias=measured(t.indicatedAirspeedKnots),climb=measured(t.verticalSpeedFpm);
           if(p.stage==='Go-around'&&!quality.disturbanceRecovery)quality.disturbanceRecovery={triggerClock:clock,triggerAglFt:agl,minAglFt:agl,minIasKt:ias,maxClimbFpm:climb,positiveClimbSeconds:0,continuousSeconds:0,continuityBreaks:0,rejoined:false};
