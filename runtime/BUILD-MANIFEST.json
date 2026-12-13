@@ -270,9 +270,9 @@
     },
     {
       "path": "plugin/64/win.xpl",
-      "bytes": 186880,
-      "crc32": "606ff7f2",
-      "sha256": "4f76f158af4a2940ad45e64c73467c50bb31949bd66f1fa453d7fe9fd7aea54a"
+      "bytes": 187392,
+      "crc32": "1ffc71aa",
+      "sha256": "8ef89b14cab3da8fa5fce4943b6b77633c8d752a59f9fd236d73144970509a7d"
     },
     {
       "path": "scripts/install-live-flight.cjs",
@@ -285,7 +285,7 @@
       "crc32": "33b60667"
     }
   ],
-  "nativeSourceCommit": "da738eec96ed1e970a5b79c28374854a01eddb4f",
+  "nativeSourceCommit": "dd12f896bc0c874e7c93fae4fecea18ea6e0a87b",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
   "serverUpdate": "Bounded stationary recovery and moving observe-only mode; native link and flight diagnostics; legacy ZIP unchanged."
 }
