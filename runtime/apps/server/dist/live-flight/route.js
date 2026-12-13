@@ -82,7 +82,7 @@ class FlightRoute {
     total;
     index = 0;
     distance = 0;
-    constructor(path, plan) {
+    constructor(path, plan, airborneStart = false) {
         this.plan = plan;
         const { first, last, departure, arrival } = plan;
         const a = path[first - 1], b = path[last + 1];
@@ -103,7 +103,7 @@ class FlightRoute {
                 continue;
             fixes.push(p);
         }
-        this.points = [
+        this.points = airborneStart ? path : [
             {
                 ...a,
                 ...station(departure, 0),
@@ -221,6 +221,7 @@ class RoutePilot {
     plan;
     managed;
     path;
+    redirected = false;
     inputs = (0, exports.initialInputs)();
     progress;
     elapsed = 0;
@@ -308,6 +309,19 @@ class RoutePilot {
         this.plan = plan;
         this.managed = managed;
         this.path = new FlightRoute(path, plan);
+    }
+    redirect(arrival, points) {
+        if (!this.airborne || this.final || this.circuit || this.touchdown || this.managed || points.length < 4)
+            throw Error('Recovery route unavailable in the current control state.');
+        const plan = { ...this.plan, arrival, first: 1, last: points.length - 2 };
+        const next = new FlightRoute(points, plan, true);
+        if (!Number.isFinite(next.total) || next.total < 12000)
+            throw Error('Invalid recovery geometry.');
+        plan.distanceM = next.total;
+        this.plan = plan;
+        this.path = next;
+        this.redirected = true;
+        this.lastDistance = this.noProgress = this.rejoin = 0;
     }
     get finished() {
         return this.stopped >= 2;
@@ -578,7 +592,7 @@ class RoutePilot {
             if (wheels?.nose && (wheels.left || wheels.right))
                 this.noseContactLatched = true;
         }
-        const initial = this.airborne && !this.final && s < 6000 && agl < 460;
+        const initial = !this.redirected && this.airborne && !this.final && s < 6000 && agl < 460;
         const look = clamp(gs * (this.final ? 6 : 12), 300, 4000);
         const ahead = route.sample(s + look), behind = route.sample(s - look * 0.45);
         const pathCourse = delta(behind, ahead).course;
@@ -866,7 +880,7 @@ class RoutePilot {
             propulsion: glide ? 'Unpowered glide' : direction > 0 ? 'Left engine out' : direction < 0 ? 'Right engine out' : 'Normal',
             attempts: this.circuit ? 1 : 0,
             circuitLeg: this.circuit || undefined,
-            approachChecks: checks.length ? checks : undefined,
+            approachChecks: this.final && !this.touchdown ? checks : undefined,
             recovery: this.reason || undefined,
             maxThrust: this.availableThrust ? this.availableThrust / 1000 : undefined,
             response: this.response,

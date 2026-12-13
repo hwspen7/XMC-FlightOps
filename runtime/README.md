@@ -13,4 +13,4 @@ Node.js 24 or newer and network access to the npm registry are required for inst
 
 ## Simulator scenarios
 
-Open **Historical Flight**. For [scheduled failures and accident reconstruction](Live-Flight.md#failure-scenarios-and-accident-reconstruction), install this plugin even if the previous build also reported protocol 7. The server checks failure selector availability separately. Leave the simulator supervised and confirm release and pause after stopping. In-simulator acceptance remains pending.
+Open **Historical Flight**. For [scheduled failures and accident reconstruction](Live-Flight.md#failure-scenarios-and-accident-reconstruction), install this plugin even if the previous build also reported protocol 7. The plugin checks 409 candidate selectors. Open **Physics flight → Scheduled failures** to inspect available channels, load one of 12 editable scenarios or export the availability CSV. Automatic rerouting is opt-in. Leave the simulator supervised and confirm release and pause after stopping. In-simulator acceptance remains pending.

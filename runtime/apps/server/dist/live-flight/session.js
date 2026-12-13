@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.LiveSession = void 0;
+const recovery_1 = require("./recovery");
 const case_route_1 = require("./case-route");
 const incidents_1 = require("./incidents");
 const evidence_1 = require("./evidence");
@@ -256,6 +257,8 @@ class LiveSession {
                 return 'Selected case does not match the synthetic route.';
             if (leg.info.scenarioId)
                 scenario.report.syntheticRoute = true;
+            if (scenario.report.automaticDiversion && (fms || weather))
+                return 'Automatic diversion requires simulator weather and an unloaded route FMS option.';
         }
         const pilot = new route_1.RoutePilot(leg.points, plan, native);
         if (pilot.path.points.length < 4)
@@ -276,7 +279,7 @@ class LiveSession {
         run.route = {
             pilot: execution,
             audit: new evidence_1.FlightAudit(execution, callsign, run.started),
-            scenario,
+            scenario, recovery: scenario ? new recovery_1.RecoveryMonitor() : undefined,
             command: { incident: scenario?.command, start, initialize, inputs: (0, route_1.initialInputs)(), ops, historicalClock },
         };
         if (scenario)
@@ -571,7 +574,12 @@ class LiveSession {
                             run.lastSimTime = clock;
                             diag.simulatedSeconds = (diag.simulatedSeconds ?? 0) + dt;
                             target = pilot.update(sim.telemetry, dt);
-                            run.route.scenario?.step(sim.telemetry, pilot.progress, clock);
+                            if (run.route.scenario) {
+                                const { scenario, recovery, audit } = run.route;
+                                scenario.step(sim.telemetry, pilot.progress, clock);
+                                recovery?.update(sim.telemetry, pilot.progress, scenario.report, pilot.flight);
+                                audit.report.arrival = pilot.flight.plan.arrival.name;
+                            }
                             run.lastStamp = stamp;
                             run.lastApplied = issued;
                             run.lastFeedback = now;

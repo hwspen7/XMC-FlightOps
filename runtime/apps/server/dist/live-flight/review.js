@@ -5,6 +5,7 @@ exports.route = route;
 exports.landing = landing;
 exports.runwayAt = runwayAt;
 exports.namedRunway = namedRunway;
+exports.nearbyRunways = nearbyRunways;
 const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
 const node_zlib_1 = require("node:zlib");
@@ -271,5 +272,29 @@ function namedRunway(icao, id) {
             return result;
     }
     throw Error('Scenario runway unavailable in airport reference.');
+}
+// Spatial prefilter for simulated diversions. Reuse the archive's indexed runway
+// thresholds, respecting displaced lengths. The dataset has no dispatch status.
+function nearbyRunways(pos, km) {
+    const found = [];
+    const h = Math.ceil(km / 111) + 1, w = Math.min(179, Math.ceil(h / Math.max(.02, Math.cos(pos.lat * rad))) + 1);
+    for (let i = -h; i <= h; i++)
+        for (let j = -w; j <= w; j++) {
+            for (const a of grid.get(cell(pos.lat + i, pos.lon + j)) ?? []) {
+                if (Math.hypot(...xy(pos.lat, pos.lon, a[3], a[4])) > km * 1000)
+                    continue;
+                for (const [id, lat, lon, x, y, elev, disp, width] of a[6]) {
+                    const elevation = elev ?? a[5];
+                    if (elevation == null || width == null || !id || !a[0])
+                        continue;
+                    const [east, north] = xy(lat, lon, x, y), len = Math.hypot(east, north), off = disp * .3048;
+                    if (len - off < 1800 || width * .3048 < 29)
+                        continue;
+                    found.push({ name: a[0] + ' ' + id, lat: lat + (x - lat) * off / len, lon: (0, trajectory_1.shortest)(lon + (0, trajectory_1.shortest)(y - lon) * off / len),
+                        elevation: elevation * .3048, course: (0, trajectory_1.wrap)(Math.atan2(east, north) / rad), length: len - off, width: width * .3048 });
+                }
+            }
+        }
+    return found;
 }
 //# sourceMappingURL=review.js.map

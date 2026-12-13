@@ -4,6 +4,7 @@ exports.boundedJson = boundedJson;
 exports.decode = decode;
 exports.loadHistory = loadHistory;
 exports.parseTrace = parseTrace;
+const recorder_1 = require("./recorder");
 const route_1 = require("./route");
 const review_1 = require("./review");
 const systems_1 = require("./systems");
@@ -45,6 +46,12 @@ async function loadHistory(request, save) {
     if (typeof request.file === 'string') {
         if (request.file.length > (limit * 4) / 3 + 4)
             throw new Error('Choose a trace smaller than 8 MiB.');
+        if (request.recorder !== undefined) {
+            const content = Buffer.from(request.file, 'base64');
+            if (content.length > limit)
+                throw Error('Recording exceeds 8 MiB.');
+            return [(0, recorder_1.readRecorder)(content.toString('utf8'), request.day, request.recorder)];
+        }
         const raw = decode(Buffer.from(request.file, 'base64'));
         const legs = parseTrace(raw);
         save?.(raw, legs);

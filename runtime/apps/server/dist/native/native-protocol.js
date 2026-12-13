@@ -11,6 +11,7 @@ exports.encodeNativeThrottle = encodeNativeThrottle;
 exports.encodeNativeAction = encodeNativeAction;
 exports.encodeNativePedal = encodeNativePedal;
 exports.encodeRoute = encodeRoute;
+const shared_1 = require("@xplane/shared");
 // Wire metrics are distinct from flight model DataRefs. Unknown keys still fail closed.
 exports.NATIVE_METRIC_FIELDS = {
     nativeLoopHz: 'loopHz',
@@ -27,7 +28,7 @@ for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrus
         channels.push(`${key}${i}`);
 }
 exports.NATIVE_FIELDS = [
-    ...channels, 'incidentAvailable', 'incidentApplied', 'incidentDirty', 'routeTrimReady', 'routeTrimState', 'routeTrimWrites', 'routeEnvironmentReady', 'routeEnvironmentSet', 'routeSceneryStatus', 'routeMcpReady', 'routeMcpStatus', 'routeMcpSpeed', 'routeMcpAltitude', 'routeMcpHeading', 'routeMcpVertical', 'routeClockReady', 'routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet', 'routeSimTimeSec', 'routeHold', 'routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands', 'routeFault', 'routeChecks', 'routeVertical', 'routeRelease', 'routeClearance', 'routeFeatures', 'routeLoaded', 'routeDirector', 'routeNavBits', 'routeLeg', 'routeActive', 'routeCapability', 'groundTrackTrue', 'systemsCapability', 'systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
+    ...channels, 'incidentCatalog', 'incidentAvailable', 'incidentApplied', 'incidentDirty', 'routeTrimReady', 'routeTrimState', 'routeTrimWrites', 'routeEnvironmentReady', 'routeEnvironmentSet', 'routeSceneryStatus', 'routeMcpReady', 'routeMcpStatus', 'routeMcpSpeed', 'routeMcpAltitude', 'routeMcpHeading', 'routeMcpVertical', 'routeClockReady', 'routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet', 'routeSimTimeSec', 'routeHold', 'routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands', 'routeFault', 'routeChecks', 'routeVertical', 'routeRelease', 'routeClearance', 'routeFeatures', 'routeLoaded', 'routeDirector', 'routeNavBits', 'routeLeg', 'routeActive', 'routeCapability', 'groundTrackTrue', 'systemsCapability', 'systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
     'engineCount', 'gearRetractable', 'gearSkids', 'airDensity', 'ambientPa', 'windVerticalMs', 'simRate', 'liftN', 'dragN', 'sideN', 'navLateralValid', 'navVerticalValid', 'navAidType', 'localVx', 'localAx', 'localVy', 'localAy', 'localVz', 'localAz', 'rollMomentNm', 'pitchMomentNm', 'yawMomentNm',
     'nativeSampleTimeUs', 'nativeSampleSequence', 'windSpeedKnots', 'windFromTrueDegrees', 'nativePathIssuedMs',
     'engineRunningLeft', 'engineRunningRight', 'selectedHeadingDegrees', 'selectedVerticalSpeedFpm', 'flightDirectorMode', 'autopilotHeadingMode', 'autopilotAltitudeMode', 'autopilotNavMode', 'autopilotApproachMode', 'navDeviationDots', 'glideslopeDeviationDots', 'electricalBusVolts', 'batteryVolts', 'generatorLeftOn', 'generatorRightOn', 'hydraulicPressure1Raw', 'hydraulicPressure2Raw', 'hydraulicFluid1Ratio', 'cabinAltitudeFeet', 'cabinDifferentialPsi', 'cabinVerticalSpeedFpm', 'pitotHeatOn', 'wingAntiIceOn', 'wingIceRatio', 'nativeRiskScore', 'nativeFlightPhase', 'nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk', 'nativeAlertFlags', 'nativeEventCount', 'nativeAnalysisSamples', 'nativeIasTrendKtMin', 'nativeAltitudeTrendFpm', 'nativeBankRmsDegrees',
@@ -118,6 +119,12 @@ function parseNativeTelemetry(packet, token, onReject) {
             seenMetrics.add(key);
             continue;
         }
+        if (key === 'incidentCatalog') {
+            if (values.incidentCatalog != null || !/^[0-9a-f]{12,512}$/.test(value))
+                return reject('invalid-field:' + key);
+            values.incidentCatalog = value.startsWith(shared_1.failureDigest) && value.length === shared_1.failureDigest.length + shared_1.catalogDigits ? value : '';
+            continue;
+        }
         if (key === 'aircraftIcao') {
             if (Object.prototype.hasOwnProperty.call(values, key) || !/^[A-Za-z0-9-]{2,8}$/.test(value))
                 return reject('invalid-field:' + key);
@@ -145,7 +152,7 @@ function parseNativeTelemetry(packet, token, onReject) {
             if (!Number.isInteger(parsed) || parsed < 0 || parsed > max)
                 return reject('invalid-field:' + key);
         }
-        if (key.startsWith('incident') && (!Number.isInteger(parsed) || parsed < 0 || parsed > 63))
+        if (key.startsWith('incident') && (!Number.isInteger(parsed) || parsed < 0 || parsed > (key === 'incidentAvailable' ? 63 : 2 ** shared_1.maxEvents - 1)))
             return reject('invalid-field:' + key);
         if (key === 'routeTrimReady' && ![0, 1].includes(parsed))
             return reject('invalid-field:' + key);
@@ -203,6 +210,8 @@ function parseNativeTelemetry(packet, token, onReject) {
             return reject('invalid-field:' + key);
         values[key] = parsed;
     }
+    if (!values.incidentCatalog && ((values.incidentApplied ?? 0) > 63 || (values.incidentDirty ?? 0) > 63))
+        return reject('invalid-field:incidentCatalog');
     if (fields[2] === 'armed=1' && armError !== null && armError !== 'none')
         return reject('inconsistent-arm-state');
     const pauseCount = Object.keys(pauseFields).length;
@@ -276,8 +285,10 @@ function encodeRoute(token, session, at, command, weather) {
     }
     if (weather)
         fields.push(...[weather.qnh, weather.seaC, weather.cloud, weather.rain, ...weather.winds.flatMap(w => [w.speed, w.direction])].map(v => v.toFixed(5)));
-    if (command.incident)
-        fields.push('INC', command.incident.allowed, command.incident.mask);
+    if (command.incident) {
+        const { slots, allowed, mask } = command.incident;
+        fields.push(slots ? 'INC:' + shared_1.failureDigest + ':' + slots.join(',') : 'INC', allowed, mask);
+    }
     return Buffer.from(fields.join('|'), 'ascii');
 }
 //# sourceMappingURL=native-protocol.js.map
