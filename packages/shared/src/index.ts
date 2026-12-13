@@ -483,6 +483,7 @@ export interface CoupledFit {
  status:'insufficient'|'ill-conditioned'|'rejected'|'observed-fit';
  trainSamples:number;validationSamples:number;trainSeconds:number;validationSeconds:number;
  minPivot?:number;validation?:{axis:string;rmse:number;r2:number|null}[];coefficients?:number[][];
+ reference?:number[]; predictorMin?:number[]; predictorMax?:number[];
  nonlinear?:CoupledFit & {predictors:string[]};preferred?:'linear'|'nonlinear'|'unverified';
 }
 export interface CoupledResponse {

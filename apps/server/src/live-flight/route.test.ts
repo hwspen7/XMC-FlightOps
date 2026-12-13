@@ -297,6 +297,7 @@ describe('Physics flight', () => {
   const m=nonlinearFixture(CoupledIdentifier).regimes['clean/180-250/60-72t'];
   expect(m.nonlinear?.status).toBe('observed-fit');expect(m.preferred).toBe('nonlinear');
   expect(m.nonlinear?.coefficients?.[0].length).toBe(15);
+  expect(m.nonlinear?.reference).toHaveLength(15);expect(m.nonlinear?.predictorMin).toHaveLength(15);expect(m.nonlinear?.predictorMax).toHaveLength(15);
  });
  it('keeps arrival exit brake commands continuous and inhibits simultaneous taxi thrust',()=>{
   const s={decel:0,brake:0,throttle:0};

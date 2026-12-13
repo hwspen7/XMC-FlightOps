@@ -1,15 +1,16 @@
 import type { FlightTelemetry, CoupledResponse, CoupledFit } from '@xplane/shared';
-type Stats={n:number;seconds:number;gram:number[][];rhs:number[][];yy:number[]};
+type Stats={n:number;seconds:number;gram:number[][];rhs:number[][];yy:number[];min:number[];max:number[]};
 type Pair={train:Stats;test:Stats;nonlinearTrain:Stats;nonlinearTest:Stats};
 type Sample={clock:number;regime:string;ias:number;mass:number;flap:number;trim:number;gear:number[];state:number[];control:number[];attitude:number[]};
 const O=6;
 const predictors=['bias','u/50','v/10','w/10','p/10','q/10','r/10','elevator','aileron','rudder','throttle','pitch/10','bank/10'];
 const nonlinearPredictors=[...predictors,'aileron*rudder','elevator*throttle'];
 const outputs=['u_dot','v_dot','w_dot','p_dot','q_dot','r_dot'];
-const stats=(N=13):Stats=>({n:0,seconds:0,gram:Array.from({length:N},()=>Array(N).fill(0)),rhs:Array.from({length:O},()=>Array(N).fill(0)),yy:Array(O).fill(0)});
+const stats=(N=13):Stats=>({n:0,seconds:0,gram:Array.from({length:N},()=>Array(N).fill(0)),rhs:Array.from({length:O},()=>Array(N).fill(0)),yy:Array(O).fill(0),min:Array(N).fill(Infinity),max:Array(N).fill(-Infinity)});
 function add(s:Stats,x:number[],y:number[],dt:number){
  const N=x.length;
  s.n++;s.seconds+=dt;
+ for(let i=0;i<N;i++){s.min[i]=Math.min(s.min[i],x[i]);s.max[i]=Math.max(s.max[i],x[i]);}
  for(let i=0;i<N;i++)for(let j=0;j<N;j++)s.gram[i][j]+=dt*x[i]*x[j];
  for(let k=0;k<O;k++){s.yy[k]+=dt*y[k]*y[k];for(let i=0;i<N;i++)s.rhs[k][i]+=dt*x[i]*y[k];}
 }
@@ -54,7 +55,7 @@ function fit(pair:{train:Stats;test:Stats}):CoupledFit{
  result.validation=matrix.map((b,k)=>{const mean=Array(N).fill(0);mean[0]=a.rhs[k][0]/a.seconds;
  const baseline=error(v,mean,k),e=error(v,b,k);return {axis:outputs[k],rmse:Math.sqrt(e/v.seconds),r2:baseline/v.seconds>1e-4?1-e/baseline:null};});
  if(result.validation.some(s=>s.r2==null||!Number.isFinite(s.r2)||s.r2<.45||!Number.isFinite(s.rmse))||matrix.some(b=>b.some(x=>!Number.isFinite(x)||Math.abs(x)>500))){result.status='rejected';return result;}
- result.status='observed-fit';result.coefficients=matrix;return result;
+ result.status='observed-fit';result.coefficients=matrix;result.reference=a.gram[0].map(x=>x/a.seconds);result.predictorMin=[...a.min];result.predictorMax=[...a.max];return result;
 }
 export class CoupledIdentifier{
  private previous?:Sample;
