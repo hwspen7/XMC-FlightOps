@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.RouteExecution = void 0;
 exports.buildFms = buildFms;
 const route_1 = require("./route");
+const {exitControl}=require("./guidance-shaping");
 const surface_1 = require("./surface");
 const trajectory_1 = require("./trajectory");
 // Split the most poorly represented segment first. Include vertical error so
@@ -60,6 +61,7 @@ class RouteExecution {
     chosenExit;
     exitChange;
     exitTime = 0;
+    exitControlState={decel:0,brake:0,throttle:0};
     exitUnavailable = false;
     hadAP = false;
     inbound = false;
@@ -287,7 +289,7 @@ class RouteExecution {
                                     ? 'Requesting native AP'
                                     : 'Feedback control';
         }
-        if (p.stage==='Landing bounce') {this.finished=false;return target;}
+        if (p.stage==='Landing bounce') {this.exitControlState={decel:0,brake:0,throttle:0};this.finished=false;return target;}
         if (this.surface?.inbound && p.stage === 'Rollout') {
             const a = f.plan.arrival, speed = p.actual.speedMps;
             const station = (0, route_1.offset)(a, p.actual, a.course).along;
@@ -320,15 +322,9 @@ class RouteExecution {
         if (speed<0.35) throw Error('No reachable verified runway exit. Aircraft stopped; arrival taxi incomplete.');
         return target;
       }
-            if (speed < 7) {
-                this.inputs.spoiler = 0;
-                this.inputs.brakes = clip((speed - 4) * 0.3, 0, 1);
-                this.inputs.throttle = clip((4 - speed) * 0.06, 0, 0.2);
-            }
-            else {
-                this.inputs.brakes = clip((speed * speed - 16) / (9 * Math.max(20, gap - 60)), 0.12, 1);
-            }
-            this.progress.inputs = { ...this.inputs };
+            const command=exitControl(this.exitControlState,speed,gap,a.length-station,dt,p.actual.ground);
+          this.inputs.brakes=command.brake;this.inputs.throttle=command.throttle;this.inputs.spoiler=command.spoiler;
+          this.progress.inputs = { ...this.inputs };
             this.progress.stage = 'Rollout · taxi exit';
             if (gap >= -5 && gap < 8 && speed <= 5) {
                 this.inbound = true;

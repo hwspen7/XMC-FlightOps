@@ -242,3 +242,10 @@ test('shaped state bounds and flap deployment interlock',()=>{
  assert.equal(flapExtensionAllowed(5,7,.625,164,235),5);
  assert.equal(flapExtensionAllowed(5,7,.625,160,235),7);
 });
+
+test('arrival exit closed-loop brake and thrust exclusion',()=>{
+ const {exitControl}=require('../runtime/apps/server/dist/live-flight/guidance-shaping.js'),s={decel:0,brake:0,throttle:0};
+ assert.ok(exitControl(s,45,900,1800,.1,true).brake<=.085001);
+ assert.equal(exitControl(s,45,100,500,.1,true).brake,1);
+ assert.deepEqual(exitControl(s,45,100,500,.1,false),{brake:0,throttle:0,spoiler:0});
+});

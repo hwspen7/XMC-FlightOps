@@ -12,7 +12,7 @@ import { RouteExecution, buildFms } from './execution';
 import { groundPlan, SurfaceDriver } from './surface';
 import { FlightAudit } from './evidence';
 import { gearContact } from './gear-evidence';
-import { energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed } from './guidance-shaping';
+import { energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, exitControl } from './guidance-shaping';
 
 const runway = { lat: 0, lon: 0, course: 90, length: 3500, width: 50, elevation: 0, name: 'A' };
 const plan = {
@@ -194,6 +194,16 @@ function coupledFixture(CoupledIdentifier:typeof import('./coupled-identificatio
  return id.report();
 }
 describe('Physics flight', () => {
+ it('keeps arrival exit brake commands continuous and inhibits simultaneous taxi thrust',()=>{
+  const s={decel:0,brake:0,throttle:0};
+  for(let i=0;i<20;i++){
+   const before=s.brake,c=exitControl(s,45-i*.3,900-i*4,1800,.1,true);
+   expect(c.brake-before).toBeLessThanOrEqual(.085001);expect(c.throttle).toBe(0);
+  }
+  const old=s.brake;expect(exitControl(s,35,800,1600,0,true).brake).toBe(old);
+  expect(exitControl(s,45,100,500,.1,true).brake).toBe(1);
+  expect(exitControl(s,45,100,500,.1,false)).toEqual({brake:0,throttle:0,spoiler:0});
+ });
  it('prevents target state windup and enforces actual deployment before further flap extension',()=>{
   const state={value:25,rate:10};
   expect(boundTarget(state,-3,3)).toBe(3);expect(state).toEqual({value:3,rate:0});

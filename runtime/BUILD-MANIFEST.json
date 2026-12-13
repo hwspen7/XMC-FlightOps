@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 46124,
-      "crc32": "30a841b0"
+      "bytes": 46470,
+      "crc32": "8856b99d"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -95,8 +95,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
-      "bytes": 16457,
-      "crc32": "77067dd2"
+      "bytes": 16471,
+      "crc32": "e301014a"
     },
     {
       "path": "apps/server/dist/live-flight/flight-provider.js",
@@ -246,8 +246,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/guidance-shaping.js",
-      "bytes": 6858,
-      "crc32": "acc40732"
+      "bytes": 7914,
+      "crc32": "d1eeefbf"
     },
     {
       "path": "apps/server/dist/live-flight/gear-evidence.js",
@@ -330,7 +330,7 @@
   ],
   "nativeSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 7 bounded protection state, confirmed flap extension and recovery spoiler inhibition.",
+  "serverUpdate": "Protocol 7 bounded protection and continuous measured arrival-exit braking.",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "webSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f"

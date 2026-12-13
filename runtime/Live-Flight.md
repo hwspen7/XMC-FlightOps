@@ -220,3 +220,5 @@ Final approach now monitors sustained observed headwind and IAS loss using simul
 ### Protection state consistency
 
 Bank and protected vertical targets now constrain the internal shaped state and cancel outward rate at a hard limit. Further flap extension is inhibited until previous deployment is read back and the next modeled detent's margin is satisfied. Airborne spoiler demand is inhibited in low-energy and missed-approach conditions; contact latches reset on a new approach. These are simulator-only engineering interlocks, not certified aircraft protection laws.
+
+Arrival taxi exit braking now uses a separate continuous measured-deceleration controller with runway and exit distance bounds, no concurrent commanded taxi thrust and braking, and reset on airborne bounce. The no-reachable-exit stop behavior is retained. No runway friction or reverse-thrust performance claim is inferred from this controller.

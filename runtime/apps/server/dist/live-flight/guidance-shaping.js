@@ -127,3 +127,19 @@ function flapExtensionAllowed(previous,demand,actual,ias,vfe){
  return ias<=Math.min(limit,advisory)-3?demand:previous;
 }
 exports.boundTarget=boundTarget;exports.flapExtensionAllowed=flapExtensionAllowed;
+
+function exitControl(s,speed,gap,runwayRemaining,dt,ground){
+ if(!ground){s.speed=undefined;s.decel=0;s.brake=0;s.throttle=0;return {brake:0,throttle:0,spoiler:0};}
+ if(dt<=0||dt>.2)return {brake:s.brake,throttle:s.throttle,spoiler:speed>=7?1:0};
+ if(s.speed!==undefined)s.decel+=dt/(.7+dt)*(Math.max(-2,Math.min(8,(s.speed-speed)/dt))-s.decel);
+ s.speed=speed;
+ const reserve=Math.max(1,Math.min(gap-60,runwayRemaining-180));
+ const required=Math.max(0,(speed*speed-16)/(2*reserve));
+ const goal=Math.min(4.5,Math.max(0,required+.25));
+ const demand=speed>=7?Math.max(.12,Math.min(1,goal/4.5+.1*(goal-s.decel))):Math.max(0,Math.min(1,(speed-4)*.3));
+ s.brake=required>=4?1:Math.max(0,Math.min(1,s.brake+Math.max(-.65*dt,Math.min(.85*dt,demand-s.brake))));
+ const power=speed<7&&s.brake<.05&&gap>0?Math.max(0,Math.min(.2,(4-speed)*.06)):0;
+ s.throttle=s.brake>=.05?0:Math.max(0,Math.min(.2,s.throttle+Math.max(-.4*dt,Math.min(.2*dt,power-s.throttle))));
+ return {brake:s.brake,throttle:s.throttle,spoiler:speed>=7?1:0};
+}
+exports.exitControl=exitControl;
