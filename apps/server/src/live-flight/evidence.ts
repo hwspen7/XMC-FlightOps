@@ -1,5 +1,6 @@
 import { screenResponse } from './gain-screening';
 import { ControlReadbackAudit } from './control-readback';
+import { HandlingAudit } from './handling-audit';
 import { CoupledIdentifier } from './coupled-identification';
 import { qualifyLanding } from './landing-qualification';
 import { ResponseIdentifier } from './response-identification';
@@ -18,6 +19,7 @@ export class FlightAudit {
   private disturbanceClock?:number;
   private readonly responseIdentifier=new ResponseIdentifier();
   private readonly controlReadback=new ControlReadbackAudit();
+  private readonly handling=new HandlingAudit();
   private readonly coupledIdentifier=new CoupledIdentifier();
   private qualityPrev: { clock:number; stage:string; rates:number[]; g:number|null; axes:number[]; air:boolean; sink:number|null } | undefined;
   private contactClock?:number;
@@ -71,6 +73,7 @@ export class FlightAudit {
     this.responseIdentifier.observe(t);
     this.coupledIdentifier.observe(t);
     const quality=r.flightQuality!;
+    this.handling.observe(t,p);
     this.controlReadback.observe(t);
     quality.controlReadback=this.controlReadback.report;
     const clock=t.routeSimTimeSec, air=!p.actual.ground;
@@ -254,6 +257,7 @@ export class FlightAudit {
       quality.responseIdentification=this.responseIdentifier.report();
       quality.responseIdentification.coupled=this.coupledIdentifier.report();
       quality.responseIdentification.gainScreening=screenResponse(quality.responseIdentification);
+      quality.handling=this.handling.finish(r.completed);
       quality.landingQualification=qualifyLanding(quality,r.completed);
       if(!quality.touchdown)quality.warnings.push('No continuous touchdown quality bracket');
       if(quality.touchdown && Math.abs(quality.touchdown.sinkFpm)>360)quality.warnings.push('Touchdown sink exceeded project target (360 fpm)');

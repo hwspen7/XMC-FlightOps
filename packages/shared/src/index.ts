@@ -507,7 +507,13 @@ export interface AirDataState {
   armed:boolean; selectedKt:number|null; isolated:string[]; unavailable:string[];
   readings:Record<string,number|null>; physicsReferenceKt:number|null;
 }
+export interface HandlingEvidence {
+  samples:number; continuousSeconds:number; continuityBreaks:number; invalidSamples:number;
+  phases:Record<string,{samples:number;seconds:number;maxRate:number;maxAcceleration:number;maxAttitudeStep:number;maxCommandSlew:number;maxJerk:number;transitions:number;violations:string[]}>;
+  verdict:LandingQualification;
+}
 export interface FlightQuality {
+  handling?:HandlingEvidence;
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
   landingControlRevision?:'flare-response-2';
