@@ -36,11 +36,12 @@ function review(r){
  return {session:r?.session,model:r?.playerModel??null,status:failures.length?'FAIL':missing.length?'UNVERIFIED':'PASS',failures,missing,wind,source:'Supplied flight report; origin not independently authenticated'};
 }
 function suite(reports){
- const seen=new Set();
- const results=reports.map(r=>{const x=review(r);if(seen.has(x.session)){x.missing.push('Duplicate session');if(x.status==='PASS')x.status='UNVERIFIED';}seen.add(x.session);return x;}),eligible=results.filter(x=>x.status==='PASS'),models=[...new Set(eligible.map(x=>x.model))];
+ const counts=new Map();
+ for(const r of reports)counts.set(r?.session,(counts.get(r?.session)??0)+1);
+ const results=reports.map(r=>{const x=review(r);if(counts.get(x.session)>1){x.missing.push('Duplicate session');if(x.status==='PASS')x.status='UNVERIFIED';}return x;}),eligible=results.filter(x=>x.status==='PASS'),models=[...new Set(eligible.map(x=>x.model))];
  const required=['calm','crosswind-positive','crosswind-negative','headwind','tailwind'];
  const modelCoverage=models.map(model=>{const group=eligible.filter(x=>x.model===model);const covered=[...new Set(group.flatMap(x=>x.wind))];return {model,covered,missing:required.filter(x=>!covered.includes(x)),sessions:new Set(group.map(x=>x.session)).size};});
- return {status:results.some(x=>x.status==='FAIL')?'FAIL':modelCoverage.some(x=>x.missing.length===0&&x.sessions>=5)?'PASS':'UNVERIFIED',results,modelCoverage,scope:'Normal landing evidence matrix only. No nonlinear model, windshear escape, gain deployment or certification verdict.'};
+ return {status:results.some(x=>x.status==='FAIL')?'FAIL':results.length>=5&&results.every(x=>x.status==='PASS')&&models.length===1&&modelCoverage.some(x=>x.missing.length===0&&x.sessions>=5)?'PASS':'UNVERIFIED',results,modelCoverage,scope:'Normal landing evidence matrix only. No nonlinear model, windshear escape, gain deployment or certification verdict.'};
 }
 module.exports={review,suite};
 if(require.main===module){
