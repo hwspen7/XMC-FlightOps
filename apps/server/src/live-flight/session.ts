@@ -1,4 +1,5 @@
 import { FlightAudit, stopped, saveEvidence } from './evidence';
+import { feedbackIssue, startupMayWait } from './feedback';
 import { playerProfile, type FlightEvidence } from '@xplane/shared';
 import { onlineSearch, onlineTrack, type ProviderResult } from './flight-provider';
 import { RoutePilot, onRunway, initialInputs, measured, FlightRoute, delta } from './route';
@@ -446,33 +447,34 @@ export class LiveSession {
       target = pilot.flight.path.sample(0);
       if (plugin?.session === run.session && plugin.state === 'tracking') {
         const issued = sim.telemetry.nativePathIssuedMs;
-        if (
-          sim.telemetry.routeActive !== 1 ||
-          !sim.telemetry.routeCapability ||
-          (sim.lastHeartbeatAgeMs ?? Infinity) > 300 ||
-          issued == null ||
-          !run.sent.has(issued) ||
-          now - issued > 450
-        )
-          return this.stop('Physics feedback lost.');
-        try {
-          const stamp = sim.telemetry.nativeSampleSequence ?? issued;
-          if (run.lastStamp === stamp) return;
-          if (stamp < run.lastStamp || now < issued) throw Error('Out-of-order flight feedback.');
-          run.lastStamp = stamp;
-          target = pilot.update(sim.telemetry, (now - (run.lastFeedback || run.lastTick - elapsed)) / 1000);
-          run.lastFeedback = now;
-          run.route.audit.record(sim.telemetry, pilot.progress!, now, issued);
-        } catch (e) {
-          return this.stop((e as Error).message);
+        const problem = feedbackIssue(sim.telemetry, now, sim.lastHeartbeatAgeMs, run.sent, run.lastStamp);
+        if (!run.lastFeedback && !run.feedbackStarted) run.feedbackStarted = now;
+        if (problem) {
+          // Only the stationary initial brake-hold phase can wait for a fresh acknowledgement.
+          // Never extend the watchdog after the first valid control sample.
+          if (run.lastFeedback || !startupMayWait(sim.telemetry, sim.lastHeartbeatAgeMs, now - run.feedbackStarted, problem))
+            return this.stop('Physics feedback lost: ' + problem + '.');
+          run.warning = 'Waiting for initial physics acknowledgement: ' + problem + '.';
+        } else {
+          try {
+            const stamp = sim.telemetry.nativeSampleSequence ?? issued!;
+            if (run.lastStamp === stamp) return;
+            run.lastStamp = stamp;
+            target = pilot.update(sim.telemetry, run.lastFeedback ? (now - run.lastFeedback) / 1000 : 0.05);
+            run.lastFeedback = now;
+            run.warning = '';
+            run.route.audit.record(sim.telemetry, pilot.progress!, now, issued!);
+          } catch (e) {
+            return this.stop((e as Error).message);
+          }
+          command.inputs = { ...pilot.inputs };
+          if (pilot.finished)
+            return this.stop(
+              pilot.surface
+                ? 'Route complete. Parked at ' + pilot.gate + '. Reload before resuming.'
+                : 'Route complete. Aircraft stopped on runway. Reload before resuming.',
+            );
         }
-        command.inputs = { ...pilot.inputs };
-        if (pilot.finished)
-          return this.stop(
-            pilot.surface
-              ? 'Route complete. Parked at ' + pilot.gate + '. Reload before resuming.'
-              : 'Route complete. Aircraft stopped on runway. Reload before resuming.',
-          );
       }
       playback.at = target.at;
       if (playback.weather) target.weather = weatherAt(playback.weather, target.at);
@@ -510,7 +512,7 @@ export class LiveSession {
     }
     if (!run.session) run.session = now;
     run.target = target;
-    if (plugin?.session === run.session && plugin.state === 'tracking') {
+    if (plugin?.session === run.session && plugin.state === 'tracking' && (!run.route || run.lastFeedback)) {
       run.phase = target.at > run.source!.at ? 'predicting' : 'tracking';
     } else {
       run.phase = 'positioning';
@@ -535,6 +537,7 @@ function newRun(owner: object, selected: LiveAircraft, sim: SimulatorStatus) {
     endTime: 0,
     lastStamp: -1,
     lastFeedback: 0,
+    feedbackStarted: 0,
     route: null as { audit: FlightAudit; pilot: RouteExecution; command: RouteCommand } | null,
     playback: null as {
       leg: Leg;

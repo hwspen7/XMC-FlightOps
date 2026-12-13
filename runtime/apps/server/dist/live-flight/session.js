@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.LiveSession = void 0;
 const evidence_1 = require("./evidence");
+const feedback_1 = require("./feedback");
 const shared_1 = require("@xplane/shared");
 const flight_provider_1 = require("./flight-provider");
 const route_1 = require("./route");
@@ -434,32 +435,36 @@ class LiveSession {
             target = pilot.flight.path.sample(0);
             if (plugin?.session === run.session && plugin.state === 'tracking') {
                 const issued = sim.telemetry.nativePathIssuedMs;
-                if (sim.telemetry.routeActive !== 1 ||
-                    !sim.telemetry.routeCapability ||
-                    (sim.lastHeartbeatAgeMs ?? Infinity) > 300 ||
-                    issued == null ||
-                    !run.sent.has(issued) ||
-                    now - issued > 450)
-                    return this.stop('Physics feedback lost.');
-                try {
-                    const stamp = sim.telemetry.nativeSampleSequence ?? issued;
-                    if (run.lastStamp === stamp)
-                        return;
-                    if (stamp < run.lastStamp || now < issued)
-                        throw Error('Out-of-order flight feedback.');
-                    run.lastStamp = stamp;
-                    target = pilot.update(sim.telemetry, (now - (run.lastFeedback || run.lastTick - elapsed)) / 1000);
-                    run.lastFeedback = now;
-                    run.route.audit.record(sim.telemetry, pilot.progress, now, issued);
+                const problem = (0, feedback_1.feedbackIssue)(sim.telemetry, now, sim.lastHeartbeatAgeMs, run.sent, run.lastStamp);
+                if (!run.lastFeedback && !run.feedbackStarted)
+                    run.feedbackStarted = now;
+                if (problem) {
+                    // Only the stationary initial brake-hold phase can wait for a fresh acknowledgement.
+                    // Never extend the watchdog after the first valid control sample.
+                    if (run.lastFeedback || !(0, feedback_1.startupMayWait)(sim.telemetry, sim.lastHeartbeatAgeMs, now - run.feedbackStarted, problem))
+                        return this.stop('Physics feedback lost: ' + problem + '.');
+                    run.warning = 'Waiting for initial physics acknowledgement: ' + problem + '.';
                 }
-                catch (e) {
-                    return this.stop(e.message);
+                else {
+                    try {
+                        const stamp = sim.telemetry.nativeSampleSequence ?? issued;
+                        if (run.lastStamp === stamp)
+                            return;
+                        run.lastStamp = stamp;
+                        target = pilot.update(sim.telemetry, run.lastFeedback ? (now - run.lastFeedback) / 1000 : 0.05);
+                        run.lastFeedback = now;
+                        run.warning = '';
+                        run.route.audit.record(sim.telemetry, pilot.progress, now, issued);
+                    }
+                    catch (e) {
+                        return this.stop(e.message);
+                    }
+                    command.inputs = { ...pilot.inputs };
+                    if (pilot.finished)
+                        return this.stop(pilot.surface
+                            ? 'Route complete. Parked at ' + pilot.gate + '. Reload before resuming.'
+                            : 'Route complete. Aircraft stopped on runway. Reload before resuming.');
                 }
-                command.inputs = { ...pilot.inputs };
-                if (pilot.finished)
-                    return this.stop(pilot.surface
-                        ? 'Route complete. Parked at ' + pilot.gate + '. Reload before resuming.'
-                        : 'Route complete. Aircraft stopped on runway. Reload before resuming.');
             }
             playback.at = target.at;
             if (playback.weather)
@@ -506,7 +511,7 @@ class LiveSession {
         if (!run.session)
             run.session = now;
         run.target = target;
-        if (plugin?.session === run.session && plugin.state === 'tracking') {
+        if (plugin?.session === run.session && plugin.state === 'tracking' && (!run.route || run.lastFeedback)) {
             run.phase = target.at > run.source.at ? 'predicting' : 'tracking';
         }
         else {
@@ -536,6 +541,7 @@ function newRun(owner, selected, sim) {
         endTime: 0,
         lastStamp: -1,
         lastFeedback: 0,
+        feedbackStarted: 0,
         route: null,
         playback: null,
         phase: 'buffering',

@@ -16,3 +16,5 @@ The compiled build has not been qualified in a real X-Plane 12 / Zibo simulator 
 ## Native compatibility update
 
 The source adds recognition of Zibo under `Aircraft/Laminar Research/B737-800X/`. Until the Windows plugin is rebuilt and the tracked runtime is published, the previous binary does not support this layout. `Install.cmd` refuses to install the stale default plugin; an explicitly supplied rebuilt plugin path may be used as the second argument. The original ZIP is unchanged.
+
+The server runtime includes the physics initial acknowledgement update. The native plugin is unchanged. Camera/view controls remain independent of flight controls. See Live-Flight.md for the bounded initial brake hold and feedback diagnostics.

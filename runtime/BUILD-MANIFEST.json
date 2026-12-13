@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 31899,
-      "zipCrc32": "37e4252a"
+      "bytes": 32851,
+      "crc32": "f927a506"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -120,8 +120,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
-      "bytes": 24317,
-      "zipCrc32": "8b322e10"
+      "bytes": 24897,
+      "crc32": "8b2cbd14"
     },
     {
       "path": "apps/server/dist/live-flight/source.js",
@@ -278,8 +278,14 @@
       "path": "scripts/install-live-flight.cjs",
       "bytes": 4041,
       "zipCrc32": "329c12be"
+    },
+    {
+      "path": "apps/server/dist/live-flight/feedback.js",
+      "bytes": 1667,
+      "crc32": "fb5e949f"
     }
   ],
   "nativeSourceCommit": "da738eec96ed1e970a5b79c28374854a01eddb4f",
-  "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged."
+  "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
+  "serverUpdate": "Bounded stationary initial acknowledgement handshake and detailed feedback errors; native binary unchanged; legacy ZIP unchanged."
 }
