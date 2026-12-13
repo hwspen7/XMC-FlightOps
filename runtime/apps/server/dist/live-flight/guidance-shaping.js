@@ -113,3 +113,17 @@ function bounceRecoverable(ias,reference,agl,climb,remaining,gs,bank,pitch,spoil
    Math.abs(bank)<=6&&pitch>=0&&pitch<=10&&Math.abs(headingError)<=8&&Math.abs(lateral)<width*.35&&remaining>Math.max(1200,gs*12);
 }
 exports.disturbanceStep=disturbanceStep;exports.rolloutBrake=rolloutBrake;exports.bounceRecoverable=bounceRecoverable;
+
+function boundTarget(state,lower,upper){
+ const value=Math.max(lower,Math.min(upper,state.value));
+ if(value!==state.value){if(value===upper)state.rate=Math.min(state.rate,0);else state.rate=Math.max(state.rate,0);state.value=value;}
+ return value;
+}
+function flapExtensionAllowed(previous,demand,actual,ias,vfe){
+ if(demand<=previous)return demand;
+ if(Math.abs(previous-actual*8)>.4)return previous;
+ const limit=demand>=7?165:demand>=5?185:demand>=3?210:235;
+ const advisory=Number.isFinite(vfe)&&vfe>=100&&vfe<=270?vfe:235;
+ return ias<=Math.min(limit,advisory)-3?demand:previous;
+}
+exports.boundTarget=boundTarget;exports.flapExtensionAllowed=flapExtensionAllowed;

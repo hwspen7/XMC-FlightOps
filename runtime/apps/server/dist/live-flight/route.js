@@ -210,7 +210,7 @@ function measured(t, at, managed = false) {
 }
 // Simulator-only feedback controller. The archived flight defines a spatial
 // corridor. X-Plane supplies motion, engine response, energy and ground contact.
-const {smoothTarget,controlGains,flareBlend,scheduledFlap,energyGuard,crosswindBlend,speedEnvelope,limitSpeedTarget,landingReserve,energyAllocation,goAroundFlap,disturbanceStep,rolloutBrake,bounceRecoverable}=require("./guidance-shaping");
+const {smoothTarget,controlGains,flareBlend,scheduledFlap,energyGuard,crosswindBlend,speedEnvelope,limitSpeedTarget,landingReserve,energyAllocation,goAroundFlap,disturbanceStep,rolloutBrake,bounceRecoverable,boundTarget,flapExtensionAllowed}=require("./guidance-shaping");
 const {gearContact}=require("./gear-evidence");
 exports.smoothTarget=smoothTarget;exports.controlGains=controlGains;exports.flareBlend=flareBlend;exports.scheduledFlap=scheduledFlap;
 class RoutePilot {
@@ -284,6 +284,7 @@ class RoutePilot {
         this.terrainTime = 0;
         this.final = this.flare = false;
         this.bleedSeconds=0;this.flareElapsed=0;
+        this.noseContactLatched=false;this.contactElapsed=0;this.windGuard={iasRate:0,windRate:0,seconds:0};
         this.pitchBias = this.speedBias = this.noProgress = 0;
     }
     constructor(path, plan, managed = false) {
@@ -343,7 +344,7 @@ class RoutePilot {
                 arr.along > arrival.length ||
                 Math.abs(arr.lateral) > arrival.width / 2)
                 throw Error('Unexpected ground contact outside arrival runway.');
-            if(!this.touchdown){this.contactPitch=clamp(p.pitch,0,8);this.contactElapsed=0;}
+            if(!this.touchdown){this.noseContactLatched=false;this.contactPitch=clamp(p.pitch,0,8);this.contactElapsed=0;}
           this.touchdown = true;
         }
         if (this.touchdown && !p.ground) {
@@ -590,8 +591,7 @@ class RoutePilot {
         const energy=energyGuard(ias,targetKt,reference,this.final);
         const speedError = targetKt - ias;
         const a = (ias - (this.lastSpeed ?? ias)) / Math.max(0.02, dt);
-        this.lastSpeed = ias;
-        this.acceleration += (dt / (1.8 + dt)) * (clamp(a, -12, 12) - this.acceleration);
+        if(dt>0){this.lastSpeed = ias;this.acceleration += (dt / (1.8 + dt)) * (clamp(a, -12, 12) - this.acceleration);}
         const courseError = clamp((0, trajectory_1.shortest)(course - p.track), -85, 85);
         const bankLimit = this.final ? clamp(agl * 0.16, 3, 20) : initial || (missed && agl < 150) ? 15 : 27;
         // Lead the turn by the measured bank while the wings level. This
@@ -603,7 +603,7 @@ class RoutePilot {
         if(this.flare&&!this.touchdown && t.windSpeedKnots!=null && t.windFromTrueDegrees!=null)
           bank=clamp(bank+crosswindBlend(t.windSpeedKnots,t.windFromTrueDegrees,arrival.course,flareBlend(agl,this.flareHeight)),-bankLimit,bankLimit);
         if(departureRoll || this.touchdown)this.bankDemand={value:0,rate:0};
-        else bank=clamp(smoothTarget(this.bankDemand,bank,dt,this.final?7:12,24,.5),-bankLimit,bankLimit);
+        else {smoothTarget(this.bankDemand,bank,dt,this.final?7:12,24,.5);bank=boundTarget(this.bankDemand,-bankLimit,bankLimit);}
         const gains=controlGains(ias,mass,clamp(t.flapDeployRatio??0,0,1));
         const roll=clamp(.033*gains.p*(bank-p.roll)-.042*gains.d*t.rollRateDegreesPerSecond,-.78,.78);
         let vs = missed
@@ -613,6 +613,11 @@ class RoutePilot {
           vs=energyAllocation(energy.low,envelope.high,vs,0,!this.final).vertical;
         if(departureRoll || this.touchdown || missed || this.flare)this.verticalDemand={value:vs,rate:0};
         else vs=smoothTarget(this.verticalDemand,vs,dt,this.final?4:5,10,.35);
+        if(this.airborne&&!this.touchdown&&!this.flare&&!initial&&!missed){
+          const protectedVs=energyAllocation(energy.low,envelope.high,vs,0,!this.final).vertical;
+          if(protectedVs<vs)vs=boundTarget(this.verticalDemand,-17,protectedVs);
+          else if(protectedVs>vs)vs=boundTarget(this.verticalDemand,protectedVs,18);
+        }
         const managed = this.managed && (t.routeDirector === 1 || t.routeDirector === 2);
         const pitchBase = Math.atan2(vs, Math.max(gs, 55)) / rad + clamp(t.angleOfAttackDegrees ?? 3, 0, 7);
         let pitch = clamp(pitchBase + (vs - p.climbMps) * 0.38, -6, 15);
@@ -675,10 +680,10 @@ class RoutePilot {
                                 ? 5
                                 : 7
                 : 0;
+        const previousFlap=this.flapDetent;
         if(flap!==this.lastFlapDemand){this.flapDwell=0;this.lastFlapDemand=flap;}else this.flapDwell+=dt;
         if(!this.touchdown && (departureRoll||missed||!approach||this.flapDwell>=.7||flap<this.flapDetent))this.flapDetent=departureRoll?flap:missed?goAroundFlap(this.flapDetent,flap,t.flapDeployRatio,p.climbMps,agl,ias):scheduledFlap(this.flapDetent,flap,ias,approach,missed);
-        if(!departureRoll && !this.touchdown && this.flapDetent/8>t.flapDeployRatio+.13 && ias>envelope.flapLimit-3)
-          this.flapDetent=Math.max(0,Math.floor(t.flapDeployRatio*8+.1));
+        if(!departureRoll&&!this.touchdown)this.flapDetent=flapExtensionAllowed(previousFlap,this.flapDetent,t.flapDeployRatio,ias,envelope.flapLimit);
         if(departureRoll||missed||this.touchdown)this.gearLatched=gear;
         else if(approach)this.gearLatched=this.gearLatched||gear;
         else this.gearLatched=gear;
@@ -698,7 +703,7 @@ class RoutePilot {
         if(!p.ground){this.rolloutState={decel:0};}
         input.gear = Number(this.gearLatched);
         input.flap = this.flapDetent / 8;
-        input.spoiler = this.touchdown && p.ground ? 1 : !this.final && vs < -5 && ias > targetKt + 12 ? 0.32 : 0;
+        input.spoiler = this.touchdown && p.ground ? 1 : !this.touchdown && !missed && !this.final && energy.low===0 && vs < -5 && ias > targetKt + 12 ? 0.32 : 0;
         if (managed && t.throttleRatio != null)
             input.throttle = clamp(t.throttleRatio, 0, 1);
         input.lights = agl < 3050 ? 15 : 7;

@@ -12,7 +12,7 @@ import { RouteExecution, buildFms } from './execution';
 import { groundPlan, SurfaceDriver } from './surface';
 import { FlightAudit } from './evidence';
 import { gearContact } from './gear-evidence';
-import { energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable } from './guidance-shaping';
+import { energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed } from './guidance-shaping';
 
 const runway = { lat: 0, lon: 0, course: 90, length: 3500, width: 50, elevation: 0, name: 'A' };
 const plan = {
@@ -194,6 +194,16 @@ function coupledFixture(CoupledIdentifier:typeof import('./coupled-identificatio
  return id.report();
 }
 describe('Physics flight', () => {
+ it('prevents target state windup and enforces actual deployment before further flap extension',()=>{
+  const state={value:25,rate:10};
+  expect(boundTarget(state,-3,3)).toBe(3);expect(state).toEqual({value:3,rate:0});
+  const low={value:-12,rate:-4};expect(boundTarget(low,-4,18)).toBe(-4);expect(low.rate).toBe(0);
+  expect(flapExtensionAllowed(3,5,.375,180,235)).toBe(5);
+  expect(flapExtensionAllowed(5,7,.375,155,235)).toBe(5);
+  expect(flapExtensionAllowed(5,7,.625,164,235)).toBe(5);
+  expect(flapExtensionAllowed(5,7,.625,160,235)).toBe(7);
+  expect(flapExtensionAllowed(5,3,.625,200,235)).toBe(3);
+ });
  it('detects sustained measured wind and airspeed loss without tripping on a constant headwind',()=>{
   const state={iasRate:0,windRate:0,seconds:0};
   for(let i=0;i<30;i++)expect(disturbanceStep(state,.1,150,20,143,-3,true)).toBe(false);

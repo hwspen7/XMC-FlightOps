@@ -234,3 +234,11 @@ test('wind loss, normal brake rate and conditional airborne recovery limits',()=
  assert.equal(bounceRecoverable(148,143,5,1,2200,70,2,5,0,false,0,true,1,0,50),true);
  assert.equal(bounceRecoverable(148,143,5,1,2200,70,2,5,NaN,false,0,true,1,0,50),false);
 });
+
+test('shaped state bounds and flap deployment interlock',()=>{
+ const {boundTarget,flapExtensionAllowed}=require('../runtime/apps/server/dist/live-flight/guidance-shaping.js');
+ const s={value:25,rate:10};assert.equal(boundTarget(s,-3,3),3);assert.equal(s.rate,0);
+ assert.equal(flapExtensionAllowed(5,7,.375,155,235),5);
+ assert.equal(flapExtensionAllowed(5,7,.625,164,235),5);
+ assert.equal(flapExtensionAllowed(5,7,.625,160,235),7);
+});
