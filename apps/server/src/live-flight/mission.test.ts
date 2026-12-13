@@ -18,3 +18,9 @@ it('rejects invalid or unsupported mission geometry',()=>{
  expect(()=>missionRoute({...request,destination:'AAAA'},resolve)).toThrow();
  expect(()=>missionRoute(request,()=>dep)).toThrow();
 });
+
+it('MIS-01 rejects invalid runway coordinates, course and length',()=>{
+ for(const bad of [{lat:NaN},{lon:Infinity},{course:-1},{course:360},{length:Infinity},{width:0}]){
+  expect(()=>missionRoute(request,(icao)=>icao==='AAAA'?{...dep,...bad}:arr)).toThrow(/Runway geometry/);
+ }
+});
