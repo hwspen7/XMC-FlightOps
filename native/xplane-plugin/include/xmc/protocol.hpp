@@ -9,6 +9,8 @@ struct LiveFrame {
     std::uint64_t session = 0, issued = 0;
     double lat = 0, lon = 0, msl = 0, speed = 0, climb = 0, track = 0;
     bool physics=false,initialize=false;
+    bool historical_clock=false;
+    int utc_day{}, utc_seconds{};
     struct {
         double roll{},pitch{},yaw{},throttle{},brakes{},gear{},flap{},spoiler{},lights{};
     } pilot;

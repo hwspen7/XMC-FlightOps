@@ -15,7 +15,7 @@ constexpr auto command_freshness = std::chrono::milliseconds(450);
 bool safe_preparation(const LiveFrame& f) {
     const auto& p=f.pilot;
     return f.physics && p.throttle==0 && p.brakes==1 && p.gear==1 &&
-        p.spoiler==0 && !f.ops.ground && !f.ops.engage && !f.ops.park &&
+        p.spoiler==0 && !f.ops.engage && !f.ops.park &&
         f.ops.tow==0 && f.ops.moment==0;
 }
 std::uint32_t gap_ms(std::chrono::steady_clock::duration d) {
@@ -39,6 +39,13 @@ void LiveFlight::resolve() {
         (XPLMGetDataRefTypes(sim_speed_)&xplmType_Int) && XPLMCanWriteDataRef(sim_speed_) &&
         (XPLMGetDataRefTypes(ground_speed_)&xplmType_Int) && XPLMCanWriteDataRef(ground_speed_) &&
         (XPLMGetDataRefTypes(sim_clock_)&xplmType_Float);
+    utc_day_=XPLMFindDataRef("sim/time/zulu_date_days");
+    utc_seconds_=XPLMFindDataRef("sim/time/zulu_time_sec");
+    system_time_=XPLMFindDataRef("sim/time/use_system_time");
+    environment_ready_=utc_day_ && utc_seconds_ && system_time_ &&
+        (XPLMGetDataRefTypes(utc_day_)&xplmType_Int) && (XPLMGetDataRefTypes(utc_seconds_)&xplmType_Float) &&
+        (XPLMGetDataRefTypes(system_time_)&xplmType_Int) &&
+        XPLMCanWriteDataRef(utc_day_) && XPLMCanWriteDataRef(utc_seconds_) && XPLMCanWriteDataRef(system_time_);
     latitude_ = XPLMFindDataRef("sim/flightmodel/position/latitude");
     longitude_ = XPLMFindDataRef("sim/flightmodel/position/longitude");
     available_ = path_ && icao_ && paused_ && pause_ && latitude_ && longitude_ &&
@@ -129,6 +136,30 @@ bool LiveFlight::enforce_clock() {
     if(changed && clock_corrections_<1000000000u) ++clock_corrections_;
     return true;
 }
+bool LiveFlight::set_environment() {
+    if (!frame_.historical_clock || environment_set_) return true;
+    if (!environment_ready_) return false;
+    saved_system_time_=XPLMGetDatai(system_time_);
+    XPLMSetDatai(system_time_,0);
+    XPLMSetDatai(utc_day_,frame_.utc_day);
+    XPLMSetDataf(utc_seconds_,float(frame_.utc_seconds));
+    environment_set_=true;
+    return XPLMGetDatai(system_time_)==0 && XPLMGetDatai(utc_day_)==frame_.utc_day &&
+        std::abs(XPLMGetDataf(utc_seconds_)-frame_.utc_seconds)<2;
+}
+void LiveFlight::sample_ground(Clock::time_point now) {
+    if(ground_probe_at_.time_since_epoch().count() && now-ground_probe_at_<std::chrono::milliseconds(500)) return;
+    ground_probe_at_=now;
+    scenery_status_=0;
+    if(!probe_)probe_=XPLMCreateProbe(xplm_ProbeY);
+    if(!probe_)return;
+    const auto x=XPLMGetDatad(refs_[0]), y=XPLMGetDatad(refs_[1]), z=XPLMGetDatad(refs_[2]);
+    if(!std::isfinite(x+y+z))return;
+    XPLMProbeInfo_t info{};
+    info.structSize=sizeof(info);
+    if(XPLMProbeTerrainXYZ(probe_,float(x),float(y+6000),float(z),&info)!=xplm_ProbeHitTerrain || !std::isfinite(info.locationY)) return;
+    scenery_status_=info.is_wet?2:1;
+}
 bool LiveFlight::stationary_lease(Clock::time_point now) const {
     return preparing_ && owned_ && safe_preparation(frame_) &&
         player()==player_ && !XPLMGetDatai(paused_) && override_value()==0 &&
@@ -155,7 +186,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     if (active()) {
         if (f.session != frame_.session || f.issued <= frame_.issued) return;
         if (armed || !compatible(f) || f.physics!=frame_.physics || (f.physics && (f.initialize!=frame_.initialize ||
-            f.ops.enabled!=frame_.ops.enabled || f.ops.mcp!=frame_.ops.mcp || f.ops.count!=frame_.ops.count || f.ops.ground!=frame_.ops.ground ||
+            f.ops.enabled!=frame_.ops.enabled || f.ops.mcp!=frame_.ops.mcp || f.historical_clock!=frame_.historical_clock || f.utc_day!=frame_.utc_day || f.utc_seconds!=frame_.utc_seconds || f.ops.count!=frame_.ops.count || f.ops.ground!=frame_.ops.ground ||
             f.lat!=frame_.lat || f.lon!=frame_.lon || f.track!=frame_.track)) || f.cockpit!=frame_.cockpit || f.weather!=frame_.weather || f.pose!=frame_.pose) return fail(12);
         if (frame_.physics) {
             command_gap_ms_=std::max(command_gap_ms_,gap_ms(now-received_));
@@ -182,6 +213,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     preparing_=false; hold_=false; hold_count_=stale_commands_=loop_gap_ms_=command_gap_ms_=0;
     route_tick_=now;
     clock_corrections_=blocked_commands_=0;
+    environment_set_=false; scenery_status_=0; ground_probe_at_={};
     failed_ = true;
     player_=player();
     if (player_.path.empty() || !compatible(f) || (player_.zibo && automation())) return;
@@ -208,6 +240,9 @@ std::string LiveFlight::operations() const {
         "|routeHold="+std::to_string(hold_?1:0)+"|routeHoldCount="+std::to_string(hold_count_)+
         "|routeLoopGapMs="+std::to_string(loop_gap_ms_)+"|routeCommandGapMs="+std::to_string(command_gap_ms_)+
         "|routeStaleCommands="+std::to_string(stale_commands_)+
+        "|routeEnvironmentReady="+std::to_string(environment_ready_?1:0)+
+        "|routeEnvironmentSet="+std::to_string(environment_set_?1:0)+
+        "|routeSceneryStatus="+std::to_string(scenery_status_)+
         "|routeClockReady="+std::to_string(clock_ready_?1:0)+
         "|routeClockCorrections="+std::to_string(clock_corrections_)+
         "|routeBlockedCommands="+std::to_string(blocked_commands_)+
@@ -265,6 +300,10 @@ void LiveFlight::tick(Clock::time_point now) {
             const double east=std::remainder(XPLMGetDatad(longitude_)-frame_.lon,360.)*std::cos(rad*frame_.lat);
             if (current!=player_ || flags || XPLMGetDatai(paused_) || now-received_>milliseconds(350) ||
                 std::hypot(north,east)>(frame_.ops.ground ? 8./111195. : .004) || !route_.aligned(frame_)) return;
+            sample_ground(now);
+            // A terrain hit is necessary, not proof of all airport objects being rendered.
+            if (scenery_status_!=1) return;
+            if (!set_environment()) return fail(14);
             if (!route_.acquire()) return fail(5);
             owned_=true;
             placing_=false;
@@ -290,6 +329,7 @@ void LiveFlight::tick(Clock::time_point now) {
         // the extended lease is permanently disabled for this session.
         preparing_=(first || preparing_) && safe_preparation(frame_) && route_.stationary_hold_ready();
         hold_=false;
+        sample_ground(now);
         sample_terrain(now);
         return;
     }
@@ -364,6 +404,8 @@ void LiveFlight::stop(bool failed) {
     if (!active()) return;
     if (!XPLMGetDatai(paused_)) XPLMCommandOnce(pause_);
     weather_.restore();
+    if(environment_set_ && system_time_) XPLMSetDatai(system_time_,saved_system_time_);
+    environment_set_=false;
     if (frame_.physics) route_.release(player()==player_);
     else cockpit_.restore(owned_ && player()==player_ && override_value()==1);
     clearance_=-9999;sampled_={};

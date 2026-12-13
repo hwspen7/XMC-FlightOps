@@ -67,7 +67,7 @@ void XPLMSetDatavf(XPLMDataRef r,float* src,int,int n){
 int XPLMIsDataRefGood(XPLMDataRef) {return customValid;}
 int XPLMCanWriteDataRef(XPLMDataRef) {return writable;}
 int XPLMGetDataRefTypes(XPLMDataRef ref) {
-    if(ref==&values["sim/time/sim_speed"]||ref==&values["sim/time/ground_speed"])return xplmType_Int;
+    if(ref==&values["sim/time/sim_speed"]||ref==&values["sim/time/ground_speed"]||ref==&values["sim/time/zulu_date_days"]||ref==&values["sim/time/use_system_time"])return xplmType_Int;
     if(ref==&values["sim/cockpit2/controls/gear_handle_down"]||ref==&values["sim/cockpit2/switches/beacon_on"])return xplmType_Int;
     if(ref==&values["sim/cockpit2/engine/indicators/N1_percent"]||ref==&values["sim/aircraft/parts/acf_gear_deploy"])return xplmType_FloatArray;
     for(auto key:{"flight_director_mode","autothrottle_enabled","fms_vnav"})
@@ -91,7 +91,7 @@ void XPLMSetDataf(XPLMDataRef ref,float v){
     if(path==0){
         for(auto& [name,value]:values) if(&value==ref){
             assert(name.starts_with("sim/flightmodel/forces/") || name.starts_with("sim/cockpit2/autopilot/") || name.starts_with("sim/joystick/") || name.starts_with("sim/cockpit2/controls/") ||
-              name=="sim/cockpit2/engine/actuators/throttle_ratio_all");
+              name=="sim/cockpit2/engine/actuators/throttle_ratio_all" || name=="sim/time/zulu_time_sec");
             value=v;return;
         }
         assert(false);
@@ -348,14 +348,17 @@ int main(int argc,char** argv){
     // active FMS destination without engaging native servos.
     {
         LiveFlight m; m.resolve();
-        const std::string raw="MCP|109000|109000|0|10|90|0|0|0|0|0|1|1|0.375|0|15|3|0|0|10|0|0|0|0|0|0|0|0|90|0";
+        const std::string raw="ENV|109000|109000|0|10|90|0|0|0|0|0|1|1|0.375|0|15|3|0|0|10|0|0|0|0|0|0|0|0|90|0|345|43200";
         auto c=*parse(raw);
-        assert(c.live.ops.mcp && c.live.ops.count==3);
+        assert(c.live.ops.mcp && c.live.ops.count==3 && c.live.historical_clock && c.live.utc_day==345 && c.live.utc_seconds==43200);
         assert(!parse(raw+"|0"));
         assert(parse(raw+"|1013|15|0|0|0|0|0|0|0|0|0|0")->live.weather);
         values["sim/flightmodel/position/mag_psi"]=85;
         position("psi")=90;
+        values["sim/time/use_system_time"]=1;
         m.accept(c,false,109000,now+9s);m.tick(now+9s);
+        assert(values["sim/time/zulu_date_days"]==345 && values["sim/time/zulu_time_sec"]==43200 && !values["sim/time/use_system_time"]);
+        assert(m.operations().find("|routeSceneryStatus=1|")!=std::string::npos);
         c.live.ops.index=1;c.live.ops.lon=11;c.live.ops.altitude=10000;c.live.issued=109050;
         m.accept(c,false,109050,now+9050ms);m.tick(now+9050ms);
         c.live.ops.index=2;c.live.ops.lon=12;c.live.ops.altitude=12000;c.live.issued=109100;
@@ -369,7 +372,7 @@ int main(int argc,char** argv){
         assert(values["sim/cockpit2/autopilot/heading_dial_deg_mag_pilot"]==95);
         assert(values["sim/cockpit2/autopilot/vvi_dial_fpm"]==1500);
         assert(!values["sim/cockpit2/autopilot/servos_on"]);
-        m.stop();paused=0;
+        m.stop();assert(values["sim/time/use_system_time"]==1);paused=0;
         while(size_fms)XPLMClearFMSEntry(size_fms-1);
     }
     const std::string ops="OPS|110000|110000|0|10|90|0|0|0|0|0|1|1|0.375|0|15|2|0|0|10|0|0|0|0|0|0|0|1";

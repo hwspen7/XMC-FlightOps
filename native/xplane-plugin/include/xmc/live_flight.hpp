@@ -47,6 +47,13 @@ private:
     bool clock_ready_{};
     std::uint32_t clock_corrections_{}, blocked_commands_{};
     bool enforce_clock();
+    XPLMDataRef utc_day_{},utc_seconds_{},system_time_{};
+    bool environment_ready_{}, environment_set_{};
+    int saved_system_time_{};
+    int scenery_status_{};
+    Clock::time_point ground_probe_at_{};
+    void sample_ground(Clock::time_point);
+    bool set_environment();
     std::array<XPLMDataRef, 9> refs_{};
     bool available_ = false, placing_ = false, owned_ = false, failed_ = false;
     LiveFrame frame_{};
