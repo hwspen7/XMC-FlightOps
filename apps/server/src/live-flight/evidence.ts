@@ -1,6 +1,7 @@
 import { screenResponse } from './gain-screening';
 import { ControlReadbackAudit } from './control-readback';
 import { HandlingAudit } from './handling-audit';
+import { PerformanceRecorder } from './performance-model';
 import { CoupledIdentifier } from './coupled-identification';
 import { qualifyLanding } from './landing-qualification';
 import { ResponseIdentifier } from './response-identification';
@@ -20,6 +21,7 @@ export class FlightAudit {
   private readonly responseIdentifier=new ResponseIdentifier();
   private readonly controlReadback=new ControlReadbackAudit();
   private readonly handling=new HandlingAudit();
+  private readonly performance=new PerformanceRecorder();
   private readonly coupledIdentifier=new CoupledIdentifier();
   private qualityPrev: { clock:number; stage:string; rates:number[]; g:number|null; axes:number[]; air:boolean; sink:number|null } | undefined;
   private contactClock?:number;
@@ -74,6 +76,11 @@ export class FlightAudit {
     this.coupledIdentifier.observe(t);
     const quality=r.flightQuality!;
     this.handling.observe(t,p);
+    this.performance.observe(t,p);
+    if(p.fuelPlan){
+      const m=quality.fuelPlan??={initial:p.fuelPlan,latest:p.fuelPlan,observedBurnKg:null};
+      m.latest=p.fuelPlan;m.observedBurnKg=p.fuelUsed??null;
+    }
     this.controlReadback.observe(t);
     quality.controlReadback=this.controlReadback.report;
     const clock=t.routeSimTimeSec, air=!p.actual.ground;
@@ -257,6 +264,7 @@ export class FlightAudit {
       quality.responseIdentification=this.responseIdentifier.report();
       quality.responseIdentification.coupled=this.coupledIdentifier.report();
       quality.responseIdentification.gainScreening=screenResponse(quality.responseIdentification);
+      quality.performanceTrace=this.performance.report;
       quality.handling=this.handling.finish(r.completed);
       quality.landingQualification=qualifyLanding(quality,r.completed);
       if(!quality.touchdown)quality.warnings.push('No continuous touchdown quality bracket');

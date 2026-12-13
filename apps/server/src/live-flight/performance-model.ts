@@ -1,0 +1,77 @@
+import type {FlightTelemetry,RouteProgress,PerformanceTrace,PerformanceObservation,FuelPlan} from '@xplane/shared';
+const valid=(x:unknown,lo:number,hi:number):x is number=>typeof x==='number'&&Number.isFinite(x)&&x>=lo&&x<=hi;
+const value=(x:unknown,lo:number,hi:number):number|null=>valid(x,lo,hi)?x:null;
+const sum=(a:unknown,b:unknown,max:number)=>valid(a,0,max)&&valid(b,0,max)?a+b:null;
+const phases=['taxi','climb','cruise','descent','approach'] as const;
+type Phase=typeof phases[number];
+export function fuelPhase(stage:string):Phase{
+ if(['Preparing','Takeoff roll','Rotation','Initial climb','Climb','Go-around'].includes(stage))return 'climb';
+ if(['Cruise','Route rejoin'].includes(stage))return 'cruise';
+ if(stage==='Descent')return 'descent';
+ if(['Approach','Final approach','Flare','Landing bounce','Crosswind','Downwind','Base','Final intercept'].includes(stage))return 'approach';
+ return 'taxi';
+}
+export class PerformanceRecorder{
+ readonly report:PerformanceTrace={version:1,samples:[],rejected:0,gaps:0,truncated:false};
+ private lastClock?:number;
+ private lastSample?:number;
+ observe(t:FlightTelemetry,p:RouteProgress){
+  const c=t.routeSimTimeSec;
+  if(!valid(c,0,1e9)){this.report.rejected++;this.lastClock=undefined;return;}
+  if(this.lastClock!==undefined){
+   if(c===this.lastClock)return;
+   if(c<this.lastClock){this.report.rejected++;this.report.gaps++;return;}
+   if(c-this.lastClock>.3)this.report.gaps++;
+  }
+  this.lastClock=c;
+  if(this.lastSample!==undefined&&c-this.lastSample<.999)return;
+  if(!valid(t.grossWeightKg,42000,82000)||!valid(t.indicatedAirspeedKnots,0,500)||!valid(t.altitudeFeet,-2000,60000)||!valid(t.flapDeployRatio,0,1)||!valid(p.actual.speedMps,0,450)||!valid(p.distanceM,0,1e7)||p.aircraftHealth?.performance.massSource==='last-valid'){
+   this.report.rejected++;return;
+  }
+  if(this.report.samples.length>=21600){this.report.truncated=true;return;}
+  const row:PerformanceObservation={clock:c,stage:p.stage,massKg:t.grossWeightKg,cgMac:value(t.cgPercentMac,-20,80),iasKt:t.indicatedAirspeedKnots,altitudeFt:t.altitudeFeet,density:value(t.airDensity,.05,2),flap:t.flapDeployRatio,throttle:value(t.throttleRatio,0,1),thrustN:sum(t.engThrust0,t.engThrust1,250000),trim:value(t.elevatorTrimRatio,-1,1),fuelFlowKgS:sum(t.fuelFlowLeftKgS,t.fuelFlowRightKgS,5),groundSpeedMps:p.actual.speedMps,ground:p.actual.ground,distanceM:p.distanceM};
+  this.report.samples.push(row);this.lastSample=c;
+ }
+}
+type Rates=Record<Phase,number>;
+const initialRates:Rates={taxi:.25,climb:1.6,cruise:.8,descent:.45,approach:.7};
+export interface FuelRequest {
+ distanceM:number;availableKg:number|null;departureTaxiMin:number;arrivalTaxiMin:number;alternateDistanceM:number|null;
+ massKg:number;headwindKt:number;rates?:Rates;
+}
+// Experimental simulator budget; default rates are explicitly assumptions.
+// An absent alternate remains unknown, never silently zero. No real aircraft use.
+export function planFuel(q:FuelRequest):FuelPlan{
+ if(!valid(q.distanceM,0,1e7)||!valid(q.massKg,42000,82000)||!valid(q.headwindKt,-100,100)||![q.departureTaxiMin,q.arrivalTaxiMin].every(x=>valid(x,0,120))||(q.alternateDistanceM!==null&&!valid(q.alternateDistanceM,0,1e7)))throw Error('Invalid simulator fuel planning inputs');
+ const rates=q.rates??initialRates;
+ if(phases.some(k=>!valid(rates[k],.01,10)))throw Error('Invalid simulator fuel-rate profile');
+ const groundSpeed=Math.max(75,145-q.headwindKt/1.94384449);
+ const climb=Math.min(q.distanceM*.32,65000),approach=Math.min(q.distanceM*.18,25000),descent=Math.min(q.distanceM*.22,50000),cruise=Math.max(0,q.distanceM-climb-approach-descent);
+ const scale=Math.sqrt(q.massKg/65000);
+ const trip=scale*(climb/Math.min(groundSpeed,110)*rates.climb+cruise/groundSpeed*rates.cruise+descent/Math.min(groundSpeed,125)*rates.descent+approach/Math.min(groundSpeed,80)*rates.approach);
+ const taxi=(q.departureTaxiMin+q.arrivalTaxiMin)*60*rates.taxi,contingency=trip*.05,reserve=30*60*rates.cruise*scale,alternate=q.alternateDistanceM===null?null:scale*(q.alternateDistanceM/groundSpeed*rates.cruise+300*rates.approach);
+ const available=value(q.availableKg,0,30000),required=alternate===null?null:taxi+trip+contingency+reserve+alternate;
+ return {scope:'Simulator planning estimate; not aircraft dispatch or certified data',status:available===null||required===null?'unverified':available>=required?'adequate':'below-plan',taxiKg:taxi,tripKg:trip,contingencyKg:contingency,alternateKg:alternate,reserveKg:reserve,requiredKg:required,availableKg:available,estimatedArrivalKg:available===null?null:available-trip-taxi,model:q.rates?'observed-phase':'experimental-default'};
+}
+export class FuelPlanner{
+ private stats=Object.fromEntries(phases.map(k=>[k,{seconds:0,integral:0}])) as Record<Phase,{seconds:number;integral:number}>;
+ private previous?:{phase:Phase;flow:number};
+ private estimate?:FuelPlan;
+ private age=0;
+ update(t:FlightTelemetry,p:RouteProgress,dt:number,totalM:number):FuelPlan{
+  const phase=fuelPhase(p.stage),flow=sum(t.fuelFlowLeftKgS,t.fuelFlowRightKgS,5);
+  if(valid(dt,.001,.2)&&flow!==null){
+   if(this.previous?.phase===phase){const s=this.stats[phase];s.seconds+=dt;s.integral+=(this.previous.flow+flow)*.5*dt;}
+   this.previous={phase,flow};this.age+=dt;
+  }else this.previous=undefined;
+  if(this.estimate&&this.age<1&&this.estimate.availableKg===t.fuelWeightKg)return this.estimate;
+  this.age=0;
+  const rates={...initialRates};let measured=false;
+  for(const k of phases){const s=this.stats[k];if(s.seconds>=30&&valid(s.integral/s.seconds,.01,10)){rates[k]=s.integral/s.seconds;measured=true;}}
+  const mass=p.aircraftHealth?.performance.massKg??value(t.grossWeightKg,42000,82000)??65000;
+  const remaining=value(p.remainingM,0,1e7)??totalM;
+  const wind=valid(t.windSpeedKnots,0,100)&&valid(t.windFromTrueDegrees,0,360)&&valid(p.targetCourseTrue,0,360)?t.windSpeedKnots*Math.cos((t.windFromTrueDegrees-p.targetCourseTrue)*Math.PI/180):0;
+  this.estimate=planFuel({distanceM:remaining,availableKg:value(t.fuelWeightKg,0,30000),departureTaxiMin:p.actual.ground&&p.distanceM<100?10:0,arrivalTaxiMin:8,alternateDistanceM:null,massKg:mass,headwindKt:wind,...(measured?{rates}:{})});
+  return this.estimate;
+ }
+}

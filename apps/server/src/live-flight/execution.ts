@@ -9,6 +9,7 @@ import type {
   RouteRunway,
 } from '@xplane/shared';
 import { FlightRoute, RoutePilot, measured, delta, offset, station, initialInputs } from './route';
+import { FuelPlanner } from './performance-model';
 import { SurfaceDriver } from './surface';
 import { shortest } from './trajectory';
 
@@ -76,6 +77,7 @@ export class RouteExecution {
   private propulsion = false;
   private engineWait = 0;
   private fuel?: number;
+  private readonly fuelPlanner=new FuelPlanner();
   private deviationSeconds = 0;
   progress?: RouteProgress;
   inputs = initialInputs();
@@ -348,10 +350,11 @@ export class RouteExecution {
       this.progress!.targetGroundKt = this.driver.speed * 1.94384449;
       this.progress!.nextTaxi = 'Node ' + (this.driver.index + 1) + ' / ' + this.driver.leg.nodes.length;
     }
-    if (t.fuelWeightKg != null) {
-      this.fuel ??= t.fuelWeightKg;
-      this.progress!.fuelUsed = this.fuel - t.fuelWeightKg;
+    if(typeof t.fuelWeightKg==='number'&&Number.isFinite(t.fuelWeightKg)&&t.fuelWeightKg>=0&&t.fuelWeightKg<=30000){
+      this.fuel??=t.fuelWeightKg;
+      if(t.fuelWeightKg<=this.fuel)this.progress!.fuelUsed=this.fuel-t.fuelWeightKg;
     }
+    this.progress!.fuelPlan=this.fuelPlanner.update(t,this.progress!,dt,this.flight.path.total);
     return target;
   }
 }

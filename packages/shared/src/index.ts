@@ -512,7 +512,22 @@ export interface HandlingEvidence {
   phases:Record<string,{samples:number;seconds:number;maxRate:number;maxAcceleration:number;maxAttitudeStep:number;maxCommandSlew:number;maxJerk:number;transitions:number;violations:string[]}>;
   verdict:LandingQualification;
 }
+export interface PerformanceObservation {
+ clock:number; stage:string; massKg:number; cgMac:number|null; iasKt:number; altitudeFt:number; density:number|null;
+ flap:number; throttle:number|null; thrustN:number|null; trim:number|null; fuelFlowKgS:number|null;
+ groundSpeedMps:number; ground:boolean; distanceM:number;
+}
+export interface PerformanceTrace {
+ version:1; samples:PerformanceObservation[]; rejected:number; gaps:number; truncated:boolean;
+}
+export interface FuelPlan {
+ scope:string; status:'unverified'|'adequate'|'below-plan';
+ taxiKg:number; tripKg:number; contingencyKg:number; alternateKg:number|null; reserveKg:number; requiredKg:number|null;
+ availableKg:number|null; estimatedArrivalKg:number|null; model:'experimental-default'|'observed-phase';
+}
 export interface FlightQuality {
+ performanceTrace?:PerformanceTrace;
+ fuelPlan?:{initial:FuelPlan;latest:FuelPlan;observedBurnKg:number|null};
   handling?:HandlingEvidence;
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
@@ -679,6 +694,7 @@ export interface AircraftHealth {
  coverage:number;flags:string[];performance:AircraftPerformance;
 }
 export interface RouteProgress {
+ fuelPlan?:FuelPlan;
  airData?:AirDataState;
  aircraftHealth?:AircraftHealth;
   missionProfile?:'geometry-based'|'historical-reference';
