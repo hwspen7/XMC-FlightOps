@@ -474,7 +474,9 @@ export interface ResponseIdentification {
   method:string;acceptedPairs:number;rejectedSamples:number;continuityBreaks:number;
   regimes:Record<string,{pitch:ResponseFit;roll:ResponseFit;yaw:ResponseFit}>;
 }
+export interface LandingQualification {status:'pass'|'fail'|'unverified';failures:string[];missing:string[];scope:string;}
 export interface FlightQuality {
+  landingQualification?:LandingQualification;
   responseIdentification?:ResponseIdentification;
   phases:Record<string,FlightQualityPhase>;
   touchdown?:{pitchDeg:number;bankDeg:number;headingErrorDeg:number;sinkFpm:number;normalG:number|null};

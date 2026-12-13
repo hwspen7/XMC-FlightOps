@@ -9,6 +9,7 @@ const node_path_1 = require("node:path");
 const route_1 = require("./route");
 const {gearContact}=require("./gear-evidence");
 const {ResponseIdentifier}=require("./response-identification");
+const {qualifyLanding}=require("./landing-qualification");
 class FlightAudit {
     pilot;
     report;
@@ -203,6 +204,7 @@ class FlightAudit {
         if(r.flightQuality) {
           const quality=r.flightQuality;
           quality.responseIdentification=this.responseIdentifier.report();
+          quality.landingQualification=qualifyLanding(quality,r.completed);
           if(!quality.touchdown)quality.warnings.push('No continuous touchdown quality bracket');
           if(quality.touchdown && Math.abs(quality.touchdown.sinkFpm)>360)quality.warnings.push('Touchdown sink exceeded project target (360 fpm)');
           if(quality.touchdown && Math.abs(quality.touchdown.bankDeg)>5)quality.warnings.push('Touchdown bank exceeded project target (5 deg)');

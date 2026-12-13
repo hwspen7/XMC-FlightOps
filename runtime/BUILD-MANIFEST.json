@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 41667,
-      "crc32": "2a725af1"
+      "bytes": 42098,
+      "crc32": "f39381e8"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -90,8 +90,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 12950,
-      "crc32": "40f8cceb"
+      "bytes": 13085,
+      "crc32": "beaba333"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
@@ -311,11 +311,16 @@
       "path": "apps/server/dist/live-flight/response-identification.js",
       "bytes": 5672,
       "crc32": "73d7d0cb"
+    },
+    {
+      "path": "apps/server/dist/live-flight/landing-qualification.js",
+      "bytes": 2211,
+      "crc32": "0ea913aa"
     }
   ],
   "nativeSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 7 passive local response identification and continuous flare/yaw/contact refinement.",
+  "serverUpdate": "Protocol 7 passive response identification, continuous landing guidance and independent landing quality verdict.",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "webSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f"

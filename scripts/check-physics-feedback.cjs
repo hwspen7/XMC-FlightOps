@@ -141,3 +141,34 @@ test('gear geometry must be unambiguous and contact telemetry complete',()=>{
  assert.equal(gearContact({...t,wheelGround5:null}),undefined);
  assert.equal(gearContact({...t,wheelX5:3}),undefined);
 });
+
+function identifyFixture(ResponseIdentifier, mode='normal') {
+ const id=new ResponseIdentifier(),rates=[0,0,0],angles=[0,0,0],dt=.05;
+ for(let i=0;i<4000;i++){
+   const clock=i*dt,u=mode==='quiet'?[0,0,0]:[.22*Math.sin(clock*.83)+.13*Math.sin(clock*1.7),.25*Math.sin(clock*.67)+.12*Math.cos(clock*1.37),.19*Math.sin(clock*1.07)+.15*Math.cos(clock*.41)];
+   id.observe({routeSimTimeSec:clock,indicatedAirspeedKnots:225,grossWeightKg:65000,flapDeployRatio:0,elevatorTrimRatio:0,simJoystickPitchRatio:u[0],simJoystickRollRatio:u[1],rudderRatio:u[2],pitchRateDegreesPerSecond:rates[0],rollRateDegreesPerSecond:rates[1],yawRateDegreesPerSecond:rates[2],pitchDegrees:angles[0],rollDegrees:angles[1],sideslipDegrees:angles[2],gearDeploy0Ratio:0,gearDeploy1Ratio:0,gearDeploy2Ratio:0,onGround:0,aglFeet:5000,routeActive:1,routeChecks:9,autopilotServosOn:mode==='ap'?1:0,autothrottleOn:0,routeDirector:0});
+   for(let k=0;k<3;k++){rates[k]+=dt*((mode==='reverse'?-1:1)*(12+4*k)*u[k]-(1.5+.2*k)*rates[k]-.35*angles[k]);angles[k]+=dt*rates[k];}
+ }
+ return id.report();
+}
+
+function landingFixture(){
+ const p={samples:100,seconds:10,maxPitchRate:2,maxRollRate:3,maxYawRate:1,maxAngularAcceleration:2,maxNormalG:1.1,maxNormalJerkGPerSec:.2,maxPitchTrackingError:1,maxBankTrackingError:1,maxIasError:2,maxGlideErrorM:1,maxLateralM:2,controlReversals:0,continuityBreaks:0};
+ return {phases:{'Final approach':{...p},Flare:{...p},Rollout:{...p}},warnings:[],touchdown:{pitchDeg:4,bankDeg:1,headingErrorDeg:1,sinkFpm:-180,normalG:1.2},derotationSource:'wheel contact',derotationSeconds:3,gearEvidence:{layout:{nose:0,left:1,right:2},mainContactSeconds:10,bothMainContactSeconds:10.1,noseContactSeconds:13,bounces:0,continuityBreaks:0,noseFirst:false}};
+}
+
+test('passive response identification uses blocked holdout and rejects absent excitation or AP authority',()=>{
+ const {ResponseIdentifier}=require('../runtime/apps/server/dist/live-flight/response-identification.js');
+ const m=identifyFixture(ResponseIdentifier).regimes['clean/180-250/60-72t'];
+ for(const [axis,k] of [['pitch',0],['roll',1],['yaw',2]]){assert.equal(m[axis].status,'observed-fit');assert.ok(Math.abs(m[axis].coefficients.input-(12+4*k))<.05);assert.ok(m[axis].validationR2>.99);}
+ assert.equal(identifyFixture(ResponseIdentifier,'quiet').regimes['clean/180-250/60-72t'].pitch.status,'low-excitation');
+ assert.equal(identifyFixture(ResponseIdentifier,'reverse').regimes['clean/180-250/60-72t'].pitch.status,'rejected');
+ assert.equal(identifyFixture(ResponseIdentifier,'ap').acceptedPairs,0);
+});
+test('landing quality qualification cannot pass incomplete or unverified data',()=>{
+ const {qualifyLanding}=require('../runtime/apps/server/dist/live-flight/landing-qualification.js'),q=landingFixture();
+ assert.equal(qualifyLanding(q,true).status,'pass');assert.equal(qualifyLanding(q,false).status,'unverified');
+ assert.equal(qualifyLanding({...q,derotationSource:'pitch proxy'},true).status,'unverified');
+ assert.equal(qualifyLanding({...q,touchdown:{...q.touchdown,sinkFpm:-500}},true).status,'fail');
+ assert.equal(qualifyLanding({...q,gearEvidence:{...q.gearEvidence,bounces:1}},true).status,'fail');
+});

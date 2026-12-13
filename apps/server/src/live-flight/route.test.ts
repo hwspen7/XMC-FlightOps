@@ -1,3 +1,6 @@
+import { ResponseIdentifier } from './response-identification';
+import { qualifyLanding } from './landing-qualification';
+import type { FlightQuality } from '@xplane/shared';
 import { describe, expect, it } from 'vitest';
 import { emptyTelemetry } from '../xplane/telemetry';
 import { encodeRoute, parseNativeTelemetry } from '../native/native-protocol';
@@ -155,7 +158,42 @@ function fly(wind: number) {
   throw Error('Did not stop');
 }
 
+
+function identifyFixture(ResponseIdentifier:typeof import('./response-identification').ResponseIdentifier, mode='normal') {
+ const id=new ResponseIdentifier(),rates=[0,0,0],angles=[0,0,0],dt=.05;
+ for(let i=0;i<4000;i++){
+   const clock=i*dt,u=mode==='quiet'?[0,0,0]:[.22*Math.sin(clock*.83)+.13*Math.sin(clock*1.7),.25*Math.sin(clock*.67)+.12*Math.cos(clock*1.37),.19*Math.sin(clock*1.07)+.15*Math.cos(clock*.41)];
+   id.observe({...emptyTelemetry(),routeSimTimeSec:clock,indicatedAirspeedKnots:225,grossWeightKg:65000,flapDeployRatio:0,elevatorTrimRatio:0,simJoystickPitchRatio:u[0],simJoystickRollRatio:u[1],rudderRatio:u[2],pitchRateDegreesPerSecond:rates[0],rollRateDegreesPerSecond:rates[1],yawRateDegreesPerSecond:rates[2],pitchDegrees:angles[0],rollDegrees:angles[1],sideslipDegrees:angles[2],gearDeploy0Ratio:0,gearDeploy1Ratio:0,gearDeploy2Ratio:0,onGround:0,aglFeet:5000,routeActive:1,routeChecks:9,autopilotServosOn:mode==='ap'?1:0,autothrottleOn:0,routeDirector:0});
+   for(let k=0;k<3;k++){rates[k]+=dt*((mode==='reverse'?-1:1)*(12+4*k)*u[k]-(1.5+.2*k)*rates[k]-.35*angles[k]);angles[k]+=dt*rates[k];}
+ }
+ return id.report();
+}
+
+function landingFixture():FlightQuality{
+ const p={samples:100,seconds:10,maxPitchRate:2,maxRollRate:3,maxYawRate:1,maxAngularAcceleration:2,maxNormalG:1.1,maxNormalJerkGPerSec:.2,maxPitchTrackingError:1,maxBankTrackingError:1,maxIasError:2,maxGlideErrorM:1,maxLateralM:2,controlReversals:0,continuityBreaks:0};
+ return {phases:{'Final approach':{...p},Flare:{...p},Rollout:{...p}},warnings:[],touchdown:{pitchDeg:4,bankDeg:1,headingErrorDeg:1,sinkFpm:-180,normalG:1.2},derotationSource:'wheel contact',derotationSeconds:3,gearEvidence:{layout:{nose:0,left:1,right:2},mainContactSeconds:10,bothMainContactSeconds:10.1,noseContactSeconds:13,bounces:0,continuityBreaks:0,noseFirst:false}};
+}
 describe('Physics flight', () => {
+  it('recovers three local response coefficients on held-out blocks and rejects non-identification',()=>{
+    const normal=identifyFixture(ResponseIdentifier).regimes['clean/180-250/60-72t'];
+    for(const [axis,k] of [['pitch',0],['roll',1],['yaw',2]] as const){
+      expect(normal[axis].status).toBe('observed-fit');
+      expect(normal[axis].coefficients!.input).toBeCloseTo(12+4*k,1);
+      expect(normal[axis].validationR2).toBeGreaterThan(.99);
+    }
+    expect(identifyFixture(ResponseIdentifier,'quiet').regimes['clean/180-250/60-72t'].pitch.status).toBe('low-excitation');
+    expect(identifyFixture(ResponseIdentifier,'reverse').regimes['clean/180-250/60-72t'].pitch.status).toBe('rejected');
+    expect(identifyFixture(ResponseIdentifier,'ap').acceptedPairs).toBe(0);
+  });
+  it('separates a completed route from a measured landing-quality pass',()=>{
+    const q=landingFixture();
+    expect(qualifyLanding(q,true).status).toBe('pass');
+    expect(qualifyLanding(q,false).status).toBe('unverified');
+    expect(qualifyLanding({...q,derotationSource:'pitch proxy'},true).status).toBe('unverified');
+    expect(qualifyLanding({...q,touchdown:{...q.touchdown!,sinkFpm:-500}},true).status).toBe('fail');
+    expect(qualifyLanding({...q,gearEvidence:{...q.gearEvidence!,bounces:1}},true).status).toBe('fail');
+    expect(qualifyLanding({...q,phases:{...q.phases,Flare:{...q.phases.Flare,continuityBreaks:1}}},true).status).toBe('unverified');
+  });
   it.each([-10,0,10].flatMap(wind=>[-80,80].map(offset=>[wind,offset] as const)))(
     'rejects cross-track disturbance with wind %s m/s and initial offset %s m in the lateral surrogate',(wind,offset)=>{
       const step=.05,rad=Math.PI/180,pilot=new RoutePilot(path,plan),t=telemetry();
