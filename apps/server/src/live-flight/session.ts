@@ -1,5 +1,5 @@
 import { FlightAudit, stopped, saveEvidence } from './evidence';
-import { feedbackIssue, startupMayWait } from './feedback';
+import { feedbackIssue, recoveryMode, nativeFaultName } from './feedback';
 import { playerProfile, type FlightEvidence } from '@xplane/shared';
 import { onlineSearch, onlineTrack, type ProviderResult } from './flight-provider';
 import { RoutePilot, onRunway, initialInputs, measured, FlightRoute, delta } from './route';
@@ -16,6 +16,7 @@ import type {
   LiveFlightStatus,
   LivePoint,
   SimulatorStatus,
+  PhysicsFeedbackDiagnostics,
 } from '@xplane/shared';
 import { AdsbSource, ConnectionError, FRESH_MS, POLL_MS } from './source';
 import { DELAY_MS, reconstruct, separationM, shortest, Trajectory } from './trajectory';
@@ -46,7 +47,14 @@ export class LiveSession {
   private checkStop() {
     const r = this.pendingStop;
     if (!r) return;
-    if (stopped(r, this.bridge.status())) r.stopConfirmed = true;
+    const sim = this.bridge.status();
+    if (stopped(r, sim)) {
+      r.stopConfirmed = true;
+      if (r.feedbackDiagnostics) {
+        r.feedbackDiagnostics.nativeLinkEnd = sim.nativeLinkDiagnostics;
+        r.feedbackDiagnostics.finalNativeFault = nativeFaultName(sim.telemetry.routeFault);
+      }
+    }
     else if (Date.now() - r.ended < 3500) return;
     else r.gaps.push('Pause or input release unconfirmed');
     this.pendingStop = undefined;
@@ -373,6 +381,11 @@ export class LiveSession {
     if (run.route) {
       const report = run.route.audit.end(Date.now(), message);
       report.session = run.session || run.started;
+      const finalSim = this.bridge.status();
+      run.feedbackDiagnostics.nativeLinkEnd = finalSim.nativeLinkDiagnostics;
+      run.feedbackDiagnostics.finalNativeFault = nativeFaultName(finalSim.telemetry.routeFault);
+      if (run.feedbackDiagnostics.events.length < 64) run.feedbackDiagnostics.events.push({ atMs: report.ended - run.started, state: 'ended', detail: message });
+      report.feedbackDiagnostics = run.feedbackDiagnostics;
       this.last = this.pendingStop = report;
     }
     this.run = null;
@@ -434,7 +447,7 @@ export class LiveSession {
         plugin.session === run.session &&
         ['failed', 'stopped'].includes(plugin.state)
       )
-        return this.stop('Plugin released the flight path. Check X-Plane and reload the flight.');
+        return this.stop('Plugin released the flight path (' + nativeFaultName(sim.telemetry.routeFault) + '). Check X-Plane and reload the flight.');
       if (run.phase === 'tracking' || run.phase === 'predicting') {
         if (plugin?.session !== run.session || plugin.state !== 'tracking')
           return this.stop('Native tracking confirmation lost.');
@@ -447,21 +460,44 @@ export class LiveSession {
       target = pilot.flight.path.sample(0);
       if (plugin?.session === run.session && plugin.state === 'tracking') {
         const issued = sim.telemetry.nativePathIssuedMs;
-        const problem = feedbackIssue(sim.telemetry, now, sim.lastHeartbeatAgeMs, run.sent, run.lastStamp);
+        const diag = run.feedbackDiagnostics;
+        const age = sim.lastHeartbeatAgeMs;
+        if (age != null) diag.peakHeartbeatAgeMs = Math.max(diag.peakHeartbeatAgeMs, age);
+        if (issued != null && issued <= now) diag.peakAckAgeMs = Math.max(diag.peakAckAgeMs, now - issued);
+        if (run.lastFeedback) diag.maxFeedbackGapMs = Math.max(diag.maxFeedbackGapMs, now - run.lastFeedback);
+        const problem = issued != null && issued < run.lastApplied ? 'Regressed command acknowledgement' :
+          feedbackIssue(sim.telemetry, now, age, run.sent, run.lastStamp);
         if (!run.lastFeedback && !run.feedbackStarted) run.feedbackStarted = now;
         if (problem) {
-          // Only the stationary initial brake-hold phase can wait for a fresh acknowledgement.
-          // Never extend the watchdog after the first valid control sample.
-          if (run.lastFeedback || !startupMayWait(sim.telemetry, sim.lastHeartbeatAgeMs, now - run.feedbackStarted, problem))
-            return this.stop('Physics feedback lost: ' + problem + '.');
-          run.warning = 'Waiting for initial physics acknowledgement: ' + problem + '.';
+          const initial = !run.lastFeedback;
+          if (!run.recoverySince) {
+            run.recoverySince = now;
+            if (diag.events.length < 64) diag.events.push({ atMs: now - run.started, state: 'degraded', detail: problem });
+          }
+          diag.degradedTicks++;
+          const safeCommand = (!pilot.progress || pilot.progress.stage === 'Preparing') &&
+            command.inputs.throttle === 0 && command.inputs.brakes === 1 && command.inputs.gear === 1 &&
+            !command.ops?.ground && !command.ops?.engage && !command.ops?.tow;
+          const mode = recoveryMode(sim.telemetry, age, now - (initial ? run.feedbackStarted : run.recoverySince), initial ? 0 : now - run.lastFeedback, problem, initial, safeCommand);
+          if (mode === 'stop') return this.stop('Physics feedback lost: ' + problem + '.');
+          run.warning = 'Physics feedback recovering (' + mode + '): ' + problem + '.';
+          // In motion, no stale command can refresh the independent native watchdog.
+          if (mode === 'observe-only') return;
+          target = run.target ?? target;
         } else {
           try {
             const stamp = sim.telemetry.nativeSampleSequence ?? issued!;
             if (run.lastStamp === stamp) return;
+            const recovering = !!run.recoverySince;
+            target = pilot.update(sim.telemetry, run.lastFeedback && !recovering ? (now - run.lastFeedback) / 1000 : 0.05);
             run.lastStamp = stamp;
-            target = pilot.update(sim.telemetry, run.lastFeedback ? (now - run.lastFeedback) / 1000 : 0.05);
+            run.lastApplied = issued!;
             run.lastFeedback = now;
+            if (recovering) {
+              diag.recoveries++;
+              if (diag.events.length < 64) diag.events.push({ atMs: now - run.started, state: 'recovered', detail: 'Fresh authenticated feedback' });
+              run.recoverySince = 0;
+            }
             run.warning = '';
             run.route.audit.record(sim.telemetry, pilot.progress!, now, issued!);
           } catch (e) {
@@ -469,11 +505,9 @@ export class LiveSession {
           }
           command.inputs = { ...pilot.inputs };
           if (pilot.finished)
-            return this.stop(
-              pilot.surface
-                ? 'Route complete. Parked at ' + pilot.gate + '. Reload before resuming.'
-                : 'Route complete. Aircraft stopped on runway. Reload before resuming.',
-            );
+            return this.stop(pilot.surface
+              ? 'Route complete. Parked at ' + pilot.gate + '. Reload before resuming.'
+              : 'Route complete. Aircraft stopped on runway. Reload before resuming.');
         }
       }
       playback.at = target.at;
@@ -517,7 +551,7 @@ export class LiveSession {
     } else {
       run.phase = 'positioning';
       // Avoid filling the UDP receive queue while X-Plane loads scenery.
-      if (!sim.telemetryFresh || (sim.lastHeartbeatAgeMs ?? 0) > 500) return;
+      if (!sim.telemetryFresh || (sim.lastHeartbeatAgeMs ?? 0) > (run.route && run.recoverySince && plugin?.state === 'tracking' ? 800 : 500)) return;
       if (now - run.session > 3000 && plugin?.session !== run.session)
         return this.stop('Plugin did not acknowledge positioning. Check the clocks and plugin version.');
     }
@@ -538,6 +572,9 @@ function newRun(owner: object, selected: LiveAircraft, sim: SimulatorStatus) {
     lastStamp: -1,
     lastFeedback: 0,
     feedbackStarted: 0,
+    recoverySince: 0,
+    lastApplied: 0,
+    feedbackDiagnostics: { peakHeartbeatAgeMs: 0, peakAckAgeMs: 0, maxFeedbackGapMs: 0, degradedTicks: 0, recoveries: 0, events: [], nativeLinkStart: sim.nativeLinkDiagnostics } as PhysicsFeedbackDiagnostics,
     route: null as { audit: FlightAudit; pilot: RouteExecution; command: RouteCommand } | null,
     playback: null as {
       leg: Leg;

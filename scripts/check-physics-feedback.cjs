@@ -22,3 +22,30 @@ test('reject future, stale heartbeat and out-of-order feedback',()=>{
   assert.match(feedbackIssue(t,1100,301,sent,-1),/Heartbeat stale/);
   assert.match(feedbackIssue(t,1100,25,sent,2),/Out-of-order/);
 });
+
+const {recoveryMode,nativeFaultName} = require('../runtime/apps/server/dist/live-flight/feedback.js');
+const {parseNativeTelemetry} = require('../runtime/apps/server/dist/native/native-protocol.js');
+test('314 ms preparing heartbeat is held safely; expiry is bounded',()=>{
+  assert.equal(recoveryMode(t,314,0,314,'Heartbeat stale (314 ms)',false,true),'brake-hold');
+  assert.equal(recoveryMode(t,801,500,801,'Heartbeat stale',false,true),'stop');
+  assert.equal(recoveryMode(t,100,800,800,'Command acknowledgement stale',false,true),'stop');
+});
+test('moving or airborne recovery never refreshes stale commands',()=>{
+  assert.equal(recoveryMode({...t,onGround:0},314,0,314,'Heartbeat stale',false,false),'observe-only');
+  assert.equal(recoveryMode({...t,groundSpeedKnots:40},450,150,450,'Heartbeat stale',false,false),'stop');
+  assert.equal(recoveryMode(t,314,0,314,'Heartbeat stale',true,false),'stop');
+  assert.equal(recoveryMode({...t,routeChecks:0},314,0,314,'Heartbeat stale',false,true),'stop');
+  assert.equal(recoveryMode(t,25,0,25,'Command acknowledgement does not match sent commands',false,true),'stop');
+  assert.equal(recoveryMode({...t,routeFault:7},314,0,314,'Heartbeat stale',false,true),'stop');
+});
+test('native fault and rejection reason are decoded without packet contents',()=>{
+  const token='TestToken123456789';
+  let reasons=[];
+  const packet=s=>Buffer.from('XMT1|'+token+'|armed=0|'+s);
+  assert.equal(parseNativeTelemetry(packet('routeFault=7|routeActive=0'),token,x=>reasons.push(x)).values.routeFault,7);
+  assert.equal(nativeFaultName(7),'command-watchdog-expired');
+  assert.equal(parseNativeTelemetry(packet('routeFault=13'),token,x=>reasons.push(x)),null);
+  assert.equal(parseNativeTelemetry(packet('onGround=7'),token,x=>reasons.push(x)),null);
+  assert.equal(parseNativeTelemetry(packet('secretUnknownField=123'),token,x=>reasons.push(x)),null);
+  assert.deepEqual(reasons,['invalid-field:routeFault','invalid-field:onGround','unknown-field']);
+});

@@ -26,3 +26,26 @@ function startupMayWait(t, age, elapsed, issue) {
         (issue === 'Command acknowledgement missing' || issue.startsWith('Command acknowledgement stale') ||
          issue.startsWith('Command acknowledgement does not match sent commands'));
 }
+
+function recoveryMode(t, age, elapsed, sinceGood, problem, initial, safeCommand) {
+    if (!problem || age == null || !Number.isFinite(age) || age < 0 || elapsed < 0 || sinceGood < 0) return 'stop';
+    const transient = problem.startsWith('Heartbeat stale') || problem.startsWith('Command acknowledgement stale');
+    const initialAck = initial && (problem === 'Command acknowledgement missing' || problem.startsWith('Command acknowledgement does not match sent commands'));
+    if (!transient && !initialAck) return 'stop';
+    if (t.routeActive !== 1 || !t.routeCapability || !((t.routeChecks ?? 0) & 1) || (t.routeFault ?? 0) !== 0) return 'stop';
+    const stationary = safeCommand && ((t.routeChecks ?? 0) & 25) === 9 && t.onGround === 1 &&
+        t.groundSpeedKnots != null && t.groundSpeedKnots >= 0 && t.groundSpeedKnots < 4 &&
+        t.autopilotServosOn === 0 && t.autothrottleOn === 0;
+    if (stationary && age <= 800 && elapsed < (initial ? 2500 : 800) && (initial || sinceGood < 800))
+        return 'brake-hold';
+    // No new command is transmitted during a moving-aircraft recovery.
+    const flags = (t.routeChecks ?? 0) & 25;
+    if (!initial && transient && (flags === 9 || flags === 17) && age <= 450 && sinceGood < 450 && elapsed < 450) return 'observe-only';
+    return 'stop';
+}
+function nativeFaultName(code) {
+    if (code == null) return 'unavailable';
+    return ['none','aircraft-or-automation-changed','path-override-conflict','initialization-timeout','initial-command-timeout','input-acquisition-failed','simulator-paused','command-watchdog-expired','weather-application-failed','control-application-failed','start-rejected','runway-initialization-failed','session-command-conflict'][code] ?? 'unknown';
+}
+exports.recoveryMode = recoveryMode;
+exports.nativeFaultName = nativeFaultName;

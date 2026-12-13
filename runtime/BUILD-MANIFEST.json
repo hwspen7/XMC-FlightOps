@@ -120,8 +120,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
-      "bytes": 24897,
-      "crc32": "8b2cbd14"
+      "bytes": 27544,
+      "crc32": "3e2eab7e"
     },
     {
       "path": "apps/server/dist/live-flight/source.js",
@@ -281,11 +281,11 @@
     },
     {
       "path": "apps/server/dist/live-flight/feedback.js",
-      "bytes": 1667,
-      "crc32": "fb5e949f"
+      "bytes": 3487,
+      "crc32": "33b60667"
     }
   ],
   "nativeSourceCommit": "da738eec96ed1e970a5b79c28374854a01eddb4f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Monotonic heartbeat and native UDP diagnostics; legacy ZIP unchanged."
+  "serverUpdate": "Bounded stationary recovery and moving observe-only mode; native link and flight diagnostics; legacy ZIP unchanged."
 }
