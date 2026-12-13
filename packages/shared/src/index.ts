@@ -108,6 +108,10 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   headingDegrees: number | null;
   magneticHeadingDegrees: number | null;
   indicatedAirspeedKnots: number | null;
+  pilotIasKt?:number|null;
+  copilotIasKt?:number|null;
+  standbyIasKt?:number|null;
+  cgPercentMac?:number|null;
   speedVsoKnots: number | null;
   speedVsKnots: number | null;
   speedVfeKnots: number | null;
@@ -498,7 +502,13 @@ export interface ControlReadbackEvidence {
  firstClock:number|null; lastClock:number|null;
  channels:Record<string,ControlReadbackChannel>;
 }
+export interface AirDataState {
+  state:'unavailable'|'consistent'|'isolated'|'ambiguous';
+  armed:boolean; selectedKt:number|null; isolated:string[]; unavailable:string[];
+  readings:Record<string,number|null>; physicsReferenceKt:number|null;
+}
 export interface FlightQuality {
+  airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
   landingControlRevision?:'flare-response-2';
   landingTrace?:{clock:number;stage:string;aglFt:number|null;sinkFpm:number|null;iasKt:number|null;pitchDeg:number|null;pitchRate:number|null;angleOfAttack:number|null;targetPitch:number|null;targetSinkFpm:number|null;pitchCommand:number|null;pitchReadback:number|null;throttleCommand:number|null;throttleReadback:number|null;normalG:number|null;ground:boolean}[];
@@ -663,6 +673,7 @@ export interface AircraftHealth {
  coverage:number;flags:string[];performance:AircraftPerformance;
 }
 export interface RouteProgress {
+ airData?:AirDataState;
  aircraftHealth?:AircraftHealth;
   missionProfile?:'geometry-based'|'historical-reference';
   propulsion?:string;

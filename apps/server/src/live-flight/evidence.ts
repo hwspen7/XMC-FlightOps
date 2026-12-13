@@ -83,6 +83,13 @@ export class FlightAudit {
         if(trace.length>2400)trace.splice(0,trace.length-2400);
       }
     }
+    if(clock!=null&&Number.isFinite(clock)&&p.airData){
+      const a=p.airData,m=quality.airData??={samples:0,armedSamples:0,isolatedSamples:0,ambiguousSamples:0,latest:a,events:[]};
+      if(m.samples===0||m.latest.state!==a.state||m.latest.isolated.join('|')!==a.isolated.join('|')){
+        if(m.events.length<200)m.events.push({clock,state:a.state,isolated:[...a.isolated]});
+      }
+      m.samples++;if(a.armed)m.armedSamples++;if(a.state==='isolated')m.isolatedSamples++;if(a.state==='ambiguous')m.ambiguousSamples++;m.latest=a;
+    }
     if(clock!=null&&Number.isFinite(clock)&&p.aircraftHealth){
       const health=p.aircraftHealth;
       const m=quality.aircraftHealth??={latest:health,samples:0,observedSamples:0,events:[]};
