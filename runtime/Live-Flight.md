@@ -229,3 +229,6 @@ Run `node scripts/qualify-actual-flight.cjs <flight-report.json> [more reports..
 
 ### Nonlinear observational response candidate
 The six-state identifier fits a 15-column sparse input-interaction model alongside the 13-column linear model on identical data. Both require rank and independent blocked holdout quality; nonlinear preference requires at least 10% aggregate normalized RMSE improvement and no axis degradation exceeding 5%. The model is an observational derivative candidate, not a complete nonlinear aircraft dynamics model, and is never deployed automatically. Insufficient excitation and coverage remain explicit non-qualification states.
+
+### Cross-session controller evidence gate
+`node scripts/qualify-controller.cjs <report.json> [more reports...]` compares validated clean-configuration nonlinear fits and recomputed pitch/roll gain screens across distinct same-model sessions of the current evidence schema. It records consistency, not permission to activate gains; activation is always BLOCKED pending independently qualified candidate flight tests. The evidence schema is not a cryptographic build identity. Wind-loss recovery now records observed trigger height, minimum height and IAS, climb coverage, gaps and final rejoin; these are measurements, not a certified windshear escape assessment.

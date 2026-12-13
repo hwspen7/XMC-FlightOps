@@ -17,6 +17,7 @@ class FlightAudit {
     report;
     previous;
     lastStage = '';
+    disturbanceClock;
     responseIdentifier=new ResponseIdentifier();
     coupledIdentifier=new CoupledIdentifier();
     qualityPrev;
@@ -38,7 +39,7 @@ class FlightAudit {
             ground: !!pilot.surface,
             surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
             parking: false,
-            flightQuality: {phases:{},warnings:[]},
+            flightQuality: {phases:{},warnings:[],controllerEvidenceVersion:'adaptive-7-nonlinear-1'},
             fmsExpected: pilot.fms.length,
             verified: false,
             nativeRequested: pilot.flight.managed,
@@ -68,6 +69,22 @@ class FlightAudit {
         this.coupledIdentifier.observe(t);
         const quality=r.flightQuality;
         const clock=t.routeSimTimeSec, air=!p.actual.ground;
+        if(clock!=null && Number.isFinite(clock) && air && p.recovery?.includes('Observed rapid wind / airspeed loss')){
+          const measured=(v)=>v!=null&&Number.isFinite(v)?v:null;
+          const agl=measured(t.aglFeet),ias=measured(t.indicatedAirspeedKnots),climb=measured(t.verticalSpeedFpm);
+          if(p.stage==='Go-around'&&!quality.disturbanceRecovery)quality.disturbanceRecovery={triggerClock:clock,triggerAglFt:agl,minAglFt:agl,minIasKt:ias,maxClimbFpm:climb,positiveClimbSeconds:0,continuousSeconds:0,continuityBreaks:0,rejoined:false};
+          const m=quality.disturbanceRecovery;
+          if(m&&!m.rejoined){
+            if(p.stage==='Final approach'){m.rejoined=true;this.disturbanceClock=undefined;}
+            else {
+              if(agl!=null)m.minAglFt=Math.min(m.minAglFt??agl,agl);
+              if(ias!=null)m.minIasKt=Math.min(m.minIasKt??ias,ias);
+              if(climb!=null)m.maxClimbFpm=Math.max(m.maxClimbFpm??climb,climb);
+              if(this.disturbanceClock!=null){const step=clock-this.disturbanceClock;if(step>0&&step<=.3&&agl!=null&&ias!=null&&climb!=null){m.continuousSeconds+=step;if(climb>0)m.positiveClimbSeconds+=step;}else if(step!==0)m.continuityBreaks++;}
+              this.disturbanceClock=clock;
+            }
+          }
+        }else if(quality.disturbanceRecovery&&!quality.disturbanceRecovery.rejoined&&this.disturbanceClock!=null){quality.disturbanceRecovery.continuityBreaks++;this.disturbanceClock=undefined;}
         if(air&&['Final approach','Flare'].includes(p.stage)&&t.windSpeedKnots!=null&&t.windFromTrueDegrees!=null&&Number.isFinite(t.windSpeedKnots+t.windFromTrueDegrees)&&t.windSpeedKnots>=0){
           const angle=(t.windFromTrueDegrees-this.pilot.flight.plan.arrival.course)*Math.PI/180;
           const cross=t.windSpeedKnots*Math.sin(angle),head=t.windSpeedKnots*Math.cos(angle);

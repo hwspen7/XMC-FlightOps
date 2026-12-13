@@ -30,8 +30,8 @@
     },
     {
       "path": "Live-Flight.md",
-      "bytes": 47878,
-      "crc32": "d50224eb"
+      "bytes": 48543,
+      "crc32": "d237f779"
     },
     {
       "path": "apps/server/data/NOTICE.md",
@@ -90,8 +90,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 14891,
-      "crc32": "b328d6f6"
+      "bytes": 16439,
+      "crc32": "ec779191"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
@@ -330,7 +330,7 @@
   ],
   "nativeSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f",
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverUpdate": "Protocol 7 paired linear and sparse nonlinear observational response models.",
+  "serverUpdate": "Protocol 7 sparse nonlinear candidate and cross-session controller evidence gate.",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "webSourceCommit": "a548b2e70f03a880cb0b517e314e3fce54cd648f"

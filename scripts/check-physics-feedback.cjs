@@ -292,3 +292,19 @@ test('nonlinear model competes with linear fit on identical holdout',()=>{
  assert.equal(m.preferred,'nonlinear');
  assert.notEqual(nonlinearFixture(CoupledIdentifier,true).regimes['clean/180-250/60-72t'].nonlinear.status,'observed-fit');
 });
+
+test('controller cross-session gate never activates gains from supplied reports',()=>{
+ const {analyze,validModel}=require('./qualify-controller.cjs');
+ assert.equal(analyze([]).activation,'BLOCKED');
+ assert.equal(validModel({status:'observed-fit'}),false);
+ const q=landingFixture();
+ const base={session:1,playerModel:'Test simulator',completed:true,stopConfirmed:true,gaps:[],terrainSamples:100,feedbackDiagnostics:{finalSimRateSet:1,finalGroundRateSet:1,finalNativeFault:'none'},flightQuality:{...q,controllerEvidenceVersion:'adaptive-7-nonlinear-1',observedEnvironment:{finalSamples:200,minCrosswindKt:0,maxCrosswindKt:0,minHeadwindKt:0,maxHeadwindKt:0}}};
+ const model=nonlinearFixture(require('../runtime/apps/server/dist/live-flight/coupled-identification.js').CoupledIdentifier).regimes['clean/180-250/60-72t'];
+ assert.equal(validModel(model.nonlinear),true);
+ const ri=identifyFixture(require('../runtime/apps/server/dist/live-flight/response-identification.js').ResponseIdentifier);
+ ri.coupled={regimes:{'clean/180-250/60-72t':model}};
+ base.flightQuality.responseIdentification=ri;
+ const a=analyze([base,{...base,session:2},{...base,session:3}]);
+ assert.equal(a.activation,'BLOCKED');assert.equal(a.regimes[0].nonlinearFitCoverage,'REPEATED OBSERVATIONAL FIT');
+ const b=analyze([base,base,base]);assert.equal(b.regimes[0].sessions.length,1);assert.equal(b.rejected.length,2);
+});
