@@ -68,20 +68,20 @@ it('isolates a driven flight, stores only acknowledged references and closes on 
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
-it('separates Laminar and Zibo recordings even with identical ICAO codes',async()=>{
+it('separates stock and unknown recordings even with identical ICAO codes',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'xmc-model-'));
  try{
   const recorder=new FlightPackageRecorder(dir,()=>{},false);
   for(const at of [1000,1100]){
    const s=sim(at,0,150);
    s.telemetry.aircraftIcao='B738';
-   s.livePlugin={state:'ready',session:0,stockB738:at===1000,ziboAutomation:at===1000?undefined:0};
+   s.livePlugin={state:'ready',session:0,stockB738:at===1000};
    recorder.capture(s,control,at);
   }
   recorder.finish('test');
   for(let i=0;i<100&&readdirSync(dir).filter(x=>x.endsWith('.jsonl')).length!==2;i++)await new Promise(r=>setTimeout(r,10));
   const files=readdirSync(dir).sort().map(n=>readFileSync(join(dir,n),'utf8').trim().split('\n').map(x=>JSON.parse(x)));
-  expect(files.map(rows=>rows[0].playerModel)).toEqual(['Laminar Research 737-800','Zibo 737-800']);
+  expect(files.map(rows=>rows[0].playerModel)).toEqual(['Laminar Research 737-800',undefined]);
   expect(files[0].at(-1).reason).toBe('aircraft-changed');
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

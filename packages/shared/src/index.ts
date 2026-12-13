@@ -59,6 +59,9 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   routeFeatures?:number|null;
   routeLoaded?:number|null;
   routeChecks?: number | null;
+  incidentAvailable?:number|null;
+  incidentApplied?:number|null;
+  incidentDirty?:number|null;
   routeFault?: number | null;
   routeClockReady?: number | null;
   routeClockCorrections?: number | null;
@@ -379,6 +382,7 @@ export interface HistoricalWeather {
   winds: {speed:number; direction:number}[];
 }
 export interface FlightLeg {
+  scenarioId?:string;
   surface?:SurfacePlan;
   surfaceOptions?: { outbound?: SurfaceLeg; inbound?: SurfaceLeg; alternatives?: SurfaceLeg[]; departureError?: string; arrivalError?: string };
   sceneryCoverage?: { checked: number; missing: string[]; scope: string };
@@ -436,26 +440,14 @@ export interface LivePlugin {
   replay?: boolean;
   weather?: boolean;
   stockB738: boolean;
-  /** Zibo only. Bits 0..2 are CMD A, CMD B, A/T arm. 8 means unavailable. */
-  ziboAutomation?: number;
   session: number;
   state: 'ready' | 'busy' | 'unsupported' | 'placing' | 'tracking' | 'stopped' | 'failed';
 }
 export function playerProfile(sim: SimulatorStatus) {
   const plugin = sim.livePlugin;
-  const status = plugin?.ziboAutomation;
-  const zibo = status != null;
-  if (sim.telemetry.aircraftIcao !== 'B738' || !plugin || plugin.stockB738 === zibo)
-    return {
-      name: 'Laminar or Zibo 737-800', zibo: false,
-      issue: 'Load a Laminar Research or Zibo 737-800 (B738) and check the installed plugin.',
-    };
-  if (!zibo) return { name: 'Laminar Research 737-800', zibo: false, issue: '' };
-  const active = ['CMD A', 'CMD B', 'A/T ARM'].filter((_, i) => status & (1 << i));
-  const issue = !Number.isInteger(status) || status < 0 || status > 7
-    ? 'Waiting for Zibo control data. Check aircraft plugin loading and version.'
-    : active.length ? 'Disengage Zibo ' + active.join(' and ') + ' before starting.' : '';
-  return { name: 'Zibo 737-800', zibo: true, issue };
+  const name='Laminar Research 737-800';
+  return {name,issue:sim.telemetry.aircraftIcao==='B738' && plugin?.stockB738 ? '' :
+    'Load the Laminar Research 737-800 (B738) and check the installed plugin.'};
 }
 
 export interface FlightQualityPhase {
@@ -507,6 +499,7 @@ export interface FlightQuality {
   warnings:string[];
 }
 export interface FlightEvidence {
+  incident?:IncidentReport;
   flightQuality?:FlightQuality;
   feedbackDiagnostics?: PhysicsFeedbackDiagnostics;
   playerModel?: string;
@@ -629,6 +622,7 @@ export interface RouteOperations {
  mcp?: boolean; headingTrue?: number; verticalFpm?: number;
 }
 export interface RouteCommand {
+  incident?:{allowed:number;mask:number};
   ops?:RouteOperations;
   historicalClock?: { day: number; seconds: number };
   start: RouteRunway;
@@ -636,6 +630,8 @@ export interface RouteCommand {
   inputs: PilotInputs;
 }
 export interface RouteProgress {
+  propulsion?:string;
+  incident?: IncidentReport;
   speedCeilingKt?:number;
   energyPriority?:'normal'|'low'|'high';
   landingReserveM?:number;
@@ -672,3 +668,5 @@ export interface RouteProgress {
   elapsed: number;
   fuelUsed?: number;
 }
+import type { IncidentReport } from './incidents';
+export * from './incidents';

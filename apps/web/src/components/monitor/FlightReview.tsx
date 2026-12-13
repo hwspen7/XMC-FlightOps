@@ -64,9 +64,7 @@ export function SystemsPanel({
         Estimated from motion. Equal engines, assumed zero-fuel mass 57,000 kg. No recorded cockpit settings.
         Guidance and fuel are display only.
       </footer>
-      {sim.livePlugin?.ziboAutomation != null ? (
-        <footer>Zibo cockpit estimates are display only. The aircraft manages its own instruments.</footer>
-      ) : mask == null ? (
+      {mask == null ? (
         <footer>Simulator readback unavailable during preview or without a compatible plugin.</footer>
       ) : (
         <div className="xc-read">

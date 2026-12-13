@@ -3,7 +3,7 @@ import { archiveCrcUpdate, archiveCrcHex, type FlightTelemetry, type ControlMoni
 export interface FlightSample { mode?:import('@xplane/shared').RecordingMode; reference?:import('@xplane/shared').PathReference; type: 'sample'; at: number; telemetry: FlightTelemetry; control: ControlMonitor; }
 function archiveModel(header:Record<string,unknown>){
   const model=header.playerModel;
-  return header.aircraftIcao==='B738' && (model==='Laminar Research 737-800'||model==='Zibo 737-800') ? model : undefined;
+  return header.aircraftIcao==='B738' && model==='Laminar Research 737-800' ? model : undefined;
 }
 export interface FlightPackage { playerModel?:string; aircraft: string; source: string; samples: FlightSample[]; complete: boolean; reason: string; integrity?: 'verified'|'legacy'|'incomplete'; totalSamples?:number; segment?:boolean; }
 export const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);

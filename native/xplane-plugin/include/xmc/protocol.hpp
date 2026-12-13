@@ -6,6 +6,7 @@
 namespace xmc {
 enum class Operation { Arm, Control, Disarm, Suspend, Resume, Throttle, Rudder, Brakes, Reverse, Action, Live, LiveStop };
 struct LiveFrame {
+    unsigned incident_allowed{}, incident_mask{};
     std::uint64_t session = 0, issued = 0;
     double lat = 0, lon = 0, msl = 0, speed = 0, climb = 0, track = 0;
     bool physics=false,initialize=false;

@@ -1,6 +1,6 @@
 # Flight Analytics for X-Plane 12
 
-Open [Flight Analytics](http://127.0.0.1:3000/?view=desktop&page=analytics) in the desktop app. The analyzer reads X-Plane telemetry without an aircraft whitelist. Live and historical control of the player aircraft support the Laminar and [Zibo 737-800](live-flight.md#zibo-737-800) profiles. Check the recorded player model before comparing two B738 flights. The controls for path synchronization are independent of flight recording.
+Open [Flight Analytics](http://127.0.0.1:3000/?view=desktop&page=analytics) in the desktop app. The analyzer reads X-Plane telemetry without an aircraft whitelist. Live and historical control of the player aircraft require the stock Laminar Research 737-800. Check the recorded player model before comparing two B738 flights. The controls for path synchronization are independent of flight recording.
 
 Physics flight records actual simulator telemetry alongside acknowledged route references. Open **Flight Reconstruction → Engineering review → Flight vs route** to compare horizontal distance, altitude and ground track at matched route progress. The time of arrival is free to change. Native performance and contact analysis remain enabled during verified physics runs. The archive preview and its landing estimates refer to the source flight.
 

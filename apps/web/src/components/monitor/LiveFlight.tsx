@@ -109,7 +109,6 @@ export function LiveFlight({socket,visible}:{socket:ReturnType<typeof useControl
         <div className="xlf-heading"><h2>X-Plane 12</h2><small>{sim.livePlugin?.state.toUpperCase() ?? 'NO LIVE PLUGIN'}{sim.simPaused?' · PAUSED':''}</small></div>
         <div className="xlf-checks">{checks.map(([ok,label])=><span key={label} className={ok?'xlf-check':''}>
           {ok?<CheckCircle2 size={15}/>:<Circle size={15}/>}{label}</span>)}</div>
-        {profile.zibo && !profile.issue && <p>Zibo · CMD A, CMD B and A/T off. Cockpit estimates are display only.</p>}
         {tracking && <div className="xlf-player">
           <small>PLAYER READBACK</small>
           <p>{fmt(sim.telemetry.latitudeDegrees,5)}° / {fmt(sim.telemetry.longitudeDegrees,5)}°<br/>

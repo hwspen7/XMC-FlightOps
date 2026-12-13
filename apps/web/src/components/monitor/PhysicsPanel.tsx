@@ -1,3 +1,5 @@
+import {IncidentEditor,IncidentStatus,incidentIssue} from './Incidents';
+import type {IncidentPlan,IncidentCase} from '@xplane/shared';
 import { useState } from 'react';
 import { PlaneTakeoff } from 'lucide-react';
 import type { FlightEvidence, FlightLeg, SimulatorStatus, RouteProgress } from '@xplane/shared';
@@ -8,13 +10,15 @@ export function PhysicsPanel({
   leg,
   sim,
   ready,
-  launch,
+  launch,record,
 }: {
   leg: FlightLeg;
   sim: SimulatorStatus;
   ready: boolean;
-  launch: (options: { initialize: boolean; ground: boolean; departureTaxi: boolean; arrivalTaxi: boolean; historicalTime: boolean; native: boolean; fms: boolean }) => void;
+  record:IncidentCase;
+  launch: (options: { armedFailures?:boolean; incident?:IncidentPlan; initialize: boolean; ground: boolean; departureTaxi: boolean; arrivalTaxi: boolean; historicalTime: boolean; native: boolean; fms: boolean }) => void;
 }) {
+  const [incident,setIncident]=useState<IncidentPlan|undefined>(leg.scenarioId?{mode:'historical',caseId:leg.scenarioId}:undefined),[armed,arm]=useState(false);
   const [setup, setSetup] = useState(false);
   const [ground, setGround] = useState(false),
     [arrivalTaxi, setArrivalTaxi] = useState(false),
@@ -25,12 +29,11 @@ export function PhysicsPanel({
   const taxi = leg.surfaceOptions ?? leg.surface;
   const canTaxi = !!taxi?.outbound && !!(caps & 4);
   const canArrival = !!taxi?.inbound && !!sim.telemetry.routeCapability;
-  const zibo = sim.livePlugin?.ziboAutomation != null;
-  const canLoad = !zibo && !!(caps & 1) && !!leg.fms?.length;
+  const canLoad = !!(caps & 1) && !!leg.fms?.length;
   const t = sim.telemetry,
     plan = leg.plan;
   const initialize = t.routeCapability === 2 && setup;
-  const issue =
+  const issue = (leg.scenarioId&&leg.scenarioId!==record.id?'Load the new case route or reselect its record.':'') || incidentIssue(incident,t) || (incident&&!armed?"Arm the selected scenario before starting.":"") || (
     t.routeChecks == null
       ? 'Update the simulator plugin to enable flight verification.'
       : (t.routeChecks & 25) !== 17
@@ -43,7 +46,7 @@ export function PhysicsPanel({
               ? ground
                 ? 'Stop at the departure gate.'
                 : 'Stop on the departure runway.'
-              : '';
+              : '');
   return (
     <div className="xlf-physics">
       <h2>Physics flight</h2>
@@ -79,7 +82,7 @@ export function PhysicsPanel({
             <label>
               <input
                 type="checkbox"
-                disabled={!canLoad || !(caps & 2)}
+                disabled={!!incident || !canLoad || !(caps & 2)}
                 checked={native}
                 onChange={(e) => {
                   setNative(e.target.checked);
@@ -94,9 +97,7 @@ export function PhysicsPanel({
                 {native ? 'LNAV, VNAV and autothrottle require simulator confirmation.' : ''}
               </p>
             )}
-            {zibo ? (
-              <footer>Zibo uses experimental feedback control. Stock FMS loading and native autopilot are disabled. Verify engine, flap and brake response in X-Plane.</footer>
-            ) : !canLoad && <footer>Connect the updated plugin to load the FMS.</footer>}
+            {!canLoad && <footer>Connect the updated plugin to load the FMS.</footer>}
             {leg.fms && (
               <details>
                 <summary>{leg.fms.length} route fixes · preview</summary>
@@ -122,10 +123,10 @@ export function PhysicsPanel({
               Departure taxi (gate to runway)
             </label>
             <label>
-              <input type="checkbox" disabled={!canArrival} checked={arrivalTaxi && canArrival} onChange={e=>setArrivalTaxi(e.target.checked)} />
+              <input type="checkbox" disabled={!!incident || !canArrival} checked={arrivalTaxi && canArrival} onChange={e=>setArrivalTaxi(e.target.checked)} />
               Arrival taxi (runway to gate)
             </label>
-            <label><input type="checkbox" disabled={t.routeEnvironmentReady!==1 || zibo} checked={historicalTime} onChange={e=>setHistoricalTime(e.target.checked)} /> Historical departure date / UTC daylight</label>
+            <label><input type="checkbox" disabled={t.routeEnvironmentReady!==1} checked={historicalTime} onChange={e=>setHistoricalTime(e.target.checked)} /> Historical departure date / UTC daylight</label>
             <p>{ground ? 'Gate' : 'Runway'} to {arrivalTaxi ? 'gate' : 'runway'}</p>
             {leg.surfaceOptions?.departureError && <footer>Departure: {leg.surfaceOptions.departureError}</footer>}
             {leg.surfaceOptions?.arrivalError && <footer>Arrival: {leg.surfaceOptions.arrivalError}</footer>}
@@ -162,6 +163,9 @@ export function PhysicsPanel({
               {ground ? 'Load departure gate' : 'Load departure runway'}
             </label>
           )}
+          <IncidentEditor record={record} leg={leg} t={t} plan={incident} armed={armed} arm={arm} change={next=>{
+            setIncident(next);arm(false);if(next){setNative(false);setArrivalTaxi(false);}
+          }}/>
           {initialize && <p role="alert">Starting replaces your current simulator flight.</p>}
           {issue && <p role="alert">{issue}</p>}
           <button
@@ -170,7 +174,7 @@ export function PhysicsPanel({
               !ready || !!issue || (ground && !canTaxi) || (arrivalTaxi && !canArrival) || (native && !(caps & 2))
             }
             onClick={() => {
-              launch({ initialize, ground: false, departureTaxi: ground, arrivalTaxi, historicalTime, native: native && canLoad, fms: fms && canLoad });
+              arm(false);launch({ incident,armedFailures:armed,initialize, ground: false, departureTaxi: ground, arrivalTaxi, historicalTime, native: native && canLoad, fms: fms && canLoad });
               setSetup(false);
             }}
           >
@@ -200,6 +204,8 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
           {String(Math.floor(p.elapsed % 60)).padStart(2, '0')} S
         </small>
       </div>
+      {p.propulsion&&<b>Propulsion · {p.propulsion}</b>}
+      {p.incident&&<IncidentStatus report={p.incident}/>}
       <div className="xlf-authority">
         <b>{p.guidance}</b>
         {t.routeSceneryStatus!=null && <span>Terrain probe · {['No hit','Land','Water'][t.routeSceneryStatus] ?? 'Unknown'} · Historical clock {t.routeEnvironmentSet===1?'applied':'off'}</span>}
@@ -345,6 +351,7 @@ export function FlightResult({ report: r }: { report: FlightEvidence }) {
         {r.departure} → {r.arrival}
       </p>
       <p>{r.message}</p>
+      {r.incident&&<IncidentStatus report={r.incident}/>}
       <b>{r.stopConfirmed ? 'Pause and control release verified' : 'Pause or release unconfirmed'}</b>
       <details>
         <summary>

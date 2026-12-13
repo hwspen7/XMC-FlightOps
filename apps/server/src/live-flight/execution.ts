@@ -215,6 +215,7 @@ export class RouteExecution {
       }
     }
     if (o && f.managed) {
+      if(p.propulsion && p.propulsion!=='Normal')this.released='Propulsion degraded';
       const confirmed =
         t.routeDirector === 2 &&
         t.autopilotServosOn === 1 &&
@@ -289,7 +290,7 @@ export class RouteExecution {
                   : 'Feedback control';
     }
     if (p.stage==='Landing bounce') {this.exitControlState={decel:0,brake:0,throttle:0};this.finished=false;return target;}
-    if (this.surface?.inbound && p.stage === 'Rollout') {
+    if (this.surface?.inbound && p.stage === 'Rollout' && (p.propulsion??'Normal')==='Normal') {
       const a = f.plan.arrival,
         speed = p.actual.speedMps;
       const station = offset(a, p.actual, a.course).along;

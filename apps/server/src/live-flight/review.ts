@@ -261,3 +261,19 @@ export function runwayAt(p: LivePoint, track: number): import('@xplane/shared').
     width: (r.width ?? 145) * 0.3048,
   };
 }
+
+// Resolve a named runway from the same airport data used to match ADS-B legs.
+export function namedRunway(icao:string,id:string){
+  for(const fields of grid.values()){
+    const airport=fields.find(a=>a[0]===icao);
+    const end=airport?.[6].find(r=>r[0]===id);
+    if(!airport||!end)continue;
+    const [,lat,lon,x,y]=end;
+    const [east,north]=xy(lat,lon,x,y);
+    const track=wrap(Math.atan2(east,north)/rad);
+    const mid={lat:(lat+x)/2,lon:(lon+y)/2,ground:true,at:0,track,mslM:0,speedMps:0,climbMps:0};
+    const result=runwayAt(mid,track);
+    if(result?.name===icao+' '+id)return result;
+  }
+  throw Error('Scenario runway unavailable in airport reference.');
+}

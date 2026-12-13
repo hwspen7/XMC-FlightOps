@@ -69,7 +69,7 @@ it('reports source-clock event bracket independent of receive jitter',()=>{
 });
 
 it('preserves a known model in archived B738 analysis',()=>{
- const header={type:'manifest',schema:'xmc.flight-package.v1',aircraftIcao:'B738',playerModel:'Zibo 737-800'};
+ const header={type:'manifest',schema:'xmc.flight-package.v1',aircraftIcao:'B738',playerModel:'Laminar Research 737-800'};
  const archive=parseFlightPackage([header,sample(100,0)].map(x=>JSON.stringify(x)).join('\n'));
- expect(archive).toMatchObject({aircraft:'B738',playerModel:'Zibo 737-800'});
+ expect(archive).toMatchObject({aircraft:'B738',playerModel:'Laminar Research 737-800'});
 });

@@ -213,16 +213,7 @@ describe('Historical replay', () => {
       parseNativeTelemetry(Buffer.from('XMT1|token|armed=0|live=ready:0:1:0'), 'token')?.livePlugin,
     ).toMatchObject({ replay: true, weather: false });
   });
-  it('requires Zibo automation to stay off during replay', async () => {
-    const { session, sim, request, owner, tick } = await setup();
-    Object.assign(sim.livePlugin!, { stockB738: false, ziboAutomation: 0 });
-    expect(session.replay(owner, request)).toBe('');
-    Object.assign(sim.livePlugin!, { state: 'tracking', session: Date.now(), ziboAutomation: 4 });
-    tick(50);
-    expect(session.active).toBe(false);
-    expect(session.status(owner).message).toContain('A/T ARM');
-  });
-  it.each([false,true])('locks physics to its owner, recovers stationary feedback, and stops at the hard deadline, Zibo %s', async (zibo) => {
+  it('locks physics to its owner, recovers stationary feedback, and stops at the hard deadline', async () => {
     const { session, owner, sim, liveFrame, tick } = await setup();
     const segment = { ...trace, trace: [...trace.trace, fix(30, 0.03)] };
     const [leg] = await session.history(owner, { file: gzipSync(JSON.stringify(segment)).toString('base64') });
@@ -271,12 +262,6 @@ describe('Historical replay', () => {
       gearDeploy2Ratio: 1,
     });
     sim.lastHeartbeatAgeMs = 10;
-    if (zibo) {
-      Object.assign(sim.livePlugin!, { stockB738: false, ziboAutomation: 0 });
-      sim.telemetry.routeFeatures = 7;
-      expect(session.fly(owner, {...request, fms:true})).toMatch(/Zibo/);
-      expect(session.fly(owner, {...request, native:true})).toMatch(/Zibo/);
-    }
     expect(session.fly({}, request)).toMatch(/Select/);
     expect(session.fly(owner, request)).toBe('');
     const start = Date.now();
@@ -318,7 +303,7 @@ describe('Historical replay', () => {
     expect(session.status(owner).message).toMatch(/feedback lost: recovery deadline expired/);
     expect(session.status(owner).evidence).toMatchObject({completed:false,stopConfirmed:false,samples:3,
       feedbackDiagnostics:{peakHeartbeatAgeMs:563,recoveries:2,degradedTicks:3}});
-    expect(session.status(owner).evidence?.playerModel).toBe(zibo ? 'Zibo 737-800' : 'Laminar Research 737-800');
+    expect(session.status(owner).evidence?.playerModel).toBe('Laminar Research 737-800');
     expect(session.status({}).evidence).toBeUndefined();
     expect(liveFrame).toHaveBeenLastCalledWith(start, Date.now(), null);
   });

@@ -100,9 +100,9 @@ The default configuration has `XPLANE_OUTPUT_ENABLED=false`. Monitoring can be u
 
 ### Real-World Flight Operations
 
-[Download Flight Analytics and Live Flight for Windows x64](https://github.com/hwspen7/XMC-FlightOps/raw/refs/heads/feature/live-flight/downloads/XMC-LiveFlight-Windows-x64.zip) · [SHA-256 checksum](downloads/SHA256SUMS.txt)
+[Windows x64 runtime](runtime/README.md) · [Scheduled failures and accident reconstruction](docs/live-flight.md#failure-scenarios-and-accident-reconstruction)
 
-The Windows package includes the native plugin and compiled application. Install Node.js 24, extract the archive and run **Install.cmd** with X-Plane closed. Run **Start.cmd**, load your chosen aircraft, then open [Flight Analytics](http://127.0.0.1:3000/?view=desktop&page=analytics).
+Use a direct checkout of `feature/live-flight`. Install Node.js 24. With X-Plane and the previous server closed, run **Install.cmd** and then **Start.cmd** from the repository root. Reinstall the tracked plugin after a runtime update.
 
 [Flight Analytics](docs/flight-engineering.md) accepts X-Plane 12 aircraft telemetry across engine and landing gear layouts. Open a flight package to explore 13 analysis panels, select a maneuver, compare recordings and export a printable report. **Navigation & Airport** overlays an X-Plane flight plan and finds runway events. **Engineering Lab** plots derived channels and compares spectra, filters and regression results across recordings. The linked guide includes a feature and simulator acceptance matrix. Aircraft-specific results depend on available telemetry.
 
@@ -110,7 +110,7 @@ The Windows package includes the native plugin and compiled application. Install
 
 [Live Flight](docs/live-flight.md) follows one airborne B738 from adsb.lol in the X-Plane 12 player aircraft. Open the desktop **Real-World Flight Ops** tab to select a flight. Player synchronization requires the updated native plugin and explicit simulator output. Stop requests a pause. Reload the flight before resuming.
 
-[Zibo 737-800](docs/live-flight.md#zibo-737-800) and the Laminar 737-800 have separate player profiles. Zibo supports path synchronization, historical replay and experimental feedback flight. Install the aircraft separately. Keep CMD A, CMD B and A/T off. Zibo manages its own instruments and avionics. Stock FMS loading and native autopilot coupling are restricted to Laminar. Simulator acceptance remains pending.
+Flight control requires the stock Laminar Research 737-800. [Flight guide](docs/live-flight.md).
 
 [Historical Flight](docs/live-flight.md#historical-flight) indexes worldwide public ADS-B days. Search by flight number, operator, registration, route, date and aircraft type. Select a segment to review the altitude profile, runway estimates and landing evidence. Stock B738 playback adds modeled cockpit channels with plugin readback. Optional online lookup uses your Flightradar24 subscription.
 

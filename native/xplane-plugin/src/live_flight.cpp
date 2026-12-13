@@ -28,6 +28,7 @@ void LiveFlight::resolve() {
     weather_.resolve();
     cockpit_.resolve();
     route_.resolve();
+    incidents_.resolve();
     path_ = XPLMFindDataRef("sim/operation/override/override_planepath");
     icao_ = XPLMFindDataRef("sim/aircraft/view/acf_ICAO");
     paused_ = XPLMFindDataRef("sim/time/paused");
@@ -78,39 +79,8 @@ LiveFlight::Player LiveFlight::player() const {
     if (!base.empty() && base.back()!='/') base+='/';
     if (!base.empty() && lower(relative).starts_with(lower(base))) relative.erase(0,base.size());
     const auto model=lower(relative);
-    if (model=="aircraft/laminar research/boeing 737-800/b738.acf") return {relative,false};
-    for (auto dir : {"aircraft/b737-800x/", "aircraft/extra aircraft/b737-800x/",
-                     "aircraft/laminar research/b737-800x/"}) {
-        if (model==std::string(dir)+"b738.acf" || model==std::string(dir)+"b738_4k.acf")
-            return {relative,true};
-    }
+    if (model=="aircraft/laminar research/boeing 737-800/b738.acf") return {relative};
     return {};
-}
-
-// CMD A, CMD B and A/T arm are provided by the loaded aircraft plugin.
-// Missing, orphaned or invalid channels are not evidence of disengagement.
-unsigned LiveFlight::automation() {
-    constexpr const char* names[]={"laminar/B738/autopilot/cmd_a_status",
-        "laminar/B738/autopilot/cmd_b_status","laminar/B738/autopilot/autothrottle_status"};
-    unsigned flags=0;
-    for (unsigned i=0;i<std::size(names);++i) {
-        const auto ref=XPLMFindDataRef(names[i]);
-        if (!ref || !XPLMIsDataRefGood(ref)) return 8;
-        const auto types=XPLMGetDataRefTypes(ref);
-        double value;
-        if (types & xplmType_Float) value=XPLMGetDataf(ref);
-        else if (types & xplmType_Int) value=XPLMGetDatai(ref);
-        else if (types & xplmType_Double) value=XPLMGetDatad(ref);
-        else return 8;
-        if (!std::isfinite(value) || value<0 || value>1) return 8;
-        if (value>0) flags|=1u<<i;
-    }
-    return flags;
-}
-bool LiveFlight::compatible(const LiveFrame& f) const {
-    // The stock FMS, servo commands and modeled indicator writes are not
-    // valid interfaces to Zibo's custom avionics.
-    return !player_.zibo || (!f.cockpit && !f.ops.count && !f.ops.engage && !f.ops.mcp);
 }
 int LiveFlight::override_value() const {
     int flag = -1;
@@ -185,7 +155,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     }
     if (active()) {
         if (f.session != frame_.session || f.issued <= frame_.issued) return;
-        if (armed || !compatible(f) || f.physics!=frame_.physics || (f.physics && (f.initialize!=frame_.initialize ||
+        if (armed || f.incident_allowed!=frame_.incident_allowed || (frame_.incident_mask & ~f.incident_mask) || f.physics!=frame_.physics || (f.physics && (f.initialize!=frame_.initialize ||
             f.ops.enabled!=frame_.ops.enabled || f.ops.mcp!=frame_.ops.mcp || f.historical_clock!=frame_.historical_clock || f.utc_day!=frame_.utc_day || f.utc_seconds!=frame_.utc_seconds || f.ops.count!=frame_.ops.count || f.ops.ground!=frame_.ops.ground ||
             f.lat!=frame_.lat || f.lon!=frame_.lon || f.track!=frame_.track)) || f.cockpit!=frame_.cockpit || f.weather!=frame_.weather || f.pose!=frame_.pose) return fail(12);
         if (frame_.physics) {
@@ -216,7 +186,8 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     environment_set_=false; scenery_status_=0; ground_probe_at_={};
     failed_ = true;
     player_=player();
-    if (player_.path.empty() || !compatible(f) || (player_.zibo && automation())) return;
+    if (player_.path.empty()) return;
+    if(f.incident_mask || (f.incident_allowed && !incidents_.ready(f.incident_allowed))) {fault_=15;return;}
     if (armed || (f.weather && !weather_.available()) || !available_ || XPLMGetDatai(paused_) || override_value()!=0) return;
     if(f.physics && !enforce_clock()) { fault_=13; return; }
     last_tick_ = grace_ = started_ = received_ = now;
@@ -236,7 +207,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
 std::string LiveFlight::operations() const {
     const bool active=physics();
     const int flags=(override_value()==0?1:0) | route_.checks();
-    return route_.telemetry(active,player().zibo)+"|routeChecks="+std::to_string(flags)+"|routeFault="+std::to_string(fault_)+
+    return incidents_.telemetry()+route_.telemetry(active)+"|routeChecks="+std::to_string(flags)+"|routeFault="+std::to_string(fault_)+
         "|routeHold="+std::to_string(hold_?1:0)+"|routeHoldCount="+std::to_string(hold_count_)+
         "|routeLoopGapMs="+std::to_string(loop_gap_ms_)+"|routeCommandGapMs="+std::to_string(command_gap_ms_)+
         "|routeStaleCommands="+std::to_string(stale_commands_)+
@@ -283,8 +254,6 @@ void LiveFlight::tick(Clock::time_point now) {
     // Initialization may unload the ACF temporarily. Never actuate a
     // replacement aircraft, even if both report the same ICAO type.
     if (current!=player_ && !(placing_ && frame_.initialize && current.path.empty())) return fail(1);
-    const auto flags=current.zibo ? automation() : 0;
-    if (flags && !(placing_ && frame_.initialize && flags==8)) return fail(1);
     if (frame_.physics) {
         // This branch must never reach pose application or path ownership.
         loop_gap_ms_=std::max(loop_gap_ms_,gap_ms(now-route_tick_));
@@ -298,7 +267,7 @@ void LiveFlight::tick(Clock::time_point now) {
             if (now-received_>seconds(3) && now>grace_) return fail(4);
             const double north=XPLMGetDatad(latitude_)-frame_.lat;
             const double east=std::remainder(XPLMGetDatad(longitude_)-frame_.lon,360.)*std::cos(rad*frame_.lat);
-            if (current!=player_ || flags || XPLMGetDatai(paused_) || now-received_>milliseconds(350) ||
+            if (current!=player_ || XPLMGetDatai(paused_) || now-received_>milliseconds(350) ||
                 std::hypot(north,east)>(frame_.ops.ground ? 8./111195. : .004) || !route_.aligned(frame_)) return;
             sample_ground(now);
             // A terrain hit is necessary, not proof of all airport objects being rendered.
@@ -324,6 +293,7 @@ void LiveFlight::tick(Clock::time_point now) {
         const bool first=applied_==0;
         if (!weather_.apply(frame_,now)) return fail(8);
         if (!route_.apply(frame_,now)) return fail(9);
+        if (!incidents_.apply(frame_.incident_allowed,frame_.incident_mask)) return fail(15);
         applied_=frame_.issued;
         // Once propulsion, movement or another non-preparation mode starts,
         // the extended lease is permanently disabled for this session.
@@ -406,7 +376,7 @@ void LiveFlight::stop(bool failed) {
     weather_.restore();
     if(environment_set_ && system_time_) XPLMSetDatai(system_time_,saved_system_time_);
     environment_set_=false;
-    if (frame_.physics) route_.release(player()==player_);
+    if (frame_.physics) { const bool same=player()==player_; incidents_.release(same); route_.release(same); }
     else cockpit_.restore(owned_ && player()==player_ && override_value()==1);
     clearance_=-9999;sampled_={};
     if (probe_) { XPLMDestroyProbe(probe_); probe_=nullptr; }
@@ -425,7 +395,6 @@ std::string LiveFlight::telemetry() const {
         override_value()!=0 ? "busy" : failed_ ? "failed" : frame_.session ? "stopped" : "ready";
     const auto model=player();
     return std::string("|live=")+state+":"+std::to_string(frame_.session) +
-        (model.zibo ? ":2" : model.path.empty() ? ":0" : ":1") + (weather_.available()?":1":":0") +
-        (model.zibo ? ":"+std::to_string(automation()) : "");
+        (model.path.empty() ? ":0" : ":1") + (weather_.available()?":1":":0");
 }
 }

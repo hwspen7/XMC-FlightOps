@@ -123,10 +123,10 @@ public:
         return (flight_.confirmed()?2:0) | (XPLMGetDataf(inputs_[6].ref)>.95f?4:0) |
             (ownsAll()?8:0) | ((!owned_ && clear())?16:0);
     }
-    std::string telemetry(bool active,bool zibo) const {
-        return flight_.telemetry(active,zibo,autothrottle_ && XPLMGetDatai(autothrottle_))+
-          "|routeTrimReady="+std::to_string(!zibo&&trim_ready_?1:0)+
-          "|routeTrimState="+std::to_string(active&&!zibo?trim_.state():0)+
+    std::string telemetry(bool active) const {
+        return flight_.telemetry(active,autothrottle_ && XPLMGetDatai(autothrottle_))+
+          "|routeTrimReady="+std::to_string(trim_ready_?1:0)+
+          "|routeTrimState="+std::to_string(active?trim_.state():0)+
           "|routeTrimWrites="+std::to_string(trim_.writes());
     }
     int capability() const { return ready_ ? (init_?2:1) : 0; }

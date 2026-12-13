@@ -73,7 +73,7 @@ function telemetry(): FlightTelemetry {
 
 // Simple longitudinal test plant with actuator lag. State evolves only from
 // pilot commands, with no access to targets or route progress.
-function fly(wind: number) {
+function fly(wind: number,loss=0) {
   const pilot = new RoutePilot(path, plan);
   let x = 55,
     v = 0,
@@ -87,6 +87,9 @@ function fly(wind: number) {
     t = telemetry();
   for (let i = 0; i < 11000; i++) {
     const ias = Math.max(0, (v + wind) * kt);
+    const failed=x>=10000 && loss;
+    if(failed===1)t.engineRunningLeft=0;
+    if(failed===2)t.engineRunningRight=0;
     Object.assign(t, {
       longitudeDegrees: x / 111195,
       groundSpeedKnots: v * kt,
@@ -122,7 +125,7 @@ function fly(wind: number) {
           'Rotation',
           'Initial climb',
           'Climb',
-          'Descent',
+          loss ? 'Cruise' : 'Descent',
           'Approach',
           'Final approach',
           'Flare',
@@ -148,7 +151,7 @@ function fly(wind: number) {
       0,
       v +
         dt *
-          (4 * u.throttle -
+          ((failed ? 2.5 : 4) * u.throttle -
             (air ? 1.6 : 0.3) -
             0.00002 * v * v -
             (9.81 * vs) / Math.max(45, v + wind) -
@@ -478,7 +481,9 @@ describe('Physics flight', () => {
     expect(pilot.inputs.throttle).toBe(0);
     for (let i = 0; i < 30; i++) pilot.update(t, dt);
     expect(pilot.inputs.throttle).toBeGreaterThan(0);
-    expect(() => pilot.update({ ...t, engineRunningLeft: 0 }, dt)).toThrow(/Engine/);
+    pilot.update({ ...t, engineRunningLeft: 0 }, dt);
+    expect(pilot.inputs).toMatchObject({throttle:0,brakes:1});
+    expect(pilot.progress?.stage).toBe('Rejected takeoff');
     expect(() => pilot.update({ ...t, latitudeDegrees: 0.01 }, dt)).toThrow(/runway/);
   });
   it('corrects cross-track error on either side and rejects a distant airborne position', () => {
@@ -823,6 +828,39 @@ describe('Simulator verification and interruptions', () => {
     });
     return { f, t };
   }
+  it.each([1,2])('flies a reduced-thrust longitudinal plant after loss of engine %i',side=>{
+    expect(fly(0,side)).toBeGreaterThan(0);
+  });
+  it('distinguishes asymmetric thrust, engine restoration, total loss and missing data',()=>{
+    for(const side of [1,2]){
+      const {f,t}=climbing();
+      t.engineRunningLeft=side===1?0:1;t.engineRunningRight=side===2?0:1;
+      for(let i=0;i<6;i++)f.update(t,dt);
+      expect(f.inputs.yaw*(side===1?1:-1)).toBeGreaterThan(0);
+      t.engineRunningLeft=t.engineRunningRight=1;
+      f.update(t,dt);expect(f.progress?.propulsion).not.toBe('Normal');
+      for(let i=0;i<25;i++)f.update(t,dt);
+      expect(f.progress?.propulsion).toBe('Normal');
+      t.engineRunningLeft=t.engineRunningRight=0;
+      f.update(t,dt);expect(f.progress?.propulsion).toBe('Unpowered glide');
+      expect(f.inputs.throttle).toBe(0);expect(f.goAround()).toBe(false);
+      expect(()=>f.update({...t,engineRunningRight:null},dt)).toThrow(/telemetry/);
+    }
+  });
+  it('brakes on an early roll failure and continues rotation at commitment',()=>{
+    for(const speed of [55,155]){
+      const f=new RoutePilot(path,plan),t=telemetry();
+      for(let i=0;i<35;i++)f.update(t,dt);
+      Object.assign(t,{groundSpeedKnots:speed,indicatedAirspeedKnots:speed,engineRunningRight:0});
+      f.update(t,dt);
+      if(speed===55){
+        expect(f.progress?.stage).toBe('Rejected takeoff');
+        expect(f.inputs).toMatchObject({throttle:0,brakes:1});
+        t.groundSpeedKnots=0;
+        expect(()=>{for(let i=0;i<25;i++)f.update(t,dt)}).toThrow(/aircraft stopped/);
+      }else expect(f.progress?.stage).toBe('Rotation');
+    }
+  });
   it('rejects a sustained projected terrain conflict outside final', () => {
     const { f, t } = climbing();
     f.update({ ...t, routeClearance: 4 }, dt);

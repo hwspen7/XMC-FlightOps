@@ -198,19 +198,19 @@ public:
         XPLMSetDataf(moment_,XPLMGetDataf(moment_)+float(o.moment));
         return true;
     }
-    std::string telemetry(bool active,bool zibo,bool throttle) const {
+    std::string telemetry(bool active,bool throttle) const {
         int leg=active && programmed_ ? XPLMGetDestinationFMSEntry():-1;
         const auto field=[](const char* key,XPLMDataRef ref){const float v=XPLMGetDataf(ref); return std::isfinite(v)?std::string("|")+key+"="+std::to_string(v):std::string{};};
-        return "|routeFeatures="+std::to_string((zibo?0:1+(ready_?2:0))+(tug_?4:0))+
+        return "|routeFeatures="+std::to_string((1+(ready_?2:0))+(tug_?4:0))+
             "|routeLoaded="+std::to_string(active?loaded_:0)+
             "|routeDirector="+std::to_string(active?director_:0)+
             "|routeNavBits="+std::to_string(active?bits(throttle):0)+
             "|routeVertical="+std::to_string(active?vertical():0)+
             "|routeRelease="+std::to_string(active?reason_:0)+
             "|routeLeg="+std::to_string(leg>=0 && leg<loaded_?leg+1:0)+
-            "|routeMcpReady="+std::to_string(!zibo && mcp_ready_?1:0)+
-            "|routeMcpStatus="+std::to_string(active && !zibo ? mcp_status_:0)+
-            (!zibo && mcp_ready_ ? field("routeMcpSpeed",speed_)+field("routeMcpAltitude",dial_)+
+            "|routeMcpReady="+std::to_string(mcp_ready_?1:0)+
+            "|routeMcpStatus="+std::to_string(active ? mcp_status_:0)+
+            (mcp_ready_ ? field("routeMcpSpeed",speed_)+field("routeMcpAltitude",dial_)+
               field("routeMcpHeading",hdg_)+field("routeMcpVertical",vsi_) : "");
     }
 };

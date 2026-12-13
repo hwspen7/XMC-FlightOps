@@ -1,6 +1,7 @@
 #pragma once
 #include "xmc/weather.hpp"
 #include "xmc/route_controls.hpp"
+#include "xmc/incidents.hpp"
 #include "xmc/cockpit.hpp"
 #include "XPLMScenery.h"
 #include "XPLMDataAccess.h"
@@ -18,9 +19,9 @@ public:
     int route_capability() const { return route_.capability(); }
     std::string operations() const;
     bool physics() const { return active() && frame_.physics; }
-    bool guard_controls() const { return physics() && !player_.zibo; }
+    bool guard_controls() const { return physics(); }
     void note_blocked_command() { if(blocked_commands_<1000000000u) ++blocked_commands_; }
-    bool cockpit_supported() const { return !player().zibo; }
+    bool cockpit_supported() const { return !player().path.empty(); }
     unsigned systems_applied() const { return cockpit_.applied(); }
     void accept(const Command&, bool armed, std::uint64_t utc_ms, Clock::time_point now);
     void tick(Clock::time_point now);
@@ -31,13 +32,11 @@ public:
 private:
     struct Player {
         std::string path;
-        bool zibo{};
         bool operator==(const Player&) const = default;
     };
     Player player_;
     Player player() const;
-    static unsigned automation();
-    bool compatible(const LiveFrame&) const;
+    Incidents incidents_;
     int override_value() const;
     bool near_target() const;
     bool apply(double dt);

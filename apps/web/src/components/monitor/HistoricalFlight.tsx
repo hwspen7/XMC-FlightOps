@@ -1,3 +1,5 @@
+import {IncidentArchive} from './Incidents';
+import {incidentCases} from '@xplane/shared';
 import { FlightResult, PhysicsPanel, PhysicsReadout } from './PhysicsPanel';
 import { FlightCatalog } from './FlightCatalog';
 import { FlightReview, SystemsPanel, RouteProfile } from './FlightReview';
@@ -32,6 +34,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
   } = socket;
   const [code, setCode] = useState(''),
     [hex, setHex] = useState(initialHex);
+  const [record,selectRecord]=useState(incidentCases[0]);
   const [day, setDay] = useState(date(Date.now() - 86400000));
   const [pending, setPending] = useState(false),
     [loading, setLoading] = useState(false);
@@ -99,9 +102,9 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
     if (active && seek != null) controls({ at: seek });
     setSeek(null);
   }
-  const request = (file?: string, catalogId?: string) => {
+  const request = (file?: string, catalogId?: string,scenarioId?:string) => {
     setError('');
-    if (send('flight-history', { pairingCode: code.trim(), hex: hex.trim(), day, file, catalogId }))
+    if (send('flight-history', { pairingCode: code.trim(), hex: hex.trim(), day, file, catalogId,scenarioId }))
       setPending(true);
   };
   function upload(file?: File) {
@@ -129,6 +132,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
           · ODbL 1.0
         </div>
       </header>
+      <IncidentArchive record={record} select={selectRecord} loadRoute={pair&&!busy?()=>request(undefined,undefined,record.id):undefined}/>
       <div className="xlf-grid">
         <section className="xlf-directory">
           <div className="xlf-heading">
@@ -253,6 +257,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               {active ? (replay.paused ? 'HOLDING' : live?.phase.toUpperCase()) : leg ? 'PREVIEW' : 'ARCHIVE'}
             </strong>
           </div>
+          {leg?.scenarioId&&<p role="alert">Synthetic route · simulated guidance and times. No recorded flight track. {leg.scenarioId==='AO-2023-007'?'Runways assumed.':'Runways from the investigation.'}</p>}
           {p ? (
             <AviationChart
               key={leg?.id}
@@ -348,7 +353,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               {!physics && (
                 <footer>
                   Estimated attitude ·{' '}
-                  {leg?.ground ? 'Terrain-aligned ground fixes' : 'Airborne coverage only'}
+                  {leg?.scenarioId?'Modeled fixes':leg?.ground ? 'Terrain-aligned ground fixes' : 'Airborne coverage only'}
                   {leg?.barometric ? ' · Includes pressure altitude estimates' : ''} ·{' '}
                   {active ? 'Seek within 30 km' : 'Preview uses nearest route sample'}
                 </footer>
@@ -360,7 +365,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
           ) : (
             <SystemsPanel point={p} sim={sim} active={active && seek === null} />
           )}
-          {leg && <FlightReview leg={leg} weather={samples} jump={active ? undefined : setCursor} />}
+          {leg && !leg.scenarioId && <FlightReview leg={leg} weather={samples} jump={active ? undefined : setCursor} />}
         </section>
         <section className="xlf-sync">
           <div className="xlf-heading">
@@ -379,7 +384,6 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
             })}
           </div>
           {sim.telemetryFresh && profile.issue && <p role="alert">{profile.issue}</p>}
-          {profile.zibo && !profile.issue && <p>Zibo · CMD A, CMD B and A/T off. Replay drives the aircraft path only.</p>}
           <div className="xlf-weather">
             <h2>Route weather</h2>
             {!active && (
@@ -432,7 +436,8 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
           )}
           {!busy && leg?.route?.aircraft === 'B738' && (
             <PhysicsPanel
-              key={leg.id + profile.name}
+              key={leg.id + profile.name + JSON.stringify(record)}
+              record={record}
               leg={leg}
               sim={sim}
               ready={!!ready && (!weather || !!sim.livePlugin?.weather)}
@@ -465,7 +470,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                 busy ||
                 !ready ||
                 !leg ||
-                leg.route?.aircraft !== 'B738' ||
+                !!leg.scenarioId || leg.route?.aircraft !== 'B738' ||
                 (weather && !sim.livePlugin?.weather)
               }
               onClick={() => send('replay-start', { id, at: cursor, rate, weather })}

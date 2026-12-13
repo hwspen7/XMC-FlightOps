@@ -44,7 +44,9 @@ test('native fault and rejection reason are decoded without packet contents',()=
   const packet=s=>Buffer.from('XMT1|'+token+'|armed=0|'+s);
   assert.equal(parseNativeTelemetry(packet('routeFault=7|routeActive=0'),token,x=>reasons.push(x)).values.routeFault,7);
   assert.equal(nativeFaultName(7),'command-watchdog-expired');
-  assert.equal(parseNativeTelemetry(packet('routeFault=15'),token,x=>reasons.push(x)),null);
+  assert.equal(parseNativeTelemetry(packet('routeFault=15|incidentAvailable=63|incidentApplied=0|incidentDirty=0'),token).values.incidentAvailable,63);
+  assert.equal(nativeFaultName(15),'incident-write-or-readback-failed');
+  assert.equal(parseNativeTelemetry(packet('routeFault=16'),token,x=>reasons.push(x)),null);
   assert.equal(parseNativeTelemetry(packet('onGround=7'),token,x=>reasons.push(x)),null);
   assert.equal(parseNativeTelemetry(packet('secretUnknownField=123'),token,x=>reasons.push(x)),null);
   assert.deepEqual(reasons,['invalid-field:routeFault','invalid-field:onGround','unknown-field']);

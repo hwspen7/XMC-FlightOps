@@ -43,7 +43,7 @@ export function decode(bytes: Buffer) {
 }
 
 export async function loadHistory(
-  request: { hex?: unknown; day?: unknown; file?: unknown; catalogId?: unknown },
+  request: { hex?: unknown; day?: unknown; file?: unknown; catalogId?: unknown; scenarioId?: unknown },
   save?: (raw: unknown, legs: Leg[], day?: string) => void,
 ) {
   if (typeof request.file === 'string') {

@@ -1,3 +1,5 @@
+import {caseRoute} from './case-route';
+import {IncidentRun} from './incidents';
 import { FlightAudit, stopped, saveEvidence } from './evidence';
 import { feedbackIssue, recoveryMode, nativeFaultName, flightClockStep } from './feedback';
 import { playerProfile, type FlightEvidence } from '@xplane/shared';
@@ -61,6 +63,10 @@ export class LiveSession {
     }
     else if (Date.now() - r.ended < 3500) return;
     else r.gaps.push('Pause or input release unconfirmed');
+    if(r.incident){
+      r.incident.release=!!r.stopConfirmed && sim.telemetry.incidentDirty===0 && sim.telemetry.incidentApplied===0;
+      if(!r.incident.release)r.gaps.push('Failure cleanup unconfirmed. Inspect simulator failures before reuse.');
+    }
     this.pendingStop = undefined;
     void saveEvidence(r).catch(() => {
       r.gaps.push('Automatic save failed. Download this report.');
@@ -100,7 +106,7 @@ export class LiveSession {
     this.loading.add(client);
     try {
       const online = this.results.get(client)?.find((x) => x.row.key === request.catalogId);
-      const legs = online
+      const legs = request.scenarioId!=null?[caseRoute(request.scenarioId)]:online
         ? await onlineTrack(online)
         : request.catalogId != null
           ? this.catalog().open(request.catalogId)
@@ -135,6 +141,7 @@ export class LiveSession {
     if (this.active) return 'Another sync is in progress.';
     const leg = this.archives.get(client)?.find((l) => l.info.id === request.id);
     if (!leg || !this.isPaired(client)) return 'Find a historical flight first.';
+    if (leg.info.scenarioId) return 'Synthetic references are for physics flight only.';
     if (leg.info.route?.aircraft !== 'B738') return 'Player playback requires a B738 flight.';
     const { at, rate } = request,
       { start, end, hex, callsign, registration } = leg.info;
@@ -184,6 +191,8 @@ export class LiveSession {
       departureTaxi?: unknown;
       arrivalTaxi?: unknown;
       historicalTime?: unknown;
+      incident?: unknown;
+      armedFailures?:unknown;
     },
   ) {
     this.checkStop();
@@ -207,20 +216,17 @@ export class LiveSession {
       return 'Wait for the previous flight to stop.';
     const t = sim.telemetry;
     if (!t.routeCapability || !sim.livePlugin?.replay) return 'Install the physics flight plugin.';
-    if (t.routeChecks == null || t.routeHold == null || t.routeClockReady !== 1 || t.routeSimTimeSec == null || ((t.routeSceneryStatus == null || t.routeTrimReady == null) && !playerProfile(sim).zibo)) return 'Install the matching physics feedback protocol 7 plugin (clock lock required).';
+    if (t.routeChecks == null || t.routeHold == null || t.routeClockReady !== 1 || t.routeSimTimeSec == null || t.routeSceneryStatus == null || t.routeTrimReady == null) return 'Install the matching physics feedback protocol 7 plugin (clock lock required).';
     if ((t.routeChecks & 25) !== 17) return 'Clear path and input overrides before starting.';
     const initialize = request.initialize === true;
     if (initialize && t.routeCapability !== 2)
       return 'Runway initialization unavailable. Line up at ' + plan.departure.name + '.';
-    const stock = !playerProfile(sim).zibo;
     const ground = request.departureTaxi === true || (request.departureTaxi === undefined && request.ground === true),
       arrivalTaxi = request.arrivalTaxi === true || (request.arrivalTaxi === undefined && request.ground === true), native = request.native === true,
-      fms = request.fms === true || (stock && request.fms !== false && !!leg.info.fms?.length),
+      fms = request.fms === true || (request.fms !== false && !!leg.info.fms?.length),
       features = t.routeFeatures ?? 0;
-    const cockpitSync = stock && t.routeMcpReady === 1;
-    if (stock && !cockpitSync) return 'Install the matching protocol 7 MCP interface for the Laminar 737-800.';
-    if (playerProfile(sim).zibo && (fms || native))
-      return 'Zibo uses feedback flight only. Disable stock FMS loading and native autopilot.';
+    const cockpitSync = t.routeMcpReady === 1;
+    if (!cockpitSync) return 'Install the matching protocol 7 MCP interface for the Laminar 737-800.';
     const surface = leg.info.surfaceOptions ?? leg.info.surface;
     if (ground && (!(features & 4) || !surface?.outbound)) return 'Departure taxi unavailable: ' + (leg.info.surfaceOptions?.departureError ?? 'No compatible route or pushback support.');
     if (arrivalTaxi && !surface?.inbound) return 'Arrival taxi unavailable: ' + (leg.info.surfaceOptions?.arrivalError ?? 'No compatible arrival route.');
@@ -241,6 +247,17 @@ export class LiveSession {
     const weather = request.weather === true ? this.weather.get(leg) : undefined;
     if (request.weather === true && (!weather || !sim.livePlugin.weather))
       return 'Load route weather or use simulator weather.';
+    let scenario:IncidentRun|undefined;
+    if(leg.info.scenarioId && (request.incident as {mode?:string}|undefined)?.mode!=='historical')
+      return 'Load the matching historical scenario for this synthetic route.';
+    if(request.incident!==undefined){
+      if(request.armedFailures!==true)return 'Explicitly arm simulator failures before starting.';
+      if(native || arrivalTaxi)return 'Incident flights require feedback guidance and a runway stop.';
+      try {scenario=new IncidentRun(request.incident,t,leg.info.route.origin+' → '+leg.info.route.destination);}
+      catch(e){return (e as Error).message;}
+      if(leg.info.scenarioId && scenario.report.reference?.id!==leg.info.scenarioId)return 'Selected case does not match the synthetic route.';
+      if(leg.info.scenarioId)scenario.report.syntheticRoute=true;
+    }
     const pilot = new RoutePilot(leg.points, plan, native);
     if (pilot.path.points.length < 4) return 'Too few consistent airborne fixes for physics flight.';
     const selected = { ...pilot.path.sample(0), callsign, registration, hex };
@@ -266,8 +283,10 @@ export class LiveSession {
     run.route = {
       pilot: execution,
       audit: new FlightAudit(execution, callsign, run.started),
-      command: { start, initialize, inputs: initialInputs(), ops, historicalClock },
+      scenario,
+      command: { incident:scenario?.command, start, initialize, inputs: initialInputs(), ops, historicalClock },
     };
+    if(scenario)run.route.audit.report.incident=scenario.report;
     run.route.audit.report.sceneryCoverage = leg.info.sceneryCoverage;
     run.route.audit.report.weatherSource = weather ? 'historical' : 'simulator';
     run.route.audit.report.historicalClock = historicalClock;
@@ -397,6 +416,7 @@ export class LiveSession {
     if (!run) return;
     if (run.route) {
       const report = run.route.audit.end(Date.now(), message);
+      run.route.scenario?.finish(report.gaps);
       report.session = run.session || run.started;
       const finalSim = this.bridge.status();
       run.feedbackDiagnostics.nativeLinkEnd = finalSim.nativeLinkDiagnostics;
@@ -462,9 +482,6 @@ export class LiveSession {
       const error =
         placing && run.route?.command.initialize && plugin?.state === 'placing' ? '' : blocked(sim);
       if (error) return this.stop(error);
-      if (plugin && (plugin.stockB738 || plugin.ziboAutomation != null) &&
-          run.zibo !== (plugin.ziboAutomation != null))
-        return this.stop('Player aircraft changed. Select the flight again.');
       if (run.phase === 'tracking' || run.phase === 'predicting') {
         if (plugin?.session !== run.session || plugin.state !== 'tracking')
           return this.stop('Native tracking confirmation lost.');
@@ -546,6 +563,7 @@ export class LiveSession {
             run.lastSimTime = clock!;
             diag.simulatedSeconds = (diag.simulatedSeconds ?? 0) + dt;
             target = pilot.update(sim.telemetry, dt);
+            run.route.scenario?.step(sim.telemetry,pilot.progress!,clock!);
             run.lastStamp = stamp;
             run.lastApplied = issued!;
             run.lastFeedback = now;
@@ -572,7 +590,7 @@ export class LiveSession {
           }
           command.inputs = { ...pilot.inputs };
           if (pilot.finished)
-            return this.stop(pilot.surface?.inbound
+            return this.stop(pilot.surface?.inbound && pilot.progress?.stage==='Parked'
               ? 'Route complete. Parked at ' + pilot.gate + '. Reload before resuming.'
               : 'Route complete. Aircraft stopped on runway. Reload before resuming.');
         }
@@ -633,7 +651,6 @@ export class LiveSession {
 function newRun(owner: object, selected: LiveAircraft, sim: SimulatorStatus) {
   return {
     owner,
-    zibo: playerProfile(sim).zibo,
     selected,
     sent: new Map<number, LivePoint>(),
     endTime: 0,
@@ -646,7 +663,7 @@ function newRun(owner: object, selected: LiveAircraft, sim: SimulatorStatus) {
     lastApplied: 0,
     lastSent: 0,
     feedbackDiagnostics: { peakHeartbeatAgeMs: 0, peakAckAgeMs: 0, maxFeedbackGapMs: 0, degradedTicks: 0, recoveries: 0, events: [], nativeLinkStart: sim.nativeLinkDiagnostics } as PhysicsFeedbackDiagnostics,
-    route: null as { audit: FlightAudit; pilot: RouteExecution; command: RouteCommand } | null,
+    route: null as { scenario?:IncidentRun; audit: FlightAudit; pilot: RouteExecution; command: RouteCommand } | null,
     playback: null as {
       leg: Leg;
       path: LivePoint[];

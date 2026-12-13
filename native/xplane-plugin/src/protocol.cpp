@@ -43,7 +43,7 @@ bool valid_token(std::string_view token) {
 }
 std::optional<Command> parse_command(std::string_view packet, std::string_view token) {
     if (packet.size() > 768 || !valid_token(token)) return std::nullopt;
-    std::array<std::string_view, 47> parts{};
+    std::array<std::string_view, 50> parts{};
     std::size_t count = 0, offset = 0;
     while (offset <= packet.size() && count < parts.size()) {
         const auto end = packet.find('|', offset);
@@ -52,11 +52,19 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
         offset = end + 1;
     }
     if (count < 3 || parts[0] != "XMC1" || !token_equals(parts[1], token)) return std::nullopt;
+    if (count==parts.size()) return std::nullopt;
+    std::uint64_t allowed{},mask{};
+    if(count>=6 && parts[count-3]=="INC"){
+        if(!parse_sequence(parts[count-2],allowed) || allowed==0 || allowed>63 ||
+           !parse_sequence(parts[count-1],mask) || (mask & ~allowed)) return std::nullopt;
+        count-=3;
+    }
     const bool pose=(count==16 || count==28 || count==27 || count==39) && parts[2]=="PATH";
     const bool env=(count==34 || count==46) && parts[2]=="ENV";
     const bool mcp=env || ((count==32 || count==44) && parts[2]=="MCP");
     const bool ops=mcp || ((count==30 || count==42) && parts[2]=="OPS");
     const bool physics=ops || ((count==18 || count==30) && parts[2]=="FLY");
+    if (allowed && !physics) return std::nullopt;
     if (physics || pose || (count == 11 && parts[2] == "LIVE") || (count == 4 && parts[2] == "LSTOP")) {
         Command cmd{count == 4 ? Operation::LiveStop : Operation::Live};
         auto& f = cmd.live;
@@ -73,6 +81,7 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
             return input && input.eof() && std::isfinite(value) && value >= min && value <= max;
         };
         if (physics) {
+            f.incident_allowed=unsigned(allowed);f.incident_mask=unsigned(mask);
             auto& p=f.pilot;
             if (!read(5,f.lat,-85,85) || !read(6,f.lon,-180,180) || !read(7,f.track,0,360)
                 || (parts[8]!="0" && parts[8]!="1")
@@ -95,7 +104,7 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
                    || !read(24,o.knots,0,350) || !integer(25,-2000,51000,o.selected)
                    || !read(26,o.tow,-60000,60000) || !read(27,o.moment,-450000,450000)
                    || !integer(28,0,1,park) || !integer(29,0,1,ground)
-                   || (ap && (!o.count || o.knots<120 || park || o.moment || o.tow))
+                   || (ap && (allowed || !o.count || o.knots<120 || park || o.moment || o.tow))
                    || ((park || o.tow || o.moment) && (!ground || p.throttle!=0))) return std::nullopt;
                 o.enabled=true;o.engage=ap;o.ground=ground;o.park=park;o.mcp=mcp;
                 if(mcp && (!read(30,o.heading_true,0,360) || !read(31,o.vertical_fpm,-6000,6000))) return std::nullopt;

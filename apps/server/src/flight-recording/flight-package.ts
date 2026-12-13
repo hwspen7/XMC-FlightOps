@@ -66,7 +66,7 @@ export class FlightPackageRecorder {
     }else if(t.receivedAt===this.lastAt)return;
     this.wasPaused=false;this.lastSequence=sequence;this.lastSourceUs=sourceUs;
     if (t.receivedAt < this.lastAt-1000) { this.finish('clock-reset'); this.preflight = []; this.preflightChars=0; this.lastAt=-1; }
-    const playerModel = t.aircraftIcao === 'B738' && (plugin?.stockB738 || plugin?.ziboAutomation != null)
+    const playerModel = t.aircraftIcao === 'B738' && plugin?.stockB738
       ? playerProfile(sim).name : undefined;
     const aircraft = playerModel ?? t.aircraftIcao;
     if (this.previousAircraft && aircraft && aircraft !== this.previousAircraft) { this.finish('aircraft-changed'); this.preflight = []; this.preflightChars=0; }

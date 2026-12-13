@@ -1,0 +1,100 @@
+.xlf .xinc {
+  border: 1px solid #315164;
+  padding: 12px;
+  border-radius: 7px;
+  background: #061725;
+  margin: 14px 0;
+  color: #b8d8ea;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.xinc summary {
+  cursor: pointer;
+  font-weight: 650;
+  color: #9de6f7;
+}
+.xinc-layout {
+  display: grid;
+  grid-template-columns: minmax(230px, 1fr) minmax(350px, 2fr);
+  gap: 24px;
+  padding: 18px 6px 4px;
+}
+.xinc h3 {
+  margin: 10px 0;
+  color: #e2f5ff;
+}
+.xlf .xinc p {
+  font-size: 12px;
+  margin: 7px 0;
+}
+.xlf .xinc select {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  background: #0d293a;
+  border: 1px solid #315164;
+  color: #dff7ff;
+  border-radius: 5px;
+  font: inherit;
+  margin: 8px 0;
+}
+.xlf .xinc input[type='number'] {
+  width: 43%;
+  text-align: right;
+  margin-left: auto;
+  flex-shrink: 1;
+}
+.xlf .xinc input[type='file'] {
+  padding-top: 7px;
+}
+.xinc .xinc-controls {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.xlf .xinc-controls select {
+  width: 90px;
+}
+.xinc-events {
+  max-height: 235px;
+  overflow: auto;
+}
+.xlf .xinc-events button {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid #18394e;
+  display: grid;
+  grid-template-columns: 80px auto;
+  justify-content: start;
+  color: #a8c9dc;
+  text-align: left;
+  width: 100%;
+  padding: 8px;
+  line-height: 1.5;
+}
+.xlf .xinc-events button[aria-pressed='true'] {
+  background: #123850;
+  color: #74e5c8;
+}
+.xinc-event {
+  border-top: 1px solid #315164;
+  padding: 6px 0;
+  margin-top: 9px;
+}
+.xinc svg {
+  width: 100%;
+  background: #0e2839;
+  margin: 8px 0;
+}
+.xlf .xinc a {
+  display: block;
+  margin-top: 10px;
+}
+.xlf .xinc input[type='range'] {
+  accent-color: #60e2bf;
+}
+@media (max-width: 760px) {
+  .xinc-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
