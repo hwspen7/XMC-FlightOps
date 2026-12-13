@@ -28,6 +28,8 @@ jobs:
         run: pnpm build
       - name: Test
         run: pnpm test
+      - name: Test release integrity preflight
+        run: node scripts/check-maturity-release.cjs --self-test
       - name: Verify published feedback runtime
         env:
           NODE_PATH: ${{ github.workspace }}/apps/server/node_modules
