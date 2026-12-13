@@ -84,7 +84,8 @@ function goAroundFlap(previous,demand,actual,climb,agl,ias){
 exports.goAroundFlap=goAroundFlap;
 
 function disturbanceStep(s,dt,ias,headwind,reference,climb,active){
-  if(!active||!Number.isFinite(headwind)||dt<=0||dt>.2){s.ias=undefined;s.wind=undefined;s.iasRate=s.windRate=s.seconds=0;return false;}
+  if(active&&Number.isFinite(headwind)&&dt===0)return s.seconds>=.75;
+  if(!active||!Number.isFinite(headwind)||dt<0||dt>.2){s.ias=undefined;s.wind=undefined;s.iasRate=s.windRate=s.seconds=0;return false;}
   if(s.ias===undefined||s.wind===undefined){s.ias=ias;s.wind=headwind;return false;}
   const a=dt/(.65+dt);
   s.iasRate+=a*((ias-s.ias)/dt-s.iasRate);
@@ -95,7 +96,9 @@ function disturbanceStep(s,dt,ias,headwind,reference,climb,active){
   return s.seconds>=.75;
 }
 function rolloutBrake(s,gs,remaining,old,dt,ground){
-  if(!ground||dt<=0||dt>.2){s.speed=undefined;s.decel=0;return 0;}
+  if(!ground){s.speed=undefined;s.decel=0;return 0;}
+  if(dt===0)return old;
+  if(dt<0||dt>.2){s.speed=undefined;s.decel=0;return old;}
   if(s.speed!==undefined){const measured=Math.max(-2,Math.min(8,(s.speed-gs)/dt));s.decel+=dt/(.65+dt)*(measured-s.decel);}
   s.speed=gs;
   const available=Math.max(1,remaining-180);
@@ -106,7 +109,7 @@ function rolloutBrake(s,gs,remaining,old,dt,ground){
   return Math.max(0,Math.min(1,old+Math.max(-.55*dt,Math.min(.8*dt,demand-old))));
 }
 function bounceRecoverable(ias,reference,agl,climb,remaining,gs,bank,pitch,spoiler,nose,circuit,gear,headingError,lateral,width){
-  return !nose&&!circuit&&gear&&Number.isFinite(spoiler)&&spoiler<=.05&&ias>=reference-5&&ias<=reference+30&&agl>=2&&agl<=12&&climb>=-.5&&
+  return !nose&&!circuit&&gear&&Number.isFinite(spoiler)&&Math.abs(spoiler)<=.05&&ias>=reference-5&&ias<=reference+30&&agl>=2&&agl<=12&&climb>=-.5&&
    Math.abs(bank)<=6&&pitch>=0&&pitch<=10&&Math.abs(headingError)<=8&&Math.abs(lateral)<width*.35&&remaining>Math.max(1200,gs*12);
 }
 exports.disturbanceStep=disturbanceStep;exports.rolloutBrake=rolloutBrake;exports.bounceRecoverable=bounceRecoverable;

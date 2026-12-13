@@ -207,6 +207,7 @@ describe('Physics flight', () => {
   let brake=0;
   for(let i=0;i<10;i++){const next=rolloutBrake(s,65-i*.2,2500-i*6,brake,.1,true);expect(next-brake).toBeLessThanOrEqual(.080001);brake=next;}
   expect(brake).toBeGreaterThan(0);
+  expect(rolloutBrake(s,65,2500,brake,0,true)).toBe(brake);
   expect(rolloutBrake(s,65,400,brake,.1,true)).toBe(1);
   expect(rolloutBrake(s,65,400,1,.1,false)).toBe(0);
  });

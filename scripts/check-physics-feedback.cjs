@@ -230,7 +230,7 @@ test('wind loss, normal brake rate and conditional airborne recovery limits',()=
  const {disturbanceStep,rolloutBrake,bounceRecoverable}=require('../runtime/apps/server/dist/live-flight/guidance-shaping.js');
  const s={iasRate:0,windRate:0,seconds:0};for(let i=0;i<30;i++)assert.equal(disturbanceStep(s,.1,150,20,143,-3,true),false);
  let loss=false;for(let i=0;i<30;i++){const detected=disturbanceStep(s,.1,150-i*.8,20-i*.75,143,-6.5,true);loss=loss||detected;}assert.equal(loss,true);
- const b={decel:0};assert.ok(rolloutBrake(b,65,2500,0,.1,true)<=.080001);assert.equal(rolloutBrake(b,65,400,.1,.1,true),1);
+ const b={decel:0};assert.ok(rolloutBrake(b,65,2500,0,.1,true)<=.080001);assert.equal(rolloutBrake(b,65,2500,.4,0,true),.4);assert.equal(rolloutBrake(b,65,400,.1,.1,true),1);
  assert.equal(bounceRecoverable(148,143,5,1,2200,70,2,5,0,false,0,true,1,0,50),true);
  assert.equal(bounceRecoverable(148,143,5,1,2200,70,2,5,NaN,false,0,true,1,0,50),false);
 });

@@ -246,8 +246,8 @@
     },
     {
       "path": "apps/server/dist/live-flight/guidance-shaping.js",
-      "bytes": 6039,
-      "crc32": "0fe01dbd"
+      "bytes": 6187,
+      "crc32": "162712df"
     },
     {
       "path": "apps/server/dist/live-flight/gear-evidence.js",
