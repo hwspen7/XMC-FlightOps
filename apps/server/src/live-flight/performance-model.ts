@@ -25,11 +25,11 @@ export class PerformanceRecorder{
   }
   this.lastClock=c;
   if(this.lastSample!==undefined&&c-this.lastSample<.999)return;
-  if(!valid(t.grossWeightKg,42000,82000)||!valid(t.indicatedAirspeedKnots,0,500)||!valid(t.altitudeFeet,-2000,60000)||!valid(t.flapDeployRatio,0,1)||!valid(p.actual.speedMps,0,450)||!valid(p.distanceM,0,1e7)||p.aircraftHealth?.performance.massSource==='last-valid'){
+  if(typeof p.actual.ground!=='boolean'||!valid(t.grossWeightKg,42000,82000)||!valid(t.indicatedAirspeedKnots,0,500)||!valid(t.altitudeFeet,-2000,60000)||!valid(t.flapDeployRatio,0,1)||!valid(p.actual.speedMps,0,450)||!valid(p.distanceM,0,1e7)||p.aircraftHealth?.performance.massSource==='last-valid'){
    this.report.rejected++;return;
   }
   if(this.report.samples.length>=21600){this.report.truncated=true;return;}
-  const row:PerformanceObservation={clock:c,stage:p.stage,massKg:t.grossWeightKg,cgMac:value(t.cgPercentMac,-20,80),iasKt:t.indicatedAirspeedKnots,altitudeFt:t.altitudeFeet,density:value(t.airDensity,.05,2),flap:t.flapDeployRatio,throttle:value(t.throttleRatio,0,1),thrustN:sum(t.engThrust0,t.engThrust1,250000),trim:value(t.elevatorTrimRatio,-1,1),fuelFlowKgS:sum(t.fuelFlowLeftKgS,t.fuelFlowRightKgS,5),groundSpeedMps:p.actual.speedMps,ground:p.actual.ground,distanceM:p.distanceM};
+  const row:PerformanceObservation={clock:c,stage:p.stage,massKg:t.grossWeightKg,cgMac:value(t.cgPercentMac,-20,80),iasKt:t.indicatedAirspeedKnots,altitudeFt:t.altitudeFeet,density:value(t.airDensity,.05,2),flap:t.flapDeployRatio,throttle:value(t.throttleRatio,0,1),thrustN:sum(t.engThrust0,t.engThrust1,250000),trim:value(t.elevatorTrimRatio,-1,1),fuelFlowKgS:sum(t.fuelFlowLeftKgS,t.fuelFlowRightKgS,5),groundSpeedMps:p.actual.speedMps,ground:p.actual.ground===true,distanceM:p.distanceM};
   this.report.samples.push(row);this.lastSample=c;
  }
 }

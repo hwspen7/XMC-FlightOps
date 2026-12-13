@@ -10,11 +10,12 @@ export class HandlingAudit{
  private report:HandlingEvidence={samples:0,continuousSeconds:0,continuityBreaks:0,invalidSamples:0,phases:{},verdict:{status:'unverified',failures:[],missing:[],scope:'Simulator handling continuity and project thresholds'}};
  observe(t:FlightTelemetry,p:RouteProgress){
   const r=this.report;
+  if(typeof p.actual.ground!=='boolean'){r.invalidSamples++;this.previous=undefined;return;}
   const stage=p.stage.startsWith('Rollout')?'Rollout':p.stage;
   if(p.actual.ground&&!['Rotation','Rollout'].includes(stage)){this.previous=undefined;return;}
   const clock=t.routeSimTimeSec,angles=[t.pitchDegrees,t.rollDegrees,t.headingDegrees],rates=[t.pitchRateDegreesPerSecond,t.rollRateDegreesPerSecond,t.yawRateDegreesPerSecond],axes=[p.inputs.pitch,p.inputs.roll,p.inputs.yaw,p.inputs.throttle],g=t.normalLoadG;
   if(![clock,...angles,...rates,...axes,g].every(finite)||clock!<0||axes.some((v,i)=>Math.abs(v)>1||(i===3&&v<0))){r.invalidSamples++;this.previous=undefined;return;}
-  const s:Sample={clock:clock!,stage,angles:angles as number[],rates:rates as number[],axes,g:g!,owned:t.routeDirector!==1&&t.routeDirector!==2,ground:p.actual.ground};
+  const s:Sample={clock:clock!,stage,angles:angles as number[],rates:rates as number[],axes,g:g!,owned:t.routeDirector!==1&&t.routeDirector!==2,ground:p.actual.ground===true};
   const prev=this.previous;
   if(prev&&s.clock===prev.clock)return;
   const m=r.phases[stage]??={samples:0,seconds:0,maxRate:0,maxAcceleration:0,maxAttitudeStep:0,maxCommandSlew:0,maxJerk:0,transitions:0,violations:[]};
