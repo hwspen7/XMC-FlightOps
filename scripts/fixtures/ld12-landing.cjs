@@ -20,4 +20,15 @@ function ld12Fixture(session=1){
  const terminal={session,fresh:true,state:'stopped',paused:true,active:0,checks:17,fault:0,ground:1,speedKt:0,ap:0,autothrottle:0,reverseReady:1,reverseStowed:1,reverseLeft:0,reverseRight:0,wheels:{layout,nose:true,left:true,right:true}};
  return {revision:'ld12-1',samples,overflow:false,terminal};
 }
-module.exports={ld12Fixture};
+// Synthetic current-revision evidence for offline reviewer tests, not a flight.
+function ld29Fixture(session=1){
+ const evidence=ld12Fixture(session);
+ for(const s of evidence.samples){
+  if(s.stage!=='Rollout')continue;
+  s.throttleReadback=s.reverseDemand;
+  s.forwardThrottleReadback=0;
+  s.reversePhase=s.reverseDemand>0?'deployed':s.clock<10.5?'waiting':'stowed';
+ }
+ return evidence;
+}
+module.exports={ld12Fixture,ld29Fixture};
