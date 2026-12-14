@@ -4,6 +4,7 @@ exports.LiveSession = void 0;
 const mission_preparation_1 = require("./mission-preparation");
 const surface_1 = require("./surface");
 const gain_trial_1 = require("./gain-trial");
+const runtime_file_identity_1 = require("./runtime-file-identity");
 const settings_1 = require("../configuration/settings");
 const nav_data_1 = require("./nav-data");
 const recovery_1 = require("./recovery");
@@ -69,6 +70,8 @@ class LiveSession {
             if (!r.incident.release)
                 r.gaps.push('Failure cleanup unconfirmed. Inspect simulator failures before reuse.');
         }
+        if (r.runtimeIdentity)
+            r.runtimeIdentity.end = (0, runtime_file_identity_1.runtimeFileIdentity)(settings_1.settings.projectRoot, process.env.XMC_SIM_ROOT);
         this.pendingStop = undefined;
         void (0, evidence_1.saveEvidence)(r).catch(() => {
             r.gaps.push('Automatic save failed. Download this report.');
@@ -312,6 +315,7 @@ class LiveSession {
         run.route.audit.report.historicalClock = historicalClock;
         run.route.audit.report.playerModel = (0, shared_1.playerProfile)(sim).name;
         run.route.audit.report.sourceCommit = (0, gain_trial_1.runtimeSource)(settings_1.settings.projectRoot) ?? undefined;
+        run.route.audit.report.runtimeIdentity = { start: (0, runtime_file_identity_1.runtimeFileIdentity)(settings_1.settings.projectRoot, process.env.XMC_SIM_ROOT) };
         this.message = '';
         this.run = run;
         this.tick();

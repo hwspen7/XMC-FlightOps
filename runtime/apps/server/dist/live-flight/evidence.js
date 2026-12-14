@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.FlightAudit = void 0;
 exports.stopped = stopped;
 exports.saveEvidence = saveEvidence;
+const health_continuity_1 = require("./health-continuity");
 const gain_screening_1 = require("./gain-screening");
 const control_readback_1 = require("./control-readback");
 const handling_audit_1 = require("./handling-audit");
@@ -32,6 +33,7 @@ class FlightAudit {
     weatherAudit = new weather_audit_1.WeatherAudit();
     subsystemAudit = new subsystem_audit_1.SubsystemAudit();
     performance = new performance_model_1.PerformanceRecorder();
+    healthContinuity = new health_continuity_1.HealthContinuityAudit();
     fuelMission = new fuel_mission_1.FuelMissionAudit();
     missionAudit;
     runwayAudit = new runway_audit_1.RunwayAudit();
@@ -158,6 +160,8 @@ class FlightAudit {
         }
         if (clock != null && Number.isFinite(clock) && p.aircraftHealth) {
             const health = p.aircraftHealth;
+            this.healthContinuity.observe(t, health, p.actual.ground);
+            quality.healthContinuity = this.healthContinuity.report;
             const m = quality.aircraftHealth ??= { latest: health, samples: 0, observedSamples: 0, events: [] };
             const previous = m.samples ? m.latest.flags.join('|') : '';
             m.samples++;
