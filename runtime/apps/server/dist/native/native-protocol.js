@@ -28,7 +28,7 @@ for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrus
         channels.push(`${key}${i}`);
 }
 exports.NATIVE_FIELDS = [
-    ...channels, 'incidentCatalog', 'incidentAvailable', 'incidentApplied', 'incidentDirty', 'routeTrimReady', 'routeTrimState', 'routeTrimWrites', 'routeControlExpected', 'routeControlMatched', 'routeControlMismatch', 'routeSystemsExpected', 'routeSystemsMatched', 'routeSystemsMismatch', 'routeSystemsInhibited', 'routeEnvironmentReady', 'routeEnvironmentSet', 'routeSceneryStatus', 'routeMcpReady', 'routeMcpStatus', 'routeMcpSpeed', 'routeMcpAltitude', 'routeMcpHeading', 'routeMcpVertical', 'routeClockReady', 'routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet', 'routeSimTimeSec', 'routeHold', 'routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands', 'routeFault', 'routeControlFault', 'routeFmsLegSync', 'routeFmsRequestedLeg', 'routeFmsFaultDetail', 'routeFmsFaultIndex', 'routeFmsFaultCount', 'routeFmsFaultDestination', 'routeFmsFaultFields', 'routeFmsAltitudeEvents', 'routeFmsAltitudeMismatchCount', 'routeFmsVerticalBlocked', 'routeFmsAltitudeIndex', 'routeFmsAltitudeExpected', 'routeFmsAltitudeActual', 'routeFmsAltitudeDelta', 'routeOwnershipFault', 'routeTerrainAttempts', 'routeTerrainMisses', 'routeTerrainMissingMask', 'routeChecks', 'routeVertical', 'routeRelease', 'routeClearance', 'routeFeatures', 'routeLoaded', 'routeDirector', 'routeNavBits', 'routeLeg', 'routeActive', 'routeCapability', 'groundTrackTrue', 'systemsCapability', 'systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
+    ...channels, 'incidentCatalog', 'incidentAvailable', 'incidentApplied', 'incidentDirty', 'routeTrimReady', 'routeTrimState', 'routeTrimWrites', 'routeControlExpected', 'routeControlMatched', 'routeControlMismatch', 'routeReverseReady', 'routeReverseState', 'routeReverseDemand', 'routeReverseStowed', 'routeReverseLeft', 'routeReverseRight', 'routeSystemsExpected', 'routeSystemsMatched', 'routeSystemsMismatch', 'routeSystemsInhibited', 'routeEnvironmentReady', 'routeEnvironmentSet', 'routeSceneryStatus', 'routeMcpReady', 'routeMcpStatus', 'routeMcpSpeed', 'routeMcpAltitude', 'routeMcpHeading', 'routeMcpVertical', 'routeClockReady', 'routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet', 'routeSimTimeSec', 'routeHold', 'routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands', 'routeFault', 'routeControlFault', 'routeFmsLegSync', 'routeFmsRequestedLeg', 'routeFmsFaultDetail', 'routeFmsFaultIndex', 'routeFmsFaultCount', 'routeFmsFaultDestination', 'routeFmsFaultFields', 'routeFmsAltitudeEvents', 'routeFmsAltitudeMismatchCount', 'routeFmsVerticalBlocked', 'routeFmsAltitudeIndex', 'routeFmsAltitudeExpected', 'routeFmsAltitudeActual', 'routeFmsAltitudeDelta', 'routeOwnershipFault', 'routeTerrainAttempts', 'routeTerrainMisses', 'routeTerrainMissingMask', 'routeChecks', 'routeVertical', 'routeRelease', 'routeClearance', 'routeFeatures', 'routeLoaded', 'routeDirector', 'routeNavBits', 'routeLeg', 'routeActive', 'routeCapability', 'groundTrackTrue', 'systemsCapability', 'systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
     'engineCount', 'gearRetractable', 'gearSkids', 'airDensity', 'ambientPa', 'windVerticalMs', 'simRate', 'liftN', 'dragN', 'sideN', 'navLateralValid', 'navVerticalValid', 'navAidType', 'localVx', 'localAx', 'localVy', 'localAy', 'localVz', 'localAz', 'rollMomentNm', 'pitchMomentNm', 'yawMomentNm',
     'nativeSampleTimeUs', 'nativeSampleSequence', 'windSpeedKnots', 'windFromTrueDegrees', 'nativePathIssuedMs',
     'engineRunningLeft', 'engineRunningRight', 'selectedHeadingDegrees', 'selectedVerticalSpeedFpm', 'flightDirectorMode', 'autopilotHeadingMode', 'autopilotAltitudeMode', 'autopilotNavMode', 'autopilotApproachMode', 'navDeviationDots', 'glideslopeDeviationDots', 'electricalBusVolts', 'batteryVolts', 'generatorLeftOn', 'generatorRightOn', 'hydraulicPressure1Raw', 'hydraulicPressure2Raw', 'hydraulicFluid1Ratio', 'cabinAltitudeFeet', 'cabinDifferentialPsi', 'cabinVerticalSpeedFpm', 'pitotHeatOn', 'wingAntiIceOn', 'wingIceRatio', 'nativeRiskScore', 'nativeFlightPhase', 'nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk', 'nativeAlertFlags', 'nativeEventCount', 'nativeAnalysisSamples', 'nativeIasTrendKtMin', 'nativeAltitudeTrendFpm', 'nativeBankRmsDegrees',
@@ -161,6 +161,12 @@ function parseNativeTelemetry(packet, token, onReject) {
         if (['routeSystemsExpected', 'routeSystemsMatched', 'routeSystemsMismatch'].includes(key) && (!Number.isInteger(parsed) || parsed < 0 || parsed > 1048575))
             return reject('invalid-field:' + key);
         if (key === 'routeSystemsInhibited' && ![0, 1].includes(parsed))
+            return reject('invalid-field:' + key);
+        if (['routeReverseReady', 'routeReverseStowed'].includes(key) && ![0, 1].includes(parsed))
+            return reject('invalid-field:' + key);
+        if (key === 'routeReverseState' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 5))
+            return reject('invalid-field:' + key);
+        if (['routeReverseDemand', 'routeReverseLeft', 'routeReverseRight'].includes(key) && (parsed < 0 || parsed > 1))
             return reject('invalid-field:' + key);
         if (key === 'routeTrimReady' && ![0, 1].includes(parsed))
             return reject('invalid-field:' + key);
@@ -327,6 +333,11 @@ function encodeRoute(token, session, at, command, weather) {
     }
     if (weather)
         fields.push(...[weather.qnh, weather.seaC, weather.cloud, weather.rain, ...weather.winds.flatMap(w => [w.speed, w.direction])].map(v => v.toFixed(5)));
+    if (p.reverse !== undefined) {
+        if (!Number.isFinite(p.reverse) || p.reverse < 0 || p.reverse > 1 || (p.reverse > 0 && (p.throttle > 0 || initialize || o?.engage || o?.park || o?.tow || o?.moment)))
+            throw Error('Invalid simulator reverse request');
+        fields.push('REV', p.reverse.toFixed(6));
+    }
     if (command.incident) {
         const { slots, allowed, mask } = command.incident;
         fields.push(slots ? 'INC:' + shared_1.failureDigest + ':' + slots.join(',') : 'INC', allowed, mask);

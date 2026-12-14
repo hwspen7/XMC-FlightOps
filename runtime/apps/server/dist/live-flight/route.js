@@ -281,6 +281,7 @@ class RoutePilot {
     verticalDisturbance = { seconds: 0 };
     windGuard = { iasRate: 0, windRate: 0, seconds: 0 };
     rolloutState = { decel: 0 };
+    coordinatedState = (0, guidance_shaping_1.newRolloutState)();
     bankDemand = { value: 0, rate: 0 };
     pitchDemand = { value: 0, rate: 0 };
     speedDemand = { value: 0, rate: 0 };
@@ -518,6 +519,7 @@ class RoutePilot {
             this.touchdown = false;
             this.contactElapsed = this.bounceTime = this.stopped = 0;
             this.rolloutState = { decel: 0 };
+            this.coordinatedState = (0, guidance_shaping_1.newRolloutState)();
             this.retry('Sustained bounce · conditional recovery', p);
         }
         if (this.airborne && !this.touchdown && ias < reference * 0.72)
@@ -917,8 +919,27 @@ class RoutePilot {
         if (managed && t.throttleRatio != null)
             input.throttle = clamp(t.throttleRatio, 0, 1);
         input.lights = agl < 3050 ? 15 : 7;
-        if (this.touchdown)
+        let rolloutControl;
+        if (this.touchdown && t.routeReverseReady != null) {
+            const wheels = (0, gear_evidence_1.gearContact)(t), mask = t.routeControlMatched ?? 0;
+            const forward = t.throttleRatio;
+            rolloutControl = (0, guidance_shaping_1.coordinatedRollout)(this.coordinatedState, { ground: p.ground === true, main: !!wheels?.left && !!wheels?.right, speed: gs, remaining: arrival.length - arr.along, dt,
+                forward: forward != null && Number.isFinite(forward) ? Math.max(0, forward) : 1, reverseReady: t.routeReverseReady === 1, reverseStowed: t.routeReverseStowed === 1 || t.routeReverseReady === 0 && t.routeReverseState === 0,
+                reverseState: t.routeReverseState ?? undefined, reverseLeft: t.routeReverseLeft, reverseRight: t.routeReverseRight, brakesVerified: (mask & 48) === 48 && t.leftBrakeRatio != null && t.rightBrakeRatio != null && t.leftBrakeRatio >= .95 && t.rightBrakeRatio >= .95,
+                spoilerVerified: (mask & 256) !== 0 && t.speedbrakeRatio != null && t.speedbrakeRatio >= .95, normal: !degraded });
+            input.throttle = 0;
+            input.reverse = rolloutControl.reverse;
+            input.brakes = rolloutControl.brake;
+            input.spoiler = rolloutControl.spoiler;
+            this.stopped = rolloutControl.stopped ? 2 : 0;
+        }
+        else if (this.touchdown) {
             this.stopped = p.ground && gs < 1 ? this.stopped + dt : 0;
+        }
+        if (!this.touchdown || !p.ground) {
+            delete input.reverse;
+            this.coordinatedState = (0, guidance_shaping_1.newRolloutState)();
+        }
         const stage = missed
             ? ['', 'Go-around', 'Crosswind', 'Downwind', 'Base', 'Final intercept'][this.circuit]
             : this.rejoin > 0
@@ -962,6 +983,7 @@ class RoutePilot {
             lateralM: lateral,
             verticalM: vertical,
             targetKt,
+            rolloutControl,
             speedCeilingKt: envelope.ceiling,
             energyPriority: departureRoll || this.touchdown ? 'normal' : energy.low > 0 ? 'low' : envelope.high > 0 ? 'high' : 'normal',
             landingReserveM: this.final ? (0, guidance_shaping_1.landingReserve)(arr.along, arrival.length, gs) : undefined,

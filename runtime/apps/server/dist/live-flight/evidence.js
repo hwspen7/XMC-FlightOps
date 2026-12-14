@@ -473,7 +473,9 @@ function stopped(r, sim) {
         t.routeActive === 0 &&
         ((t.routeChecks ?? 0) & 25) === 17 &&
         t.autopilotServosOn === 0 &&
-        t.autothrottleOn === 0);
+        t.autothrottleOn === 0 &&
+        (t.routeReverseReady !== 1 || t.routeReverseStowed === 1) &&
+        (!r.completed || (t.onGround === 1 && (t.groundSpeedKnots ?? Infinity) < 2)));
 }
 async function saveEvidence(r) {
     const dir = (0, node_path_1.resolve)(settings_1.settings.projectRoot, process.env.XMC_FLIGHT_ARCHIVE_DIR || 'flight-archives', 'route-reports');
