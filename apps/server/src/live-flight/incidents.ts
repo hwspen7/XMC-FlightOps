@@ -150,6 +150,23 @@ export class IncidentRun {
     }
     p.incident = { ...r, reference: undefined, trace: [] };
   }
+  // A fault can stop route control before the normal post-control incident
+  // tick. Capture only already-requested native acknowledgements on that
+  // fresh terminal sample; never schedule another failure from this path.
+  observeTerminal(t:FlightTelemetry,p:RouteProgress,clock:number){
+    const r=this.report,applied=t.incidentApplied;
+    if(this.start===undefined||!Number.isFinite(clock)||clock<this.start+r.elapsed-1e-6||t.incidentDirty!==0||applied==null||(applied&~this.command.mask)!==0||(this.confirmed&~applied)!==0||(this.command.slots&&!t.incidentCatalog?.startsWith(failureDigest)))return;
+    if(![t.altitudeFeet,t.indicatedAirspeedKnots,t.rollDegrees,p.actual.lat,p.actual.lon].every(v=>typeof v==='number'&&Number.isFinite(v)))return;
+    this.confirmed=applied;r.elapsed=clock-this.start;r.startClock=this.start;
+    const sample:IncidentSample={seconds:r.elapsed,stage:p.stage,lat:p.actual.lat,lon:p.actual.lon,altitudeFt:t.altitudeFeet!,iasKt:t.indicatedAirspeedKnots!,bank:t.rollDegrees!,slip:t.sideslipDegrees,propulsion:p.propulsion};
+    for(const e of r.events){
+      const bit=1<<(this.command.slots?.indexOf(e.channel)??e.channel);
+      if(!e.requested||!(applied&bit))continue;
+      const observation=observeFailure(failures[e.channel][0],t),signal=observation?.value;
+      e.confirmed??={...sample,signal};
+      if(observation){e.signalLabel=observation.label;e.latestSignal=signal;if(e.requested.signal!=null&&signal!=null&&observation.changed(e.requested.signal,signal))e.response??={...sample,signal};}
+    }
+  }
   finish(gaps: string[]) {
     for (const e of this.report.events) {
       const reason = !e.requested

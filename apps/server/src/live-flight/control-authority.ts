@@ -4,7 +4,7 @@ const valid=(v:unknown,a:number,b:number):v is number=>typeof v==='number'&&Numb
 type Row={u:number;surface:number[];rate:number;angle:number;accel:number};
 type Sample={clock:number;regime:string;u:number[];surfaces:number[][];rates:number[];angles:number[];trim:number;ias:number;mass:number};
 type Fit={surface:number[];angular:number;count:number};
-type Bin={base?:Fit;candidate?:Fit;rows:Row[];state:AxisAuthority;lastFit:number;degraded:number;recovery:number};
+type Bin={base?:Fit;candidate?:Fit;candidateClock?:number;rows:Row[];state:AxisAuthority;lastFit:number;degraded:number;recovery:number};
 const unknown=(regime:string|null,reason:string):AxisAuthority=>({status:'unknown',regime,ratio:null,surfaceRatio:null,angularRatio:null,baselineSamples:0,samples:0,confidence:'unverified',reason});
 const mean=(a:number[])=>a.reduce((s,v)=>s+v,0)/a.length;
 // Train on two consecutive blocks and validate on the final, disjoint block.
@@ -90,9 +90,9 @@ export class AuthorityIdentifier{
     if(!f){b.degraded=b.recovery=0;if(b.state.status==='reduced'||b.state.status==='lost')b.state={...b.state,confidence:'unverified',reason:'Current response excitation insufficient'};else b.state=unknown(s.regime,'Insufficient or unvalidated response excitation');}
     else if(!b.base){
      if(healthy&&t.incidentApplied===0&&f.surface.every(v=>Math.abs(v)>=2)&&f.angular>=3){
-      if(b.candidate&&f.surface.every((v,j)=>Math.abs(v/b.candidate!.surface[j]-1)<=.25)&&Math.abs(f.angular/b.candidate.angular-1)<=.25){
+      if(b.candidate&&b.candidateClock!==undefined&&s.clock-b.candidateClock>=b.rows.length*dt-1e-6&&f.surface.every((v,j)=>Math.abs(v/b.candidate!.surface[j]-1)<=.25)&&Math.abs(f.angular/b.candidate.angular-1)<=.25){
        b.base={surface:f.surface.map((v,j)=>(v+b.candidate!.surface[j])/2),angular:(f.angular+b.candidate.angular)/2,count:f.count+b.candidate.count};
-      }else b.candidate=f;
+      }else if(!b.candidate||b.candidateClock===undefined||s.clock-b.candidateClock>=b.rows.length*dt-1e-6){b.candidate=f;b.candidateClock=s.clock;}
      }
     }
     if(f&&b.base){

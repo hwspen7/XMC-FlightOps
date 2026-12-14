@@ -274,6 +274,7 @@ export class RoutePilot {
   private readonly authorityIdentifier=new AuthorityIdentifier();
   readonly faultController=new FaultController();
   latestAirData?:import('@xplane/shared').AirDataState;
+  latestFaultClock?:number;
   latestAuthority?:import('@xplane/shared').ControlAuthority;
   private noProgress = 0;
   private lastDistance = 0;
@@ -360,6 +361,7 @@ export class RoutePilot {
     const { departure, arrival } = this.plan;
     const route = this.path;
     dt = Number.isFinite(dt)?clamp(dt, 0, 0.2):0;
+    if(typeof t.routeSimTimeSec==='number'&&Number.isFinite(t.routeSimTimeSec))this.latestFaultClock=t.routeSimTimeSec;
     const airData=this.airDataVoter.observe(t,dt);
     this.latestAirData=airData;
     if((airData.armed||airData.instrumented) && t.onGround===0){

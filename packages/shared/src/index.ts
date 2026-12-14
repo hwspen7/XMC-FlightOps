@@ -599,6 +599,7 @@ export interface FaultControlState {
  freezeIntegrators:boolean; releaseAP:boolean; transitions:number;
 }
 export interface FaultControlEvidence {
+ terminalClock?:number;
  latest:FaultControlState; samples:number; modeSeconds:Record<string,number>; events:{clock:number;mode:FaultControlState['mode'];reasons:string[]}[];
 }
 export interface SensorIntegrityEvidence {

@@ -277,7 +277,7 @@ export class FlightAudit {
     r.completed = this.pilot.finished;
     if(this.pilot.flight.gainTrial)r.gainTrial=this.pilot.flight.gainTrial.report;
     const finalFault=this.pilot.flight.faultController.latest;
-    if(finalFault&&r.flightQuality){const q=r.flightQuality;const f=q.faultControl??={latest:finalFault,samples:0,modeSeconds:{},events:[]};f.latest=finalFault;f.modeSeconds={...this.pilot.flight.faultController.modeSeconds};if(this.pilot.flight.latestAirData){const v=this.pilot.flight.latestAirData;const a=q.airData??={samples:0,armedSamples:0,isolatedSamples:0,ambiguousSamples:0,latest:v,events:[]};a.latest=v;}if(this.pilot.flight.latestAuthority){const v=this.pilot.flight.latestAuthority;const a=q.controlAuthority??={latest:v,samples:0,events:[]};a.latest=v;}}
+    if(finalFault&&r.flightQuality){const q=r.flightQuality;const f=q.faultControl??={latest:finalFault,samples:0,modeSeconds:{},events:[]};f.latest=finalFault;f.terminalClock=this.pilot.flight.latestFaultClock;f.modeSeconds={...this.pilot.flight.faultController.modeSeconds};if(this.pilot.flight.latestAirData){const v=this.pilot.flight.latestAirData;const a=q.airData??={samples:0,armedSamples:0,isolatedSamples:0,ambiguousSamples:0,latest:v,events:[]};a.latest=v;}if(this.pilot.flight.latestAuthority){const v=this.pilot.flight.latestAuthority;const a=q.controlAuthority??={latest:v,samples:0,events:[]};a.latest=v;}}
     r.nativeSeconds = Math.round(r.nativeSeconds * 100) / 100;
     if (!r.completed) this.flag('Flight interrupted');
     if (!r.touchdown) this.flag('Touchdown bracket unavailable');
