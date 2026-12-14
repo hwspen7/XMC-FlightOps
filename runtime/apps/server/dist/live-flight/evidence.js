@@ -23,6 +23,7 @@ const ground_motion_evidence_1 = require("./ground-motion-evidence");
 const response_identification_1 = require("./response-identification");
 const gear_evidence_1 = require("./gear-evidence");
 const surface_1 = require("./surface");
+const manual_handover_1 = require("./manual-handover");
 const promises_1 = require("node:fs/promises");
 const node_fs_1 = require("node:fs");
 const settings_1 = require("../configuration/settings");
@@ -64,7 +65,8 @@ class FlightAudit {
             completed: false,
             ground: !!pilot.surface,
             runwayExit: pilot.exitOnly && pilot.exitPlan ? { guidanceRevision: 'exit-profile-1', runways: pilot.exitPlan.runways } : undefined,
-            surfaceMode: pilot.exitOnly ? 'runway-to-exit' : pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
+            manualHandover: pilot.manualHandover ? { runway: arrival } : undefined,
+            surfaceMode: pilot.manualHandover ? 'runway-to-pilot' : pilot.exitOnly ? 'runway-to-exit' : pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
             parking: false,
             flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-11', ftcRevision: 'observed-ftc-1' },
             fmsExpected: pilot.fms.length,
@@ -524,10 +526,18 @@ function reverseStowObserved(sim) {
 // same-session runway-exit hold. Never re-arm, resume or drive the aircraft.
 function handoverRetryAllowed(r, sim) {
     const q = r.runwayExit, t = sim.telemetry, w = (0, gear_evidence_1.gearContact)(t);
+    if (r.surfaceMode === 'runway-to-pilot') {
+        const m = r.manualHandover;
+        return !!m?.handoverRequested && !!m.position && sim.telemetryFresh && sim.livePlugin?.session === r.session && sim.livePlugin.state === 'tracking' && sim.simPaused === false && (0, manual_handover_1.onHandoverRunway)(m.runway, m.position) && (0, manual_handover_1.manualHandoverReady)(m.runway, t);
+    }
     return r.surfaceMode === 'runway-to-exit' && !!q?.handoverRequested && !!q.position && sim.telemetryFresh && sim.livePlugin?.session === r.session && sim.livePlugin.state === 'tracking' && sim.simPaused === false && t.routeActive === 1 && ((t.routeChecks ?? 0) & 29) === 13 && t.routeFault === 0 && t.autopilotServosOn === 0 && t.autothrottleOn === 0 && t.onGround === 1 && !!w?.nose && w.left && w.right && reverseStowObserved(sim) === true && t.routeReverseDemand === 0 && Number.isFinite(t.groundSpeedKnots) && t.groundSpeedKnots >= 0 && t.groundSpeedKnots < .35 * 1.94384449 && Number.isFinite(t.leftBrakeRatio) && t.leftBrakeRatio >= .95 && Number.isFinite(t.rightBrakeRatio) && t.rightBrakeRatio >= .95 && Number.isFinite(t.throttleRatio) && t.throttleRatio >= 0 && t.throttleRatio <= .025 && Number.isFinite(t.speedbrakeRatio) && t.speedbrakeRatio >= 0 && t.speedbrakeRatio <= .05 && (0, surface_1.runwayExitClearance)(q.runways, q.position) >= 0 && (0, surface_1.runwayExitClearance)(q.runways, { lat: t.latitudeDegrees ?? NaN, lon: t.longitudeDegrees ?? NaN }) >= 0;
 }
 function stopped(r, sim) {
     const t = sim.telemetry;
+    if (r.surfaceMode === 'runway-to-pilot' && r.manualHandover?.handoverRequested) {
+        const m = r.manualHandover, w = (0, gear_evidence_1.gearContact)(t);
+        return sim.telemetryFresh && sim.livePlugin?.session === r.session && sim.livePlugin.state === 'stopped' && sim.simPaused === false && t.routeActive === 0 && ((t.routeChecks ?? 0) & 25) === 17 && t.autopilotServosOn === 0 && t.autothrottleOn === 0 && t.routeFault === 0 && t.onGround === 1 && t.groundSpeedKnots != null && Number.isFinite(t.groundSpeedKnots) && t.groundSpeedKnots >= 0 && t.groundSpeedKnots <= 15 && !!w?.nose && w.left && w.right && reverseStowObserved(sim) === true && !!m.position && (0, manual_handover_1.onHandoverRunway)(m.runway, m.position) && (0, manual_handover_1.onHandoverRunway)(m.runway, { lat: t.latitudeDegrees ?? NaN, lon: t.longitudeDegrees ?? NaN });
+    }
     if (r.surfaceMode === 'runway-to-exit' && r.runwayExit?.handoverRequested) {
         const w = (0, gear_evidence_1.gearContact)(t), q = r.runwayExit;
         return sim.telemetryFresh && sim.livePlugin?.session === r.session && sim.livePlugin.state === 'stopped' && sim.simPaused === false && t.routeActive === 0 && ((t.routeChecks ?? 0) & 29) === 21 && t.autopilotServosOn === 0 && t.autothrottleOn === 0 && t.routeFault === 0 && t.onGround === 1 && Number.isFinite(t.groundSpeedKnots) && t.groundSpeedKnots >= 0 && t.groundSpeedKnots < .35 * 1.94384449 && !!w?.nose && w.left && w.right && reverseStowObserved(sim) === true && !!q.position && (0, surface_1.runwayExitClearance)(q.runways, q.position) >= 0 && (0, surface_1.runwayExitClearance)(q.runways, { lat: t.latitudeDegrees ?? NaN, lon: t.longitudeDegrees ?? NaN }) >= 0;

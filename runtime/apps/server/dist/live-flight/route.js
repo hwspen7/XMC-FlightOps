@@ -285,6 +285,7 @@ class RoutePilot {
     rolloutState = { decel: 0 };
     coordinatedState = (0, guidance_shaping_2.newRolloutState)();
     rolloutExitTravel = false;
+    manualHandover = false;
     bankDemand = { value: 0, rate: 0 };
     pitchDemand = { value: 0, rate: 0 };
     speedDemand = { value: 0, rate: 0 };
@@ -1039,12 +1040,12 @@ class RoutePilot {
                     throw Error('Measured simulator flare load feedback unavailable.');
                 const attemptReference = (0, guidance_shaping_2.flareAttemptReference)(reference, this.flareReference);
                 this.flareReference = attemptReference;
-                flareFeedback = (0, guidance_shaping_2.measuredFlare)(this.flareResponse, { dt, height: agl, start: this.flareHeight, sink: p.climbMps, target: sink, pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, g: t.normalLoadG, ias, reference: attemptReference, power: this.flareThrust, command: this.inputs.pitch });
+                flareFeedback = (0, guidance_shaping_2.measuredFlare)(this.flareResponse, { dt, height: agl, start: this.flareHeight, sink: p.climbMps, target: sink, pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, g: t.normalLoadG, ias, reference: attemptReference, power: this.flareThrust, command: this.inputs.pitch, normalLanding: this.manualHandover ? true : undefined });
             }
             pitch = flareFeedback?.pitch ?? (this.adaptiveLanding ? (0, guidance_shaping_2.adaptiveFlarePitch)(sink, p.climbMps, gs, aoa) : flarePitch);
         }
         if (this.touchdown)
-            pitch = !p.ground ? this.contactPitch : this.adaptiveLanding ? (0, guidance_shaping_2.derotationTarget)(this.contactPitch, this.contactElapsed, this.noseContactLatched) : this.noseContactLatched ? 0 : this.contactPitch * (1 - (0, guidance_shaping_2.flareBlend)(Math.max(0, 4 - this.contactElapsed), 4));
+            pitch = !p.ground ? this.contactPitch : this.adaptiveLanding ? (this.manualHandover ? guidance_shaping_2.normalDerotationTarget : guidance_shaping_2.derotationTarget)(this.contactPitch, this.contactElapsed, this.noseContactLatched) : this.noseContactLatched ? 0 : this.contactPitch * (1 - (0, guidance_shaping_2.flareBlend)(Math.max(0, 4 - this.contactElapsed), 4));
         // Do not retain the airborne pitch target after observed nose contact.
         if (this.touchdown && p.ground && nativeContact && this.noseContactLatched) {
             const cap = Math.max(0, p.pitch) + .35;
@@ -1142,8 +1143,8 @@ class RoutePilot {
         input.pitch = slew(input.pitch, departureRoll && ias < rotation
             ? 0
             : this.adaptiveLanding && (this.flare || this.touchdown)
-                ? clamp(faultControl.pitchGain * (this.touchdown ? (0, guidance_shaping_2.contactPitchCommand)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.contactCommand, this.contactElapsed, this.noseContactLatched, this.noseRecovery) : flareFeedback?.command ?? (0, guidance_shaping_2.landingPitchCommand)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.pitchBias, this.flare, false)), -.75, .8)
-                : clamp(faultControl.pitchGain * (.065 * gains.p * trial.pitchP * pitchError - .08 * gains.d * trial.pitchD * t.pitchRateDegreesPerSecond) + (this.touchdown ? 0 : this.pitchBias), -0.75, 0.8), this.adaptiveLanding && (this.flare || this.touchdown) ? (this.touchdown ? .60 : .85) : 0.6);
+                ? clamp(faultControl.pitchGain * (this.touchdown ? (this.manualHandover ? guidance_shaping_2.normalContactPitch : guidance_shaping_2.contactPitchCommand)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.contactCommand, this.contactElapsed, this.noseContactLatched, this.noseRecovery) : flareFeedback?.command ?? (0, guidance_shaping_2.landingPitchCommand)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.pitchBias, this.flare, false)), -.75, this.manualHandover && this.touchdown ? .95 : .8)
+                : clamp(faultControl.pitchGain * (.065 * gains.p * trial.pitchP * pitchError - .08 * gains.d * trial.pitchD * t.pitchRateDegreesPerSecond) + (this.touchdown ? 0 : this.pitchBias), -0.75, 0.8), this.adaptiveLanding && (this.flare || this.touchdown) ? (this.touchdown ? (this.manualHandover && !this.noseContactLatched ? .9 : .60) : .85) : 0.6);
         // Reduce low-speed ground steering sensitivity without changing the
         // existing airborne/yaw envelope or runway-boundary rejection.
         if (this.touchdown && p.ground) {
@@ -1175,7 +1176,7 @@ class RoutePilot {
             rolloutControl = (0, guidance_shaping_2.coordinatedRollout)(this.coordinatedState, { ground: p.ground === true, main: !!wheels?.left && !!wheels?.right, nose: !!wheels?.nose, noseStable: !!wheels?.nose && this.noseStableSeconds >= .4 && !this.noseRecovery, pitchRate: t.pitchRateDegreesPerSecond, speed: gs, remaining: arrival.length - arr.along, dt,
                 forward: forward != null && Number.isFinite(forward) ? forward : null, reverseDemand: t.routeReverseDemand, reverseReady: t.routeReverseReady === 1, reverseStowed: t.routeReverseStowed === 1 && t.routeReverseLeft != null && t.routeReverseRight != null && t.routeReverseLeft <= .02 && t.routeReverseRight <= .02,
                 reverseState: t.routeReverseState ?? undefined, reverseLeft: t.routeReverseLeft, reverseRight: t.routeReverseRight, reverseHandle: t.routeReverseHandle, strictReverse: t.routeActive === 1 || t.routeReverseHandle !== undefined, brakesVerified: (mask & 48) === 48 && t.leftBrakeRatio != null && t.rightBrakeRatio != null && t.leftBrakeRatio >= .95 && t.rightBrakeRatio >= .95,
-                spoilerVerified: (mask & 256) !== 0 && t.speedbrakeRatio != null && t.speedbrakeRatio >= .95, normal: !degraded, exitTravel: this.rolloutExitTravel });
+                spoilerVerified: (mask & 256) !== 0 && t.speedbrakeRatio != null && t.speedbrakeRatio >= .95, normal: !degraded, exitTravel: this.rolloutExitTravel, manualHandover: this.manualHandover });
             input.throttle = 0;
             input.reverse = rolloutControl.reverse;
             input.brakes = rolloutControl.brake;

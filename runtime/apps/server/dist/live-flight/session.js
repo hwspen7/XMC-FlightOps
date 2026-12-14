@@ -19,6 +19,7 @@ const flight_provider_1 = require("./flight-provider");
 const route_1 = require("./route");
 const execution_1 = require("./execution");
 const surface_2 = require("./surface");
+const manual_handover_1 = require("./manual-handover");
 const catalog_1 = require("./catalog");
 const systems_1 = require("./systems");
 const history_1 = require("./history");
@@ -54,6 +55,11 @@ class LiveSession {
         r.pauseReleaseConfirmed = (0, evidence_1.pauseAndReleaseObserved)(r, sim);
         r.reverseStowConfirmed = sim.livePlugin?.session === r.session ? (0, evidence_1.reverseStowObserved)(sim) : undefined;
         if ((0, evidence_1.stopped)(r, sim)) {
+            if (r.surfaceMode === 'runway-to-pilot' && r.manualHandover?.handoverRequested) {
+                r.completed = true;
+                r.pilotHandoverConfirmed = true;
+                r.message = 'Pilot control restored · Manual runway exit (simulator running).';
+            }
             if (r.surfaceMode === 'runway-to-exit' && r.runwayExit?.handoverRequested) {
                 r.completed = true;
                 r.pilotHandoverConfirmed = true;
@@ -74,7 +80,7 @@ class LiveSession {
             }
         }
         else if (Date.now() - r.ended < 3500) {
-            const q = r.runwayExit, now = Date.now();
+            const q = r.manualHandover ?? r.runwayExit, now = Date.now();
             if (q?.handoverRequested && (q.handoverAttempts ?? 0) < 6 && now - r.ended < 1500 && now - (q.handoverLastIssuedMs ?? r.ended) >= 180 && (0, evidence_1.handoverRetryAllowed)(r, sim)) {
                 q.handoverAttempts = (q.handoverAttempts ?? 0) + 1;
                 q.handoverLastIssuedMs = now;
@@ -89,10 +95,10 @@ class LiveSession {
             return;
         }
         else {
-            if (r.surfaceMode === 'runway-to-exit' && r.runwayExit?.handoverRequested) {
+            if ((r.manualHandover ?? r.runwayExit)?.handoverRequested) {
                 r.completed = false;
                 r.pilotHandoverConfirmed = false;
-                r.message = 'Runway exit handover unconfirmed.';
+                r.message = 'Pilot handover unconfirmed.';
                 r.gaps.push('Independent unpaused pilot handover unavailable');
                 if (r.missionExecution) {
                     const v = r.missionExecution.verdict;
@@ -113,6 +119,8 @@ class LiveSession {
             r.runtimeIdentity.end = (0, runtime_file_identity_1.runtimeFileIdentity)(settings_1.settings.projectRoot, process.env.XMC_SIM_ROOT);
         if (r.runwayExit && sim.telemetryFresh && sim.livePlugin?.session === r.session && Number.isFinite(sim.telemetry.latitudeDegrees) && Number.isFinite(sim.telemetry.longitudeDegrees))
             r.runwayExit.terminalPosition = { lat: sim.telemetry.latitudeDegrees, lon: sim.telemetry.longitudeDegrees };
+        if (r.manualHandover && sim.telemetryFresh && sim.livePlugin?.session === r.session && Number.isFinite(sim.telemetry.latitudeDegrees) && Number.isFinite(sim.telemetry.longitudeDegrees))
+            r.manualHandover.terminalPosition = { lat: sim.telemetry.latitudeDegrees, lon: sim.telemetry.longitudeDegrees };
         (0, landing_rollout_evidence_1.captureLandingTerminal)(r, sim);
         if (r.flightQuality) {
             r.flightQuality.landingQualification = (0, landing_rollout_evidence_1.qualifyLandingReport)(r);
@@ -172,8 +180,7 @@ class LiveSession {
                     continue;
                 info.fms = (0, execution_1.buildFms)(new route_1.FlightRoute(points, info.plan, false, !info.scenarioId));
                 await (0, surface_2.addRunwaySceneryCoverage)(info, points);
-                if (!info.scenarioId)
-                    await (0, surface_2.addRunwayExit)(info);
+                // Normal flights hand control back before the manual runway exit.
             }
             this.archives.set(client, legs);
             return legs.map((l) => l.info);
@@ -338,12 +345,8 @@ class LiveSession {
         const run = newRun(client, selected, sim);
         run.source = selected;
         run.playback = { leg, path: leg.points, at: selected.at, rate: 1, paused: false, weather };
-        const exitOnly = !scenario && !trial;
-        const exitPlan = exitOnly ? leg.info.runwayExit : undefined;
-        const exits = exitPlan?.exits;
-        if (exitOnly && !exits?.length && (leg.info.plannedMission || process.env.XMC_SIM_ROOT))
-            return leg.info.runwayExitError ?? 'No verified local runway exit; regenerate the route with compatible airport scenery.';
-        const execution = new execution_1.RouteExecution(pilot, fms ? (0, execution_1.buildFms)(pilot.path) : [], exits?.length ? { inbound: exits[0], alternatives: exits } : undefined, cockpitSync, leg.info.missionAlternate?.distanceM ?? null, leg.info.missionAlternate?.phaseDistances, exitOnly, exitPlan);
+        const manualHandover = !scenario && !trial;
+        const execution = new execution_1.RouteExecution(pilot, fms ? (0, execution_1.buildFms)(pilot.path) : [], undefined, cockpitSync, leg.info.missionAlternate?.distanceM ?? null, leg.info.missionAlternate?.phaseDistances, false, undefined, manualHandover);
         const { start, ops } = execution;
         run.route = {
             pilot: execution,
@@ -522,11 +525,12 @@ class LiveSession {
             }
             if (handover) {
                 report.completed = false; // actual native acknowledgement is the completion gate
-                if (report.runwayExit) {
-                    report.runwayExit.handoverAttempts = 2;
-                    report.runwayExit.handoverLastIssuedMs = report.ended;
+                const q = report.manualHandover ?? report.runwayExit;
+                if (q) {
+                    q.handoverAttempts = 2;
+                    q.handoverLastIssuedMs = report.ended;
                     if (stopError)
-                        report.runwayExit.handoverDispatchErrors = 1;
+                        q.handoverDispatchErrors = 1;
                 }
             }
             report.message = message;
@@ -806,6 +810,17 @@ class LiveSession {
                     }
                     command.inputs = { ...pilot.inputs };
                     if (pilot.finished) {
+                        if (pilot.manualHandover) {
+                            const r = run.route.audit.report, m = r.manualHandover;
+                            if (!m || !pilot.progress || !(0, manual_handover_1.manualHandoverReady)(m.runway, sim.telemetry)) {
+                                pilot.finished = false;
+                                return this.stop('Manual pilot handover state not verified.');
+                            }
+                            m.position = { lat: pilot.progress.actual.lat, lon: pilot.progress.actual.lon };
+                            m.speedKt = sim.telemetry.groundSpeedKnots;
+                            m.handoverRequested = true;
+                            return this.stop('Low-speed pilot handover requested.', false, true);
+                        }
                         if (pilot.exitOnly) {
                             const r = run.route.audit.report;
                             if (!r.runwayExit || !pilot.progress || !pilot.exitPlan || (0, surface_2.runwayExitClearance)(pilot.exitPlan.runways, pilot.progress.actual) < 0) {

@@ -10,6 +10,7 @@ const performance_model_1 = require("./performance-model");
 const fuel_mission_1 = require("./fuel-mission");
 const surface_1 = require("./surface");
 const trajectory_1 = require("./trajectory");
+const manual_handover_1 = require("./manual-handover");
 const exit_guidance_1 = require("./exit-guidance");
 // Split the most poorly represented segment first. Include vertical error so
 // top of climb and descent remain represented even on straight routes.
@@ -56,6 +57,7 @@ class RouteExecution {
     cockpitSync;
     exitOnly;
     exitPlan;
+    manualHandover;
     ops;
     start;
     driver;
@@ -76,6 +78,11 @@ class RouteExecution {
     exitBestGap = Infinity;
     exitNoProgress = 0;
     lastExitBrake = 0;
+    handoverCoast = false;
+    handoverDwell = 0;
+    handoverSpoiler = 1;
+    handoverBrake = 0;
+    handoverSeconds = 0;
     hadAP = false;
     inbound = false;
     propulsion = false;
@@ -86,13 +93,15 @@ class RouteExecution {
     progress;
     inputs = (0, route_1.initialInputs)();
     finished = false;
-    constructor(flight, fms, surface, cockpitSync = false, alternateDistanceM = null, alternatePhaseDistances, exitOnly = false, exitPlan) {
+    constructor(flight, fms, surface, cockpitSync = false, alternateDistanceM = null, alternatePhaseDistances, exitOnly = false, exitPlan, manualHandover = false) {
         this.flight = flight;
         this.fms = fms;
         this.surface = surface;
         this.cockpitSync = cockpitSync;
         this.exitOnly = exitOnly;
         this.exitPlan = exitPlan;
+        this.manualHandover = manualHandover;
+        flight.manualHandover = manualHandover;
         this.fuelPlanner = new performance_model_1.FuelPlanner(alternateDistanceM, surface?.outbound ? 10 : 0, surface?.inbound ? 8 : 0, alternatePhaseDistances);
         const r = flight.plan.departure;
         this.start = surface?.outbound
@@ -325,6 +334,8 @@ class RouteExecution {
                                     : 'Feedback control';
         }
         if (p.stage === 'Landing bounce') {
+            this.handoverCoast = false;
+            this.handoverDwell = 0;
             this.exitTravel = undefined;
             f.rolloutExitTravel = false;
             this.exitBestGap = Infinity;
@@ -332,6 +343,44 @@ class RouteExecution {
             this.exitControlState = { decel: 0, brake: 0, throttle: 0 };
             this.exitTaxiAuthority = false;
             this.finished = false;
+            return target;
+        }
+        if (this.manualHandover && p.stage === 'Rollout' && (p.propulsion ?? 'Normal') === 'Normal') {
+            const a = f.plan.arrival, loc = (0, route_1.offset)(a, p.actual, a.course), speed = p.actual.speedMps, q = p.rolloutControl;
+            const w = (0, gear_evidence_1.gearContact)(t), stable = !!w?.nose && w.left && w.right && q?.noseStable === true && Math.abs(t.pitchRateDegreesPerSecond ?? Infinity) < 2 && Math.abs(t.yawRateDegreesPerSecond ?? Infinity) < 3;
+            const remaining = a.length - loc.along;
+            const stowed = t.routeReverseReady === 1 && t.routeReverseStowed === 1 && t.routeReverseDemand === 0 && (0, guidance_shaping_1.nativeReverseFeedbackValid)({ state: t.routeReverseState, demand: t.routeReverseDemand, handle: t.routeReverseHandle, left: t.routeReverseLeft, right: t.routeReverseRight, stowed: true });
+            const reserve = remaining > Math.max(180, speed * speed / 4 + 180) && Math.abs(loc.lateral) < a.width * .35;
+            this.handoverSeconds += dt;
+            if (this.handoverSeconds > 150)
+                throw Error('Manual runway exit handover timed out.');
+            if (!stable || !stowed || !reserve || q?.urgent || (!this.handoverCoast && speed > 12)) {
+                this.handoverCoast = false;
+                this.handoverDwell = 0;
+                f.rolloutExitTravel = false;
+                if (f.finished)
+                    throw Error('Aircraft stopped before verified low-speed pilot handover.');
+                return target;
+            }
+            if (!this.handoverCoast) {
+                this.handoverBrake = this.inputs.brakes;
+                this.handoverSpoiler = this.inputs.spoiler;
+                this.handoverCoast = true;
+            }
+            f.rolloutExitTravel = true;
+            this.handoverSpoiler = Math.max(0, this.handoverSpoiler - 1.2 * dt);
+            const goal = clip((speed - 6.3) * .10, 0, .35);
+            this.handoverBrake = clip(goal, this.handoverBrake - .55 * dt, this.handoverBrake + .55 * dt);
+            this.inputs.throttle = 0;
+            this.inputs.reverse = 0;
+            this.inputs.spoiler = this.handoverSpoiler;
+            this.inputs.brakes = this.handoverBrake;
+            this.progress.stage = 'Rollout · pilot handover';
+            this.progress.targetGroundKt = 12.25;
+            const ready = stable && speed <= 15 / 1.94384449 && this.inputs.brakes <= .12 && this.inputs.spoiler <= .05 && (0, manual_handover_1.manualHandoverReady)(a, t);
+            this.handoverDwell = ready ? this.handoverDwell + dt : 0;
+            this.progress.handoverDwellSeconds = this.handoverDwell;
+            this.finished = this.handoverDwell >= .5;
             return target;
         }
         if (this.exitOnly && this.surface?.inbound && p.stage === 'Rollout' && (p.propulsion ?? 'Normal') === 'Normal') {

@@ -10,6 +10,7 @@ const landing_qualification_1 = require("./landing-qualification");
 const ground_motion_evidence_1 = require("./ground-motion-evidence");
 const surface_1 = require("./surface");
 const route_1 = require("./route");
+const manual_handover_1 = require("./manual-handover");
 const guidance_shaping_1 = require("./guidance-shaping");
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const n = (v) => finite(v) ? v : null;
@@ -45,7 +46,7 @@ function recordLandingRollout(q, t, p, remaining, reverseAck) {
     }
     const observation = (0, gear_evidence_1.gearObservation)(t);
     a.samples.push({
-        exitGuidance: p.exitGuidance, latitude: n(t.latitudeDegrees), longitude: n(t.longitudeDegrees), clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), stage: p.stage, ground: n(t.onGround), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), wheels: observation.contact, wheelObservation: { reason: observation.reason, source: observation.source, raw: observation.raw },
+        exitGuidance: p.exitGuidance, handoverDwellSeconds: p.handoverDwellSeconds, latitude: n(t.latitudeDegrees), longitude: n(t.longitudeDegrees), clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), stage: p.stage, ground: n(t.onGround), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), wheels: observation.contact, wheelObservation: { reason: observation.reason, source: observation.source, raw: observation.raw },
         speedKt: n(t.groundSpeedKnots), sinkFpm: n(t.verticalSpeedFpm), pitchDeg: n(t.pitchDegrees), bankDeg: n(t.rollDegrees), pitchRate: n(t.pitchRateDegreesPerSecond), normalG: n(t.normalLoadG),
         wheelForceN: (0, gear_evidence_1.wheelForceObservation)(t),
         flareContext: { aglFt: n(t.aglFeet), iasKt: n(t.indicatedAirspeedKnots), massKg: n(t.grossWeightKg), cgMac: n(t.cgPercentMac), flapRatio: n(t.flapDeployRatio), density: n(t.airDensity), aoaDeg: n(t.angleOfAttackDegrees), targetIasKt: n(p.targetKt), referenceKt: n(p.flareReferenceKt) },
@@ -413,7 +414,8 @@ function qualifyRollout(r) {
             // A low-speed steady approach has no instantaneous measured stopping-distance estimate.
             // Require explicit geometry, a bounded target and a real turn-in; do not invent a margin.
             const exitTravel = r.surfaceMode === 'runway-to-exit' && e?.revision === 'exit-profile-1' && ['approach', 'turn-in'].includes(e.phase) && between(s.speedKt, 0, 15 * 1.94384449) && between(e.targetMps, 0, 11) && finite(e.gapM) && finite(e.remainingM) && e.gapM >= -5 && e.remainingM >= 0;
-            if ((contact && finite(contact.clock) && finite(s.clock) && s.clock - contact.clock > 1.5 && !finite(s.predictedStopMarginM) && !exitTravel) || !finite(s.targetDecelMps2) || !finite(s.decelEstimateMps2) || !finite(s.runwayRemainingM))
+            const manualCoast = r.surfaceMode === 'runway-to-pilot' && s.stage === 'Rollout · pilot handover' && between(s.speedKt, 0, 12 * 1.94384449) && finite(s.runwayRemainingM) && s.runwayRemainingM >= 180 && allWheels(s.wheels) && stowed(s) && s.reverseDemand === 0;
+            if ((contact && finite(contact.clock) && finite(s.clock) && s.clock - contact.clock > 1.5 && !finite(s.predictedStopMarginM) && !exitTravel && !manualCoast) || !finite(s.targetDecelMps2) || !finite(s.decelEstimateMps2) || !finite(s.runwayRemainingM))
                 miss('Rollout distance/deceleration observation unavailable');
             else if (s.runwayRemainingM < 0)
                 fail('Observed rollout exceeded runway endpoint');
@@ -508,7 +510,29 @@ function qualifyRollout(r) {
         miss('Independent brake and spoiler readbacks required');
     if (!finite(initialSpeed) || !finite(lastRoll?.speedKt) || initialSpeed - lastRoll.speedKt < 10)
         miss('Measured rollout speed reduction unavailable');
+    const manual = r.surfaceMode === 'runway-to-pilot';
     const exitOnly = r.surfaceMode === 'runway-to-exit';
+    if (manual) {
+        const m = r.manualHandover, last = a.samples.at(-1), z = a.terminal;
+        let start, previous, dwell = 0;
+        for (const s of a.samples) {
+            const valid = s.stage === 'Rollout · pilot handover' && finite(s.clock) && between(s.speedKt, 0, 15) && allWheels(s.wheels) && stowed(s) && s.reverseDemand === 0 && between(s.brakeLeft, 0, .12) && between(s.brakeRight, 0, .12) && between(s.spoilerReadback, 0, .05) && between(s.throttleReadback, 0, .025) && between(s.pitchRate, -2, 2) && s.ground === 1 && s.active === 1 && mask(s.checks) && (s.checks & 29) === 9 && !!m && finite(s.latitude) && finite(s.longitude) && (0, manual_handover_1.onHandoverRunway)(m.runway, { lat: s.latitude, lon: s.longitude });
+            if (!valid) {
+                start = previous = undefined;
+                dwell = 0;
+                continue;
+            }
+            const clock = s.clock;
+            if (previous === undefined || clock <= previous || clock - previous > .3)
+                start = clock;
+            previous = clock;
+            dwell = clock - start;
+        }
+        if (dwell < .4 - 1e-6)
+            miss('Continuous raw low-speed handover dwell unavailable');
+        if (!m?.handoverRequested || !r.pilotHandoverConfirmed || !m.position || !m.terminalPosition || !(0, manual_handover_1.onHandoverRunway)(m.runway, m.position) || !(0, manual_handover_1.onHandoverRunway)(m.runway, m.terminalPosition) || !last || last.stage !== 'Rollout · pilot handover' || !between(last.speedKt, 0, 15) || !between(last.handoverDwellSeconds, .5, 150) || !allWheels(last.wheels) || !stowed(last) || !between(last.brakeLeft, 0, .12) || !between(last.brakeRight, 0, .12) || !between(last.spoilerReadback, 0, .05) || !between(last.throttleReadback, 0, .025) || !finite(last.latitude) || !finite(last.longitude) || !(0, manual_handover_1.onHandoverRunway)(m.runway, { lat: last.latitude, lon: last.longitude }) || !finite(z?.latitude) || !finite(z?.longitude) || !(0, manual_handover_1.onHandoverRunway)(m.runway, { lat: z.latitude, lon: z.longitude }))
+            miss('Independent low-speed manual pilot handover evidence unavailable');
+    }
     const inbound = exitOnly || r.surfaceMode === 'gate-to-gate' || r.surfaceMode === 'runway-to-gate';
     if (exitOnly) {
         const e = r.runwayExit, last = a.samples.at(-1), z = a.terminal;
@@ -528,10 +552,10 @@ function qualifyRollout(r) {
     }
     else if (taxiObserved)
         fail('Arrival taxi recorded for runway-only arrival');
-    if (!inbound && (!lastRoll || !stowed(lastRoll) || stopDuration < 1.8))
+    if (!inbound && !manual && (!lastRoll || !stowed(lastRoll) || stopDuration < 1.8))
         miss('Continuous stationary wheel/brake/stow dwell unavailable');
     const z = a.terminal;
-    if (!z || z.session !== r.session || z.fresh !== true || z.paused !== !exitOnly || z.state !== 'stopped' || z.active !== 0 || !mask(z.checks) || (z.checks & 25) !== 17 || z.ap !== 0 || z.autothrottle !== 0 || z.fault !== 0 || z.ground !== 1 || !between(z.speedKt, 0, 2) || !allWheels(z.wheels) || !stowed(z))
+    if (!z || z.session !== r.session || z.fresh !== true || z.paused !== !(exitOnly || manual) || z.state !== 'stopped' || z.active !== 0 || !mask(z.checks) || (z.checks & 25) !== 17 || z.ap !== 0 || z.autothrottle !== 0 || z.fault !== 0 || z.ground !== 1 || !between(z.speedKt, 0, manual ? 15 : 2) || !allWheels(z.wheels) || !stowed(z))
         miss('Independent same-session terminal stop, wheel and reverse stow evidence incomplete');
     if (strictReverse && (!z || !between(z.reverseHandle, -.02, .025)))
         miss('Terminal signed reverse handle idle unavailable');

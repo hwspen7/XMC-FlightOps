@@ -39,6 +39,8 @@ exports.contactPitchCommand = contactPitchCommand;
 exports.flareContactWindow = flareContactWindow;
 exports.flareTimeExceeded = flareTimeExceeded;
 exports.boundedBias = boundedBias;
+exports.normalContactPitch = normalContactPitch;
+exports.normalDerotationTarget = normalDerotationTarget;
 const ground_motion_1 = require("./ground-motion");
 function smoothTarget(state, demand, dt, rate, accel, lag) {
     if (!Number.isFinite(dt) || dt <= 0 || dt > .3 || !Number.isFinite(demand))
@@ -402,7 +404,7 @@ function nativeReverseFeedbackValid(t) {
         return t.demand > 0 && t.handle < 0 && Math.abs(t.handle + t.demand) <= .025 && !t.stowed && (t.state !== 2 || t.left >= .9 && t.right >= .9);
     return t.state !== 5 && t.demand === 0 && t.handle >= -.02 && (t.state !== 0 || doorsStowed && t.stowed);
 }
-const newRolloutState = () => ({ speed: undefined, reverseTarget: undefined, reverseStowSeconds: undefined, decelVariation: undefined, measuredSeconds: undefined, stopLatched: undefined, heldPrevious: undefined, decel: 0, brake: 0, reverse: 0, spoiler: 0, contact: 0, groundSeconds: 0, stopSeconds: 0, weakSeconds: 0, reverseBlocked: false, reversePending: 0, stationaryUnverified: 0, reversePhase: 'waiting', reverseAcknowledged: false, noseSeen: false, urgent: false });
+const newRolloutState = () => ({ speed: undefined, reverseTarget: undefined, reverseStowSeconds: undefined, decelVariation: undefined, measuredSeconds: undefined, stopLatched: undefined, negativeMarginSeconds: undefined, heldPrevious: undefined, decel: 0, brake: 0, reverse: 0, spoiler: 0, contact: 0, groundSeconds: 0, stopSeconds: 0, weakSeconds: 0, reverseBlocked: false, reversePending: 0, stationaryUnverified: 0, reversePhase: 'waiting', reverseAcknowledged: false, noseSeen: false, urgent: false });
 exports.newRolloutState = newRolloutState;
 function coordinatedRollout(s, t) {
     const { speed, remaining, dt } = t;
@@ -442,9 +444,14 @@ function coordinatedRollout(s, t) {
     const needed = speed * speed / (2 * Math.max(1, reserve));
     const margin = (0, ground_motion_1.stoppingMargin)(s, speed, remaining);
     const goal = c(needed + .35, 1.8, 4.5);
-    const needsUrgent = needed >= 3.8 || s.groundSeconds >= 1.5 && (margin !== null && margin < 0 || margin === null && needed >= 2.3) || !t.exitTravel && s.groundSeconds >= 2.5 && margin === null;
-    // Preserve the immediate emergency gate; require a positive release margin.
-    s.urgent = needsUrgent || (s.urgent && speed > 5 && (margin === null && !t.exitTravel || margin !== null && margin < 100 || needed > 3.3));
+    const hard = needed >= 3.8;
+    // During derotation a negative extrapolation from undeveloped braking
+    // force is not by itself a geometric emergency. Retain hard protection.
+    const established = settled && s.groundSeconds >= 3 && s.contact >= 2;
+    const deficit = margin !== null && margin < 0 || margin === null && needed >= 2.3;
+    s.negativeMarginSeconds = t.manualHandover && established && deficit ? (s.negativeMarginSeconds ?? 0) + dt : 0;
+    const needsUrgent = t.manualHandover ? hard || needed >= 2.3 && !settled && s.groundSeconds >= 2.5 || established && ((s.negativeMarginSeconds ?? 0) >= 1 || speed > 15 && s.groundSeconds >= 5 && margin === null && !t.exitTravel) : hard || s.groundSeconds >= 1.5 && (margin !== null && margin < 0 || margin === null && needed >= 2.3) || !t.exitTravel && s.groundSeconds >= 2.5 && margin === null;
+    s.urgent = needsUrgent || (s.urgent && speed > 5 && (margin === null && !t.exitTravel && (!t.manualHandover || speed > 15) || margin !== null && margin < 100 || needed > 3.3));
     const urgent = s.urgent;
     const slew = (old, next, rate) => c(next, old - rate * dt, old + rate * dt);
     const eligible = feedbackValid && t.reverseReady && t.main && s.contact >= .35 && t.normal && t.spoilerVerified;
@@ -497,7 +504,7 @@ function coordinatedRollout(s, t) {
     const gentle = (!settled || rapidDerotation) && !urgent && needed < 2.3;
     // Moderate lift dumping during derotation; never retract already deployed
     // spoilers solely because the nose unloads with bilateral mains verified.
-    const spoilerGoal = speed <= 5 ? 0 : gentle ? Math.max(s.spoiler, .18) : 1;
+    const spoilerGoal = speed <= 5 ? 0 : gentle ? Math.max(s.spoiler, t.manualHandover ? .12 : .18) : 1;
     s.spoiler = t.main && s.contact >= .15 ? slew(s.spoiler, spoilerGoal, gentle ? .45 : 2) : 0;
     const feed = goal / 5 + (goal - s.decel) * .17;
     const brake = c(feed - (verified && t.spoilerVerified ? .15 : 0), 0, gentle ? .10 : 1);
@@ -505,7 +512,7 @@ function coordinatedRollout(s, t) {
         s.stopLatched = false;
     else
         s.stopLatched ||= speed < .35;
-    s.brake = !t.main ? 0 : s.stopLatched || urgent ? 1 : slew(s.brake, brake, brake > s.brake ? .7 : .55);
+    s.brake = !t.main ? 0 : s.stopLatched || urgent && (!t.manualHandover || hard) ? 1 : slew(s.brake, urgent ? 1 : brake, urgent ? 1.1 : brake > s.brake ? .7 : .55);
     if (!t.exitTravel && s.brake > .9 && speed > 5 && s.decel < .4 && s.groundSeconds > 3)
         s.weakSeconds += dt;
     else
@@ -524,7 +531,7 @@ function coordinatedRollout(s, t) {
 const newFlareResponse = () => ({ entryPitch: 0, entryPower: 0, entryCommand: 0, pitch: 0, power: 0, command: 0, lastSink: 0, lastIas: 0, iasRate: 0, accel: 0, sinkBias: 0, filteredError: 0, initialized: false });
 exports.newFlareResponse = newFlareResponse;
 function measuredFlare(s, t) {
-    if (!Object.values(t).every(Number.isFinite) || t.dt < 0 || t.dt > .2 || t.start <= 0 || t.height < 0 || t.ias < 0 || t.reference <= 0 || t.power < 0 || t.power > 1 || Math.abs(t.command) > 1)
+    if (![t.dt, t.height, t.start, t.sink, t.target, t.pitch, t.rate, t.g, t.ias, t.reference, t.power, t.command].every(Number.isFinite) || t.dt < 0 || t.dt > .2 || t.start <= 0 || t.height < 0 || t.ias < 0 || t.reference <= 0 || t.power < 0 || t.power > 1 || Math.abs(t.command) > 1)
         throw Error('Invalid measured simulator flare feedback');
     const c = (x, a, b) => Math.max(a, Math.min(b, x));
     // Duplicate/zero-duration observations must not initialize or replace the derivative baseline.
@@ -578,7 +585,10 @@ function measuredFlare(s, t) {
     // waiting until the sink error is large at only a few feet AGL. Preserve
     // the existing cap and do not retain entry power during a float/overspeed.
     const retention = t.height <= 14 && t.ias < t.reference && s.iasRate < -.25 && err > -.4 && t.sink < -.5 ? c(s.entryPower * c(.55 + .10 * speedDeficit, .55, 1), 0, .28) : 0;
-    const pGoal = Math.max(nominal, support, retention);
+    // Retain modest extra energy when the latest near-ground observations
+    // show developing sink and IAS below reference, not during a float.
+    const lateSupport = t.normalLanding && t.height <= 12 && t.sink < -.75 && err > .15 && t.ias < t.reference ? c(retention + .025 * Math.max(0, err) + .012 * speedDeficit, 0, .32) : 0;
+    const pGoal = Math.max(nominal, support, retention, lateSupport);
     s.power = c(pGoal, s.power - .12 * dt, s.power + .35 * dt);
     return { pitch: s.pitch, command: s.command, power: c(s.power, 0, .55), accel: s.accel, sinkBias: s.sinkBias };
 }
@@ -620,5 +630,21 @@ function boundedBias(value, error, dt, gain, limit, actuator, low, high) {
     if ((actuator <= low && error < 0) || (actuator >= high && error > 0))
         return Math.max(-limit, Math.min(limit, value));
     return Math.max(-limit, Math.min(limit, value + error * dt * gain));
+}
+// Normal simulator contact feedback with explicit bounded pitch authority.
+function normalContactPitch(target, actual, rate, entry, elapsed, nose, recovering) {
+    if (![target, actual, rate, entry, elapsed].every(Number.isFinite) || elapsed < 0 || Math.abs(entry) > 1)
+        throw Error('Invalid normal contact feedback');
+    const c = (x, a, b) => Math.max(a, Math.min(b, x));
+    if (nose || recovering)
+        return c(.22 * (c(target, -.25, .35) - actual) - .31 * rate, -.25, .65);
+    const hold = c(entry, 0, .9) * Math.max(0, 1 - elapsed / 5);
+    return c(hold + .16 * (target - actual) - .32 * rate, -.30, .95);
+}
+function normalDerotationTarget(contactPitch, elapsed, nose) {
+    if (![contactPitch, elapsed].every(Number.isFinite))
+        throw Error('Invalid normal contact attitude');
+    const x = Math.max(0, Math.min(1, (elapsed - .60) / 4.0));
+    return nose ? 0 : Math.max(0, Math.min(8, contactPitch)) * (1 - x * x * (3 - 2 * x));
 }
 //# sourceMappingURL=guidance-shaping.js.map
