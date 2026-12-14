@@ -878,7 +878,9 @@ export class RoutePilot {
                     ? 'Initial climb'
                     : approach
                       ? 'Approach'
-                      : enrouteStage(this.enroutePhase,vs,slope,dt);
+                      : this.independentProfile&&!degraded
+                        ? enrouteStage(this.enroutePhase,vs,slope,dt)
+                        : vs>1.5?'Climb':vs< -1.5?'Descent':'Cruise';
     this.progress = {
       stage,
       missionProfile:this.independentProfile?'geometry-based':'historical-reference',
