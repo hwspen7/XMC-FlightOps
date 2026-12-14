@@ -17,6 +17,7 @@ import { FuelPlanner } from './performance-model';
 import { remainingFuelDistances } from './fuel-mission';
 import { SurfaceDriver, runwayExitClearance } from './surface';
 import { shortest } from './trajectory';
+import {chooseRunwayExit,exitApproachTarget,newExitTravel,travelToExit,type ExitTravel} from './exit-guidance';
 
 // Split the most poorly represented segment first. Include vertical error so
 // top of climb and descent remain represented even on straight routes.
@@ -78,6 +79,10 @@ export class RouteExecution {
   private exitControlState:{speed?:number;decel:number;brake:number;throttle:number;spoiler?:number}={decel:0,brake:0,throttle:0};
   private exitUnavailable = false;
   private exitTaxiAuthority=false;
+  private exitTravel?:ExitTravel;
+  private exitBestGap=Infinity;
+  private exitNoProgress=0;
+  private lastExitBrake=0;
   private hadAP = false;
   private inbound = false;
   private propulsion = false;
@@ -139,6 +144,7 @@ export class RouteExecution {
       fmsCount: this.fms.length,
       gate: this.driver?.leg.gate,
       surfaceRemaining: this.driver?.remaining,
+      exitGuidance:this.exitOnly&&landing&&this.chosenExit?{revision:'exit-profile-1',phase:stage==='Runway vacated'?'vacated':stage==='Exit hold'?'hold':'surface',name:this.chosenExit.via[0]||this.chosenExit.gate,entry:this.chosenExit.nodes[0],gapM:offset(plan.arrival,this.chosenExit.nodes[0],plan.arrival.course).along-offset(plan.arrival,p,plan.arrival.course).along,stationM:offset(plan.arrival,this.chosenExit.nodes[0],plan.arrival.course).along,remainingM:plan.arrival.length-offset(plan.arrival,p,plan.arrival.course).along,targetMps:this.driver?.speed??0,turnMps:0,brakingMarginM:null,measuredDecelMps2:null,candidates:this.surface?.alternatives?.length??1}:undefined,
       guidance: this.driver ? 'Surface controls' : 'Preparing',
     };
     return {
@@ -308,7 +314,58 @@ export class RouteExecution {
                   ? 'Requesting native AP'
                   : 'Feedback control';
     }
-    if (p.stage==='Landing bounce') {this.exitControlState={decel:0,brake:0,throttle:0};this.exitTaxiAuthority=false;this.finished=false;return target;}
+    if (p.stage==='Landing bounce') {this.exitTravel=undefined;f.rolloutExitTravel=false;this.exitBestGap=Infinity;this.exitNoProgress=0;this.exitControlState={decel:0,brake:0,throttle:0};this.exitTaxiAuthority=false;this.finished=false;return target;}
+    if(this.exitOnly&&this.surface?.inbound&&p.stage==='Rollout'&&(p.propulsion??'Normal')==='Normal'){
+      const a=f.plan.arrival,speed=p.actual.speedMps,at=offset(a,p.actual,a.course),remaining=a.length-at.along,q=p.rolloutControl;
+      const candidates=this.surface.alternatives??[this.surface.inbound];
+      const choice=chooseRunwayExit(a,candidates,p.actual,speed,q?.decelMps2??null,this.chosenExit);
+      if(choice&&choice.leg!==this.chosenExit){this.chosenExit=choice.leg;this.exitChange='Selected exit · '+choice.leg.via[0];this.exitBestGap=Infinity;this.exitNoProgress=0;}
+      this.exitTime+=dt;if(this.exitTime>360)throw Error('Runway exit tracking timed out.');
+      if(!p.actual.ground)throw Error('Runway contact lost during exit approach.');
+      const wheels=gearContact(t),native=t.routeActive===1||t.routeReverseHandle!==undefined;
+      const full=!native||!!wheels?.nose&&!!wheels.left&&!!wheels.right;
+      const stable=full&&(!native||q?.noseStable===true)&&Math.abs(t.pitchRateDegreesPerSecond??Infinity)<2;
+      const stowed=!native||t.routeReverseReady===1&&t.routeReverseStowed===1&&t.routeReverseDemand===0&&nativeReverseFeedbackValid({state:t.routeReverseState,demand:t.routeReverseDemand,handle:t.routeReverseHandle,left:t.routeReverseLeft,right:t.routeReverseRight,stowed:true});
+      const spoilerClear=!native||t.speedbrakeRatio!=null&&t.speedbrakeRatio>=0&&t.speedbrakeRatio<=.05;
+      const brakeClear=!native||t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio>=0&&t.rightBrakeRatio>=0&&t.leftBrakeRatio<=.05&&t.rightBrakeRatio<=.05&&((t.routeChecks??0)&4)===0;
+      const emergency=q?.urgent===true||remaining<Math.max(40,speed*speed/4+20);
+      if(!choice||this.exitUnavailable){
+        this.exitUnavailable=true;f.rolloutExitTravel=false;this.exitTravel=undefined;this.inputs.throttle=0;this.inputs.reverse=0;
+        if(full){this.inputs.brakes=1;this.inputs.spoiler=speed>5?1:0;}
+        this.progress.stage='Rollout · stopping (no verified exit)';
+        if(speed<.35&&full)throw Error('No reachable verified runway exit. Aircraft stopped on runway; pilot handover incomplete.');
+        return target;
+      }
+      const {gap,turnSpeed,margin}=choice;
+      const setEvidence=(phase:NonNullable<RouteProgress['exitGuidance']>['phase'])=>{
+        this.progress!.exitGuidance={revision:'exit-profile-1',phase,name:choice.leg.via[0]||choice.leg.gate,entry:choice.leg.nodes[0],gapM:gap,stationM:choice.station,remainingM:remaining,targetMps:exitApproachTarget(gap,turnSpeed),turnMps:turnSpeed,brakingMarginM:margin,measuredDecelMps2:choice.decel,candidates:choice.candidateCount};
+        this.progress!.brakingMargin=margin;this.progress!.targetGroundKt=exitApproachTarget(gap,turnSpeed)*1.94384449;
+      };
+      setEvidence('decelerating');
+      // No second braking floor during derotation. The measured rollout
+      // controller retains reverse and emergency authority until stable.
+      if(!stable||!stowed||(!this.exitTravel&&speed>15)){
+        f.rolloutExitTravel=false;this.exitTravel=undefined;
+        if(stable&&margin<0&&gap>0&&speed>turnSpeed+1&&q?.urgent!==true){
+          const demand=clip((speed*speed-turnSpeed*turnSpeed)/(2*Math.max(1,gap-15))/4.5,0,1);
+          this.inputs.brakes=Math.max(this.inputs.brakes,Math.min(demand,this.lastExitBrake+.7*dt));
+        }
+        this.lastExitBrake=this.inputs.brakes;
+        return target;
+      }
+      if(!this.exitTravel)this.exitTravel=newExitTravel({...this.inputs,brakes:this.lastExitBrake});
+      f.rolloutExitTravel=true;
+      const command=travelToExit(this.exitTravel,{speed,gap,turnSpeed,dt,powerAllowed:stowed&&spoilerClear&&brakeClear,remaining,emergency});
+      this.inputs.reverse=0;this.inputs.brakes=command.brake;this.inputs.throttle=command.throttle;this.inputs.spoiler=command.spoiler;this.lastExitBrake=command.brake;
+      if(command.stop){this.exitUnavailable=true;f.rolloutExitTravel=false;setEvidence('protection');this.progress.stage='Rollout · stopping (exit protection)';return target;}
+      if(gap<this.exitBestGap-1){this.exitBestGap=gap;this.exitNoProgress=0;}else this.exitNoProgress+=dt;
+      if(this.exitNoProgress>35){this.exitUnavailable=true;f.rolloutExitTravel=false;this.inputs.throttle=0;this.inputs.brakes=1;setEvidence('protection');return target;}
+      this.progress.stage='Rollout · taxi exit';setEvidence('approach');
+      if(gap>=-5&&gap<=8&&speed<=Math.min(5,turnSpeed+.35)&&stowed&&spoilerClear&&command.spoiler<=.05&&full&&Math.abs(at.lateral)<=a.width*.35){
+        this.inbound=true;this.propulsion=false;this.driver=new SurfaceDriver(choice.leg,false,this.inputs);f.rolloutExitTravel=false;setEvidence('turn-in');
+      }
+      return target;
+    }
     if (this.surface?.inbound && p.stage === 'Rollout' && (p.propulsion??'Normal')==='Normal') {
       const a = f.plan.arrival,
         speed = p.actual.speedMps;

@@ -59,7 +59,7 @@ export class FlightAudit {
       message: '',
       completed: false,
       ground: !!pilot.surface,
-      runwayExit:pilot.exitOnly&&pilot.exitPlan?{runways:pilot.exitPlan.runways}:undefined,
+      runwayExit:pilot.exitOnly&&pilot.exitPlan?{guidanceRevision:'exit-profile-1',runways:pilot.exitPlan.runways}:undefined,
       surfaceMode: pilot.exitOnly?'runway-to-exit':pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
       parking: false,
       flightQuality: {phases:{},warnings:[],controllerEvidenceVersion:'adaptive-7-nonlinear-1',landingControlRevision:'flare-response-11',ftcRevision:'observed-ftc-1'},
@@ -114,6 +114,7 @@ export class FlightAudit {
       if(q.stopMarginM!=null)a.minStopMarginM=a.minStopMarginM==null?q.stopMarginM:Math.min(a.minStopMarginM,q.stopMarginM);a.peakDecelMps2=Math.max(a.peakDecelMps2,q.decelMps2);
       a.stationaryVerified ||= q.stopped;a.lastReverseState=t.routeReverseState??null;a.lastReverseStowed=t.routeReverseStowed??null;
     }
+    if(r.runwayExit&&p.exitGuidance){r.runwayExit.exit=p.exitGuidance.name;r.runwayExit.path=this.pilot.selectedExitPath;}
     const clock=t.routeSimTimeSec, air=!p.actual.ground;
     const arrival=this.pilot.flight.plan.arrival;
     recordLandingRollout(quality,t,p,p.stage.startsWith('Rollout')?arrival.length-offset(arrival,p.actual,arrival.course).along:null,reverseAck);

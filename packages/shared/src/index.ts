@@ -659,6 +659,7 @@ export interface RuntimeFileIdentity {sourceCommit:string;manifestSha256:string;
 // Raw simulator observations for independent LD-12 review. Controller
 // requests and native sensor readbacks are deliberately separate.
 export interface LandingRolloutSample {
+ exitGuidance?:ExitGuidanceEvidence;
  clock:number|null;sequence:number|null;stage:string;ground:number|null;active:number|null;hold:number|null;checks:number|null;
  wheels:{layout:{nose:number;left:number;right:number};nose:boolean;left:boolean;right:boolean}|null;
  wheelObservation?:{reason:string;source:string|null;raw:{radius:(number|null)[];tireX:(number|null)[];attachX:(number|null)[];deploy:(number|null)[];ground:(number|null)[]}};
@@ -774,7 +775,7 @@ export interface FlightEvidence {
   ground:boolean;
   parking:boolean;
   surfaceMode?: 'runway-to-runway' | 'runway-to-gate' | 'gate-to-runway' | 'gate-to-gate' | 'runway-to-exit';
-  runwayExit?:{runways:RouteRunway[];position?:SurfacePoint;path?:SurfacePoint[];exit?:string;handoverRequested?:boolean;terminalPosition?:SurfacePoint};
+  runwayExit?:{guidanceRevision?:'exit-profile-1';runways:RouteRunway[];position?:SurfacePoint;path?:SurfacePoint[];exit?:string;handoverRequested?:boolean;terminalPosition?:SurfacePoint};
   pilotHandoverConfirmed?:boolean;
   arrivalGate?: string;
   taxiSamples?: number;
@@ -928,7 +929,9 @@ export interface AircraftHealth {
  electrical:AircraftHealthStatus;hydraulic1:AircraftHealthStatus;hydraulic2:AircraftHealthStatus;pressurization:AircraftHealthStatus;
  coverage:number;flags:string[];performance:AircraftPerformance;
 }
+export interface ExitGuidanceEvidence {revision:'exit-profile-1';phase:'decelerating'|'approach'|'turn-in'|'surface'|'hold'|'vacated'|'protection';name:string;entry:SurfacePoint;gapM:number;stationM:number;remainingM:number;targetMps:number;turnMps:number;brakingMarginM:number|null;measuredDecelMps2:number|null;candidates:number}
 export interface RouteProgress {
+  exitGuidance?:ExitGuidanceEvidence;
  controlAuthority?:ControlAuthority;
  faultControl?:FaultControlState;
  gainTrial?:GainTrialEvidence;
@@ -975,7 +978,7 @@ export interface RouteProgress {
   inputs: PilotInputs;
   elapsed: number;
   fuelUsed?: number;
-  rolloutControl?: {decelMps2:number;targetDecelMps2:number;stopMarginM:number|null;reverse:number;brake:number;spoiler:number;stopped:boolean;reversePhase?:'waiting'|'deploying'|'deployed'|'stowing'|'stowed'|'blocked';forwardReadback?:number|null};
+  rolloutControl?: {decelMps2:number;targetDecelMps2:number;stopMarginM:number|null;reverse:number;brake:number;spoiler:number;stopped:boolean;reversePhase?:'waiting'|'deploying'|'deployed'|'stowing'|'stowed'|'blocked';forwardReadback?:number|null;urgent?:boolean;noseStable?:boolean};
 }
 import type { IncidentReport } from './incidents';
 export * from './incidents';

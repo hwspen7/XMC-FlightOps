@@ -30,7 +30,7 @@ export function recordLandingRollout(q:FlightQuality,t:FlightTelemetry,p:RoutePr
  if(a.samples.length>=CAP){a.overflow=true;return;}
  const observation=gearObservation(t);
  a.samples.push({
-  latitude:n(t.latitudeDegrees),longitude:n(t.longitudeDegrees),clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),stage:p.stage,ground:n(t.onGround),active:n(t.routeActive),hold:n(t.routeHold),checks:n(t.routeChecks),wheels:observation.contact,wheelObservation:{reason:observation.reason,source:observation.source,raw:observation.raw},
+  exitGuidance:p.exitGuidance,latitude:n(t.latitudeDegrees),longitude:n(t.longitudeDegrees),clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),stage:p.stage,ground:n(t.onGround),active:n(t.routeActive),hold:n(t.routeHold),checks:n(t.routeChecks),wheels:observation.contact,wheelObservation:{reason:observation.reason,source:observation.source,raw:observation.raw},
   speedKt:n(t.groundSpeedKnots),sinkFpm:n(t.verticalSpeedFpm),pitchDeg:n(t.pitchDegrees),bankDeg:n(t.rollDegrees),pitchRate:n(t.pitchRateDegreesPerSecond),normalG:n(t.normalLoadG),
   wheelForceN:wheelForceObservation(t),
   flareContext:{aglFt:n(t.aglFeet),iasKt:n(t.indicatedAirspeedKnots),massKg:n(t.grossWeightKg),cgMac:n(t.cgPercentMac),flapRatio:n(t.flapDeployRatio),density:n(t.airDensity),aoaDeg:n(t.angleOfAttackDegrees),targetIasKt:n(p.targetKt),referenceKt:n(p.flareReferenceKt)},
@@ -249,7 +249,11 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
    if(reverseObserved&&stowed(s))stowAfterReverse=true;
    if(matched(s,48)&&between(s.brakeLeft,.05,1)&&between(s.brakeRight,.05,1))brakesObserved=true;
    if(matched(s,256)&&between(s.spoilerReadback,.95,1))spoilerObserved=true;
-   if((contact&&finite(contact.clock)&&finite(s.clock)&&s.clock-contact.clock>1.5&&!finite(s.predictedStopMarginM))||!finite(s.targetDecelMps2)||!finite(s.decelEstimateMps2)||!finite(s.runwayRemainingM))miss('Rollout distance/deceleration observation unavailable');
+   const e=s.exitGuidance;
+   // A low-speed steady approach has no instantaneous measured stopping-distance estimate.
+   // Require explicit geometry, a bounded target and a real turn-in; do not invent a margin.
+   const exitTravel=r.surfaceMode==='runway-to-exit'&&e?.revision==='exit-profile-1'&&['approach','turn-in'].includes(e.phase)&&between(s.speedKt,0,15*1.94384449)&&between(e.targetMps,0,11)&&finite(e.gapM)&&finite(e.remainingM)&&e.gapM>=-5&&e.remainingM>=0;
+   if((contact&&finite(contact.clock)&&finite(s.clock)&&s.clock-contact.clock>1.5&&!finite(s.predictedStopMarginM)&&!exitTravel)||!finite(s.targetDecelMps2)||!finite(s.decelEstimateMps2)||!finite(s.runwayRemainingM))miss('Rollout distance/deceleration observation unavailable');
    else if(s.runwayRemainingM<0)fail('Observed rollout exceeded runway endpoint');
    if(finite(s.normalG))maxLoad=Math.max(maxLoad,s.normalG);
    if(finite(s.pitchRate))maxPitchRate=Math.max(maxPitchRate,Math.abs(s.pitchRate));
@@ -305,6 +309,10 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  const exitOnly=r.surfaceMode==='runway-to-exit';
  const inbound=exitOnly||r.surfaceMode==='gate-to-gate'||r.surfaceMode==='runway-to-gate';
  if(exitOnly){const e=r.runwayExit,last=a.samples.at(-1),z=a.terminal;
+  if(e?.guidanceRevision==='exit-profile-1'){
+   const turn=a.samples.find(s=>s.exitGuidance?.phase==='turn-in');
+   if(!turn||!turn.exitGuidance||!between(turn.speedKt,0,5*1.94384449)||!between(turn.exitGuidance.gapM,-5,8)||!finite(turn.latitude)||!finite(turn.longitude)||!a.samples.some(s=>s.exitGuidance?.phase==='approach')||!a.samples.some(s=>s.exitGuidance?.phase==='surface')||last?.exitGuidance?.phase!=='vacated')miss('Continuous dynamic runway exit and measured turn-in evidence unavailable');
+  }
   if(!e?.position||!e.terminalPosition||!e.handoverRequested||!r.pilotHandoverConfirmed||!Array.isArray(e.path)||e.path.length<2||!finite(last?.latitude)||!finite(last?.longitude)||last.stage!=='Runway vacated'||!finite(z?.latitude)||!finite(z?.longitude)||runwayExitClearance(e.runways,{lat:last.latitude,lon:last.longitude})<0||runwayExitClearance(e.runways,{lat:z.latitude,lon:z.longitude})<0||runwayExitClearance(e.runways,e.position)<0||runwayExitClearance(e.runways,e.terminalPosition)<0)miss('Measured runway footprint clearance and unpaused pilot handover unavailable');
  }
  if(inbound){if(!taxiObserved||r.parking!==true||!lastRoll||!between(lastRoll.speedKt,0,5*1.94384449)||!stowed(lastRoll))miss('Low-speed runway exit and arrival parking evidence incomplete');

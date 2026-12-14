@@ -294,3 +294,6 @@ Flare-response-11 adds a bounded IAS-rate and secondary-sink forecast, measured 
 
 ### Normal runway-exit mission
 Normal physics flights use directed local apt.dat taxi links, with a conservative 100 m project buffer outside each paved runway footprint. No gate or pushback is planned. A stationary hold on the exit taxiway precedes session-bound unpaused pilot release. Missing or unreachable exits are protection stops, not successful handovers. This geometry is not airport hold-short or ATC clearance. Incident and gain-trial missions retain specialized runway-stop qualification.
+
+### Distance-dependent exit approach
+Normal exit missions use a separate distance-dependent ground-speed envelope after verified stable wheel contact and reverser stow. The initial landing controller retains derotation and emergency braking authority. Exit selection can reconsider a nearer reachable directed link as measured deceleration becomes available, and the low-speed controller uses a persistent state rather than restarting on crossing a fixed speed. The report retains selected link, gap, speed envelope, phase, and measured deceleration separately from planning assumptions. The absence of instantaneous braking deceleration while coasting is not represented as a measured stopping margin. These are simulator-only control and evidence rules.
