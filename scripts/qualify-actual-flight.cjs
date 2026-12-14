@@ -9,7 +9,7 @@ function review(r,qualifyLanding=defaultQualifier()){
  if(r?.gainTrial)failures.push('Experimental gain trials excluded from normal-flight qualification');
  const requireTrue=(v,label)=>{if(v===false)failures.push(label);else if(v!==true)missing.push(label);};
  const q=r?.flightQuality,d=r?.feedbackDiagnostics;
- if(q?.landingControlRevision!=='flare-response-4')missing.push('Current landing-control revision unavailable');
+ if(q?.landingControlRevision!=='flare-response-5')missing.push('Current landing-control revision unavailable');
  if(!Number.isFinite(r?.session)||r.session<=0)missing.push('Distinct session identity unavailable');
  requireTrue(r?.completed,'Flight completion');
  requireTrue(r?.stopConfirmed,'Verified simulator stop');

@@ -91,6 +91,10 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
   if((rank===1||rank===2)&&s.ground===1)fail('Ground contact recorded during airborne approach or flare');
   if(rank===4&&s.ground!==1)fail('Arrival taxi without observed ground contact');
   if(!between(s.speedKt,0,600)||!finite(s.sinkFpm)||!finite(s.pitchDeg)||!finite(s.bankDeg)||!finite(s.pitchRate)||!finite(s.normalG)||!between(s.pitchReadback,-1,1)||!finite(s.throttleReadback)||(landing(s.stage)&&(!finite(s.targetSinkFpm)||!finite(s.targetPitch))))miss('Measured attitude, motion or control evidence unavailable');
+  if(r.flightQuality?.landingControlRevision==='flare-response-5'&&s.stage==='Flare'){
+   const f=s.flareContext;
+   if(!f||!between(f.aglFt,0,1000)||!between(f.iasKt,0,600)||!between(f.massKg,42000,82000)||!between(f.cgMac,-20,80)||!between(f.flapRatio,0,1)||!between(f.density,.05,2)||!between(f.aoaDeg,-90,90)||!between(f.targetIasKt,0,600))miss('Current flare configuration and native near-ground observations incomplete');
+  }
   if(s.stage!=='Final approach'&&!layout(s.wheels))miss('Independent wheel contact observations unavailable');
   if(s.wheelObservation){
    const raw=s.wheelObservation.raw;
@@ -137,7 +141,7 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
     if(s.reverseDemand>0){if(reverseWithdrawn)fail('Native reverse demand reactivated after withdrawal');reverseStarted=true;}
     else if(reverseStarted)reverseWithdrawn=true;
    }
-   if(r.flightQuality?.landingControlRevision==='flare-response-4'||s.reversePhase!==undefined){
+   if(r.flightQuality?.landingControlRevision==='flare-response-4'||r.flightQuality?.landingControlRevision==='flare-response-5'||s.reversePhase!==undefined){
     if(!['waiting','deploying','deployed','stowing','stowed','blocked'].includes(s.reversePhase??'')||s.forwardThrottleReadback===undefined)miss('Revised reverse lifecycle evidence unavailable');
     else if(s.forwardThrottleReadback!==forwardThrottleObservation(s.throttleReadback,s.reverseState,s.reverseDemand))fail('Resolved forward throttle contradicts native demand and raw throttle observation');
     if(s.reverseDemand!=null&&s.reverseDemand>0&&s.forwardThrottleReadback!==0)miss('Forward throttle idle not independently resolved during reverse');

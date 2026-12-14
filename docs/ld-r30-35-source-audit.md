@@ -22,3 +22,7 @@ Open: mass/configuration/CG sensitivity and native response (LD-R30), vertical-e
 - LD-R30: capture the existing mass-scheduled reference per measured flare attempt; reset on recovery, avoid mid-attempt reference jumps. CG and flap remain measured configuration evidence; no unvalidated CG-specific coefficient or synthetic aircraft force is introduced.
 - LD-R34: use the native measured load and vertical acceleration feedback, explicitly bound the single-sample load contribution and reject invalid measured-input domains before mutation. X-Plane remains the sole ground-effect physics model.
 - Added two focused unit tests and a route integration assertion. Software qualification does not establish cross-configuration physical landing quality. Windows is the requested runtime target; cross-platform CI remains unchanged.
+
+## Current-revision evidence separation
+
+The recorder and offline actual-flight reviewer now use `flare-response-5`. Historical reports remain readable and retain their original verdicts, but cannot satisfy the current-revision actual-flight gate. Current flare observations must contain raw configuration and near-ground context. Separate synthetic fixtures test this requirement; none is represented as a physical flight.

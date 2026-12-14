@@ -161,3 +161,13 @@ it('LD-R30/34 records raw configuration and near-ground context without inventin
  expect(a[0].flareContext).toEqual({aglFt:14,iasKt:152,massKg:72000,cgMac:24,flapRatio:.875,density:1.18,aoaDeg:5,targetIasKt:150});
  expect(a[1].flareContext).toMatchObject({cgMac:null,density:null});
 });
+
+
+it('LD-R30/34 requires current revision raw flare context and does not accept missing configuration',()=>{
+ const r=fixture();r.flightQuality!.landingControlRevision='flare-response-5';
+ const missing=qualifyRollout(r);expect(missing.missing).toContain('Current flare configuration and native near-ground observations incomplete');
+ for(const s of r.flightQuality!.landingRolloutEvidence!.samples){if(s.stage==='Flare')s.flareContext={aglFt:8,iasKt:145,massKg:70000,cgMac:24,flapRatio:.875,density:1.18,aoaDeg:5,targetIasKt:145};}
+ expect(qualifyRollout(r).missing).not.toContain('Current flare configuration and native near-ground observations incomplete');
+ r.flightQuality!.landingRolloutEvidence!.samples.find(s=>s.stage==='Flare')!.flareContext!.cgMac=null;
+ expect(qualifyRollout(r).missing).toContain('Current flare configuration and native near-ground observations incomplete');
+});

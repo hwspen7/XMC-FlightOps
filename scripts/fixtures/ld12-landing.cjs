@@ -20,7 +20,7 @@ function ld12Fixture(session=1){
  const terminal={session,fresh:true,state:'stopped',paused:true,active:0,checks:17,fault:0,ground:1,speedKt:0,ap:0,autothrottle:0,reverseReady:1,reverseStowed:1,reverseLeft:0,reverseRight:0,wheels:{layout,nose:true,left:true,right:true}};
  return {revision:'ld12-1',samples,overflow:false,terminal};
 }
-// Synthetic current-revision evidence for offline reviewer tests, not a flight.
+// Synthetic LD-R29 evidence for historical reviewer tests, not a flight.
 function ld29Fixture(session=1){
  const evidence=ld12Fixture(session);
  for(const s of evidence.samples){
@@ -31,4 +31,10 @@ function ld29Fixture(session=1){
  }
  return evidence;
 }
-module.exports={ld12Fixture,ld29Fixture};
+// Separate synthetic current-revision fixture, not an upgraded historical flight.
+function ld35Fixture(session=1){
+ const evidence=ld29Fixture(session);
+ for(const s of evidence.samples){if(s.stage==='Flare')s.flareContext={aglFt:Math.max(1,10-(s.clock-9.37)*10),iasKt:145,massKg:70000,cgMac:24,flapRatio:.875,density:1.18,aoaDeg:5,targetIasKt:145};}
+ return evidence;
+}
+module.exports={ld12Fixture,ld29Fixture,ld35Fixture};
