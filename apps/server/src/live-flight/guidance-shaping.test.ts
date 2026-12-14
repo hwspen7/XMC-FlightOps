@@ -357,3 +357,16 @@ it('limits residual nose-up demand after independently observed nose contact',()
  expect(contactPitchCommand(3.85,-.39,2.16,.72,1.87,true,true)).toBeLessThanOrEqual(0);
  expect(contactPitchCommand(0,-.3,-2,.72,2,true,true)).toBeGreaterThan(0);
 });
+
+// Reduced field observations from the actual VHHH–ZGGG run. This is an
+// input replay, not a counterfactual simulator trajectory or a landing pass.
+it('anticipates secondary sink and IAS decay with bounded actuator requests',()=>{
+ const s=newFlareResponse();
+ const rows=[[87.05,-938.2,1.5,162.9126],[69.05,-949.9,2.35,162.951],[53.17,-893.2,5.06,162.2862],[43.41,-640.3,6.71,160.945],[40.42,-304.7,6.32,160.1512],[40.26,-80,5.24,159.7206],[39.79,-28.9,4.52,159.1211],[37.27,-99.3,4.47,158.1536],[33.19,-189.6,4.44,157.0771],[27.6,-271.3,4.26,156.0612],[20.39,-352.6,4.44,155.0572],[12.36,-411.2,5.01,153.8853],[4.74,-412.7,5.43,152.7431]];
+ let last=0;
+ for(const [h,vs,pitch,ias] of rows){for(let j=0;j<10;j++){
+  const out=measuredFlare(s,{dt:.1,height:h*.3048,start:87.05*.3048,sink:vs*.3048/60,target:adaptiveFlareSink(h,87.05,-938.2*.3048/60),pitch,rate:0,g:1,ias,reference:158,power:.254,command:.273});
+  expect(out.command).toBeGreaterThanOrEqual(-.45);expect(out.command).toBeLessThanOrEqual(.8);expect(out.power).toBeLessThanOrEqual(.55);last=out.power;
+ }}
+ expect(s.iasRate).toBeLessThan(0);expect(last).toBeGreaterThan(.15);
+});

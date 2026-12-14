@@ -792,6 +792,9 @@ export interface FlightEvidence {
   stages:{name:string; time:number}[];
   gaps:string[];
   stopConfirmed:boolean;
+  /** Independent observations; the composite stop gate remains mandatory. */
+  pauseReleaseConfirmed?:boolean;
+  reverseStowConfirmed?:boolean;
 }
 export interface LiveFlightStatus {
   evidence?:FlightEvidence;

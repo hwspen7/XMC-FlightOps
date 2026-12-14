@@ -60,7 +60,7 @@ export class FlightAudit {
       ground: !!pilot.surface,
       surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
       parking: false,
-      flightQuality: {phases:{},warnings:[],controllerEvidenceVersion:'adaptive-7-nonlinear-1',landingControlRevision:'flare-response-10',ftcRevision:'observed-ftc-1'},
+      flightQuality: {phases:{},warnings:[],controllerEvidenceVersion:'adaptive-7-nonlinear-1',landingControlRevision:'flare-response-11',ftcRevision:'observed-ftc-1'},
       fmsExpected: pilot.fms.length,
       verified: false,
       nativeRequested: pilot.flight.managed,
@@ -343,7 +343,7 @@ export class FlightAudit {
     return r;
   }
 }
-export function stopped(r: FlightEvidence, sim: SimulatorStatus) {
+export function pauseAndReleaseObserved(r: FlightEvidence, sim: SimulatorStatus) {
   const t = sim.telemetry;
   return (
     sim.telemetryFresh &&
@@ -353,10 +353,23 @@ export function stopped(r: FlightEvidence, sim: SimulatorStatus) {
     t.routeActive === 0 &&
     ((t.routeChecks ?? 0) & 25) === 17 &&
     t.autopilotServosOn === 0 &&
-    t.autothrottleOn === 0 &&
-    (t.routeReverseReady!==1||t.routeReverseStowed===1) &&
-    (!r.completed||(t.onGround===1&&(t.groundSpeedKnots??Infinity)<2))
+    t.autothrottleOn === 0
   );
+}
+export function reverseStowObserved(sim:SimulatorStatus):boolean|undefined{
+  const t=sim.telemetry;
+  if(t.routeReverseReady!==1)return undefined;
+  return sim.telemetryFresh&&t.routeReverseStowed===1&&t.routeReverseLeft!=null&&t.routeReverseRight!=null&&t.routeReverseLeft>=0&&t.routeReverseRight>=0&&t.routeReverseLeft<=.02&&t.routeReverseRight<=.02&&t.routeReverseHandle!=null&&Math.abs(t.routeReverseHandle)<=.025;
+}
+export function stopped(r: FlightEvidence, sim: SimulatorStatus) {
+  const t=sim.telemetry;
+  if(!pauseAndReleaseObserved(r,sim)||(t.routeReverseReady===1&&t.routeReverseStowed!==1))return false;
+  if(!r.completed)return true;
+  if(r.flightQuality?.landingControlRevision==='flare-response-11'&&t.routeReverseReady===1){
+    const w=gearContact(t);
+    if(reverseStowObserved(sim)!==true||!w?.nose||!w.left||!w.right||sim.livePlugin?.state!=='stopped')return false;
+  }
+  return t.onGround===1&&(t.groundSpeedKnots??Infinity)<2;
 }
 export async function saveEvidence(r: FlightEvidence) {
   const dir = resolve(

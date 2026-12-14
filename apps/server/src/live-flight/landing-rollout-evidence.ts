@@ -82,7 +82,7 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  let approachSeconds=0,flareSeconds=0,rolloutSeconds=0;
  let wheelLayout:string|undefined,mainClock:number|undefined,bothClock:number|undefined,noseClock:number|undefined;
  let maxLoad=0,maxPitchRate=0,phaseRank=0;
- const deepLanding=r.flightQuality?.landingControlRevision==='flare-response-10';
+ const deepLanding=['flare-response-10','flare-response-11'].includes(r.flightQuality?.landingControlRevision??'');
  const deepReverse=deepLanding||r.flightQuality?.landingControlRevision==='flare-response-8'||r.flightQuality?.landingControlRevision==='flare-response-9';
  let capturedFlareReference:number|undefined;
  const impactCovered={left:false,right:false,nose:false};
@@ -320,7 +320,7 @@ export function qualifyLandingReport(r:FlightEvidence):LandingQualification {
  // Runtime UI and offline reviewer use the same raw evidence rules, never
  // accept the cached verdict as input. Keep the two sub-verdicts distinguishable.
  q.landingRolloutQualification=roll;
- const ground=(q.landingControlRevision==='flare-response-9'||q.landingControlRevision==='flare-response-10')&&r.surfaceMode&&r.surfaceMode!=='runway-to-runway'?qualifyGroundMotion(r):undefined;
+ const ground=(['flare-response-9','flare-response-10','flare-response-11'].includes(q.landingControlRevision??''))&&r.surfaceMode&&r.surfaceMode!=='runway-to-runway'?qualifyGroundMotion(r):undefined;
  if(ground)q.groundMotionQualification=ground;
  const failures=[...new Set([...base.failures,...roll.failures,...(ground?.failures??[])])],missing=[...new Set([...base.missing,...roll.missing,...(ground?.missing??[])])];
  return {status:failures.length?'fail':missing.length?'unverified':'pass',failures,missing,scope};

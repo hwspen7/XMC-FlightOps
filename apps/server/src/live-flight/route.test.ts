@@ -385,7 +385,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-10');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-11');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -1186,6 +1186,9 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
    Object.assign(q,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});bad.update(q,.05);bad.update(q,.05);
    Object.assign(q,{wheelGround0:1});bad.update(q,.05);
    Object.assign(q,{wheelGround0:0,wheelGround2:0});if(airborne)Object.assign(q,{onGround:0,wheelGround1:0});
+   for(let i=0;i<6;i++){
+    expect(()=>bad.update(q,.05)).not.toThrow();expect(bad.inputs.reverse??0).toBe(0);expect(bad.inputs.brakes).toBe(0);expect(bad.inputs.spoiler).toBe(0);expect(bad.finished).toBe(false);
+   }
    expect(()=>bad.update(q,.05)).toThrow('Measured simulator settled wheel support lost.');expect(bad.finished).toBe(false);
   }
  });

@@ -303,7 +303,8 @@ export function FlightResult({ report: r }: { report: FlightEvidence }) {
       {!!landing?.missing.length&&<p>{landing.missing.join(' · ')}</p>}
       <p>LD-12 rollout evidence · {r.flightQuality?.landingRolloutQualification?.status.toUpperCase()??'UNVERIFIED'} · {r.flightQuality?.landingRolloutEvidence?.samples.length??0} recorded observations · terminal snapshot {r.flightQuality?.landingRolloutEvidence?.terminal?'present':'pending or unavailable'}</p>
       {r.incident&&<IncidentStatus report={r.incident}/>}
-      <b>{r.stopConfirmed ? 'Pause and control release verified' : 'Pause or release unconfirmed'}</b>
+      <b>{r.stopConfirmed ? 'Terminal stop confirmed' : r.pauseReleaseConfirmed ? 'Pause and control release verified · terminal stop incomplete' : 'Pause or release unconfirmed'}</b>
+      {r.reverseStowConfirmed!=null&&<p>Independent reverser stow · {r.reverseStowConfirmed?'verified':'unconfirmed'}</p>}
       <details>
         <summary>
           {r.samples} samples · {r.stages.length} stage changes

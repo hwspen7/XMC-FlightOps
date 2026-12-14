@@ -7,7 +7,7 @@ import {loadNavData} from './nav-data';
 import {RecoveryMonitor} from './recovery';
 import {caseRoute} from './case-route';
 import {IncidentRun} from './incidents';
-import { FlightAudit, stopped, saveEvidence, saveInterruptedEvidence } from './evidence';
+import { FlightAudit, stopped, pauseAndReleaseObserved, reverseStowObserved, saveEvidence, saveInterruptedEvidence } from './evidence';
 import { landingCompletionMessage } from './landing-qualification';
 import { captureLandingTerminal, qualifyLandingReport } from './landing-rollout-evidence';
 import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, controllerClockStep, nativeFrameIdentityIssue, reverseFrameIssue, stationaryLease } from './feedback';
@@ -59,6 +59,8 @@ export class LiveSession {
     const r = this.pendingStop;
     if (!r) return;
     const sim = this.bridge.status();
+    r.pauseReleaseConfirmed=pauseAndReleaseObserved(r,sim);
+    r.reverseStowConfirmed=sim.livePlugin?.session===r.session?reverseStowObserved(sim):undefined;
     if (stopped(r, sim)) {
       r.stopConfirmed = true;
       if (r.feedbackDiagnostics) {
@@ -74,7 +76,7 @@ export class LiveSession {
       }
     }
     else if (Date.now() - r.ended < 3500) return;
-    else r.gaps.push('Pause or input release unconfirmed');
+    else r.gaps.push(r.pauseReleaseConfirmed?(r.reverseStowConfirmed===false?'Pause and input release verified; reverser stow unconfirmed':'Pause and input release verified; full terminal stop unconfirmed'):'Pause or input release unconfirmed');
     if(r.incident){
       r.incident.release=!!r.stopConfirmed && sim.telemetry.incidentDirty===0 && sim.telemetry.incidentApplied===0;
       if(!r.incident.release)r.gaps.push('Failure cleanup unconfirmed. Inspect simulator failures before reuse.');

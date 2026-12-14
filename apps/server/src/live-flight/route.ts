@@ -311,6 +311,9 @@ export class RoutePilot {
   private noseStableSeconds = 0;
   private noseRecoverySeconds = 0;
   private noseRecovery = false;
+  private nosePreviousVerified = false;
+  private mainUnstableSeconds = 0;
+  private mainStableSeconds = 0;
   private bothMainContactSeen = false;
   private previousBilateralMain = false;
   private landingWheelLayout?:string;
@@ -352,7 +355,7 @@ export class RoutePilot {
     this.terrainTime = 0;
     this.final = this.flare = false;this.adaptiveLanding=false;this.flareResponse=newFlareResponse();this.flareReference=undefined;
     this.bleedSeconds=0;this.flareElapsed=0;
-    this.noseContactLatched=false;this.noseStableSeconds=this.noseRecoverySeconds=0;this.noseRecovery=false;this.bothMainContactSeen=false;this.previousBilateralMain=false;this.landingWheelLayout=undefined;this.contactElapsed=0;this.bounceTime=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
+    this.noseContactLatched=false;this.noseStableSeconds=this.noseRecoverySeconds=0;this.noseRecovery=false;this.nosePreviousVerified=false;this.mainUnstableSeconds=this.mainStableSeconds=0;this.bothMainContactSeen=false;this.previousBilateralMain=false;this.landingWheelLayout=undefined;this.contactElapsed=0;this.bounceTime=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
     this.pitchBias = this.speedBias = this.noProgress = 0;
     this.lastSpeed=undefined;this.acceleration=0;
   }
@@ -531,7 +534,7 @@ export class RoutePilot {
             throw Error('Measured simulator touchdown outside contact conditions.');
           }
         }
-        if(!this.touchdown){this.noseContactLatched=false;this.noseStableSeconds=this.noseRecoverySeconds=0;this.noseRecovery=false;this.bothMainContactSeen=false;this.previousBilateralMain=false;this.contactPitch=clamp(p.pitch!,0,8);this.contactElapsed=0;this.contactCommand=this.inputs.pitch;
+        if(!this.touchdown){this.noseContactLatched=false;this.noseStableSeconds=this.noseRecoverySeconds=0;this.noseRecovery=false;this.nosePreviousVerified=false;this.mainUnstableSeconds=this.mainStableSeconds=0;this.bothMainContactSeen=false;this.previousBilateralMain=false;this.contactPitch=clamp(p.pitch!,0,8);this.contactElapsed=0;this.contactCommand=this.inputs.pitch;
           // Preserve the last shaped pitch target across the authority handoff;
           // the existing bounded target and actuator slew handle the transition.
           this.pitchDemand={value:this.contactPitch,rate:0};
@@ -541,7 +544,16 @@ export class RoutePilot {
       }
     }
     if (this.touchdown && !p.ground) {
-      if(nativeContact&&this.noseContactLatched){observeLandingDecision('rejected-contact',['Airborne after verified nose contact']);throw Error('Measured simulator settled wheel support lost.');}
+      if(nativeContact&&this.noseContactLatched){
+        const wheels=gearContact(t);
+        // An independently observed brief all-wheel rebound is not a new landing attempt.
+        // Never command reverse, wheel braking or lift dumping while airborne.
+        if(!wheels||wheels.nose||wheels.left||wheels.right||this.bounceTime+dt>.30+1e-9||agl>4||Math.abs(p.roll!)>8||Math.abs(p.pitch!)>10||arr.along<0||arr.along>=arrival.length||Math.abs(arr.lateral)>arrival.width*.45){
+          observeLandingDecision('rejected-contact',['Sustained or unsafe all-wheel unloading after nose contact']);throw Error('Measured simulator settled wheel support lost.');
+        }
+        this.nosePreviousVerified=false;this.noseStableSeconds=0;this.noseRecovery=true;this.mainStableSeconds=0;
+        observeLandingDecision('continue',['Brief all-wheel unloading; inhibit ground deceleration devices']);
+      }
       this.previousBilateralMain=false;
       this.bounceTime += dt;
 
@@ -713,19 +725,27 @@ export class RoutePilot {
         // Nose-wheel unloading alone is not loss of runway support.
         // Retain independently verified bilateral mains, runway and ownership guards.
         if(this.noseContactLatched&&!both){
-          observeLandingDecision('rejected-contact',['Previously verified bilateral main support lost']);
-          throw Error('Measured simulator settled wheel support lost.');
+          this.mainStableSeconds=0;this.mainUnstableSeconds+=dt;
+          if(!wheels||(!wheels.left&&!wheels.right)||this.mainUnstableSeconds>.30+1e-9){
+            observeLandingDecision('rejected-contact',['Sustained or complete loss of main-wheel support']);throw Error('Measured simulator settled wheel support lost.');
+          }
+          observeLandingDecision('continue',['Transient unilateral main unloading; inhibit reverse, spoilers and wheel braking']);
+        }else if(both&&dt>0){
+          if(this.previousBilateralMain)this.mainStableSeconds+=dt;
+          if(this.mainStableSeconds>=.3)this.mainUnstableSeconds=0;
         }
-        if(this.noseContactLatched&&!wheels?.nose){
+        const noseVerified=!!wheels?.nose&&both;
+        if(this.noseContactLatched&&!noseVerified){
           this.noseStableSeconds=0;this.noseRecovery=true;this.noseRecoverySeconds+=dt;
-          observeLandingDecision('continue',['Nose-wheel unloading with verified bilateral main support']);
-        }else if(wheels?.nose&&both&&dt>0){
-          this.noseStableSeconds+=dt;
+          if(both)observeLandingDecision('continue',['Nose-wheel unloading with verified bilateral main support']);
+        }else if(noseVerified){
+          if(this.nosePreviousVerified)this.noseStableSeconds+=dt;
           if(this.noseStableSeconds>=.4){this.noseRecovery=false;this.noseRecoverySeconds=0;}
         }else this.noseStableSeconds=0;
+        if(dt>0||!noseVerified)this.nosePreviousVerified=noseVerified;
         if(this.noseRecovery&&this.noseRecoverySeconds>=1)
           observeLandingDecision('continue',['Sustained nose-wheel unloading; controlled runway deceleration']);
-        if(wheels?.nose&&(!this.bothMainContactSeen||!this.previousBilateralMain||!both)){
+        if(wheels?.nose&&!this.noseContactLatched&&(!this.bothMainContactSeen||!this.previousBilateralMain||!both)){
           observeLandingDecision('rejected-contact',['Nose contact without preceding verified bilateral main support']);
           throw Error('Measured simulator nose contact outside contact conditions.');
         }
