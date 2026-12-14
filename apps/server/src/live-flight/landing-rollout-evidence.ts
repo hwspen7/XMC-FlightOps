@@ -58,9 +58,12 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  if(r.stopConfirmed!==true)miss('Native stop/release acknowledgement unavailable');
  const transition=r.flightQuality?.landingTransitionEvidence;
  if(transition){
-  if(transition.overflow||transition.samples.length>TRANSITION_CAP)miss('Landing transition observations incomplete');
+  if(transition.revision!=='ld-r12-18-1'||transition.overflow!==false||!Array.isArray(transition.samples)||transition.samples.length>TRANSITION_CAP)miss('Landing transition observations incomplete');
   if(transition.rejected)fail('Controller rejected a measured flight update');
-  if(transition.samples.some(s=>s.decision?.outcome==='recovery-contact'))miss('Go-around ground transition requires separate simulator recovery qualification');
+  if(Array.isArray(transition.samples)){
+   if(transition.samples.some(s=>s?.decision?.outcome==='recovery-contact'))miss('Go-around ground transition requires separate simulator recovery qualification');
+   if(transition.samples.some(s=>!s||!finite(s.clock)||!finite(s.sequence)||!s.decision||!Array.isArray(s.decision.reasons)||s.decision.outcome==='rejected-contact'))miss('Malformed landing transition observation');
+  }
  }
  const a=r.flightQuality?.landingRolloutEvidence;
  if(!a||a.revision!=='ld12-1'||!Array.isArray(a.samples)||a.samples.length===0){miss('LD-12 full landing/rollout observations unavailable');return result();}

@@ -290,8 +290,10 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
  s.pitch=c(pitchGoal,s.pitch-1.1*dt,s.pitch+4.0*dt);
  // Compensate persistent measured sink deficit only in the late flare.
  // Reset on a new attempt, unwind on overshoot, and never integrate into saturation.
- if(blend>.45&&err>.1&&s.command<.75)s.sinkBias=c(s.sinkBias+dt*.055*(err-.1),0,.12);
- else s.sinkBias=Math.max(0,s.sinkBias-dt*(err<=.1?.12:.025));
+ if(blend<=.45||err<=.1)s.sinkBias=Math.max(0,s.sinkBias-dt*.12);
+ else if(s.command<.75)s.sinkBias=c(s.sinkBias+dt*.055*(err-.1),0,.12);
+ // At saturation hold the bounded correction; do not keep integrating or
+ // erase it while the measured deficit persists. Unwind after sink arrest.
  const desired=c(s.entryCommand+.13*(s.pitch-t.pitch)-.12*t.rate+.12*Math.max(0,err)-.035*s.accel+s.sinkBias,-.45,.8);
  s.command=c(desired,s.command-.45*dt,s.command+.9*dt);
  // Do not cut the captured energy solely on elapsed flare time. The

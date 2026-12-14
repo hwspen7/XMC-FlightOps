@@ -1150,6 +1150,12 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   Object.assign(t,{onGround:0,aglFeet:5,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:100});
   pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-airborne');
  });
+ it('bounds persistent ground contact without a confirmed departure from the runway',()=>{
+  const {pilot,t}=nearContact();pilot.goAround();pilot.update(t,.05);
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});
+  expect(()=>{for(let i=0;i<60;i++)pilot.update(t,.05);}).toThrow(/Unexpected ground contact during go-around/);
+  expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');expect(pilot.finished).toBe(false);
+ });
  it('never disguises unverified or off-runway recovery contact as valid',()=>{
   for(const bad of ['one-wheel','outside','reverse','expired','nose']){
    const {pilot,t}=nearContact();pilot.goAround();pilot.update(t,.05);

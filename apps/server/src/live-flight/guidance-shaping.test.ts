@@ -144,9 +144,11 @@ describe('LD-R12–16 field-observed flare window and residual response',()=>{
  });
  it('accumulates bounded late sink-deficit correction and unwinds after arrest',()=>{
   const s=newFlareResponse(),sample={dt:.05,height:5.357709*.3048,start:85.116*.3048,sink:-397.8728*.3048/60,target:-150.7363*.3048/60,pitch:4.060939,rate:-.1429878,g:1.011678,ias:153.654,reference:158,power:.252,command:.403};
+  measuredFlare(s,{...sample,height:sample.start,sink:-929.652*.3048/60,target:-929.652*.3048/60,pitch:.784,rate:-.065,g:.994,ias:162.905,command:.275});
   const a=measuredFlare(s,sample);
   for(let i=0;i<60;i++)measuredFlare(s,sample);
   expect(s.sinkBias).toBeGreaterThan(0);expect(s.sinkBias).toBeLessThanOrEqual(.12);expect(s.command).toBeGreaterThanOrEqual(a.command);expect(s.command).toBeLessThanOrEqual(.8);
+  const held=s.sinkBias;s.command=.8;measuredFlare(s,sample);expect(s.sinkBias).toBe(held);
   for(let i=0;i<40;i++)measuredFlare(s,{...sample,sink:-.5});
   expect(s.sinkBias).toBe(0);
  });
