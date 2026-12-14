@@ -255,7 +255,8 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
    // A low-speed steady approach has no instantaneous measured stopping-distance estimate.
    // Require explicit geometry, a bounded target and a real turn-in; do not invent a margin.
    const exitTravel=r.surfaceMode==='runway-to-exit'&&e?.revision==='exit-profile-1'&&['approach','turn-in'].includes(e.phase)&&between(s.speedKt,0,15*1.94384449)&&between(e.targetMps,0,11)&&finite(e.gapM)&&finite(e.remainingM)&&e.gapM>=-5&&e.remainingM>=0;
-   if((contact&&finite(contact.clock)&&finite(s.clock)&&s.clock-contact.clock>1.5&&!finite(s.predictedStopMarginM)&&!exitTravel)||!finite(s.targetDecelMps2)||!finite(s.decelEstimateMps2)||!finite(s.runwayRemainingM))miss('Rollout distance/deceleration observation unavailable');
+   const manualCoast=r.surfaceMode==='runway-to-pilot'&&s.stage==='Rollout · pilot handover'&&between(s.speedKt,0,12*1.94384449)&&finite(s.runwayRemainingM)&&s.runwayRemainingM>=180&&allWheels(s.wheels)&&stowed(s)&&s.reverseDemand===0;
+   if((contact&&finite(contact.clock)&&finite(s.clock)&&s.clock-contact.clock>1.5&&!finite(s.predictedStopMarginM)&&!exitTravel&&!manualCoast)||!finite(s.targetDecelMps2)||!finite(s.decelEstimateMps2)||!finite(s.runwayRemainingM))miss('Rollout distance/deceleration observation unavailable');
    else if(s.runwayRemainingM<0)fail('Observed rollout exceeded runway endpoint');
    if(finite(s.normalG))maxLoad=Math.max(maxLoad,s.normalG);
    if(finite(s.pitchRate))maxPitchRate=Math.max(maxPitchRate,Math.abs(s.pitchRate));
@@ -311,6 +312,12 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  const manual=r.surfaceMode==='runway-to-pilot';
  const exitOnly=r.surfaceMode==='runway-to-exit';
  if(manual){const m=r.manualHandover,last=a.samples.at(-1),z=a.terminal;
+  let start:number|undefined,previous:number|undefined,dwell=0;
+  for(const s of a.samples){const valid=s.stage==='Rollout · pilot handover'&&finite(s.clock)&&between(s.speedKt,0,15)&&allWheels(s.wheels)&&stowed(s)&&s.reverseDemand===0&&between(s.brakeLeft,0,.12)&&between(s.brakeRight,0,.12)&&between(s.spoilerReadback,0,.05)&&between(s.throttleReadback,0,.025)&&between(s.pitchRate,-2,2)&&s.ground===1&&s.active===1&&mask(s.checks)&&(s.checks&29)===9&&!!m&&finite(s.latitude)&&finite(s.longitude)&&onHandoverRunway(m.runway,{lat:s.latitude,lon:s.longitude});
+   if(!valid){start=previous=undefined;dwell=0;continue;}
+   const clock=s.clock!;if(previous===undefined||clock<=previous||clock-previous>.3)start=clock;previous=clock;dwell=clock-start!;
+  }
+  if(dwell<.4-1e-6)miss('Continuous raw low-speed handover dwell unavailable');
   if(!m?.handoverRequested||!r.pilotHandoverConfirmed||!m.position||!m.terminalPosition||!onHandoverRunway(m.runway,m.position)||!onHandoverRunway(m.runway,m.terminalPosition)||!last||last.stage!=='Rollout · pilot handover'||!between(last.speedKt,0,15)||!between(last.handoverDwellSeconds,.5,150)||!allWheels(last.wheels)||!stowed(last)||!between(last.brakeLeft,0,.12)||!between(last.brakeRight,0,.12)||!between(last.spoilerReadback,0,.05)||!between(last.throttleReadback,0,.025)||!finite(last.latitude)||!finite(last.longitude)||!onHandoverRunway(m.runway,{lat:last.latitude,lon:last.longitude})||!finite(z?.latitude)||!finite(z?.longitude)||!onHandoverRunway(m.runway,{lat:z.latitude,lon:z.longitude}))miss('Independent low-speed manual pilot handover evidence unavailable');
  }
  const inbound=exitOnly||r.surfaceMode==='gate-to-gate'||r.surfaceMode==='runway-to-gate';

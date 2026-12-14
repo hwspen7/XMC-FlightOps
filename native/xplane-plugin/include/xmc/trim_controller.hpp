@@ -20,7 +20,7 @@ public:
         if(writes_<1000000000u)++writes_;
         state_=2;
     }
-    std::optional<double> step(double clock,bool owns,bool eligible,double trim,double elevator){
+    std::optional<double> step(double clock,bool owns,bool eligible,double trim,double elevator,bool approach=false){
         if(fault_)return {};
         // Loss of authority invalidates the time origin and dwell.
         if(!owns){clock_=-1;anchored_=false;stable_=filtered_=0;state_=0;return {};}
@@ -41,8 +41,9 @@ public:
         stable_+=dt;state_=1;
         if(stable_<5||std::abs(filtered_)<0.035)return {};
         // Never force a pre-existing trim value into our operating band.
-        if(std::abs(trim)>0.8||std::abs(trim-anchor_)>=0.12-1e-7){state_=3;return {};}
-        const double low=std::max(-0.8,anchor_-0.12), high=std::min(0.8,anchor_+0.12);
+        const double travel=approach?.20:.12;
+        if(std::abs(trim)>0.8||std::abs(trim-anchor_)>=travel-1e-7){state_=3;return {};}
+        const double low=std::max(-0.8,anchor_-travel), high=std::min(0.8,anchor_+travel);
         const double next=std::clamp(trim+std::clamp(filtered_*0.012,-0.003,0.003)*dt,low,high);
         if(std::abs(next-trim)<1e-7){state_=3;return {};}
         return next;

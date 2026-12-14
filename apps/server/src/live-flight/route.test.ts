@@ -1424,3 +1424,29 @@ it('permits a bounded handover retry only while the same aircraft remains in the
  expect(handoverRetryAllowed(r,{...sim,simPaused:true})).toBe(false);expect(handoverRetryAllowed(r,{...sim,telemetryFresh:false})).toBe(false);
  Object.assign(sim.livePlugin!,{session:10});expect(handoverRetryAllowed(r,sim)).toBe(false);
 });
+
+import {manualHandoverReady} from './manual-handover';
+it('requires measured low-speed runway handover, not automatic exit or a full stop',()=>{
+ const a=plan.arrival,point=station(a,1900),pilot=new RoutePilot(path,plan),e=new RouteExecution(pilot,[],undefined,false,null,undefined,false,undefined,true);
+ let speed=6.8,stable=true;
+ const t={...telemetry(),latitudeDegrees:point.lat,longitudeDegrees:point.lon,groundSpeedKnots:speed*kt,routeActive:1,routeChecks:9,routeFault:0,routeReverseReady:1,routeReverseStowed:1,routeReverseState:0,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,leftBrakeRatio:0,rightBrakeRatio:0,speedbrakeRatio:0,throttleRatio:0};
+ for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.4:i<3?.6:0,['wheelX'+i]:i===1?-3:i===2?3:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:1,['wheelGround'+i]:i<3?1:0});
+ Object.assign(pilot,{update:()=>{
+  const p={...path[0],...point,ground:true,speedMps:speed,heading:90,track:90,pitch:0,roll:0};
+  Object.assign(pilot.inputs,{brakes:.1,spoiler:0,throttle:0,reverse:0});
+  Object.assign(pilot,{progress:{stage:'Rollout',actual:p,distanceM:pilot.path.total,remainingM:0,lateralM:0,verticalM:0,targetKt:0,targetBank:0,targetPitch:0,elapsed:0,inputs:{...pilot.inputs},rolloutControl:{decelMps2:1,targetDecelMps2:2,stopMarginM:1000,reverse:0,brake:.1,spoiler:0,stopped:false,noseStable:stable,urgent:false}}});
+  return p;
+ }});
+ expect(e.surface).toBeUndefined();expect(pilot.manualHandover).toBe(true);
+ for(const patch of [{groundSpeedKnots:20},{wheelGround0:0},{routeReverseStowed:0},{speedbrakeRatio:.5},{leftBrakeRatio:.5},{pitchRateDegreesPerSecond:3},{longitudeDegrees:station(a,a.length-10).lon},{routeChecks:13}])expect(manualHandoverReady(a,{...t,...patch})).toBe(false);
+ stable=false;for(let i=0;i<8;i++)e.update(t,.1);expect(e.finished).toBe(false);
+ stable=true;for(let i=0;i<4;i++)e.update(t,.1);expect(e.finished).toBe(false);
+ t.leftBrakeRatio=.5;e.update(t,.1);expect(e.progress?.handoverDwellSeconds).toBe(0);t.leftBrakeRatio=0;
+ for(let i=0;i<6;i++)e.update(t,.1);
+ expect(e.finished).toBe(true);expect(e.progress?.stage).toBe('Rollout · pilot handover');expect(e.inputs.throttle).toBe(0);expect(e.inputs.reverse).toBe(0);expect(e.inputs.brakes).toBeLessThanOrEqual(.12);
+ const r={session:9,completed:false,surfaceMode:'runway-to-pilot',manualHandover:{runway:a,position:point,handoverRequested:true}} as import('@xplane/shared').FlightEvidence;
+ const sim={telemetryFresh:true,simPaused:false,livePlugin:{session:9,state:'tracking'},telemetry:t} as unknown as import('@xplane/shared').SimulatorStatus;
+ expect(handoverRetryAllowed(r,sim)).toBe(true);expect(terminalStopped(r,sim)).toBe(false);
+ Object.assign(sim.livePlugin!,{state:'stopped'});Object.assign(t,{routeActive:0,routeChecks:17});
+ expect(terminalStopped(r,sim)).toBe(true);expect(terminalStopped(r,{...sim,simPaused:true})).toBe(false);expect(terminalStopped(r,{...sim,telemetry:{...t,groundSpeedKnots:20}})).toBe(false);
+});

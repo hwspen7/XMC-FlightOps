@@ -225,6 +225,16 @@ int main(int argc,char** argv){
         assert(trim.state()==4);
         clock+=.1;assert(!trim.step(clock,true,true,actual,.25));
     }
+    // A distinct stable approach can unload additional persistent demand,
+    // but never moves beyond the original anchor or writes below the gate.
+    {
+        TrimController trim;double actual=-.42,clock=0;
+        for(int i=0;i<1200;i++){clock+=.1;if(auto next=trim.step(clock,true,true,actual,.3)){actual=*next;trim.acknowledge(*next,actual);}}
+        assert(actual<=-.30+1e-7 && actual>-.301);
+        for(int i=0;i<1200;i++){clock+=.1;if(auto next=trim.step(clock,true,true,actual,.3,true)){actual=*next;trim.acknowledge(*next,actual);}}
+        assert(actual>-.24 && actual<=-.22+1e-7);
+        const auto count=trim.writes();for(int i=0;i<100;i++){clock+=.1;assert(!trim.step(clock,true,false,actual,.3,true));}assert(count==trim.writes());
+    }
     // Irregular time, authority loss and invalid readbacks.
     {
         TrimController trim;
@@ -510,6 +520,20 @@ int main(int argc,char** argv){
         assert(!release.active()&&!paused&&!values["sim/operation/override/override_joystick_pitch"]);
         assert(release.telemetry().find("|live=stopped:108900:")!=std::string::npos);
         values["sim/cockpit2/controls/parking_brake_ratio"]=0;wheels=saved_wheels;
+    }
+    {
+        LiveFlight moving;moving.resolve();auto h=*parse("FLY|108950|108950|0|10|90|0|0|0|0|0|1|1|0.375|0|15");
+        position("psi")=90;position("groundspeed")=0;position("Q")=0;paused=0;
+        auto& wheels=system_arrays[&values["sim/flightmodel2/gear/on_ground"]];const auto saved=wheels;wheels[0]=wheels[1]=wheels[2]=1;
+        moving.accept(h,false,108950,now+8950ms);moving.tick(now+8950ms);assert(moving.active());
+        auto cmd=*parse("LRELEASE|108950");
+        position("groundspeed")=6;moving.accept(cmd,false,108950,now+8950ms);assert(moving.active());
+        values["sim/cockpit2/controls/left_brake_ratio"]=values["sim/cockpit2/controls/right_brake_ratio"]=0;
+        position("groundspeed")=9;moving.accept(cmd,false,108950,now+8950ms);assert(moving.active());
+        position("groundspeed")=6;wheels[0]=0;moving.accept(cmd,false,108950,now+8950ms);assert(moving.active());
+        wheels[0]=1;moving.accept(cmd,false,108950,now+8950ms);assert(!moving.active()&&!paused);
+        assert(!values["sim/operation/override/override_toe_brakes"]&&!values["sim/operation/override/override_joystick_pitch"]);
+        position("groundspeed")=0;wheels=saved;
     }
     // Protocol 5: the verified feedback path updates real MCP selectors and
     // active FMS destination without engaging native servos.

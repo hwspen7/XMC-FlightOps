@@ -6,7 +6,7 @@ import { AuthorityIdentifier } from './control-authority';
 import { FaultController } from './fault-control';
 import { GainTrial } from './gain-trial';
 import { gearContact, landingContactObservation } from './gear-evidence';
-import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage, coordinatedRollout, newRolloutState, adaptiveFlareEntry, adaptiveFlareSink, adaptiveFlarePitch, adaptiveFlarePower, landingPitchCommand, derotationTarget, newFlareResponse, measuredFlare, contactPitchCommand, flareContactWindow, flareTimeExceeded, flareAttemptReference, normalContactPitch } from './guidance-shaping';
+import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage, coordinatedRollout, newRolloutState, adaptiveFlareEntry, adaptiveFlareSink, adaptiveFlarePitch, adaptiveFlarePower, landingPitchCommand, derotationTarget, newFlareResponse, measuredFlare, contactPitchCommand, flareContactWindow, flareTimeExceeded, flareAttemptReference, normalContactPitch, normalDerotationTarget } from './guidance-shaping';
 export { smoothTarget, controlGains, flareBlend, scheduledFlap } from './guidance-shaping';
 import type {
   FlightTelemetry,
@@ -925,11 +925,11 @@ export class RoutePilot {
         if(t.normalLoadG==null||!Number.isFinite(t.normalLoadG))throw Error('Measured simulator flare load feedback unavailable.');
         const attemptReference=flareAttemptReference(reference,this.flareReference);
         this.flareReference=attemptReference;
-        flareFeedback=measuredFlare(this.flareResponse,{dt,height:agl,start:this.flareHeight,sink:p.climbMps,target:sink,pitch:p.pitch!,rate:t.pitchRateDegreesPerSecond!,g:t.normalLoadG,ias,reference:attemptReference,power:this.flareThrust,command:this.inputs.pitch});
+        flareFeedback=measuredFlare(this.flareResponse,{dt,height:agl,start:this.flareHeight,sink:p.climbMps,target:sink,pitch:p.pitch!,rate:t.pitchRateDegreesPerSecond!,g:t.normalLoadG,ias,reference:attemptReference,power:this.flareThrust,command:this.inputs.pitch,normalLanding:this.manualHandover?true:undefined});
       }
       pitch=flareFeedback?.pitch??(this.adaptiveLanding?adaptiveFlarePitch(sink,p.climbMps,gs,aoa):flarePitch);
     }
-    if(this.touchdown)pitch=!p.ground?this.contactPitch:this.adaptiveLanding?derotationTarget(this.contactPitch,this.contactElapsed,this.noseContactLatched):this.noseContactLatched?0:this.contactPitch*(1-flareBlend(Math.max(0,4-this.contactElapsed),4));
+    if(this.touchdown)pitch=!p.ground?this.contactPitch:this.adaptiveLanding?(this.manualHandover?normalDerotationTarget:derotationTarget)(this.contactPitch,this.contactElapsed,this.noseContactLatched):this.noseContactLatched?0:this.contactPitch*(1-flareBlend(Math.max(0,4-this.contactElapsed),4));
     // Do not retain the airborne pitch target after observed nose contact.
     if(this.touchdown&&p.ground&&nativeContact&&this.noseContactLatched){
       const cap=Math.max(0,p.pitch!)+.35;

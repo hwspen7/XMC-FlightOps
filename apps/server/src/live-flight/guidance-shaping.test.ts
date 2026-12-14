@@ -397,3 +397,31 @@ it('retains bounded energy in the latest measured secondary-sink sequence before
  });
  expect(out[8].power).toBeGreaterThan(.20);expect(out.every(x=>x.power>=0&&x.power<=.55&&x.command<=.8&&x.command>=-.45)).toBe(true);
 });
+
+import {normalContactPitch,normalDerotationTarget} from './guidance-shaping';
+it('replays the latest Shenzhen Zhuhai early-contact speed and margin transient without false full braking',()=>{
+ const s=newRolloutState(),short=newRolloutState();
+ const rows=[[0,153.811,2883.971,-1.204,4.186],[.281,153.55,2861.734,-2.589,3.637],[.596,153.15,2836.760,-3.189,2.698],[.916,152.65,2811.488,-3.085,1.682],[1.209,152.05,2788.508,-3.148,.779],[1.526,151.35,2763.812,-4.049,-.314]];
+ let prev=0,seenNegative=false;
+ for(const [clock,kt,remaining,rate,pitch] of rows){
+  const duration=Math.max(.05,clock-prev),n=Math.ceil(duration/.05);
+  for(let i=0;i<n;i++){
+   const t={ground:true,main:true,nose:false,noseStable:false,pitchRate:rate,speed:kt/1.94384449,remaining,dt:duration/n,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseLeft:0,reverseRight:0,brakesVerified:true,spoilerVerified:false,normal:true,manualHandover:true};
+   const a=coordinatedRollout(s,t);seenNegative ||= a.stopMarginM!==null&&a.stopMarginM<0;
+   expect(a.brake).toBeLessThanOrEqual(.10+1e-9);expect(a.spoiler).toBeLessThanOrEqual(.12+1e-9);expect(a.reverse).toBe(0);
+   expect(coordinatedRollout(short,{...t,remaining:250}).brake).toBe(1);
+   expect(normalContactPitch(normalDerotationTarget(4.186,clock,false),pitch,rate,.658,clock,false,false)).toBeLessThanOrEqual(.95);
+  }
+  prev=clock;
+ }
+ expect(seenNegative).toBe(true);
+ expect(normalContactPitch(4,1,-3,.658,1,false,false)).toBeGreaterThan(.8);
+ expect(normalDerotationTarget(4.186,.55,false)).toBe(4.186);
+ expect(normalContactPitch(0,-1.8,2,.658,2,true,true)).toBeLessThan(0);
+});
+it('retains bounded additional flare support only for the measured late sink and underspeed',()=>{
+ const base={dt:.1,height:8,start:25.87,sink:-2.05,target:-.85,pitch:4.1,rate:.5,g:1,ias:155,reference:158,power:.252,command:.55};
+ const a=newFlareResponse(),b=newFlareResponse();let x!:ReturnType<typeof measuredFlare>,y!:ReturnType<typeof measuredFlare>;
+ for(let i=0;i<20;i++){x=measuredFlare(a,{...base,ias:155-i*.1,normalLanding:true});y=measuredFlare(b,{...base,ias:155-i*.1});}
+ expect(x.power).toBeGreaterThanOrEqual(y.power);expect(x.power).toBeLessThanOrEqual(.32);expect(x.command).toBeLessThanOrEqual(.8);
+});

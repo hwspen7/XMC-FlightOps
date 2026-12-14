@@ -175,6 +175,7 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
         {p.approachChecks && <span role="alert">Approach · {p.approachChecks.join(' · ')}</span>}
         {p.releaseReason && <span>AP release · {p.releaseReason}</span>}
         {p.rolloutControl&&<span>Rollout · deceleration {n(p.rolloutControl.decelMps2,2)} / {n(p.rolloutControl.targetDecelMps2,2)} m/s² · predicted stop margin {n(p.rolloutControl.stopMarginM)} m · brake {n(p.inputs.brakes*100)}% · spoiler {n(p.inputs.spoiler*100)}% · reverse {n((p.inputs.reverse??0)*100)}% · {t.routeReverseReady===0?'Unavailable':['Stowed','Deploying','Deployed','Inhibited','Stowing','Readback fault'][t.routeReverseState??0]??'Unknown'} · left/right doors {n(t.routeReverseLeft==null?null:t.routeReverseLeft*100)}/{n(t.routeReverseRight==null?null:t.routeReverseRight*100)}%</span>}
+        {p.handoverDwellSeconds!=null&&<span>Pilot handover · measured readiness {n(p.handoverDwellSeconds,2)} s / 0.5 s · manual runway exit</span>}
         {p.exitGuidance&&<span>Runway exit · {p.exitGuidance.name} · {p.exitGuidance.phase} · entry {n(p.exitGuidance.gapM)} m ahead · target ground speed {n(p.exitGuidance.targetMps*1.94384449)} kt · {p.exitGuidance.candidates} candidate exits</span>}
         {p.recovery && <span role="alert">Approach retry · {p.recovery}</span>}
       </div>

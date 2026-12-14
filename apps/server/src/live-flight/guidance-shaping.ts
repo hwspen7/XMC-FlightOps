@@ -270,7 +270,7 @@ export function nativeReverseFeedbackValid(t:{state?:number|null;demand?:number|
  return t.state!==5&&t.demand===0&&t.handle>=-.02&&(t.state!==0||doorsStowed&&t.stowed);
 }
 export type RolloutState={speed?:number;decel:number;brake:number;reverse:number;spoiler:number;contact:number;groundSeconds:number;stopSeconds:number;weakSeconds:number;reverseBlocked:boolean;reversePending:number;stationaryUnverified:number;reversePhase:ReversePhase;reverseAcknowledged:boolean;noseSeen:boolean;urgent:boolean;heldPrevious?:boolean;reverseTarget?:number;reverseStowSeconds?:number;decelVariation?:number;measuredSeconds?:number;stopLatched?:boolean;negativeMarginSeconds?:number};
-export const newRolloutState=():RolloutState=>({speed:undefined,reverseTarget:undefined,reverseStowSeconds:undefined,decelVariation:undefined,measuredSeconds:undefined,stopLatched:undefined,heldPrevious:undefined,decel:0,brake:0,reverse:0,spoiler:0,contact:0,groundSeconds:0,stopSeconds:0,weakSeconds:0,reverseBlocked:false,reversePending:0,stationaryUnverified:0,reversePhase:'waiting',reverseAcknowledged:false,noseSeen:false,urgent:false});
+export const newRolloutState=():RolloutState=>({speed:undefined,reverseTarget:undefined,reverseStowSeconds:undefined,decelVariation:undefined,measuredSeconds:undefined,stopLatched:undefined,negativeMarginSeconds:undefined,heldPrevious:undefined,decel:0,brake:0,reverse:0,spoiler:0,contact:0,groundSeconds:0,stopSeconds:0,weakSeconds:0,reverseBlocked:false,reversePending:0,stationaryUnverified:0,reversePhase:'waiting',reverseAcknowledged:false,noseSeen:false,urgent:false});
 export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean;nose:boolean;noseStable?:boolean;pitchRate?:number;speed:number;remaining:number;dt:number;forward:number|null;reverseReady:boolean;reverseStowed:boolean;reverseState?:number;reverseDemand?:number|null;reverseLeft?:number|null;reverseRight?:number|null;reverseHandle?:number|null;strictReverse?:boolean;brakesVerified:boolean;spoilerVerified:boolean;normal:boolean;exitTravel?:boolean;manualHandover?:boolean}){
  const {speed,remaining,dt}=t;
  if(![speed,remaining,dt].every(Number.isFinite)||speed<0||dt<0||dt>.2)throw Error('Invalid simulator rollout observation');
@@ -357,8 +357,8 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
 // elevator and energy authority through the transient, not just its entry.
 export type FlareResponse={entryPitch:number;entryPower:number;entryCommand:number;pitch:number;power:number;command:number;lastSink:number;lastIas:number;iasRate:number;accel:number;sinkBias:number;filteredError:number;initialized:boolean};
 export const newFlareResponse=():FlareResponse=>({entryPitch:0,entryPower:0,entryCommand:0,pitch:0,power:0,command:0,lastSink:0,lastIas:0,iasRate:0,accel:0,sinkBias:0,filteredError:0,initialized:false});
-export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:number;sink:number;target:number;pitch:number;rate:number;g:number;ias:number;reference:number;power:number;command:number}){
- if(!Object.values(t).every(Number.isFinite)||t.dt<0||t.dt>.2||t.start<=0||t.height<0||t.ias<0||t.reference<=0||t.power<0||t.power>1||Math.abs(t.command)>1)throw Error('Invalid measured simulator flare feedback');
+export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:number;sink:number;target:number;pitch:number;rate:number;g:number;ias:number;reference:number;power:number;command:number;normalLanding?:boolean}){
+ if(![t.dt,t.height,t.start,t.sink,t.target,t.pitch,t.rate,t.g,t.ias,t.reference,t.power,t.command].every(Number.isFinite)||t.dt<0||t.dt>.2||t.start<=0||t.height<0||t.ias<0||t.reference<=0||t.power<0||t.power>1||Math.abs(t.command)>1)throw Error('Invalid measured simulator flare feedback');
  const c=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
  // Duplicate/zero-duration observations must not initialize or replace the derivative baseline.
  if(t.dt===0)return {pitch:s.initialized?s.pitch:t.pitch,command:s.initialized?s.command:t.command,power:c(s.initialized?s.power:t.power,0,.55),accel:s.accel,sinkBias:s.sinkBias};
@@ -405,7 +405,10 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
  // waiting until the sink error is large at only a few feet AGL. Preserve
  // the existing cap and do not retain entry power during a float/overspeed.
  const retention=t.height<=14&&t.ias<t.reference&&s.iasRate<-.25&&err>-.4&&t.sink<-.5?c(s.entryPower*c(.55+.10*speedDeficit,.55,1),0,.28):0;
- const pGoal=Math.max(nominal,support,retention);
+ // Retain modest extra energy when the latest near-ground observations
+ // show developing sink and IAS below reference, not during a float.
+ const lateSupport=t.normalLanding&&t.height<=12&&t.sink<-.75&&err>.15&&t.ias<t.reference?c(retention+.025*Math.max(0,err)+.012*speedDeficit,0,.32):0;
+ const pGoal=Math.max(nominal,support,retention,lateSupport);
  s.power=c(pGoal,s.power-.12*dt,s.power+.35*dt);
  return {pitch:s.pitch,command:s.command,power:c(s.power,0,.55),accel:s.accel,sinkBias:s.sinkBias};
 }
@@ -453,4 +456,10 @@ export function normalContactPitch(target:number,actual:number,rate:number,entry
  if(nose||recovering)return c(.22*(c(target,-.25,.35)-actual)-.31*rate,-.25,.65);
  const hold=c(entry,0,.9)*Math.max(0,1-elapsed/5);
  return c(hold+.16*(target-actual)-.32*rate,-.30,.95);
+}
+
+export function normalDerotationTarget(contactPitch:number,elapsed:number,nose:boolean){
+ if(![contactPitch,elapsed].every(Number.isFinite))throw Error('Invalid normal contact attitude');
+ const x=Math.max(0,Math.min(1,(elapsed-.60)/4.0));
+ return nose?0:Math.max(0,Math.min(8,contactPitch))*(1-x*x*(3-2*x));
 }

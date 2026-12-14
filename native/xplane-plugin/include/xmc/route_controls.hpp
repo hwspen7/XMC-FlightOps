@@ -212,7 +212,7 @@ class RouteControls {
         const bool eligible=finite && !handoff_active_ && !ground && (clean||approach) &&
             std::abs(s[3])<1.2 && std::abs(s[4])<12 && std::abs(s[5])<12 &&
             p.spoiler==0 && std::abs(p.roll)<0.20 && p.throttle>0.1 && p.throttle<0.95;
-        if(const auto next=trim_.step(s[0],owns,eligible,XPLMGetDataf(trim_ref_.ref),p.pitch)){
+        if(const auto next=trim_.step(s[0],owns,eligible,XPLMGetDataf(trim_ref_.ref),p.pitch,approach)){
             XPLMSetDataf(trim_ref_.ref,float(*next));
             trim_.acknowledge(*next,XPLMGetDataf(trim_ref_.ref));
         }
