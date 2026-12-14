@@ -296,10 +296,9 @@ export function normalRecoveryChoice(t:FlightTelemetry,p:RouteProgress,departure
  if(!v||v.massSource!=='measured'||v.fuelKg==null||v.fuelFlowKgS==null||![v.fuelKg,v.fuelFlowKgS,wind,from].every(x=>typeof x==='number'&&Number.isFinite(x))||v.fuelKg<0||v.fuelFlowKgS<0||wind!<0)return [];
  const flow=Math.max(2,v.fuelFlowKgS);
  const available=runways.filter(r=>r.name!==arrival.name&&!visited.has(r.name));
- const ranked=chooseRecovery(t,p,departure.name,arrival.name,false,available).filter(c=>v.fuelKg!>=flow*(1800+c.summary.distanceKm*1000/90+180));
  const airport=arrival.name.split(' ')[0];
  const tier=(r:RouteRunway)=>r.name.split(' ')[0]===airport?0:r.name===preferred?1:2;
- return ranked.sort((a,b)=>tier(a.runway)-tier(b.runway)||a.summary.score-b.summary.score);
+ return [0,1,2].flatMap(k=>chooseRecovery(t,p,departure.name,arrival.name,false,available.filter(r=>tier(r)===k)).filter(c=>v.fuelKg!>=flow*(1800+c.summary.distanceKm*1000/90+180))).slice(0,10);
 }
 export class NormalRecoveryMonitor{
  private handled=0;

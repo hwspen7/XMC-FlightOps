@@ -114,6 +114,7 @@ export class FlightAudit {
       if(Number.isFinite(t.routeLandingBrightness)){v.brightnessSamples++;v.maxLandingBrightness=Math.max(v.maxLandingBrightness,t.routeLandingBrightness!);}
       if(t.routeTillerOwned===1)v.tillerOwnedSamples++;if(t.routeTillerConflict===1)v.tillerConflictSamples++;
       if(Number.isFinite(t.routeTillerDemand))v.maxTillerDemandDeg=Math.max(v.maxTillerDemandDeg,Math.abs(t.routeTillerDemand!));
+      if(Number.isFinite(t.routeTillerActual)){v.actualTillerSamples=(v.actualTillerSamples??0)+1;v.maxActualTillerDeg=Math.max(v.maxActualTillerDeg??0,Math.abs(t.routeTillerActual!));}
     }
     this.controlReadback.observe(t);
     quality.controlReadback=this.controlReadback.report;

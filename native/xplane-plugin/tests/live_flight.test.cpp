@@ -537,12 +537,15 @@ int main(int argc,char** argv){
         auto& wheels=system_arrays[&values["sim/flightmodel2/gear/on_ground"]];const auto saved=wheels;wheels[0]=wheels[1]=wheels[2]=1;
         moving.accept(h,false,108950,now+8950ms);moving.tick(now+8950ms);assert(moving.active());
         auto cmd=*parse("LRELEASE|108950");
+        assert(cockpit_arrays[&values["sim/cockpit2/switches/landing_lights_switch"]][0]==1.f);
+        assert(values["sim/operation/override/override_wheel_steer"]==1);
         position("groundspeed")=6;moving.accept(cmd,false,108950,now+8950ms);assert(moving.active());
         values["sim/cockpit2/controls/left_brake_ratio"]=values["sim/cockpit2/controls/right_brake_ratio"]=0;
         position("groundspeed")=9;moving.accept(cmd,false,108950,now+8950ms);assert(moving.active());
         position("groundspeed")=6;wheels[0]=0;moving.accept(cmd,false,108950,now+8950ms);assert(moving.active());
         wheels[0]=1;moving.accept(cmd,false,108950,now+8950ms);assert(!moving.active()&&!paused);
         assert(!values["sim/operation/override/override_toe_brakes"]&&!values["sim/operation/override/override_joystick_pitch"]);
+        assert(!values["sim/operation/override/override_wheel_steer"]);
         position("groundspeed")=0;wheels=saved;
     }
     // Protocol 5: the verified feedback path updates real MCP selectors and

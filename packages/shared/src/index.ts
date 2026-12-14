@@ -28,7 +28,7 @@ export type IndexedSignal = `${EngineSignal | WheelSignal}${number}`;
 export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | null>> {
   routeCockpitAxisMask?:number|null;routeLinkedYokeRoll?:number|null;routeLinkedYokePitch?:number|null;
   routeLandingSwitchCount?:number|null;routeLandingSwitchMatched?:number|null;routeLandingBrightness?:number|null;routeNavBrightness?:number|null;routeTaxiBrightness?:number|null;
-  routeTillerOwned?:number|null;routeTillerConflict?:number|null;routeTillerDemand?:number|null;
+  routeTillerOwned?:number|null;routeTillerConflict?:number|null;routeTillerDemand?:number|null;routeTillerActual?:number|null;
   generatorNominalV?: number | null;
   maxCabinDifferentialPa?: number | null;
   windLayerM?: number | null;
@@ -716,7 +716,7 @@ export interface GroundMotionSample {
 }
 export interface GroundMotionEvidence {revision:'ld-r46-50-1'|'ground-motion-2';samples:GroundMotionSample[];overflow:boolean;}
 export interface FlightQuality {
- cockpitIntegration?:{samples:number;axisMask:number|null;linkedYokeSamples:number;maxLinkedYokeRoll:number;maxLinkedYokePitch:number;landingArraySamples:number;landingArrayMatchedSamples:number;brightnessSamples:number;maxLandingBrightness:number;tillerOwnedSamples:number;tillerConflictSamples:number;maxTillerDemandDeg:number};
+ cockpitIntegration?:{samples:number;axisMask:number|null;linkedYokeSamples:number;maxLinkedYokeRoll:number;maxLinkedYokePitch:number;landingArraySamples:number;landingArrayMatchedSamples:number;brightnessSamples:number;maxLandingBrightness:number;tillerOwnedSamples:number;tillerConflictSamples:number;maxTillerDemandDeg:number;actualTillerSamples?:number;maxActualTillerDeg?:number};
  healthContinuity?:HealthContinuityEvidence;
  fuelMission?:FuelMissionEvidence;
  sensorIntegrity?:SensorIntegrityEvidence;
@@ -785,7 +785,7 @@ export interface FlightEvidence {
   ground:boolean;
   parking:boolean;
   originalArrival?:string;
-  normalRecovery?:{revision:'normal-recovery-1';attempts:number;decisions:{attempt:number;at:number;action:'Retry'|'Runway change'|'Divert';reason:string;from:string;selected:string;candidates:RecoveryDecision['candidates']}[];fmsOriginalOnly:boolean};
+  normalRecovery?:{revision:'normal-recovery-1';attempts:number;decisions:{attempt:number;at:number;action:'Retry'|'Runway change'|'Divert';reason:string;from:string;selected:string;candidates:import('./incidents').RecoveryDecision['candidates']}[];fmsOriginalOnly:boolean};
   surfaceMode?: 'runway-to-runway' | 'runway-to-gate' | 'gate-to-runway' | 'gate-to-gate' | 'runway-to-exit' | 'runway-to-pilot';
   manualHandover?:{runway:RouteRunway;position?:SurfacePoint;speedKt?:number;handoverRequested?:boolean;handoverAttempts?:number;handoverLastIssuedMs?:number;handoverDispatchErrors?:number;terminalPosition?:SurfacePoint};
   runwayExit?:{guidanceRevision?:'exit-profile-1';runways:RouteRunway[];position?:SurfacePoint;path?:SurfacePoint[];exit?:string;handoverRequested?:boolean;handoverAttempts?:number;handoverLastIssuedMs?:number;handoverDispatchErrors?:number;terminalPosition?:SurfacePoint};

@@ -128,7 +128,7 @@ class RouteControls {
     }
     void update_steering(bool ground,float speed,double yaw,double clock){
         int slot=-1;
-        if(steer_owned_&&XPLMGetDatai(steer_override_.ref)!=1){steer_owned_=false;steer_conflict_=true;steer_slot_=-1;return;}
+        if(steer_owned_&&XPLMGetDatai(steer_override_.ref)!=1){steer_owned_=false;steer_conflict_=true;steer_slot_=-1;steer_demand_=0;return;}
         const bool eligible=!steer_conflict_&&steer_override_.ref&&steer_cmd_&&steer_actual_&&ownsAll()&&!flight_.coupled()&&ground&&std::isfinite(speed)&&speed>=0&&speed<8&&std::isfinite(clock)&&main_contact(true,&slot);
         if(!eligible){release_steering(true);return;}
         if(!steer_owned_){
@@ -298,9 +298,10 @@ public:
         for (auto& c:overrides_) if (!c.resolve()) ready_=false;
         // Use the canonical writable pilot-side cockpit inputs when available,
         // otherwise retain the older joystick register. Never write both.
+        const char* legacy[]={"sim/joystick/yoke_roll_ratio","sim/joystick/yoke_pitch_ratio","sim/joystick/yoke_heading_ratio"};
         const char* axes[]={"sim/cockpit2/controls/yoke_roll_ratio","sim/cockpit2/controls/yoke_pitch_ratio","sim/cockpit2/controls/yoke_heading_ratio"};
         cockpit_axis_mask_=0;
-        for(unsigned i=0;i<3;i++){Input candidate{axes[i]};if(candidate.resolve()){inputs_[i]=candidate;cockpit_axis_mask_|=1u<<i;}}
+        for(unsigned i=0;i<3;i++){inputs_[i]=Input{legacy[i]};Input candidate{axes[i]};if(candidate.resolve()){inputs_[i]=candidate;cockpit_axis_mask_|=1u<<i;}}
         for (auto& c:inputs_) if (!c.resolve()) ready_=false;
         const auto array_ref=[](const char* name,bool writable){auto r=XPLMFindDataRef(name);return r&&(XPLMGetDataRefTypes(r)&xplmType_FloatArray)&&(!writable||XPLMCanWriteDataRef(r))?r:nullptr;};
         landing_switch_=array_ref("sim/cockpit2/switches/landing_lights_switch",true);
@@ -340,6 +341,8 @@ public:
     std::string telemetry(bool active) const {
         float v[2]{};const bool seen=deployment(v);
         const float handle=reverse_.ref?XPLMGetDataf(reverse_.ref):NAN;
+        float steer_actual=NAN;int nose=-1;
+        if(steer_actual_&&main_contact(true,&nose))if(XPLMGetDatavf(steer_actual_,&steer_actual,nose,1)!=1)steer_actual=NAN;
         return flight_.telemetry(active,autothrottle_ && XPLMGetDatai(autothrottle_))+
           systems_.telemetry(active)+
           "|routeTrimReady="+std::to_string(trim_ready_?1:0)+
@@ -350,6 +353,7 @@ public:
           "|routeLandingSwitchCount="+std::to_string(landing_switch_count_)+"|routeLandingSwitchMatched="+std::to_string(active?landing_switch_match_:0)+
           brightness("routeLandingBrightness",landing_brightness_)+brightness("routeNavBrightness",nav_brightness_)+brightness("routeTaxiBrightness",taxi_brightness_)+
           "|routeTillerOwned="+std::to_string(steer_owned_?1:0)+"|routeTillerConflict="+std::to_string(steer_conflict_?1:0)+"|routeTillerDemand="+std::to_string(steer_demand_)+
+          (std::isfinite(steer_actual)&&std::abs(steer_actual)<=90?"|routeTillerActual="+std::to_string(steer_actual):"")+
           "|routeControlFault="+std::to_string(apply_fault_)+
           "|routeOwnershipFault="+std::to_string(ownership_fault_)+
           "|routeControlExpected="+std::to_string(active?requested_:0)+
