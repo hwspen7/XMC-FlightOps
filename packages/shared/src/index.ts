@@ -316,6 +316,7 @@ export interface NativeLinkDiagnostics {
 }
 export interface PhysicsFeedbackDiagnostics {
   discardedReorderedFrames?:number;
+  isolatedContactFrames?:number;
   dispatchFailure?:{message:string;stage:string|null;initialize:boolean;inputs:PilotInputs;ops:{engage:boolean;park:boolean;tow:number;moment:number}|null};
   peakHeartbeatAgeMs: number;
   peakAckAgeMs: number;

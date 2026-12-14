@@ -1510,3 +1510,13 @@ it('discards only bounded older simulator datagrams without forgiving identity o
  for(const patch of [{nativeSampleSequence:20},{nativeSampleTimeUs:1000001},{nativeSampleTimeUs:800000},{nativePathIssuedMs:981},{nativePathIssuedMs:1001},{routeFault:1},{routeChecks:17},{routeDirector:1},{routeHold:1}])expect(discardReorderedFrame({...t,...patch},x)).toBe(false);
  for(const patch of [{now:1230},{age:151},{activeReverse:true},{lastSource:null}])expect(discardReorderedFrame(t,{...x,...patch})).toBe(false);
 });
+
+import {deferContactDisagreement} from './feedback';
+it('isolates contradictory contact bits only with verified near-ground geometry and inactive deceleration',()=>{
+ const t={...telemetry(),onGround:0,aglFeet:2,pitchDegrees:4,rollDegrees:0,routeActive:1,routeCapability:2,routeFault:0,routeHold:0,routeChecks:9,routeDirector:0,autopilotServosOn:0,autothrottleOn:0,routeReverseStowed:1,routeReverseDemand:0,routeReverseLeft:0,routeReverseRight:0,routeReverseHandle:0,leftBrakeRatio:0,rightBrakeRatio:0,speedbrakeRatio:0};
+ for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.4:i<3?.6:0,['wheelX'+i]:i===1?-3:i===2?3:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:1,['wheelGround'+i]:i===1?1:0});
+ const x={stage:'Flare',now:1100,lastFeedback:1050,age:20,activeReverse:false,brakeRequest:0,spoilerRequest:0};
+ expect(deferContactDisagreement(t,x)).toBe(true);
+ for(const patch of [{onGround:1},{wheelGround1:0},{wheelGround2:null},{wheelGround0:1},{aglFeet:50},{routeChecks:17},{routeReverseStowed:0},{leftBrakeRatio:.5},{routeFault:1}])expect(deferContactDisagreement({...t,...patch},x)).toBe(false);
+ for(const patch of [{stage:'Cruise'},{now:1230},{activeReverse:true},{brakeRequest:.5},{spoilerRequest:1}])expect(deferContactDisagreement(t,{...x,...patch})).toBe(false);
+});

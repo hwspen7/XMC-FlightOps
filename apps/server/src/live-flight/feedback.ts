@@ -1,4 +1,5 @@
 import type { FlightTelemetry } from '@xplane/shared';
+import {landingContactObservation} from './gear-evidence';
 
 export function feedbackIssue(t: FlightTelemetry, now: number, age: number | null | undefined, sent: ReadonlyMap<number, unknown>, lastStamp: number): string {
     if (t.routeActive !== 1) return 'Native physics state not active';
@@ -120,4 +121,18 @@ export function discardReorderedFrame(t:FlightTelemetry,x:{now:number;age:number
  if(age==null||!Number.isFinite(age)||age<0||age>150||!Number.isFinite(now)||!Number.isFinite(lastFeedback)||lastFeedback<=0||now<lastFeedback||now-lastFeedback>=180)return false;
  if(!Number.isSafeInteger(lastSequence)||lastSource===null||!Number.isSafeInteger(lastSource)||!Number.isSafeInteger(lastApplied)||seq==null||source==null||ack==null||!Number.isSafeInteger(seq)||!Number.isSafeInteger(source)||!Number.isSafeInteger(ack))return false;
  return seq>=0&&seq<lastSequence&&source>=0&&source<lastSource&&lastSource-source<=150000&&ack>=0&&ack<=lastApplied&&ack<=now&&now-ack<=450&&sent.has(ack);
+}
+
+/** A short observe-only interval for contradictory contact bits with verified
+ * geometry. Never refresh the native watchdog or infer a contact state. */
+export function deferContactDisagreement(t:FlightTelemetry,x:{stage:string|undefined;now:number;lastFeedback:number;age:number|null|undefined;activeReverse:boolean;brakeRequest:number;spoilerRequest:number}){
+ const {stage,now,lastFeedback,age,activeReverse,brakeRequest,spoilerRequest}=x;
+ const within=(v:number|null|undefined,lo:number,hi:number)=>typeof v==='number'&&Number.isFinite(v)&&v>=lo&&v<=hi;
+ if(!['Flare','Rollout','Landing bounce','Go-around'].includes(stage??''))return false;
+ if(activeReverse||!within(now-lastFeedback,0,179)||!within(lastFeedback,1,Number.MAX_SAFE_INTEGER)||!within(age,0,150))return false;
+ if(t.routeActive!==1||!t.routeCapability||t.routeFault!==0||t.routeHold!==0||t.routeDirector===1||t.routeDirector===2||((t.routeChecks??0)&25)!==9||t.autopilotServosOn!==0||t.autothrottleOn!==0)return false;
+ if(!within(t.aglFeet,0,20)||!within(t.pitchDegrees,-2,10)||!within(t.rollDegrees,-8,8)||!within(brakeRequest,0,.12)||!within(spoilerRequest,0,.2)||!within(t.leftBrakeRatio,0,.12)||!within(t.rightBrakeRatio,0,.12)||!within(t.speedbrakeRatio,0,.2))return false;
+ if(t.routeReverseStowed!==1||t.routeReverseDemand!==0||!within(t.routeReverseLeft,0,.02)||!within(t.routeReverseRight,0,.02)||!within(t.routeReverseHandle,-.025,.025))return false;
+ const observation=landingContactObservation(t);
+ return observation.status==='contradictory'&&!!observation.wheels&&!observation.wheels.nose;
 }

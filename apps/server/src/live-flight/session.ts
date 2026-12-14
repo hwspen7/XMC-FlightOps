@@ -10,7 +10,7 @@ import {IncidentRun} from './incidents';
 import { FlightAudit, stopped, pauseAndReleaseObserved, reverseStowObserved, handoverRetryAllowed, terminalMotionObserved, saveEvidence, saveInterruptedEvidence } from './evidence';
 import { landingCompletionMessage } from './landing-qualification';
 import { captureLandingTerminal, qualifyLandingReport } from './landing-rollout-evidence';
-import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, controllerClockStep, nativeFrameIdentityIssue, reverseFrameIssue, stationaryLease, discardReorderedFrame } from './feedback';
+import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, controllerClockStep, nativeFrameIdentityIssue, reverseFrameIssue, stationaryLease, discardReorderedFrame, deferContactDisagreement } from './feedback';
 import { playerProfile, type FlightEvidence } from '@xplane/shared';
 import { onlineSearch, onlineTrack, type ProviderResult } from './flight-provider';
 import { RoutePilot, onRunway, initialInputs, measured, FlightRoute } from './route';
@@ -612,10 +612,12 @@ export class LiveSession {
         if (run.lastFeedback) diag.maxFeedbackGapMs = Math.max(diag.maxFeedbackGapMs, now - run.lastFeedback);
         const reversePhase=pilot.progress?.rolloutControl?.reversePhase;
         const activeReverse=(command.inputs.reverse??0)>0||(sim.telemetry.routeReverseDemand??0)>0||reversePhase==='deploying'||reversePhase==='deployed'||reversePhase==='stowing'||sim.telemetry.routeReverseState===4;
-        const problem = (issued != null && issued < run.lastApplied ? 'Regressed command acknowledgement' :
+        const rawProblem = (issued != null && issued < run.lastApplied ? 'Regressed command acknowledgement' :
           feedbackIssue(sim.telemetry, now, age, run.sent, run.lastStamp))||
           nativeFrameIdentityIssue(sim.telemetry,run.lastStamp,run.lastNativeSource,stationary&&!!run.recoverySince)||
           (activeReverse?reverseFrameIssue(sim.telemetry,run.lastStamp,run.lastNativeSource,issued==null?undefined:run.sentReverse.get(issued)):'');
+        const contactPending=!rawProblem&&pilot.manualHandover&&(sim.telemetry.nativeSampleSequence??-1)>run.lastStamp&&deferContactDisagreement(sim.telemetry,{stage:pilot.progress?.stage,now,lastFeedback:run.lastFeedback,age,activeReverse,brakeRequest:command.inputs.brakes,spoilerRequest:command.inputs.spoiler});
+        const problem=rawProblem||(contactPending?'Near-ground contact observations disagree':'');
         if (!run.lastFeedback && !run.feedbackStarted) run.feedbackStarted = now;
         if (run.recoveryDeadline && now >= run.recoveryDeadline)
           return this.stop('Physics feedback lost: recovery deadline expired' + (problem ? ' (' + problem + ')' : ' before fresh feedback') + '.');
@@ -628,10 +630,11 @@ export class LiveSession {
           diag.degradedTicks++;
 
           const discarded=!initial&&pilot.manualHandover&&discardReorderedFrame(sim.telemetry,{now,age,lastFeedback:run.lastFeedback,lastSequence:run.lastStamp,lastSource:run.lastNativeSource,lastApplied:run.lastApplied,sent:run.sent,activeReverse});
-          const mode = discarded?'observe-only':recoveryMode(sim.telemetry, age, now - (initial ? run.feedbackStarted : run.recoverySince), initial ? 0 : now - run.lastFeedback, problem, initial, safeCommand);
+          const mode = discarded||contactPending?'observe-only':recoveryMode(sim.telemetry, age, now - (initial ? run.feedbackStarted : run.recoverySince), initial ? 0 : now - run.lastFeedback, problem, initial, safeCommand);
           if (mode === 'stop') return this.stop('Physics feedback lost: ' + problem + '.');
-          const deadline = initial ? run.feedbackStarted + 2500 : run.lastFeedback + (discarded?180:mode === 'brake-hold' ? 1800 : 450);
+          const deadline = initial ? run.feedbackStarted + 2500 : run.lastFeedback + (discarded||contactPending?180:mode === 'brake-hold' ? 1800 : 450);
           if(discarded)diag.discardedReorderedFrames=(diag.discardedReorderedFrames??0)+1;
+          if(contactPending&&run.lastIsolatedContactSequence!==sim.telemetry.nativeSampleSequence){run.lastIsolatedContactSequence=sim.telemetry.nativeSampleSequence??-1;diag.isolatedContactFrames=(diag.isolatedContactFrames??0)+1;}
           run.recoveryDeadline = run.recoveryDeadline ? Math.min(run.recoveryDeadline, deadline) : deadline;
           run.warning = 'Physics feedback recovering (' + mode + '): ' + problem + '.';
           // In motion, no stale command can refresh the independent native watchdog.
@@ -785,6 +788,7 @@ function newRun(owner: object, selected: LiveAircraft, sim: SimulatorStatus) {
     endTime: 0,
     lastStamp: -1,
     lastNativeSource:null as number|null,
+    lastIsolatedContactSequence:-1,
     sentReverse:new Map<number,{reverse:number;attempt:number}>(),
     lastFeedback: 0,
     lastSimTime: null as number | null,

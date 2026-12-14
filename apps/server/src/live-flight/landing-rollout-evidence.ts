@@ -65,6 +65,7 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  const fail=(s:string)=>failures.add(s),miss=(s:string)=>missing.add(s);
  const result=():LandingQualification=>({status:failures.size?'fail':missing.size?'unverified':'pass',failures:[...failures],missing:[...missing],scope});
  if(r.completed!==true)miss('Flight did not complete');
+ if((r.feedbackDiagnostics?.isolatedContactFrames??0)>0)miss('Near-ground contact disagreement isolated; continuous contact evidence incomplete');
  if(r.stopConfirmed!==true)miss('Native stop/release acknowledgement unavailable');
  const transition=r.flightQuality?.landingTransitionEvidence;
  if(transition){
