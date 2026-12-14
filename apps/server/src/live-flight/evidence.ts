@@ -51,7 +51,7 @@ export class FlightAudit {
       ground: !!pilot.surface,
       surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
       parking: false,
-      flightQuality: {phases:{},warnings:[],controllerEvidenceVersion:'adaptive-7-nonlinear-1',landingControlRevision:'flare-response-3'},
+      flightQuality: {phases:{},warnings:[],controllerEvidenceVersion:'adaptive-7-nonlinear-1',landingControlRevision:'flare-response-3',ftcRevision:'observed-ftc-1'},
       fmsExpected: pilot.fms.length,
       verified: false,
       nativeRequested: pilot.flight.managed,
@@ -112,7 +112,7 @@ export class FlightAudit {
     }
     if(clock!=null&&Number.isFinite(clock)&&p.controlAuthority){
       const value=p.controlAuthority,m=quality.controlAuthority??={latest:value,samples:0,events:[]};
-      for(const axis of ['pitch','roll','yaw'] as const)if((!m.samples||m.latest.axes[axis].status!==value.axes[axis].status)&&m.events.length<300)m.events.push({clock,axis,status:value.axes[axis].status,ratio:value.axes[axis].ratio});
+      for(const axis of ['pitch','roll','yaw'] as const)if((!m.samples||m.latest.axes[axis].status!==value.axes[axis].status||m.latest.axes[axis].confidence!==value.axes[axis].confidence)&&m.events.length<300){const a=value.axes[axis];m.events.push({clock,axis,status:a.status,ratio:a.ratio,confidence:a.confidence,surfaceRatio:a.surfaceRatio,angularRatio:a.angularRatio,baselineSamples:a.baselineSamples,samples:a.samples});}
       m.latest=value;m.samples++;
     }
     if(clock!=null&&Number.isFinite(clock)&&p.airData){
@@ -120,6 +120,10 @@ export class FlightAudit {
       if(m.samples===0||m.latest.state!==a.state||m.latest.isolated.join('|')!==a.isolated.join('|')){
         if(m.events.length<200)m.events.push({clock,state:a.state,isolated:[...a.isolated]});
       }
+      const s=quality.sensorIntegrity??={samples:0,airborneSamples:0,armedSamples:0,events:[]};
+      const event={clock,ias:a.state,isolated:[...a.isolated],confirmed:[...(a.confirmed??[])],commonMode:a.commonMode===true,altitude:a.altitude?.state??'unavailable',altitudeConfirmed:[...(a.altitude?.confirmed??[])],altitudeIsolated:[...(a.altitude?.isolated??[])],attitude:a.attitude?.state??'unavailable'};
+      const last=s.events.at(-1);if(s.events.length<400&&(!last||JSON.stringify({...last,clock:0})!==JSON.stringify({...event,clock:0})))s.events.push(event);
+      s.samples++;if(air)s.airborneSamples++;if(a.armed&&air)s.armedSamples++;
       m.samples++;if(a.armed)m.armedSamples++;if(a.state==='isolated')m.isolatedSamples++;if(a.state==='ambiguous')m.ambiguousSamples++;m.latest=a;
     }
     if(clock!=null&&Number.isFinite(clock)&&p.aircraftHealth){

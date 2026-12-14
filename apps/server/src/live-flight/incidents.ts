@@ -88,6 +88,7 @@ export class IncidentRun {
       throw Error('Incident clock reset.');
     this.confirmed = applied;
     if (p.stage === 'Takeoff roll') this.start ??= clock;
+    if(this.start!==undefined)r.startClock=this.start;
     // Keep large historical attachments and the evidence trace off live telemetry.
     p.incident = { ...r, reference: undefined, trace: [] };
     if (this.start == null) return;

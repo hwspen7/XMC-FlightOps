@@ -601,9 +601,14 @@ export interface FaultControlState {
 export interface FaultControlEvidence {
  latest:FaultControlState; samples:number; modeSeconds:Record<string,number>; events:{clock:number;mode:FaultControlState['mode'];reasons:string[]}[];
 }
+export interface SensorIntegrityEvidence {
+ samples:number; airborneSamples:number; armedSamples:number; events:{clock:number;ias:AirDataState['state'];isolated:string[];confirmed:string[];commonMode:boolean;altitude:InstrumentConsensus['state'];altitudeConfirmed:string[];altitudeIsolated:string[];attitude:'consistent'|'ambiguous'|'unavailable'}[];
+}
 export interface FlightQuality {
+ sensorIntegrity?:SensorIntegrityEvidence;
+ ftcRevision?:'observed-ftc-1';
  faultControl?:FaultControlEvidence;
- controlAuthority?:{latest:ControlAuthority;samples:number;events:{clock:number;axis:AuthorityAxis;status:AxisAuthority['status'];ratio:number|null}[]};
+ controlAuthority?:{latest:ControlAuthority;samples:number;events:{clock:number;axis:AuthorityAxis;status:AxisAuthority['status'];ratio:number|null;confidence?:AxisAuthority['confidence'];surfaceRatio?:number|null;angularRatio?:number|null;baselineSamples?:number;samples?:number}[]};
  subsystemManagement?:SubsystemEvidence;
  weatherQuality?:WeatherQuality;
  runwayPerformance?:RunwayEvidence;

@@ -143,6 +143,7 @@ export interface RecoveryDecision {
   track?: { lat: number; lon: number }[];
 }
 export interface IncidentReport {
+  startClock?:number;
   automaticDiversion?: boolean;
   decisions?: RecoveryDecision[];
   checklist?: { name: string; status: 'verified' | 'pending' | 'warning' | 'unavailable'; detail: string }[];

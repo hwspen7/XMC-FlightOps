@@ -82,7 +82,7 @@ export class AuthorityIdentifier{
    let b=this.bins.get(key);
    if(!b){if(this.bins.size>=192)continue;b={rows:[],state:unknown(s.regime,'Insufficient local excitation'),lastFit:-Infinity,degraded:0,recovery:0};this.bins.set(key,b);}
    const accel=(s.rates[i]-p.rates[i])/dt;
-   if(Math.abs(accel)>120){b.rows=[];b.degraded=b.recovery=0;continue;}
+   if(Math.abs(accel)>120){b.rows=[];b.degraded=b.recovery=0;const old=this.latched.get(axis);if(old)this.latched.set(axis,{...old,confidence:'unverified',reason:'Angular transient outside local fit envelope'});continue;}
    b.rows.push({u:(s.u[i]+p.u[i])/2,surface:s.surfaces[i].map((v,j)=>(v+p.surfaces[i][j])/2),rate:(s.rates[i]+p.rates[i])/2,angle:(s.angles[i]+p.angles[i])/2,accel});
    if(b.rows.length>300)b.rows.shift();
    if(b.rows.length>=180&&s.clock-b.lastFit>=3){
@@ -116,6 +116,7 @@ export class AuthorityIdentifier{
   return this.current;
  }
  private unavailable(reason:string):ControlAuthority{
+  for(const [axis,a] of this.latched)this.latched.set(axis,{...a,confidence:'unverified',reason});
   // Preserve confirmed reduced/lost states across missing data; mark the
   // measurement unavailable rather than clearing a confirmed degradation.
   this.current={axes:Object.fromEntries(axes.map(axis=>{const a=this.latched.get(axis)??this.current.axes[axis];return [axis,a.status==='lost'||a.status==='reduced'?{...a,confidence:'unverified',reason}:unknown(null,reason)];})) as ControlAuthority['axes'],acceptedSamples:this.accepted,rejectedSamples:this.rejected,gaps:this.gaps};return this.current;

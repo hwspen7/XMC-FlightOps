@@ -28,7 +28,7 @@ export class FaultController{
   const mode:FaultControlState['mode']=systemLimited||reduced.length?'limited-control':sensorLimited?'sensor-degraded':'normal';
   if(mode==='normal'&&prev.mode!=='normal'){
    const clear=air.state==='consistent'&&(!air.confirmed||!air.confirmed.length)&&health.flags.length===0&&
-     axes.every(k=>authority.axes[k].status!=='lost'&&authority.axes[k].status!=='reduced');
+     axes.every(k=>authority.axes[k].status!=='lost'&&authority.axes[k].status!=='reduced')&&air.altitude?.confirmed.length!==1&&air.altitude?.confirmed.length!==2&&air.altitude?.confirmed.length!==3;
    this.clearSeconds=clear?this.clearSeconds+step:0;
    if(this.clearSeconds<5){
     this.modeSeconds[prev.mode]=(this.modeSeconds[prev.mode]??0)+step;
