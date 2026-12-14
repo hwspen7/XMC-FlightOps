@@ -1091,7 +1091,7 @@ it('LD-06–11 drives the actual RoutePilot and encoder from independent wheel a
   flapDeployRatio:.875,throttleRatio:0,routeReverseReady:1,routeReverseState:0,routeReverseStowed:1,
   routeReverseLeft:0,routeReverseRight:0,routeControlMatched:32767,leftBrakeRatio:1,rightBrakeRatio:1,speedbrakeRatio:1};
  for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:0,['wheelDeploy'+i]:0,['wheelX'+i]:0,['wheelGround'+i]:0});
- for(const [i,x] of [[0,0],[1,-3],[2,3]])Object.assign(t,{['wheelRadius'+i]:.6,['wheelDeploy'+i]:1,['wheelX'+i]:x,['wheelGround'+i]:1});
+ for(const [i,x] of [[0,0],[1,-3],[2,3]])Object.assign(t,{['wheelRadius'+i]:i===0?.347472:.56388,['wheelDeploy'+i]:1,['wheelX'+i]:0,['wheelAttachX'+i]:x,['wheelGround'+i]:1});
  for(let i=0;i<15;i++)pilot.update(t,.1);
  expect(pilot.progress?.stage).toBe('Rollout');expect(pilot.inputs.reverse).toBeGreaterThan(0);
  expect(encodeRoute('A_ValidPrivateToken123',100,100,{start:plan.departure,initialize:false,inputs:pilot.inputs}).toString()).toContain('|REV|');

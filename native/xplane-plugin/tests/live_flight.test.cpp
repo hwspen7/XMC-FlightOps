@@ -23,7 +23,7 @@ bool writable=true;
 bool ignore_pitch_write=false;
 bool ignore_reverse_write=false;
 std::array<float,2> reverse_doors{};
-std::array<float,10> wheel_radii{.4f,.6f,.6f},wheel_lateral{0,-3,3},wheel_deploy{1,1,1};
+std::array<float,10> wheel_radii{.4f,.6f,.6f},wheel_lateral{0,-3,3},wheel_attach{0,-3,3},wheel_deploy{1,1,1};
 bool ignore_system_write=false;
 std::map<void*,std::array<int,16>> system_arrays;
 double& position(std::string name) {return values["sim/flightmodel/position/"+name];}
@@ -65,7 +65,8 @@ int XPLMGetDatavf(XPLMDataRef r,float* dst,int,int n){
     if(r==&values["sim/flightmodel2/engines/thrust_reverser_deploy_ratio"]&&dst&&n==2){std::copy_n(reverse_doors.begin(),n,dst);return n;}
     if(dst&&n==10){
         if(r==&values["sim/flightmodel2/gear/tire_radius_mtrs"]){std::copy_n(wheel_radii.begin(),n,dst);return n;}
-        if(r==&values["sim/aircraft/parts/acf_gear_latE"]){std::copy_n(wheel_lateral.begin(),n,dst);return n;}
+        if(r==&values["sim/flightmodel/parts/tire_x_no_deflection"]){std::copy_n(wheel_lateral.begin(),n,dst);return n;}
+        if(r==&values["sim/aircraft/parts/acf_gear_xnodef"]){std::copy_n(wheel_attach.begin(),n,dst);return n;}
         if(r==&values["sim/flightmodel2/gear/deploy_ratio"]){std::copy_n(wheel_deploy.begin(),n,dst);return n;}
     }
     if (!dst) return 3;
@@ -83,7 +84,7 @@ int XPLMGetDataRefTypes(XPLMDataRef ref) {
     for(auto& [key,v]:values) if(ref==&v && key.starts_with("sim/operation/failures/")) return xplmType_Int;
     if(ref==&values["sim/time/sim_speed"]||ref==&values["sim/time/ground_speed"]||ref==&values["sim/time/zulu_date_days"]||ref==&values["sim/time/use_system_time"])return xplmType_Int;
     if(ref==&values["sim/cockpit2/controls/gear_handle_down"]||ref==&values["sim/cockpit2/switches/beacon_on"])return xplmType_Int;
-    if(ref==&values["sim/flightmodel2/engines/thrust_reverser_deploy_ratio"]||ref==&values["sim/flightmodel2/gear/tire_radius_mtrs"]||ref==&values["sim/aircraft/parts/acf_gear_latE"]||ref==&values["sim/flightmodel2/gear/deploy_ratio"])return xplmType_FloatArray;
+    if(ref==&values["sim/flightmodel2/engines/thrust_reverser_deploy_ratio"]||ref==&values["sim/flightmodel2/gear/tire_radius_mtrs"]||ref==&values["sim/flightmodel/parts/tire_x_no_deflection"]||ref==&values["sim/aircraft/parts/acf_gear_xnodef"]||ref==&values["sim/flightmodel2/gear/deploy_ratio"])return xplmType_FloatArray;
     if(ref==&values["sim/flightmodel2/gear/on_ground"])return xplmType_IntArray;
     if(ref==&values["sim/cockpit2/engine/indicators/N1_percent"]||ref==&values["sim/aircraft/parts/acf_gear_deploy"])return xplmType_FloatArray;
     for(auto key:{"flight_director_mode","autothrottle_enabled","fms_vnav"})
@@ -681,7 +682,12 @@ int main(int argc,char** argv){
         assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+23s));
         a.pilot.reverse=.5;a.pilot.brakes=.4;a.pilot.spoiler=1;position("groundspeed")=50;
         assert(rc.apply(a,now+23050ms)&&handle==0); // no main-wheel evidence
-        wheels[1]=wheels[2]=1;assert(rc.apply(a,now+23100ms)&&handle==-.5);
+        assert(values["sim/cockpit2/controls/speedbrake_ratio"]==0);
+        wheels[1]=wheels[2]=1;
+        wheel_lateral.fill(0); // actual coordinate failure: independently measured attachment geometry remains valid
+        assert(rc.apply(a,now+23100ms)&&handle==-.5);
+        assert(values["sim/cockpit2/controls/speedbrake_ratio"]==1);
+        wheel_lateral={0,-3,3};
         assert(rc.telemetry(true).find("|routeReverseState=1|")!=std::string::npos);
         reverse_doors={1,1};assert(rc.apply(a,now+23150ms));
         assert(rc.telemetry(true).find("|routeReverseState=2|")!=std::string::npos);

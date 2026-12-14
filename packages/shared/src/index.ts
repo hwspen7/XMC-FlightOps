@@ -23,7 +23,7 @@ export interface PathReference {
   target: LivePoint;
 }
 export type EngineSignal = 'engFlow' | 'engEgt' | 'engN1' | 'engRPM' | 'engPower' | 'engThrust' | 'engThrottle';
-export type WheelSignal = 'wheelGround' | 'wheelX' | 'wheelRadius' | 'wheelForce' | 'wheelDeploy';
+export type WheelSignal = 'wheelGround' | 'wheelX' | 'wheelAttachX' | 'wheelRadius' | 'wheelForce' | 'wheelDeploy';
 export type IndexedSignal = `${EngineSignal | WheelSignal}${number}`;
 export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | null>> {
   generatorNominalV?: number | null;
@@ -656,6 +656,7 @@ export interface RuntimeFileIdentity {sourceCommit:string;manifestSha256:string;
 export interface LandingRolloutSample {
  clock:number|null;sequence:number|null;stage:string;ground:number|null;active:number|null;hold:number|null;checks:number|null;
  wheels:{layout:{nose:number;left:number;right:number};nose:boolean;left:boolean;right:boolean}|null;
+ wheelObservation?:{reason:string;source:string|null;raw:{radius:(number|null)[];tireX:(number|null)[];attachX:(number|null)[];deploy:(number|null)[];ground:(number|null)[]}};
  speedKt:number|null;sinkFpm:number|null;pitchDeg:number|null;bankDeg:number|null;pitchRate:number|null;normalG:number|null;
  pitchRequest:number|null;pitchReadback:number|null;throttleRequest:number|null;throttleReadback:number|null;
  brakeRequest:number|null;brakeLeft:number|null;brakeRight:number|null;spoilerRequest:number|null;spoilerReadback:number|null;
@@ -689,7 +690,7 @@ export interface FlightQuality {
   landingControlRevision?:'flare-response-3';
   landingRolloutEvidence?:LandingRolloutEvidence;
   landingRolloutQualification?:LandingQualification;
-  rolloutAudit?:{samples:number;reverseRequestedSamples:number;bothDeployedSamples:number;reverseInhibitedSamples:number;minStopMarginM:number;peakDecelMps2:number;stationaryVerified:boolean;lastReverseState:number|null;lastReverseStowed:number|null};
+  rolloutAudit?:{samples:number;reverseRequestedSamples:number;bothDeployedSamples:number;reverseInhibitedSamples:number;minStopMarginM:number|null;peakDecelMps2:number;stationaryVerified:boolean;lastReverseState:number|null;lastReverseStowed:number|null};
   landingTrace?:{clock:number;stage:string;aglFt:number|null;sinkFpm:number|null;iasKt:number|null;pitchDeg:number|null;pitchRate:number|null;angleOfAttack:number|null;targetPitch:number|null;targetSinkFpm:number|null;pitchCommand:number|null;pitchReadback:number|null;throttleCommand:number|null;throttleReadback:number|null;normalG:number|null;ground:boolean}[];
  aircraftHealth?:{latest:AircraftHealth;samples:number;observedSamples:number;events:{clock:number;flags:string[]}[]};
   controllerEvidenceVersion?:string;
@@ -925,7 +926,7 @@ export interface RouteProgress {
   inputs: PilotInputs;
   elapsed: number;
   fuelUsed?: number;
-  rolloutControl?: {decelMps2:number;targetDecelMps2:number;stopMarginM:number;reverse:number;brake:number;spoiler:number;stopped:boolean};
+  rolloutControl?: {decelMps2:number;targetDecelMps2:number;stopMarginM:number|null;reverse:number;brake:number;spoiler:number;stopped:boolean};
 }
 import type { IncidentReport } from './incidents';
 export * from './incidents';

@@ -4,7 +4,7 @@ import { AuthorityIdentifier } from './control-authority';
 import { FaultController } from './fault-control';
 import { GainTrial } from './gain-trial';
 import { gearContact } from './gear-evidence';
-import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage, coordinatedRollout, newRolloutState, adaptiveFlareEntry, adaptiveFlareSink, adaptiveFlarePitch, adaptiveFlarePower, landingPitchCommand, derotationTarget } from './guidance-shaping';
+import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage, coordinatedRollout, newRolloutState, adaptiveFlareEntry, adaptiveFlareSink, adaptiveFlarePitch, adaptiveFlarePower, landingPitchCommand, derotationTarget, newFlareResponse, measuredFlare, contactPitchCommand } from './guidance-shaping';
 export { smoothTarget, controlGains, flareBlend, scheduledFlap } from './guidance-shaping';
 import type {
   FlightTelemetry,
@@ -307,6 +307,8 @@ export class RoutePilot {
   private flareThrust = 0;
   private flareElapsed = 0;
   private adaptiveLanding = false;
+  private flareResponse=newFlareResponse();
+  private contactCommand=0;
   private contactPitch = 0;
   private contactElapsed = 0;
   private flapDetent = 3;
@@ -331,7 +333,7 @@ export class RoutePilot {
     this.circuit = 1;
     this.missedFrom = p;
     this.terrainTime = 0;
-    this.final = this.flare = false;this.adaptiveLanding=false;
+    this.final = this.flare = false;this.adaptiveLanding=false;this.flareResponse=newFlareResponse();
     this.bleedSeconds=0;this.flareElapsed=0;
     this.noseContactLatched=false;this.contactElapsed=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
     this.pitchBias = this.speedBias = this.noProgress = 0;
@@ -459,7 +461,7 @@ export class RoutePilot {
         Math.abs(arr.lateral) > arrival.width / 2
       )
         throw Error('Unexpected ground contact outside arrival runway.');
-      if(!this.touchdown){this.noseContactLatched=false;this.contactPitch=clamp(p.pitch!,0,8);this.contactElapsed=0;
+      if(!this.touchdown){this.noseContactLatched=false;this.contactPitch=clamp(p.pitch!,0,8);this.contactElapsed=0;this.contactCommand=this.inputs.pitch;
         if(this.adaptiveLanding)this.pitchDemand={value:this.contactPitch,rate:0};
       }
       this.touchdown = true;
@@ -613,7 +615,7 @@ export class RoutePilot {
     const flareEntry=adaptive?.height??flareEntryHeight(p.climbMps,agl);
     if(this.final && !this.touchdown && !this.flare && flareEntry!==null && agl<flareEntry && dist<(adaptive?.lookAhead??350)){
       this.adaptiveLanding=enhanced;
-      this.flare=true;this.flareHeight=Math.max(agl,1);this.flareThrust=this.inputs.throttle;this.flareElapsed=0;
+      this.flare=true;this.flareResponse=newFlareResponse();this.flareHeight=Math.max(agl,1);this.flareThrust=this.inputs.throttle;this.flareElapsed=0;
       this.flareEntrySink=clamp(this.adaptiveLanding?p.climbMps:this.verticalDemand.value,-7,-1.2);
     }
     if(this.flare && !this.touchdown)this.flareElapsed+=dt;
@@ -765,6 +767,7 @@ export class RoutePilot {
       pitch = Math.min(pitch, clamp(9 + (ias - targetKt) * 0.2, 0, 9));
     if (missed && this.circuit === 1 && agl < 350) pitch = clamp(10 + (ias - reference - 10) * 0.1, 6, 14);
     if (departureRoll) pitch = ias >= rotation ? 10 : 0;
+    let measured:ReturnType<typeof measuredFlare>|undefined;
     if(this.flare && !this.touchdown){
       // Shape the sink target once; do not attenuate the corrective pitch a second time.
       const sink=this.adaptiveLanding?adaptiveFlareSink(agl,this.flareHeight,this.flareEntrySink):flareSinkTarget(agl,this.flareHeight,this.flareEntrySink,p.climbMps);
@@ -772,7 +775,10 @@ export class RoutePilot {
       const gamma=Math.atan2(p.climbMps,Math.max(50,gs))/rad;
       const aoa=clamp(t.angleOfAttackDegrees??p.pitch!-gamma,1,8);
       const flarePitch=clamp(aoa+Math.atan2(sink,Math.max(50,gs))/rad+1.4*(sink-p.climbMps),.5,8);
-      pitch=this.adaptiveLanding?adaptiveFlarePitch(sink,p.climbMps,gs,aoa):flarePitch;
+      if(this.adaptiveLanding&&t.normalLoadG!=null&&Number.isFinite(t.normalLoadG)){
+        measured=measuredFlare(this.flareResponse,{dt,height:agl,start:this.flareHeight,sink:p.climbMps,target:sink,pitch:p.pitch!,rate:t.pitchRateDegreesPerSecond!,g:t.normalLoadG,ias,reference,power:this.flareThrust,command:this.inputs.pitch});
+      }
+      pitch=measured?.pitch??(this.adaptiveLanding?adaptiveFlarePitch(sink,p.climbMps,gs,aoa):flarePitch);
     }
     if(this.touchdown)pitch=!p.ground?this.contactPitch:this.adaptiveLanding?derotationTarget(this.contactPitch,this.contactElapsed,this.noseContactLatched):this.noseContactLatched?0:this.contactPitch*(1-flareBlend(Math.max(0,4-this.contactElapsed),4));
     if(degraded&&!departureRoll&&!this.touchdown&&!this.flare)pitch=Math.min(pitch,glide?pitchBase:clamp(7+(ias-targetKt)*.18,-4,11));
@@ -791,7 +797,7 @@ export class RoutePilot {
       0.01,
       1,
     );
-    let throttle=!this.rolling||this.touchdown?0:this.flare?(this.adaptiveLanding?adaptiveFlarePower(this.flareThrust,this.flareElapsed,vs,p.climbMps,ias,reference):flarePower(this.flareThrust,this.flareElapsed,vs,p.climbMps,ias,reference)):departureRoll||initial||(missed&&agl<300)?clamp(.96/Math.sqrt(this.response),.88,1):energyAllocation(energy.low,envelope.high,vs,power,!this.final).throttle;
+    let throttle=!this.rolling||this.touchdown?0:this.flare?(this.adaptiveLanding?(measured?.power??adaptiveFlarePower(this.flareThrust,this.flareElapsed,vs,p.climbMps,ias,reference)):flarePower(this.flareThrust,this.flareElapsed,vs,p.climbMps,ias,reference)):departureRoll||initial||(missed&&agl<300)?clamp(.96/Math.sqrt(this.response),.88,1):energyAllocation(energy.low,envelope.high,vs,power,!this.final).throttle;
     if(glide)throttle=0;
     else if(degraded&&!this.flare&&!this.touchdown)throttle=clamp(throttle*1.65,0,1);
     const yawReference=Math.sin(p.roll!*rad)*9.81/Math.max(50,(t.trueAirspeedKnots??gs*kt)/kt)/rad;
@@ -851,7 +857,7 @@ export class RoutePilot {
       departureRoll && ias < rotation
         ? 0
         : this.adaptiveLanding && (this.flare||this.touchdown)
-          ? clamp(faultControl.pitchGain*landingPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.pitchBias,this.flare,this.touchdown&&p.ground===true),-.75,.8)
+          ? clamp(faultControl.pitchGain*(this.touchdown?contactPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.contactCommand,this.contactElapsed,this.noseContactLatched):measured?.command??landingPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.pitchBias,this.flare,false)),-.75,.8)
           : clamp(
             faultControl.pitchGain*(.065*gains.p*trial.pitchP*pitchError-.08*gains.d*trial.pitchD*t.pitchRateDegreesPerSecond!)+(this.touchdown?0:this.pitchBias),
             -0.75,
@@ -877,7 +883,7 @@ export class RoutePilot {
       const wheels=gearContact(t),mask=t.routeControlMatched??0;
       const forward=t.throttleRatio;
       rolloutControl=coordinatedRollout(this.coordinatedState,{ground:p.ground===true,main:!!wheels?.left&&!!wheels?.right,nose:!!wheels?.nose,speed:gs,remaining:arrival.length-arr.along,dt,
-        forward:forward!=null&&Number.isFinite(forward)?Math.max(0,forward):1,reverseReady:t.routeReverseReady===1,reverseStowed:t.routeReverseStowed===1||t.routeReverseReady===0&&t.routeReverseState===0,
+        forward:forward!=null&&Number.isFinite(forward)?Math.max(0,forward):1,reverseReady:t.routeReverseReady===1,reverseStowed:t.routeReverseStowed===1&&t.routeReverseLeft!=null&&t.routeReverseRight!=null&&t.routeReverseLeft<=.02&&t.routeReverseRight<=.02,
         reverseState:t.routeReverseState??undefined,reverseLeft:t.routeReverseLeft,reverseRight:t.routeReverseRight,brakesVerified:(mask&48)===48&&t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio>=.95&&t.rightBrakeRatio>=.95,
         spoilerVerified:(mask&256)!==0&&t.speedbrakeRatio!=null&&t.speedbrakeRatio>=.95,normal:!degraded});
       input.throttle=0;input.reverse=rolloutControl.reverse;input.brakes=rolloutControl.brake;input.spoiler=rolloutControl.spoiler;

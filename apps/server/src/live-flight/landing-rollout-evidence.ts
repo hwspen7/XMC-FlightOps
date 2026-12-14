@@ -1,5 +1,5 @@
 import type {FlightEvidence,FlightQuality,FlightTelemetry,LandingQualification,LandingRolloutSample,LandingRolloutTerminal,RouteProgress,SimulatorStatus} from '@xplane/shared';
-import {gearContact} from './gear-evidence';
+import {gearContact,gearObservation} from './gear-evidence';
 import {qualifyLanding} from './landing-qualification';
 
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
@@ -16,8 +16,9 @@ export function recordLandingRollout(q:FlightQuality,t:FlightTelemetry,p:RoutePr
  if(!landing(p.stage)&&!(q.landingRolloutEvidence&&taxi(p.stage)))return;
  const a=q.landingRolloutEvidence??={revision:'ld12-1',samples:[],overflow:false};
  if(a.samples.length>=CAP){a.overflow=true;return;}
+ const observation=gearObservation(t);
  a.samples.push({
-  clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),stage:p.stage,ground:n(t.onGround),active:n(t.routeActive),hold:n(t.routeHold),checks:n(t.routeChecks),wheels:gearContact(t)??null,
+  clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),stage:p.stage,ground:n(t.onGround),active:n(t.routeActive),hold:n(t.routeHold),checks:n(t.routeChecks),wheels:observation.contact,wheelObservation:{reason:observation.reason,source:observation.source,raw:observation.raw},
   speedKt:n(t.groundSpeedKnots),sinkFpm:n(t.verticalSpeedFpm),pitchDeg:n(t.pitchDegrees),bankDeg:n(t.rollDegrees),pitchRate:n(t.pitchRateDegreesPerSecond),normalG:n(t.normalLoadG),
   pitchRequest:n(p.inputs.pitch),pitchReadback:n(t.simJoystickPitchRatio),throttleRequest:n(p.inputs.throttle),throttleReadback:n(t.throttleRatio),
   brakeRequest:n(p.inputs.brakes),brakeLeft:n(t.leftBrakeRatio),brakeRight:n(t.rightBrakeRatio),spoilerRequest:n(p.inputs.spoiler),spoilerReadback:n(t.speedbrakeRatio),
@@ -102,7 +103,7 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
    if(reverseObserved&&stowed(s))stowAfterReverse=true;
    if(matched(s,48)&&between(s.brakeLeft,.05,1)&&between(s.brakeRight,.05,1))brakesObserved=true;
    if(matched(s,256)&&between(s.spoilerReadback,.95,1))spoilerObserved=true;
-   if(!finite(s.predictedStopMarginM)||!finite(s.targetDecelMps2)||!finite(s.decelEstimateMps2)||!finite(s.runwayRemainingM))miss('Rollout distance/deceleration observation unavailable');
+   if((contact&&finite(contact.clock)&&finite(s.clock)&&s.clock-contact.clock>1.5&&!finite(s.predictedStopMarginM))||!finite(s.targetDecelMps2)||!finite(s.decelEstimateMps2)||!finite(s.runwayRemainingM))miss('Rollout distance/deceleration observation unavailable');
    else if(s.runwayRemainingM<0)fail('Observed rollout exceeded runway endpoint');
    if(finite(s.normalG))maxLoad=Math.max(maxLoad,s.normalG);
    if(finite(s.pitchRate))maxPitchRate=Math.max(maxPitchRate,Math.abs(s.pitchRate));

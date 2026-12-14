@@ -68,7 +68,7 @@ XPLMDataRef XPLMFindDataRef(const char* name) {
     if (std::strcmp(name, "sim/cockpit2/controls/flap_system_deploy_ratio") == 0) return &flap_actual;
     if (std::strcmp(name, "sim/aircraft/view/acf_ICAO") == 0) return aircraft_icao;
     if (!std::strcmp(name,"sim/flightmodel2/gear/tire_radius_mtrs"))return wheel_radius;
-    if (!std::strcmp(name,"sim/aircraft/parts/acf_gear_latE"))return wheel_x;
+    if (!std::strcmp(name,"sim/flightmodel/parts/tire_x_no_deflection"))return wheel_x;
     if (!std::strcmp(name,"sim/flightmodel2/gear/on_ground"))return wheel_ground;
     if (std::strcmp(name, "sim/flightmodel2/gear/deploy_ratio") == 0) return gear_ratios;
     if (std::strcmp(name, "sim/joystick/yoke_roll_ratio") == 0) return &raw_roll;

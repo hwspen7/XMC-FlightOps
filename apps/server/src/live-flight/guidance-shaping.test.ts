@@ -100,3 +100,32 @@ describe('LD-01 to LD-05: Shenzhen measured field regression',()=>{
   expect(landingPitchCommand(3.2,2,-7.43,0,false,true)).toBeGreaterThan(0);
  });
 });
+
+import {newFlareResponse,measuredFlare,contactPitchCommand} from './guidance-shaping';
+import {gearObservation} from './gear-evidence';
+describe('LD-R field-observation regressions',()=>{
+ it('preserves pitch and energy support through the recorded secondary sink transient',()=>{
+  const s=newFlareResponse();
+  const rows=[[85.744,-929.215,-929.215,.787,-.065,.994,162.899],[69.563,-940.1,-662.06,1.246,1.282,1.016,162.938],[53.665,-922.405,-453.803,3.289,2.603,1.114,162.539],[41.585,-791.13,-331.479,5.223,1.111,1.171,161.363],[34.787,-533.091,-276.285,5.55,-.144,1.112,160.094],[32.338,-284.323,-258.813,5.189,-.732,1.044,159.107],[30.414,-149.038,-245.975,3.971,-1.628,.959,158.148],[26.78,-156.723,-223.879,2.33,-1.394,.881,157.198],[20.511,-311.705,-192.361,1.511,-.154,.876,156.232],[10.856,-530.161,-160.168,2.097,1.246,.954,155.119],[1.727,-656.04,-147.955,3.274,1.259,1.063,154.077]];
+  const outputs=rows.map(([h,sink,target,pitch,rate,g,ias],i)=>{
+    let out!:ReturnType<typeof measuredFlare>;
+    for(let j=0;j<(i?10:1);j++)out=measuredFlare(s,{dt:.1,height:h*.3048,start:85.744*.3048,sink:sink*.3048/60,target:target*.3048/60,pitch,rate,g,ias,reference:155,power:.252,command:.274});
+    return out;
+  });
+  expect(outputs[7].pitch).toBeGreaterThan(4);expect(outputs[7].power).toBeGreaterThan(0);
+  expect(outputs[9].command).toBeGreaterThan(.4);
+  expect(outputs.every(x=>x.pitch<=8&&x.command<=.8&&x.power<=.55)).toBe(true);
+ });
+ it('preserves pitch input after contact and damps observed rapid nose-down rate',()=>{
+  expect(contactPitchCommand(3.3,3.3,-.58,.741,.05,false)).toBeGreaterThan(.7);
+  expect(contactPitchCommand(3.3,2,-7.77,.741,.4,false)).toBe(.8);
+  expect(contactPitchCommand(0,0,0,.741,4,true)).toBe(0);
+ });
+ it('uses independent attachment coordinates when tire coordinates are all zero; rejects conflicts and missing contact',()=>{
+  const t:Record<string,number>={};
+  for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.347472:i<3?.56388:0,['wheelX'+i]:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:1,['wheelGround'+i]:i===0?0:i<3?1:0});
+  expect(gearObservation(t as import('@xplane/shared').FlightTelemetry)).toMatchObject({source:'attachment',contact:{nose:false,left:true,right:true}});
+  t.wheelX1=3;t.wheelX2=-3;expect(gearObservation(t as import('@xplane/shared').FlightTelemetry).reason).toBe('geometry-conflict');
+  t.wheelX1=0;t.wheelX2=0;delete t.wheelGround2;expect(gearObservation(t as import('@xplane/shared').FlightTelemetry).contact).toBeNull();
+ });
+});

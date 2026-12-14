@@ -16,7 +16,7 @@ export type NativeMetricField = keyof typeof NATIVE_METRIC_FIELDS;
 export type NativeMetricValues = Partial<Record<(typeof NATIVE_METRIC_FIELDS)[NativeMetricField], number>>;
 
 const channels: import('@xplane/shared').IndexedSignal[] = [];
-for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrust', 'engThrottle', 'wheelGround', 'wheelX', 'wheelRadius', 'wheelForce', 'wheelDeploy'] as const) {
+for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrust', 'engThrottle', 'wheelGround', 'wheelX', 'wheelAttachX', 'wheelRadius', 'wheelForce', 'wheelDeploy'] as const) {
   for (let i=0;i<(key.startsWith('eng')?16:10);i++) channels.push(`${key}${i}`);
 }
 export const NATIVE_FIELDS = [

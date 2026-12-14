@@ -54,7 +54,7 @@ class RouteControls {
     XPLMDataRef servos_{},autothrottle_{},global_{},power_{},ground_{},speed_{},heading_{};
     // X-Plane request register and independent physical reverser deployment.
     Input reverse_{"sim/cockpit2/engine/actuators/throttle_jet_rev_ratio_all"};
-    XPLMDataRef reverse_deploy_{},wheel_ground_{},wheel_x_{},wheel_radius_{},wheel_deploy_{};
+    XPLMDataRef reverse_deploy_{},wheel_ground_{},wheel_x_{},wheel_attach_x_{},wheel_radius_{},wheel_deploy_{};
     bool reverse_ready_{},reverse_owned_{},reverse_inhibited_{};
     int reverse_state_{};
     double reverse_demand_{};
@@ -68,18 +68,37 @@ class RouteControls {
         const float handle=XPLMGetDataf(reverse_.ref);
         return std::isfinite(handle)&&handle>=-.02f&&handle<=1.02f&&v[0]<=.02f&&v[1]<=.02f;
     }
+    // Actual tire coordinates relative to CG, not the obsolete extended-gear
+    // configuration values (all zero in the recorded B738 field session).
     bool main_contact() const {
-        if(!wheel_ground_||!wheel_x_||!wheel_radius_||!wheel_deploy_)return false;
-        int g[10]{};float x[10]{},r[10]{},d[10]{};
-        if(!(XPLMGetDataRefTypes(wheel_ground_)&xplmType_IntArray)||
-           !(XPLMGetDataRefTypes(wheel_x_)&xplmType_FloatArray)||!(XPLMGetDataRefTypes(wheel_radius_)&xplmType_FloatArray)||!(XPLMGetDataRefTypes(wheel_deploy_)&xplmType_FloatArray)||
-           XPLMGetDatavi(wheel_ground_,g,0,10)!=10||XPLMGetDatavf(wheel_x_,x,0,10)!=10||XPLMGetDatavf(wheel_radius_,r,0,10)!=10||XPLMGetDatavf(wheel_deploy_,d,0,10)!=10)return false;
-        int left=-1,right=-1,nose=-1,count=0;
-        for(int i=0;i<10;++i){if(!std::isfinite(r[i]))return false;if(r[i]<=.05f)continue;
-            if(!std::isfinite(x[i])||!std::isfinite(d[i])||d[i]<.95f||(g[i]!=0&&g[i]!=1))return false;
-            ++count;if(x[i]<-1)left=i;else if(x[i]>1)right=i;else if(std::abs(x[i])<.3f)nose=i;
+        int g[10]{};float r[10]{},d[10]{};
+        const auto read=[](XPLMDataRef ref,float* out){return ref&&(XPLMGetDataRefTypes(ref)&xplmType_FloatArray)&&XPLMGetDatavf(ref,out,0,10)==10;};
+        if(!wheel_ground_||!(XPLMGetDataRefTypes(wheel_ground_)&xplmType_IntArray)||
+           XPLMGetDatavi(wheel_ground_,g,0,10)!=10||!read(wheel_radius_,r)||!read(wheel_deploy_,d))return false;
+        std::array<int,3> slots{-1,-1,-1};int count=0;
+        for(int i=0;i<10;++i){
+            if(!std::isfinite(r[i])||r[i]<0)return false;
+            if(r[i]<=.05f)continue;
+            if(count==3||!std::isfinite(d[i])||d[i]<.95f||d[i]>1.01f||(g[i]!=0&&g[i]!=1))return false;
+            slots[count++]=i;
         }
-        return count==3&&left>=0&&right>=0&&nose>=0&&std::abs(x[left]+x[right])<=.2f*std::max(std::abs(x[left]),std::abs(x[right]))&&g[left]&&g[right];
+        if(count!=3)return false;
+        const auto layout=[&](XPLMDataRef ref){
+            std::array<int,3> ids{-1,-1,-1};float x[10]{};
+            if(!read(ref,x))return ids;
+            for(int i:slots){
+                if(!std::isfinite(x[i]))return std::array<int,3>{-1,-1,-1};
+                const int k=std::abs(x[i])<.3f?0:x[i]<-1?1:x[i]>1?2:-1;
+                if(k<0||ids[k]>=0)return std::array<int,3>{-1,-1,-1};
+                ids[k]=i;
+            }
+            if(ids[0]<0||ids[1]<0||ids[2]<0||std::abs(x[ids[1]]+x[ids[2]])>.2f*std::max(std::abs(x[ids[1]]),std::abs(x[ids[2]])))return std::array<int,3>{-1,-1,-1};
+            return ids;
+        };
+        const auto a=layout(wheel_x_),b=layout(wheel_attach_x_);
+        if(a[0]>=0&&b[0]>=0&&a!=b)return false;
+        const auto ids=a[0]>=0?a:b;
+        return ids[0]>=0&&g[ids[1]]==1&&g[ids[2]]==1;
     }
     bool reverse_step(const LiveFrame& f,bool ground,float speed){
         const auto& p=f.pilot;float actual[2]{};
@@ -179,7 +198,7 @@ public:
         systems_.resolve();
         reverse_ready_=reverse_.resolve();
         reverse_deploy_=XPLMFindDataRef("sim/flightmodel2/engines/thrust_reverser_deploy_ratio");
-        wheel_ground_=XPLMFindDataRef("sim/flightmodel2/gear/on_ground");wheel_x_=XPLMFindDataRef("sim/aircraft/parts/acf_gear_latE");
+        wheel_ground_=XPLMFindDataRef("sim/flightmodel2/gear/on_ground");wheel_x_=XPLMFindDataRef("sim/flightmodel/parts/tire_x_no_deflection");wheel_attach_x_=XPLMFindDataRef("sim/aircraft/parts/acf_gear_xnodef");
         wheel_radius_=XPLMFindDataRef("sim/flightmodel2/gear/tire_radius_mtrs");wheel_deploy_=XPLMFindDataRef("sim/flightmodel2/gear/deploy_ratio");
         reverse_ready_=reverse_ready_&&reverse_deploy_&&(XPLMGetDataRefTypes(reverse_deploy_)&xplmType_FloatArray);
         init_=reinterpret_cast<Init>(XPLMFindSymbol("XPLMInitFlight"));
@@ -326,7 +345,7 @@ public:
         if(f.ops.ground && ground && flight_.attached())return reject_apply(8);
         const double brakes=ground?p.brakes:0;
         double values[]={p.roll,p.pitch,p.yaw,p.throttle,brakes,brakes,double(f.ops.park),p.flap,
-                            ground?p.spoiler:std::min(.5,p.spoiler)};
+                            ground?(p.spoiler>.5&&!main_contact()?0:p.spoiler):(p.reverse>0?0:std::min(.5,p.spoiler))};
         // Capture the actual user/servo and throttle requests before releasing AP.
         // Blend only after exclusive input ownership is reacquired.
         const double clock=trim_sensors_[0] ? XPLMGetDataf(trim_sensors_[0]) : NAN;

@@ -107,7 +107,7 @@ export class FlightAudit {
       a.samples++;if((p.inputs.reverse??0)>0)a.reverseRequestedSamples++;
       if((t.routeReverseLeft??-1)>=.9&&(t.routeReverseRight??-1)>=.9)a.bothDeployedSamples++;
       if(t.routeReverseState===3||t.routeReverseState===5)a.reverseInhibitedSamples++;
-      a.minStopMarginM=Math.min(a.minStopMarginM,q.stopMarginM);a.peakDecelMps2=Math.max(a.peakDecelMps2,q.decelMps2);
+      if(q.stopMarginM!=null)a.minStopMarginM=a.minStopMarginM==null?q.stopMarginM:Math.min(a.minStopMarginM,q.stopMarginM);a.peakDecelMps2=Math.max(a.peakDecelMps2,q.decelMps2);
       a.stationaryVerified ||= q.stopped;a.lastReverseState=t.routeReverseState??null;a.lastReverseStowed=t.routeReverseStowed??null;
     }
     const clock=t.routeSimTimeSec, air=!p.actual.ground;

@@ -17,7 +17,7 @@ private:
         XPLMDataRef reference = nullptr;
     };
     static constexpr std::size_t field_count = 138;
-    std::array<Field, 12> channels_{{
+    std::array<Field, 13> channels_{{
         {"engFlow", "sim/cockpit2/engine/indicators/fuel_flow_kg_sec", 1, -1},
         {"engEgt", "sim/flightmodel2/engines/EGT_deg_cel", 1, -1},
         {"engN1", "sim/cockpit2/engine/indicators/N1_percent", 1, -1},
@@ -26,7 +26,8 @@ private:
         {"engThrust", "sim/cockpit2/engine/indicators/thrust_n", 1, -1},
         {"engThrottle", "sim/cockpit2/engine/actuators/throttle_ratio", 1, -1},
         {"wheelGround", "sim/flightmodel2/gear/on_ground", 1, -1},
-        {"wheelX", "sim/aircraft/parts/acf_gear_latE", 1, -1},
+        {"wheelX", "sim/flightmodel/parts/tire_x_no_deflection", 1, -1},
+        {"wheelAttachX", "sim/aircraft/parts/acf_gear_xnodef", 1, -1},
         {"wheelRadius", "sim/flightmodel2/gear/tire_radius_mtrs", 1, -1},
         {"wheelForce", "sim/flightmodel2/gear/tire_vertical_force_n_mtr", 1, -1},
         {"wheelDeploy", "sim/flightmodel2/gear/deploy_ratio", 1, -1},
