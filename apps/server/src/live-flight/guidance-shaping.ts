@@ -270,7 +270,7 @@ export function nativeReverseFeedbackValid(t:{state?:number|null;demand?:number|
  return t.state!==5&&t.demand===0&&t.handle>=-.02&&(t.state!==0||doorsStowed&&t.stowed);
 }
 export type RolloutState={speed?:number;decel:number;brake:number;reverse:number;spoiler:number;contact:number;groundSeconds:number;stopSeconds:number;weakSeconds:number;reverseBlocked:boolean;reversePending:number;stationaryUnverified:number;reversePhase:ReversePhase;reverseAcknowledged:boolean;noseSeen:boolean;urgent:boolean;heldPrevious?:boolean;reverseTarget?:number;reverseStowSeconds?:number;decelVariation?:number;measuredSeconds?:number;stopLatched?:boolean};
-export const newRolloutState=():RolloutState=>({decel:0,brake:0,reverse:0,spoiler:0,contact:0,groundSeconds:0,stopSeconds:0,weakSeconds:0,reverseBlocked:false,reversePending:0,stationaryUnverified:0,reversePhase:'waiting',reverseAcknowledged:false,noseSeen:false,urgent:false});
+export const newRolloutState=():RolloutState=>({speed:undefined,reverseTarget:undefined,reverseStowSeconds:undefined,decelVariation:undefined,measuredSeconds:undefined,stopLatched:undefined,heldPrevious:undefined,decel:0,brake:0,reverse:0,spoiler:0,contact:0,groundSeconds:0,stopSeconds:0,weakSeconds:0,reverseBlocked:false,reversePending:0,stationaryUnverified:0,reversePhase:'waiting',reverseAcknowledged:false,noseSeen:false,urgent:false});
 export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean;nose:boolean;noseStable?:boolean;pitchRate?:number;speed:number;remaining:number;dt:number;forward:number|null;reverseReady:boolean;reverseStowed:boolean;reverseState?:number;reverseDemand?:number|null;reverseLeft?:number|null;reverseRight?:number|null;reverseHandle?:number|null;strictReverse?:boolean;brakesVerified:boolean;spoilerVerified:boolean;normal:boolean}){
  const {speed,remaining,dt}=t;
  if(![speed,remaining,dt].every(Number.isFinite)||speed<0||dt<0||dt>.2)throw Error('Invalid simulator rollout observation');
@@ -279,7 +279,7 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
   const used=s.reverseBlocked||s.reversePhase!=='waiting';
   Object.assign(s,newRolloutState());
   if(used){s.reverseBlocked=true;s.reversePhase='blocked';}
-  return {decelMps2:0,targetDecelMps2:0,stopMarginM:remaining,reverse:0,brake:0,spoiler:0,stopped:false,reversePhase:s.reversePhase,forwardReadback:null};
+  return {decelMps2:0,targetDecelMps2:0,stopMarginM:null,reverse:0,brake:0,spoiler:0,stopped:false,reversePhase:s.reversePhase,forwardReadback:null};
  }
  const c=(v:number,a:number,b:number)=>Math.max(a,Math.min(b,v));
  observeStop(s,speed,dt);s.contact=t.main?s.contact+dt:0;s.groundSeconds+=dt;s.noseSeen ||= t.nose;

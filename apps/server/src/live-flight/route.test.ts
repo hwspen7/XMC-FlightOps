@@ -1319,3 +1319,16 @@ it('LD-R46/50 continuously retracts the exit spoiler and does not request propul
  }
  expect(s.spoiler).toBe(0);expect(s.throttle).toBeGreaterThan(0);
 });
+
+import {pauseAndReleaseObserved,reverseStowObserved,stopped as terminalStopped} from './evidence';
+it('separates high-speed pause/release from a verified completed runway stop',()=>{
+ const r={session:7,completed:false,flightQuality:{landingControlRevision:'flare-response-11'}} as import('@xplane/shared').FlightEvidence;
+ const t={...telemetry(),routeActive:0,routeChecks:17,autopilotServosOn:0,autothrottleOn:0,onGround:1,groundSpeedKnots:145.1,routeReverseReady:1,routeReverseStowed:0,routeReverseHandle:0,routeReverseLeft:.809,routeReverseRight:.809};
+ for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.347472:i<3?.56388:0,['wheelX'+i]:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:1,['wheelGround'+i]:i<3?1:0});
+ const sim={telemetryFresh:true,simPaused:true,livePlugin:{session:7,state:'stopped'},telemetry:t} as unknown as import('@xplane/shared').SimulatorStatus;
+ expect(pauseAndReleaseObserved(r,sim)).toBe(true);expect(reverseStowObserved(sim)).toBe(false);expect(terminalStopped(r,sim)).toBe(false);
+ r.completed=true;Object.assign(t,{routeReverseStowed:1,routeReverseLeft:0,routeReverseRight:0});
+ expect(reverseStowObserved(sim)).toBe(true);expect(terminalStopped(r,sim)).toBe(false);
+ t.groundSpeedKnots=0;expect(terminalStopped(r,sim)).toBe(true);
+ Object.assign(t,{wheelGround0:0});expect(terminalStopped(r,sim)).toBe(false);
+});

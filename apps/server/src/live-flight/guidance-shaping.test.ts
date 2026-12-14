@@ -370,3 +370,16 @@ it('anticipates secondary sink and IAS decay with bounded actuator requests',()=
  }}
  expect(s.iasRate).toBeLessThan(0);expect(last).toBeGreaterThan(.15);
 });
+
+// A bounce invalidates the previous measured stopping trajectory and dwell;
+// only the one-cycle reverse lock survives. Recontact cannot inherit a stop.
+it('clears optional rollout integrators and requires a new bracket after rebound',()=>{
+ const s=newRolloutState(),base={ground:true,main:true,nose:true,noseStable:true,speed:70,remaining:3000,dt:.1,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseDemand:0,reverseLeft:0,reverseRight:0,reverseHandle:0,strictReverse:true,brakesVerified:true,spoilerVerified:true,normal:true};
+ Object.assign(s,{speed:70,reverseTarget:.3,reverseStowSeconds:2,decelVariation:.2,measuredSeconds:5,stopLatched:true,heldPrevious:true,reversePhase:'deployed',stopSeconds:1.9});
+ const bounce=coordinatedRollout(s,{...base,ground:false,main:false,nose:false,noseStable:false});
+ expect(bounce).toMatchObject({stopMarginM:null,reverse:0,brake:0,spoiler:0,stopped:false,reversePhase:'blocked'});
+ for(const key of ['speed','reverseTarget','reverseStowSeconds','decelVariation','measuredSeconds','stopLatched','heldPrevious'] as const)expect(s[key]).toBeUndefined();
+ expect(coordinatedRollout(s,{...base,speed:69}).stopMarginM).toBeNull();
+ for(let i=0;i<20;i++)expect(coordinatedRollout(s,{...base,speed:0}).stopped).toBe(false);
+ expect(coordinatedRollout(s,{...base,speed:0}).stopped).toBe(true);
+});
