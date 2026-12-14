@@ -20,7 +20,7 @@ class FlightManagement {
     bool ready_{}, tug_{}, programmed_{}, mcp_ready_{};
     int mcp_status_{};
     int leg_sync_{}; // 0 not requested, 1 matched, 2 pending/unavailable
-    int leg_request_=-1;
+    int leg_request_=-1,commanded_leg_=-1;
     int detail_=0,detail_index_=-1,detail_count_=-1,detail_destination_=-1;
     int detail_fields_=0;
     void reset_detail(){detail_=detail_fields_=0;detail_index_=detail_count_=detail_destination_=-1;}
@@ -72,7 +72,7 @@ public:
     }
     bool begin(const LiveFrame::Operations& o) {
         reset_detail();loaded_=director_=reason_=audit_=0;
-        programmed_=false; mcp_status_=leg_sync_=0;leg_request_=-1;leg_write_={};
+        programmed_=false; mcp_status_=leg_sync_=0;leg_request_=commanded_leg_=-1;leg_write_={};
         return (!o.mcp || mcp_ready_) && !o.engage && !o.index && !o.tow && !o.moment && !o.park;
     }
     bool load(const LiveFrame::Operations& o,bool stationary){
@@ -114,6 +114,7 @@ public:
     }
     // Targets are real writable selector values, never fabricated PFD mode or servo status.
     bool sync_mcp(const LiveFrame::Operations& o,Clock::time_point now) {
+        commanded_leg_=o.count?o.index:-1;
         if(!o.mcp) return true;
         if(!mcp_ready_) return fault(7,o.index);
         if(o.knots<100) {mcp_status_=0; return true;} // transfer/setup has no guidance yet
@@ -226,6 +227,7 @@ public:
             "|routeMcpReady="+std::to_string(mcp_ready_?1:0)+
             "|routeMcpStatus="+std::to_string(active ? mcp_status_:0)+
             "|routeFmsLegSync="+std::to_string(active?leg_sync_:0)+
+            "|routeFmsRequestedLeg="+std::to_string(commanded_leg_>=0?commanded_leg_+1:0)+
             "|routeFmsFaultDetail="+std::to_string(detail_)+
             "|routeFmsFaultIndex="+std::to_string(detail_index_)+
             "|routeFmsFaultCount="+std::to_string(detail_count_)+

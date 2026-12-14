@@ -64,7 +64,7 @@ export class LiveSession {
         r.feedbackDiagnostics.nativeLinkEnd = sim.nativeLinkDiagnostics;
         r.feedbackDiagnostics.finalNativeFault = nativeFaultName(sim.telemetry.routeFault);
         r.feedbackDiagnostics.finalNativeControlFault=nativeControlFaultName(sim.telemetry.routeControlFault);
-        r.feedbackDiagnostics.terminalNativeDetail={routeFault:sim.telemetry.routeFault,routeControlFault:sim.telemetry.routeControlFault,routeFmsFaultDetail:sim.telemetry.routeFmsFaultDetail,routeFmsFaultIndex:sim.telemetry.routeFmsFaultIndex,routeFmsFaultCount:sim.telemetry.routeFmsFaultCount,routeFmsFaultDestination:sim.telemetry.routeFmsFaultDestination,routeFmsFaultFields:sim.telemetry.routeFmsFaultFields,routeOwnershipFault:sim.telemetry.routeOwnershipFault};
+        r.feedbackDiagnostics.terminalNativeDetail={routeFault:sim.telemetry.routeFault,routeControlFault:sim.telemetry.routeControlFault,routeFmsRequestedLeg:sim.telemetry.routeFmsRequestedLeg,routeFmsFaultDetail:sim.telemetry.routeFmsFaultDetail,routeFmsFaultIndex:sim.telemetry.routeFmsFaultIndex,routeFmsFaultCount:sim.telemetry.routeFmsFaultCount,routeFmsFaultDestination:sim.telemetry.routeFmsFaultDestination,routeFmsFaultFields:sim.telemetry.routeFmsFaultFields,routeOwnershipFault:sim.telemetry.routeOwnershipFault};
         r.feedbackDiagnostics.nativeHoldCount = Math.max(r.feedbackDiagnostics.nativeHoldCount ?? 0, sim.telemetry.routeHoldCount ?? 0);
         r.feedbackDiagnostics.nativeStaleCommands = Math.max(r.feedbackDiagnostics.nativeStaleCommands ?? 0, sim.telemetry.routeStaleCommands ?? 0);
         r.feedbackDiagnostics.clockCorrections = Math.max(r.feedbackDiagnostics.clockCorrections ?? 0, sim.telemetry.routeClockCorrections ?? 0);

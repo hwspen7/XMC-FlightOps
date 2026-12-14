@@ -393,6 +393,8 @@ int main(int argc,char** argv){
     values["sim/cockpit2/autopilot/servos_on"]=1;
     f.tick(now+2050ms);
     assert(!f.active() && paused && !values["sim/operation/override/override_toe_brakes"]);
+    assert(f.operations().find("|routeControlFault=1|")!=std::string::npos);
+    assert(f.operations().find("|routeOwnershipFault=2|")!=std::string::npos);
     paused=0;
     values["sim/cockpit2/autopilot/servos_on"]=0;
     launch.live.session=launch.live.issued=103000;
@@ -496,6 +498,7 @@ int main(int argc,char** argv){
         c.live.ops.index=1;defer_fms_destination=true;c.live.issued+=50;
         m.accept(c,false,c.live.issued,now+16200ms);m.tick(now+16200ms);
         assert(m.active() && destination==2 && m.operations().find("|routeFmsLegSync=2|")!=std::string::npos);
+        assert(m.operations().find("|routeFmsRequestedLeg=2|")!=std::string::npos);
         const int writes_before_retry=destination_writes;
         for(int k=1;k<=4;k++){
             c.live.issued+=50;
@@ -571,6 +574,14 @@ int main(int argc,char** argv){
     assert(f.operations().find("routeRelease=2|")!=std::string::npos);
     assert(f.operations().find("routeClearance=66")!=std::string::npos);
     assert(f.operations().find("routeDirector=3|")!=std::string::npos && values["sim/operation/override/override_joystick_pitch"]==1);
+    // A complete probe miss must invalidate, not reuse the previous height.
+    transient_probe_misses=21;values["sim/time/total_flight_time_sec"]+=.1;advance(500);
+    assert(f.active() && f.operations().find("|routeClearance=")==std::string::npos);
+    assert(f.operations().find("|routeTerrainMissingMask=63|")!=std::string::npos);
+    assert(f.operations().find("|routeTerrainMisses=1|")!=std::string::npos);
+    transient_probe_misses=0;values["sim/time/total_flight_time_sec"]+=.05;advance(550);
+    assert(f.active() && f.operations().find("|routeClearance=66")!=std::string::npos);
+    assert(f.operations().find("|routeTerrainMissingMask=0|")!=std::string::npos);
     f.stop();
     assert(path_sets==prior && writes==prior_writes && !path && paused);
     // Disconnect during transfer leaves the existing plan intact.
