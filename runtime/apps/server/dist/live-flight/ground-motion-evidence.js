@@ -13,12 +13,12 @@ const scope = 'Simulator ground motion, command continuity and raw gate-to-gate 
 function recordGroundMotion(q, t, p, ops) {
     if (!surface(p.stage) && !p.stage.startsWith('Rollout'))
         return;
-    const a = q.groundMotionEvidence ??= { revision: 'ld-r46-50-1', samples: [], overflow: false };
+    const a = q.groundMotionEvidence ??= { revision: 'ground-motion-2', samples: [], overflow: false };
     if (a.samples.length >= CAP) {
         a.overflow = true;
         return;
     }
-    a.samples.push({ clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), stage: stageKey(p.stage), ground: n(t.onGround), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), speedKt: n(t.groundSpeedKnots),
+    a.samples.push({ clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), sourceUs: n(t.nativeSampleTimeUs), issuedMs: n(t.nativePathIssuedMs), stage: stageKey(p.stage), ground: n(t.onGround), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), speedKt: n(t.groundSpeedKnots),
         pitch: n(t.pitchDegrees), roll: n(t.rollDegrees), heading: n(t.headingDegrees), pitchRate: n(t.pitchRateDegreesPerSecond), rollRate: n(t.rollRateDegreesPerSecond), yawRate: n(t.yawRateDegreesPerSecond), normalG: n(t.normalLoadG), lateralM: n(p.lateralM),
         yawRequest: n(p.inputs.yaw), pitchRequest: n(p.inputs.pitch), rollRequest: n(p.inputs.roll), throttleRequest: n(p.inputs.throttle), brakeRequest: n(p.inputs.brakes), reverseRequest: n(p.inputs.reverse ?? 0),
         rudder: n(t.rudderRatio), pitchReadback: n(t.simJoystickPitchRatio), rollReadback: n(t.simJoystickRollRatio), throttleReadback: n(t.throttleRatio), brakeLeft: n(t.leftBrakeRatio), brakeRight: n(t.rightBrakeRatio), reverseDemand: n(t.routeReverseDemand), reverseStowed: n(t.routeReverseStowed), reverseLeft: n(t.routeReverseLeft), reverseRight: n(t.routeReverseRight), reverseHandle: n(t.routeReverseHandle),
@@ -30,13 +30,14 @@ function qualifyGroundMotion(r) {
     if (!r.completed)
         miss('Gate-to-gate or surface route incomplete');
     const q = r.flightQuality, a = q?.groundMotionEvidence;
-    if (!a || a.revision !== 'ld-r46-50-1' || !Array.isArray(a.samples) || a.samples.length === 0 || a.overflow !== false || a.samples.length > CAP) {
+    if (!a || !['ld-r46-50-1', 'ground-motion-2'].includes(a.revision) || !Array.isArray(a.samples) || a.samples.length === 0 || a.overflow !== false || a.samples.length > CAP) {
         miss('Independent ground motion observations incomplete');
         return result();
     }
     const metrics = {};
     const order = ['Pushback', 'Taxi out', 'Line up', 'Rollout', 'Taxi in', 'Docking', 'Verifying parking brake', 'Parked'];
     let previous, rank = -1, wheelKey, acceleration, parkedSince, parkedClock;
+    let lastSource, lastAck, lastSeq, lastClock;
     for (const s of a.samples) {
         if (!s || !order.includes(s.stage)) {
             miss('Malformed ground motion observation');
@@ -53,6 +54,20 @@ function qualifyGroundMotion(r) {
             previous = undefined;
             acceleration = undefined;
             continue;
+        }
+        if (a.revision === 'ground-motion-2') {
+            const source = s.sourceUs, ack = s.issuedMs, seq = s.sequence, clock = s.clock;
+            const flightGap = previous?.stage === 'Line up' && s.stage === 'Rollout';
+            if (!finite(source) || !Number.isSafeInteger(source) || source < 0 || !finite(ack) || !Number.isSafeInteger(ack) || ack < 0 || !finite(seq) || seq < 0 || !finite(clock) || clock < 0)
+                miss('Independent ground capture identity unavailable');
+            else {
+                if ((lastSource !== undefined && (source <= lastSource || (!flightGap && source - lastSource > 450000))) || (lastAck !== undefined && ack < lastAck) || (lastSeq !== undefined && seq <= lastSeq) || (lastClock !== undefined && clock <= lastClock))
+                    fail('Native ground capture or acknowledgement continuity contradicted');
+                lastSource = source;
+                lastAck = ack;
+                lastSeq = seq;
+                lastClock = clock;
+            }
         }
         const w = s.wheels, ids = w ? [w.layout?.nose, w.layout?.left, w.layout?.right] : [];
         if (!w || ids.length !== 3 || ids.some(i => !Number.isInteger(i) || i < 0 || i >= 10) || new Set(ids).size !== 3 || [w.nose, w.left, w.right].some(x => typeof x !== 'boolean'))

@@ -2,11 +2,15 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.feedbackIssue = feedbackIssue;
 exports.startupMayWait = startupMayWait;
+exports.stationaryLease = stationaryLease;
 exports.recoveryMode = recoveryMode;
 exports.nativeFaultName = nativeFaultName;
 exports.nativeControlFaultName = nativeControlFaultName;
 exports.flightClockStep = flightClockStep;
 exports.reverseFrameIssue = reverseFrameIssue;
+exports.nativeFrameIdentityIssue = nativeFrameIdentityIssue;
+exports.controllerClockStep = controllerClockStep;
+exports.requireControlDt = requireControlDt;
 function feedbackIssue(t, now, age, sent, lastStamp) {
     if (t.routeActive !== 1)
         return 'Native physics state not active';
@@ -43,6 +47,9 @@ function startupMayWait(t, age, elapsed, issue) {
         (issue === 'Command acknowledgement missing' || issue.startsWith('Command acknowledgement stale') ||
             issue.startsWith('Command acknowledgement does not match sent commands'));
 }
+function stationaryLease(t, safeCommand) {
+    return safeCommand && t.routeActive === 1 && !!t.routeCapability && (t.routeFault ?? 0) === 0 && ((t.routeChecks ?? 0) & 25) === 9 && t.onGround === 1 && t.groundSpeedKnots != null && Number.isFinite(t.groundSpeedKnots) && t.groundSpeedKnots >= 0 && t.groundSpeedKnots < 4 && t.autopilotServosOn === 0 && t.autothrottleOn === 0;
+}
 function recoveryMode(t, age, elapsed, sinceGood, problem, initial, safeCommand) {
     if (!problem || age == null || !Number.isFinite(age) || age < 0 || elapsed < 0 || sinceGood < 0)
         return 'stop';
@@ -52,9 +59,7 @@ function recoveryMode(t, age, elapsed, sinceGood, problem, initial, safeCommand)
         return 'stop';
     if (t.routeActive !== 1 || !t.routeCapability || !((t.routeChecks ?? 0) & 1) || (t.routeFault ?? 0) !== 0)
         return 'stop';
-    const stationary = safeCommand && ((t.routeChecks ?? 0) & 25) === 9 && t.onGround === 1 &&
-        t.groundSpeedKnots != null && t.groundSpeedKnots >= 0 && t.groundSpeedKnots < 4 &&
-        t.autopilotServosOn === 0 && t.autothrottleOn === 0;
+    const stationary = stationaryLease(t, safeCommand);
     if (stationary && age <= 1800 && elapsed < (initial ? 2500 : 1800) && (initial || sinceGood < 1800))
         return 'brake-hold';
     // No new command is transmitted during a moving-aircraft recovery.
@@ -97,5 +102,44 @@ function reverseFrameIssue(t, lastSequence, lastSource, sent) {
     if ((t.routeReverseDemand ?? 0) > 0 && (!Number.isFinite(t.routeReverseDemand) || sent.reverse <= 0 || Math.abs(t.routeReverseDemand - sent.reverse) > .025))
         return 'Native reverse demand acknowledgement mismatch';
     return '';
+}
+/** All physics phases require independent native capture identity. A server
+ * acknowledgement is not a substitute for a native observation. */
+function nativeFrameIdentityIssue(t, lastSequence, lastSource, stationaryResync = false) {
+    const sequence = t.nativeSampleSequence, source = t.nativeSampleTimeUs;
+    if (typeof sequence !== 'number' || typeof source !== 'number' || !Number.isSafeInteger(sequence) || !Number.isSafeInteger(source) || sequence < 0 || source < 0)
+        return 'Native physics source identity unavailable';
+    if (sequence < lastSequence)
+        return 'Native physics sequence regressed';
+    if (lastSource !== null) {
+        if (sequence === lastSequence)
+            return source === lastSource ? '' : 'Native physics duplicate sequence changed source time';
+        if (source <= lastSource)
+            return 'Native physics source clock regressed';
+        if (source - lastSource > 450000 && !stationaryResync)
+            return 'Native physics source clock discontinuity';
+    }
+    return '';
+}
+/** A derivative observation must use its own physical interval. Do not
+ * manufacture intermediate samples or silently compress an excessive gap.
+ * A stationary preparation lease may rebase without accruing dwell. */
+function controllerClockStep(current, previous, stationaryRebase) {
+    if (current == null || !Number.isFinite(current) || current < 0)
+        throw Error('Simulator flight clock unavailable.');
+    if (previous !== null && (!Number.isFinite(previous) || previous < 0 || current < previous))
+        throw Error('Simulator flight clock reset during route.');
+    if (previous === null || stationaryRebase)
+        return 0;
+    const dt = current - previous;
+    // The simulator clock is exposed through a float DataRef.
+    if (dt > .2005)
+        throw Error('Simulator control interval exceeds observed controller limit.');
+    return Math.min(.2, dt);
+}
+function requireControlDt(dt) {
+    if (!Number.isFinite(dt) || dt < 0 || dt > .2)
+        throw Error('Invalid simulator controller time step.');
+    return dt;
 }
 //# sourceMappingURL=feedback.js.map

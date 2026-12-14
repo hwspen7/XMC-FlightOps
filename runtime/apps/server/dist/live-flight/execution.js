@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.RouteExecution = void 0;
 exports.buildFms = buildFms;
+const feedback_1 = require("./feedback");
 const guidance_shaping_1 = require("./guidance-shaping");
 const gear_evidence_1 = require("./gear-evidence");
 const route_1 = require("./route");
@@ -409,7 +410,7 @@ class RouteExecution {
         return this.chosenExit?.gate ?? this.surface?.inbound?.gate;
     }
     update(t, dt) {
-        const target = this.next(t, clip(dt, 0, 0.2));
+        const target = this.next(t, (0, feedback_1.requireControlDt)(dt));
         if (this.flight.reverseAttempt === 1)
             this.inputs.reverseAttempt = 1;
         if (this.progress) {

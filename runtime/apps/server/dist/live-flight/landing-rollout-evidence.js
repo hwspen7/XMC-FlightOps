@@ -36,7 +36,7 @@ function recordLandingTransition(q, t, stage, reason, decision, rejected = false
 function recordLandingRollout(q, t, p, remaining, reverseAck) {
     if (!landing(p.stage) && !(q.landingRolloutEvidence && taxi(p.stage)))
         return;
-    const a = q.landingRolloutEvidence ??= { revision: 'ld12-1', samples: [], overflow: false };
+    const a = q.landingRolloutEvidence ??= { revision: 'ld12-2', samples: [], overflow: false };
     if (a.samples.length >= CAP) {
         a.overflow = true;
         return;
@@ -93,12 +93,13 @@ function qualifyRollout(r) {
         }
     }
     const a = r.flightQuality?.landingRolloutEvidence;
-    if (!a || a.revision !== 'ld12-1' || !Array.isArray(a.samples) || a.samples.length === 0) {
+    if (!a || (a.revision !== 'ld12-1' && a.revision !== 'ld12-2') || !Array.isArray(a.samples) || a.samples.length === 0) {
         miss('LD-12 full landing/rollout observations unavailable');
         return result();
     }
     if (a.overflow !== false || a.samples.length > CAP)
         miss('Landing/rollout observation buffer incomplete');
+    let lastPhysicalSource, lastPhysicalAck;
     let previous, contact, preContact, lastRoll;
     let reverseObserved = false, reverseStarted = false, reverseWithdrawn = false, brakesObserved = false, spoilerObserved = false, stowAfterReverse = false, stoppedSince, stopDuration = 0, initialSpeed;
     let approach = 0, flare = 0, rollout = 0, taxiObserved = false;
@@ -125,6 +126,17 @@ function qualifyRollout(r) {
         }
         if (!finite(s.clock) || s.clock < 0 || !finite(s.sequence) || !Number.isInteger(s.sequence) || s.sequence < 0 || s.active !== 1 || s.hold !== 0 || !binary(s.ground)) {
             miss('Invalid or inactive landing observation');
+        }
+        if (a.revision === 'ld12-2') {
+            const src = s.reverseSource, source = src?.sourceUs, ack = src?.issuedMs;
+            if (!finite(source) || !Number.isSafeInteger(source) || source < 0 || !finite(ack) || !Number.isSafeInteger(ack) || ack < 0 || !finite(s.sequence) || !Number.isSafeInteger(s.sequence))
+                miss('Independent native capture identity unavailable');
+            else {
+                if (lastPhysicalSource !== undefined && (source <= lastPhysicalSource || source - lastPhysicalSource > 450000) || lastPhysicalAck !== undefined && ack < lastPhysicalAck)
+                    fail('Native landing observation source or acknowledgement continuity contradicted');
+                lastPhysicalSource = source;
+                lastPhysicalAck = ack;
+            }
         }
         const dt = finite(s.clock) && finite(previous?.clock) ? s.clock - previous.clock : null;
         const continuous = !!previous && dt !== null && dt > 0 && dt <= .3 && finite(s.sequence) && finite(previous.sequence) && s.sequence > previous.sequence;

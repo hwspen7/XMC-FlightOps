@@ -38,6 +38,7 @@ exports.measuredFlare = measuredFlare;
 exports.contactPitchCommand = contactPitchCommand;
 exports.flareContactWindow = flareContactWindow;
 exports.flareTimeExceeded = flareTimeExceeded;
+exports.boundedBias = boundedBias;
 const ground_motion_1 = require("./ground-motion");
 function smoothTarget(state, demand, dt, rate, accel, lag) {
     if (!Number.isFinite(dt) || dt <= 0 || dt > .3 || !Number.isFinite(demand))
@@ -582,5 +583,14 @@ function flareTimeExceeded(elapsed, w) {
     // A measured imminent contact may use at most the original three-second
     // grace interval. Repeated favorable projections cannot renew that budget.
     return !Number.isFinite(elapsed) || elapsed < 0 || elapsed > 15 || elapsed > 12 && !(w.status === 'within-window' && w.seconds !== null && w.seconds <= 3 && elapsed + w.seconds <= 15);
+}
+/** Conditional integration: at either actuator limit, permit only a
+ * correction towards the usable range, not further windup. */
+function boundedBias(value, error, dt, gain, limit, actuator, low, high) {
+    if (![value, error, dt, gain, limit, actuator, low, high].every(Number.isFinite) || dt < 0 || dt > .2 || gain < 0 || limit < 0 || low >= high)
+        throw Error('Invalid simulator integrator state.');
+    if ((actuator <= low && error < 0) || (actuator >= high && error > 0))
+        return Math.max(-limit, Math.min(limit, value));
+    return Math.max(-limit, Math.min(limit, value + error * dt * gain));
 }
 //# sourceMappingURL=guidance-shaping.js.map

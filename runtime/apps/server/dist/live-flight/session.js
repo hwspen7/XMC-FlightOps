@@ -636,6 +636,7 @@ class LiveSession {
                 const safeCommand = (!pilot.progress || ['Preparing', 'Loading FMS'].includes(pilot.progress.stage)) &&
                     command.inputs.throttle === 0 && command.inputs.brakes === 1 && command.inputs.gear === 1 &&
                     !command.ops?.engage && !command.ops?.tow && !command.ops?.moment && !command.ops?.park;
+                const stationary = (0, feedback_1.stationaryLease)(sim.telemetry, safeCommand);
                 diag.peakNativeLoopGapMs = Math.max(diag.peakNativeLoopGapMs ?? 0, sim.telemetry.routeLoopGapMs ?? 0);
                 diag.peakNativeCommandGapMs = Math.max(diag.peakNativeCommandGapMs ?? 0, sim.telemetry.routeCommandGapMs ?? 0);
                 diag.peakNativeLoopWorkUs = Math.max(diag.peakNativeLoopWorkUs ?? 0, sim.telemetry.routeLoopWorkUs ?? 0);
@@ -651,7 +652,8 @@ class LiveSession {
                 const activeReverse = (command.inputs.reverse ?? 0) > 0 || (sim.telemetry.routeReverseDemand ?? 0) > 0 || reversePhase === 'deploying' || reversePhase === 'deployed' || reversePhase === 'stowing' || sim.telemetry.routeReverseState === 4;
                 const problem = (issued != null && issued < run.lastApplied ? 'Regressed command acknowledgement' :
                     (0, feedback_1.feedbackIssue)(sim.telemetry, now, age, run.sent, run.lastStamp)) ||
-                    (activeReverse ? (0, feedback_1.reverseFrameIssue)(sim.telemetry, run.lastStamp, run.lastReverseSource, issued == null ? undefined : run.sentReverse.get(issued)) : '');
+                    (0, feedback_1.nativeFrameIdentityIssue)(sim.telemetry, run.lastStamp, run.lastNativeSource, stationary && !!run.recoverySince) ||
+                    (activeReverse ? (0, feedback_1.reverseFrameIssue)(sim.telemetry, run.lastStamp, run.lastNativeSource, issued == null ? undefined : run.sentReverse.get(issued)) : '');
                 if (!run.lastFeedback && !run.feedbackStarted)
                     run.feedbackStarted = now;
                 if (run.recoveryDeadline && now >= run.recoveryDeadline)
@@ -680,9 +682,9 @@ class LiveSession {
                 }
                 else {
                     try {
-                        const stamp = sim.telemetry.nativeSampleSequence ?? issued;
+                        const stamp = sim.telemetry.nativeSampleSequence;
                         if (run.lastStamp === stamp) {
-                            if (!safeCommand || run.recoverySince || now - run.lastSent < 100)
+                            if (!stationary || run.recoverySince || now - run.lastSent < 100)
                                 return;
                             diag.stationaryKeepalives = (diag.stationaryKeepalives ?? 0) + 1;
                             target = run.target ?? target;
@@ -690,10 +692,14 @@ class LiveSession {
                         else {
                             const recovering = !!run.recoverySince;
                             const gap = run.lastFeedback ? now - run.lastFeedback : 0;
-                            if (safeCommand && (recovering || gap > 300))
+                            if (stationary && (recovering || gap > 300))
                                 pilot.flight.resetPreparation();
-                            const resetClock = recovering || gap > 300 || !run.lastFeedback;
-                            const dt = (0, feedback_1.flightClockStep)(clock, run.lastSimTime, resetClock);
+                            const resetClock = !run.lastFeedback || (stationary && (recovering || gap > 300));
+                            const dt = (0, feedback_1.controllerClockStep)(clock, run.lastSimTime, resetClock);
+                            // A new UDP packet does not imply that simulator physics advanced.
+                            // Never run a second phase transition on the same physics instant.
+                            if (run.lastSimTime !== null && clock === run.lastSimTime)
+                                return;
                             if (!resetClock && run.lastSimTime != null && clock - run.lastSimTime > 0.2)
                                 diag.clockClampedSteps = (diag.clockClampedSteps ?? 0) + 1;
                             run.lastSimTime = clock;
@@ -719,7 +725,7 @@ class LiveSession {
                             }
                             run.lastStamp = stamp;
                             if (sim.telemetry.nativeSampleTimeUs != null)
-                                run.lastReverseSource = sim.telemetry.nativeSampleTimeUs;
+                                run.lastNativeSource = sim.telemetry.nativeSampleTimeUs;
                             run.lastApplied = issued;
                             run.lastFeedback = now;
                             if (recovering) {
@@ -839,7 +845,7 @@ function newRun(owner, selected, sim) {
         sent: new Map(),
         endTime: 0,
         lastStamp: -1,
-        lastReverseSource: null,
+        lastNativeSource: null,
         sentReverse: new Map(),
         lastFeedback: 0,
         lastSimTime: null,

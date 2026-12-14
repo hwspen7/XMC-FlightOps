@@ -7,17 +7,19 @@ exports.station = station;
 exports.planRoute = planRoute;
 exports.onRunway = onRunway;
 exports.measured = measured;
+const feedback_1 = require("./feedback");
+const guidance_shaping_1 = require("./guidance-shaping");
 const aircraft_health_1 = require("./aircraft-health");
 const air_data_1 = require("./air-data");
 const control_authority_1 = require("./control-authority");
 const fault_control_1 = require("./fault-control");
 const gear_evidence_1 = require("./gear-evidence");
-const guidance_shaping_1 = require("./guidance-shaping");
-var guidance_shaping_2 = require("./guidance-shaping");
-Object.defineProperty(exports, "smoothTarget", { enumerable: true, get: function () { return guidance_shaping_2.smoothTarget; } });
-Object.defineProperty(exports, "controlGains", { enumerable: true, get: function () { return guidance_shaping_2.controlGains; } });
-Object.defineProperty(exports, "flareBlend", { enumerable: true, get: function () { return guidance_shaping_2.flareBlend; } });
-Object.defineProperty(exports, "scheduledFlap", { enumerable: true, get: function () { return guidance_shaping_2.scheduledFlap; } });
+const guidance_shaping_2 = require("./guidance-shaping");
+var guidance_shaping_3 = require("./guidance-shaping");
+Object.defineProperty(exports, "smoothTarget", { enumerable: true, get: function () { return guidance_shaping_3.smoothTarget; } });
+Object.defineProperty(exports, "controlGains", { enumerable: true, get: function () { return guidance_shaping_3.controlGains; } });
+Object.defineProperty(exports, "flareBlend", { enumerable: true, get: function () { return guidance_shaping_3.flareBlend; } });
+Object.defineProperty(exports, "scheduledFlap", { enumerable: true, get: function () { return guidance_shaping_3.scheduledFlap; } });
 const review_1 = require("./review");
 const trajectory_1 = require("./trajectory");
 const rad = Math.PI / 180, kt = 1.94384449, ft = 0.3048;
@@ -281,7 +283,7 @@ class RoutePilot {
     verticalDisturbance = { seconds: 0 };
     windGuard = { iasRate: 0, windRate: 0, seconds: 0 };
     rolloutState = { decel: 0 };
-    coordinatedState = (0, guidance_shaping_1.newRolloutState)();
+    coordinatedState = (0, guidance_shaping_2.newRolloutState)();
     bankDemand = { value: 0, rate: 0 };
     pitchDemand = { value: 0, rate: 0 };
     speedDemand = { value: 0, rate: 0 };
@@ -297,7 +299,7 @@ class RoutePilot {
     flareThrust = 0;
     flareElapsed = 0;
     adaptiveLanding = false;
-    flareResponse = (0, guidance_shaping_1.newFlareResponse)();
+    flareResponse = (0, guidance_shaping_2.newFlareResponse)();
     contactCommand = 0;
     recoveryContactStart;
     recoveryGroundSeconds = 0;
@@ -337,7 +339,7 @@ class RoutePilot {
         this.terrainTime = 0;
         this.final = this.flare = false;
         this.adaptiveLanding = false;
-        this.flareResponse = (0, guidance_shaping_1.newFlareResponse)();
+        this.flareResponse = (0, guidance_shaping_2.newFlareResponse)();
         this.flareReference = undefined;
         this.bleedSeconds = 0;
         this.flareElapsed = 0;
@@ -350,6 +352,8 @@ class RoutePilot {
         this.windGuard = { iasRate: 0, windRate: 0, seconds: 0 };
         this.verticalDisturbance = { seconds: 0 };
         this.pitchBias = this.speedBias = this.noProgress = 0;
+        this.lastSpeed = undefined;
+        this.acceleration = 0;
     }
     constructor(path, plan, managed = false, independentProfile = false, gainTrial) {
         this.plan = plan;
@@ -377,7 +381,7 @@ class RoutePilot {
     update(t, dt) {
         const { departure, arrival } = this.plan;
         const route = this.path;
-        dt = Number.isFinite(dt) ? clamp(dt, 0, 0.2) : 0;
+        dt = (0, feedback_1.requireControlDt)(dt);
         this.latestLandingDecision = undefined;
         if (typeof t.routeSimTimeSec === 'number' && Number.isFinite(t.routeSimTimeSec))
             this.latestFaultClock = t.routeSimTimeSec;
@@ -437,7 +441,7 @@ class RoutePilot {
         // Use the same captured reference for the measured flare and its outer
         // speed/energy checks. Do not let an isolated mass sample reschedule one
         // side of the controller while the other side remains fixed.
-        const reference = this.flare && !this.touchdown && this.flareReference !== undefined ? (0, guidance_shaping_1.flareAttemptReference)(scheduledReference, this.flareReference) : scheduledReference;
+        const reference = this.flare && !this.touchdown && this.flareReference !== undefined ? (0, guidance_shaping_2.flareAttemptReference)(scheduledReference, this.flareReference) : scheduledReference;
         const rotation = clamp(rotateSpeed * Math.sqrt(mass / 65000), 128, 161);
         const engines = t.engineRunningLeft === 1 && t.engineRunningRight === 1;
         const gearDown = [t.gearDeploy0Ratio, t.gearDeploy1Ratio, t.gearDeploy2Ratio].every((v) => v > 0.95);
@@ -485,7 +489,7 @@ class RoutePilot {
         const direction = this.loss === 1 ? 1 : this.loss === 2 ? -1 : 0;
         if (!this.airborne && !p.ground && this.rolling && agl > 1)
             this.airborne = true;
-        const window = (0, guidance_shaping_1.flareContactWindow)({ height: agl, sink: p.climbMps, speed: gs, along: arr.along, length: arrival.length });
+        const window = (0, guidance_shaping_2.flareContactWindow)({ height: agl, sink: p.climbMps, speed: gs, along: arr.along, length: arrival.length });
         const observeLandingDecision = (outcome, reasons) => {
             this.latestLandingDecision = { clock: this.latestFaultClock ?? null, alongM: arr.along, lateralM: arr.lateral, runwayLengthM: arrival.length, aglM: agl, sinkMps: p.climbMps, speedMps: gs, flareSeconds: this.flareElapsed, projectedContactM: window.stationM, projectedReserveM: window.reserveM, contactSeconds: window.seconds, window: window.status, outcome, reasons: [...reasons] };
         };
@@ -522,7 +526,7 @@ class RoutePilot {
                 // Never classify that contact as a successful landing or enable
                 // landing deceleration devices during the recovery.
                 recoveryContact = this.circuit === 1 && this.recoveryContactStart != null && this.elapsed - this.recoveryContactStart <= 4 &&
-                    this.recoveryGroundSeconds + dt <= 2.5 && arr.along >= 0 && (0, guidance_shaping_1.landingReserve)(arr.along, arrival.length, gs) > 0 &&
+                    this.recoveryGroundSeconds + dt <= 2.5 && arr.along >= 0 && (0, guidance_shaping_2.landingReserve)(arr.along, arrival.length, gs) > 0 &&
                     !degraded && faultControl.mode === 'normal' && gearDown && !!wheels?.left && !!wheels?.right && !wheels.nose &&
                     t.routeReverseStowed === 1 && quiet(t.routeReverseLeft, .02) && quiet(t.routeReverseRight, .02) &&
                     quiet(t.speedbrakeRatio, .05) && quiet(t.leftBrakeRatio, .025) && quiet(t.rightBrakeRatio, .025) &&
@@ -605,13 +609,13 @@ class RoutePilot {
         const dist = -arr.along;
         if (this.touchdown && !p.ground && (this.bounceTime > .45 || agl > 4)) {
             const wheels = (0, gear_evidence_1.gearContact)(t);
-            const canRecover = !!wheels && !wheels.nose && !wheels.left && !wheels.right && (0, guidance_shaping_1.bounceRecoverable)(ias, reference, agl, p.climbMps, arrival.length - arr.along, gs, p.roll, p.pitch, t.speedbrakeRatio ?? NaN, this.noseContactLatched, this.circuit, gearDown, (0, trajectory_1.shortest)(arrival.course - p.heading), arr.lateral, arrival.width);
+            const canRecover = !!wheels && !wheels.nose && !wheels.left && !wheels.right && (0, guidance_shaping_2.bounceRecoverable)(ias, reference, agl, p.climbMps, arrival.length - arr.along, gs, p.roll, p.pitch, t.speedbrakeRatio ?? NaN, this.noseContactLatched, this.circuit, gearDown, (0, trajectory_1.shortest)(arrival.course - p.heading), arr.lateral, arrival.width);
             if (!canRecover)
                 throw Error('Sustained bounce after touchdown: recovery conditions unverified.');
             this.touchdown = false;
             this.contactElapsed = this.bounceTime = this.stopped = 0;
             this.rolloutState = { decel: 0 };
-            this.coordinatedState = (0, guidance_shaping_1.newRolloutState)();
+            this.coordinatedState = (0, guidance_shaping_2.newRolloutState)();
             this.retry('Sustained bounce · conditional recovery', p);
         }
         if (this.airborne && !this.touchdown && ias < reference * 0.72)
@@ -630,8 +634,8 @@ class RoutePilot {
         const checks = [];
         const wind = t.windSpeedKnots, windFrom = t.windFromTrueDegrees;
         const observedHeadwind = wind != null && windFrom != null && Number.isFinite(wind + windFrom) ? wind * Math.cos((windFrom - arrival.course) * rad) : NaN;
-        const loss = (0, guidance_shaping_1.disturbanceStep)(this.windGuard, dt, ias, observedHeadwind, reference, p.climbMps, this.final && !this.touchdown && agl < 300);
-        const verticalLoss = (0, guidance_shaping_1.verticalDisturbanceStep)(this.verticalDisturbance, dt, p.climbMps, -gs * Math.tan(3 * rad), this.final && !this.touchdown && agl < 300 && agl > 25);
+        const loss = (0, guidance_shaping_2.disturbanceStep)(this.windGuard, dt, ias, observedHeadwind, reference, p.climbMps, this.final && !this.touchdown && agl < 300);
+        const verticalLoss = (0, guidance_shaping_2.verticalDisturbanceStep)(this.verticalDisturbance, dt, p.climbMps, -gs * Math.tan(3 * rad), this.final && !this.touchdown && agl < 300 && agl > 25);
         // The projected path is intentionally allowed to meet the arrival
         // runway. Treat early contact projections separately from that flare.
         const projected = t.routeClearance;
@@ -661,11 +665,11 @@ class RoutePilot {
             if (verticalLoss)
                 checks.push('Observed abnormal approach descent');
             if (arr.along > 0 && this.flare) {
-                if ((0, guidance_shaping_1.landingReserve)(arr.along, arrival.length, gs) < 0)
+                if ((0, guidance_shaping_2.landingReserve)(arr.along, arrival.length, gs) < 0)
                     checks.push('Landing stopping reserve exhausted');
                 else if (this.adaptiveLanding && window.status === 'outside-window' && window.seconds != null && window.seconds <= 8)
                     checks.push('Projected touchdown outside landing window');
-                else if (this.adaptiveLanding ? (0, guidance_shaping_1.flareTimeExceeded)(this.flareElapsed, window) : this.flareElapsed > 12)
+                else if (this.adaptiveLanding ? (0, guidance_shaping_2.flareTimeExceeded)(this.flareElapsed, window) : this.flareElapsed > 12)
                     checks.push('Flare watchdog: imminent valid contact unverified');
             }
             if (this.flare && (ias < reference - 24 || ias > reference + 40 || p.climbMps < -10))
@@ -737,8 +741,8 @@ class RoutePilot {
             t.angleOfAttackDegrees != null && Number.isFinite(t.angleOfAttackDegrees) && Math.abs(t.angleOfAttackDegrees) <= 15 &&
             t.normalLoadG != null && Number.isFinite(t.normalLoadG) && t.normalLoadG > 0 && t.normalLoadG < 2 &&
             t.simJoystickPitchRatio != null && Number.isFinite(t.simJoystickPitchRatio) && Math.abs(t.simJoystickPitchRatio) <= 1;
-        const adaptive = enhanced ? (0, guidance_shaping_1.adaptiveFlareEntry)(p.climbMps, gs, agl) : null;
-        const flareEntry = adaptive?.height ?? (0, guidance_shaping_1.flareEntryHeight)(p.climbMps, agl);
+        const adaptive = enhanced ? (0, guidance_shaping_2.adaptiveFlareEntry)(p.climbMps, gs, agl) : null;
+        const flareEntry = adaptive?.height ?? (0, guidance_shaping_2.flareEntryHeight)(p.climbMps, agl);
         if (this.final && !this.touchdown && !this.flare && flareEntry !== null && agl < flareEntry && dist < (adaptive?.lookAhead ?? 350)) {
             // A native independent attempt must not silently select the SDK-free
             // fallback when the measured flare observations are missing.
@@ -748,12 +752,12 @@ class RoutePilot {
                 throw Error('Independent simulator flare entry wheel evidence unavailable.');
             this.adaptiveLanding = enhanced;
             this.flare = true;
-            this.flareResponse = (0, guidance_shaping_1.newFlareResponse)();
+            this.flareResponse = (0, guidance_shaping_2.newFlareResponse)();
             this.flareHeight = Math.max(agl, 1);
             this.flareThrust = this.inputs.throttle;
             this.flareElapsed = 0;
             this.flareEntrySink = clamp(this.adaptiveLanding ? p.climbMps : this.verticalDemand.value, -7, -1.2);
-            this.flareReference = this.adaptiveLanding ? (0, guidance_shaping_1.flareAttemptReference)(reference) : undefined;
+            this.flareReference = this.adaptiveLanding ? (0, guidance_shaping_2.flareAttemptReference)(reference) : undefined;
         }
         if (this.flare && !this.touchdown) {
             this.flareElapsed += dt;
@@ -870,7 +874,7 @@ class RoutePilot {
         const headwind = t.windSpeedKnots != null && Number.isFinite(t.windSpeedKnots) && t.windSpeedKnots >= 0 && t.windFromTrueDegrees != null && Number.isFinite(t.windFromTrueDegrees) ? t.windSpeedKnots * Math.cos((t.windFromTrueDegrees - course) * rad) : 0;
         const ratio = t.trueAirspeedKnots && t.trueAirspeedKnots > 70 ? clamp(ias / t.trueAirspeedKnots, 0.35, 1.15) : 1;
         const desired = (ahead.speedMps * kt + headwind) * ratio;
-        let targetKt = this.independentProfile ? (0, guidance_shaping_1.independentSpeedTarget)(p.mslM, mass) : clamp(desired, 205, p.mslM < 3050 ? 250 : 315);
+        let targetKt = this.independentProfile ? (0, guidance_shaping_2.independentSpeedTarget)(p.mslM, mass) : clamp(desired, 205, p.mslM < 3050 ? 250 : 315);
         if ((t.machNumber ?? 0) > 0.01)
             targetKt = Math.min(targetKt, (ias * 0.79) / t.machNumber);
         if (approach)
@@ -885,9 +889,9 @@ class RoutePilot {
             targetKt = clamp(targetKt, reference + 35, 230);
         if (this.touchdown)
             targetKt = 0;
-        const envelope = (0, guidance_shaping_1.speedEnvelope)(ias, t.machNumber, p.mslM, t.flapDeployRatio, Math.max(t.gearDeploy0Ratio, t.gearDeploy1Ratio, t.gearDeploy2Ratio), t.speedVfeKnots, t.speedVneKnots);
-        targetKt = (0, guidance_shaping_1.limitSpeedTarget)(this.speedDemand, targetKt, dt, envelope.ceiling, departureRoll || this.touchdown || missed);
-        const energy = (0, guidance_shaping_1.energyGuard)(ias, targetKt, reference, this.final);
+        const envelope = (0, guidance_shaping_2.speedEnvelope)(ias, t.machNumber, p.mslM, t.flapDeployRatio, Math.max(t.gearDeploy0Ratio, t.gearDeploy1Ratio, t.gearDeploy2Ratio), t.speedVfeKnots, t.speedVneKnots);
+        targetKt = (0, guidance_shaping_2.limitSpeedTarget)(this.speedDemand, targetKt, dt, envelope.ceiling, departureRoll || this.touchdown || missed);
+        const energy = (0, guidance_shaping_2.energyGuard)(ias, targetKt, reference, this.final);
         const speedError = targetKt - ias;
         const a = (ias - (this.lastSpeed ?? ias)) / Math.max(0.02, dt);
         if (dt > 0) {
@@ -903,14 +907,14 @@ class RoutePilot {
             ? 0
             : clamp(Math.atan2(2 * gs * gs * Math.sin((courseError - turnLead) * rad), 9.81 * look) / rad, -bankLimit, bankLimit);
         if (this.flare && !this.touchdown && t.windSpeedKnots != null && t.windFromTrueDegrees != null)
-            bank = clamp(bank + (0, guidance_shaping_1.crosswindBlend)(t.windSpeedKnots, t.windFromTrueDegrees, arrival.course, (0, guidance_shaping_1.flareBlend)(agl, this.flareHeight)), -bankLimit, bankLimit);
+            bank = clamp(bank + (0, guidance_shaping_2.crosswindBlend)(t.windSpeedKnots, t.windFromTrueDegrees, arrival.course, (0, guidance_shaping_2.flareBlend)(agl, this.flareHeight)), -bankLimit, bankLimit);
         if (departureRoll || this.touchdown || recoveryContact)
             this.bankDemand = { value: 0, rate: 0 };
         else {
-            (0, guidance_shaping_1.smoothTarget)(this.bankDemand, bank, dt, this.final ? 7 : 12, 24, .5);
-            bank = (0, guidance_shaping_1.boundTarget)(this.bankDemand, -bankLimit, bankLimit);
+            (0, guidance_shaping_2.smoothTarget)(this.bankDemand, bank, dt, this.final ? 7 : 12, 24, .5);
+            bank = (0, guidance_shaping_2.boundTarget)(this.bankDemand, -bankLimit, bankLimit);
         }
-        const gains = (0, guidance_shaping_1.controlGains)(ias, mass, clamp(t.flapDeployRatio ?? 0, 0, 1));
+        const gains = (0, guidance_shaping_2.controlGains)(ias, mass, clamp(t.flapDeployRatio ?? 0, 0, 1));
         const trial = this.gainTrial?.step(t, {
             allowed: faultControl.mode === 'normal' && !this.managed && this.airborne && !this.touchdown && !this.final && !approach && !initial && !missed && !degraded && !aircraftHealth.flags.length && aircraftHealth.performance.massSource === 'measured' && (!airData.armed || airData.state === 'consistent') && agl >= 1500,
             hazard: faultControl.mode !== 'normal' || energy.low > 0 || envelope.high > 0 || !!aircraftHealth.flags.length || degraded || Math.abs(p.roll) > 30 || Math.abs(p.pitch) > 18,
@@ -921,28 +925,28 @@ class RoutePilot {
             ? clamp(vertical / 20, -8, 14)
             : clamp(slope * gs + vertical / (this.final ? 9 : 26), -17, 18);
         if (this.airborne && !this.touchdown && !this.flare && !initial && !missed)
-            vs = (0, guidance_shaping_1.energyAllocation)(energy.low, envelope.high, vs, 0, !this.final).vertical;
+            vs = (0, guidance_shaping_2.energyAllocation)(energy.low, envelope.high, vs, 0, !this.final).vertical;
         if (departureRoll || this.touchdown || missed || this.flare)
             this.verticalDemand = { value: vs, rate: 0 };
         else
-            vs = (0, guidance_shaping_1.smoothTarget)(this.verticalDemand, vs, dt, this.final ? 4 : 5, 10, .35);
+            vs = (0, guidance_shaping_2.smoothTarget)(this.verticalDemand, vs, dt, this.final ? 4 : 5, 10, .35);
         if (this.airborne && !this.touchdown && !this.flare && !initial && !missed) {
-            const protectedVs = (0, guidance_shaping_1.energyAllocation)(energy.low, envelope.high, vs, 0, !this.final).vertical;
+            const protectedVs = (0, guidance_shaping_2.energyAllocation)(energy.low, envelope.high, vs, 0, !this.final).vertical;
             if (protectedVs < vs)
-                vs = (0, guidance_shaping_1.boundTarget)(this.verticalDemand, -17, protectedVs);
+                vs = (0, guidance_shaping_2.boundTarget)(this.verticalDemand, -17, protectedVs);
             else if (protectedVs > vs)
-                vs = (0, guidance_shaping_1.boundTarget)(this.verticalDemand, protectedVs, 18);
+                vs = (0, guidance_shaping_2.boundTarget)(this.verticalDemand, protectedVs, 18);
         }
         if (degraded && !this.touchdown && !this.flare) {
             const cap = glide ? clamp(-gs / 16 + (ias - targetKt) * .16, -14, -1) : clamp(3 + (ias - targetKt) * .22, -6, 5);
             vs = Math.min(vs, cap);
             if (this.verticalDemand.value > cap)
-                (0, guidance_shaping_1.boundTarget)(this.verticalDemand, -17, cap);
+                (0, guidance_shaping_2.boundTarget)(this.verticalDemand, -17, cap);
         }
         if (!departureRoll && !this.touchdown && !this.flare && faultControl.climbScale < 1) {
             vs = Math.min(vs, 18 * faultControl.climbScale);
             if (this.verticalDemand.value > vs)
-                (0, guidance_shaping_1.boundTarget)(this.verticalDemand, -17, vs);
+                (0, guidance_shaping_2.boundTarget)(this.verticalDemand, -17, vs);
         }
         const managed = !faultControl.releaseAP && !degraded && !aircraftHealth.flags.length && !(airData.armed && airData.state !== 'consistent') && this.managed && (t.routeDirector === 1 || t.routeDirector === 2);
         const pitchBase = Math.atan2(vs, Math.max(gs, 55)) / rad + clamp(t.angleOfAttackDegrees ?? 3, 0, 7);
@@ -960,7 +964,7 @@ class RoutePilot {
         let flareFeedback;
         if (this.flare && !this.touchdown) {
             // Shape the sink target once; do not attenuate the corrective pitch a second time.
-            const sink = this.adaptiveLanding ? (0, guidance_shaping_1.adaptiveFlareSink)(agl, this.flareHeight, this.flareEntrySink) : (0, guidance_shaping_1.flareSinkTarget)(agl, this.flareHeight, this.flareEntrySink, p.climbMps);
+            const sink = this.adaptiveLanding ? (0, guidance_shaping_2.adaptiveFlareSink)(agl, this.flareHeight, this.flareEntrySink) : (0, guidance_shaping_2.flareSinkTarget)(agl, this.flareHeight, this.flareEntrySink, p.climbMps);
             vs = sink; // Keep the controller state and reported target identical.
             this.verticalDemand = { value: sink, rate: 0 };
             const gamma = Math.atan2(p.climbMps, Math.max(50, gs)) / rad;
@@ -972,14 +976,14 @@ class RoutePilot {
                 // update explicitly; no new actuator command is produced by it.
                 if (t.normalLoadG == null || !Number.isFinite(t.normalLoadG))
                     throw Error('Measured simulator flare load feedback unavailable.');
-                const attemptReference = (0, guidance_shaping_1.flareAttemptReference)(reference, this.flareReference);
+                const attemptReference = (0, guidance_shaping_2.flareAttemptReference)(reference, this.flareReference);
                 this.flareReference = attemptReference;
-                flareFeedback = (0, guidance_shaping_1.measuredFlare)(this.flareResponse, { dt, height: agl, start: this.flareHeight, sink: p.climbMps, target: sink, pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, g: t.normalLoadG, ias, reference: attemptReference, power: this.flareThrust, command: this.inputs.pitch });
+                flareFeedback = (0, guidance_shaping_2.measuredFlare)(this.flareResponse, { dt, height: agl, start: this.flareHeight, sink: p.climbMps, target: sink, pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, g: t.normalLoadG, ias, reference: attemptReference, power: this.flareThrust, command: this.inputs.pitch });
             }
-            pitch = flareFeedback?.pitch ?? (this.adaptiveLanding ? (0, guidance_shaping_1.adaptiveFlarePitch)(sink, p.climbMps, gs, aoa) : flarePitch);
+            pitch = flareFeedback?.pitch ?? (this.adaptiveLanding ? (0, guidance_shaping_2.adaptiveFlarePitch)(sink, p.climbMps, gs, aoa) : flarePitch);
         }
         if (this.touchdown)
-            pitch = !p.ground ? this.contactPitch : this.adaptiveLanding ? (0, guidance_shaping_1.derotationTarget)(this.contactPitch, this.contactElapsed, this.noseContactLatched) : this.noseContactLatched ? 0 : this.contactPitch * (1 - (0, guidance_shaping_1.flareBlend)(Math.max(0, 4 - this.contactElapsed), 4));
+            pitch = !p.ground ? this.contactPitch : this.adaptiveLanding ? (0, guidance_shaping_2.derotationTarget)(this.contactPitch, this.contactElapsed, this.noseContactLatched) : this.noseContactLatched ? 0 : this.contactPitch * (1 - (0, guidance_shaping_2.flareBlend)(Math.max(0, 4 - this.contactElapsed), 4));
         if (degraded && !departureRoll && !this.touchdown && !this.flare)
             pitch = Math.min(pitch, glide ? pitchBase : clamp(7 + (ias - targetKt) * .18, -4, 11));
         if (departureRoll && ias < rotation)
@@ -992,17 +996,17 @@ class RoutePilot {
             pitch = flareFeedback.pitch;
         }
         else
-            pitch = (0, guidance_shaping_1.smoothTarget)(this.pitchDemand, pitch, dt, this.touchdown ? (this.adaptiveLanding ? 1.6 : 2.5) : this.flare ? 5 : 7, 20, .25);
+            pitch = (0, guidance_shaping_2.smoothTarget)(this.pitchDemand, pitch, dt, this.touchdown ? (this.adaptiveLanding ? 1.6 : 2.5) : this.flare ? 5 : 7, 20, .25);
         const pitchError = pitch - p.pitch;
         if (!faultControl.freezeIntegrators && !managed && this.airborne && !this.touchdown && !this.flare && envelope.high === 0 && energy.low === 0)
-            this.pitchBias = clamp(this.pitchBias + (Math.abs(this.inputs.pitch) < .70 ? pitchError : 0) * dt * .007, -0.38, 0.38);
+            this.pitchBias = (0, guidance_shaping_1.boundedBias)(this.pitchBias, pitchError, dt, .007, .38, this.inputs.pitch, -.70, .70);
         if (!faultControl.freezeIntegrators && !managed && this.airborne && !initial && !this.flare && !this.touchdown && envelope.high === 0 && energy.low === 0)
-            this.speedBias = clamp(this.speedBias + (this.inputs.throttle > .025 && this.inputs.throttle < .975 ? clamp(speedError, -12, 12) : 0) * dt * .0012, -0.28, 0.28);
+            this.speedBias = (0, guidance_shaping_1.boundedBias)(this.speedBias, clamp(speedError, -12, 12), dt, .0012, .28, this.inputs.throttle, .025, .975);
         const power = clamp(0.52 +
             (vs * 0.025 + speedError * 0.022) / Math.sqrt(this.response) -
             0.065 * this.acceleration +
             this.speedBias, 0.01, 1);
-        let throttle = !this.rolling || this.touchdown ? 0 : this.flare ? (this.adaptiveLanding ? (flareFeedback?.power ?? (0, guidance_shaping_1.adaptiveFlarePower)(this.flareThrust, this.flareElapsed, vs, p.climbMps, ias, reference)) : (0, guidance_shaping_1.flarePower)(this.flareThrust, this.flareElapsed, vs, p.climbMps, ias, reference)) : departureRoll || initial || (missed && agl < 300) ? clamp(.96 / Math.sqrt(this.response), .88, 1) : (0, guidance_shaping_1.energyAllocation)(energy.low, envelope.high, vs, power, !this.final).throttle;
+        let throttle = !this.rolling || this.touchdown ? 0 : this.flare ? (this.adaptiveLanding ? (flareFeedback?.power ?? (0, guidance_shaping_2.adaptiveFlarePower)(this.flareThrust, this.flareElapsed, vs, p.climbMps, ias, reference)) : (0, guidance_shaping_2.flarePower)(this.flareThrust, this.flareElapsed, vs, p.climbMps, ias, reference)) : departureRoll || initial || (missed && agl < 300) ? clamp(.96 / Math.sqrt(this.response), .88, 1) : (0, guidance_shaping_2.energyAllocation)(energy.low, envelope.high, vs, power, !this.final).throttle;
         if (glide)
             throttle = 0;
         else if (degraded && !this.flare && !this.touchdown)
@@ -1014,7 +1018,7 @@ class RoutePilot {
                 0.025 * lateral -
                 0.036 * t.yawRateDegreesPerSecond, -0.72, 0.72)
             : this.flare
-                ? clamp((0, guidance_shaping_1.flareBlend)(agl, this.flareHeight) * .04 * (0, trajectory_1.shortest)(arrival.course - p.heading) - .025 * t.yawRateDegreesPerSecond, -.5, .5)
+                ? clamp((0, guidance_shaping_2.flareBlend)(agl, this.flareHeight) * .04 * (0, trajectory_1.shortest)(arrival.course - p.heading) - .025 * t.yawRateDegreesPerSecond, -.5, .5)
                 : clamp(-0.04 * (t.sideslipDegrees ?? 0) + yawDamping, -0.15, 0.15);
         if (direction && !this.touchdown) {
             const slip = clamp(t.sideslipDegrees ?? 0, -15, 15);
@@ -1050,11 +1054,11 @@ class RoutePilot {
         else
             this.flapDwell += dt;
         if (!this.touchdown && (departureRoll || missed || !approach || this.flapDwell >= .7 || flap < this.flapDetent))
-            this.flapDetent = departureRoll ? flap : missed ? (0, guidance_shaping_1.goAroundFlap)(this.flapDetent, flap, t.flapDeployRatio, p.climbMps, agl, ias) : (0, guidance_shaping_1.scheduledFlap)(this.flapDetent, flap, ias, approach, missed);
+            this.flapDetent = departureRoll ? flap : missed ? (0, guidance_shaping_2.goAroundFlap)(this.flapDetent, flap, t.flapDeployRatio, p.climbMps, agl, ias) : (0, guidance_shaping_2.scheduledFlap)(this.flapDetent, flap, ias, approach, missed);
         if (recoveryContact)
             this.flapDetent = previousFlap;
         if (!departureRoll && !this.touchdown)
-            this.flapDetent = (0, guidance_shaping_1.flapExtensionAllowed)(previousFlap, this.flapDetent, t.flapDeployRatio, ias, envelope.flapLimit);
+            this.flapDetent = (0, guidance_shaping_2.flapExtensionAllowed)(previousFlap, this.flapDetent, t.flapDeployRatio, ias, envelope.flapLimit);
         if (departureRoll || missed || this.touchdown)
             this.gearLatched = gear;
         else if (approach)
@@ -1067,7 +1071,7 @@ class RoutePilot {
         input.pitch = slew(input.pitch, departureRoll && ias < rotation
             ? 0
             : this.adaptiveLanding && (this.flare || this.touchdown)
-                ? clamp(faultControl.pitchGain * (this.touchdown ? (0, guidance_shaping_1.contactPitchCommand)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.contactCommand, this.contactElapsed, this.noseContactLatched) : flareFeedback?.command ?? (0, guidance_shaping_1.landingPitchCommand)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.pitchBias, this.flare, false)), -.75, .8)
+                ? clamp(faultControl.pitchGain * (this.touchdown ? (0, guidance_shaping_2.contactPitchCommand)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.contactCommand, this.contactElapsed, this.noseContactLatched) : flareFeedback?.command ?? (0, guidance_shaping_2.landingPitchCommand)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.pitchBias, this.flare, false)), -.75, .8)
                 : clamp(faultControl.pitchGain * (.065 * gains.p * trial.pitchP * pitchError - .08 * gains.d * trial.pitchD * t.pitchRateDegreesPerSecond) + (this.touchdown ? 0 : this.pitchBias), -0.75, 0.8), this.adaptiveLanding && (this.flare || this.touchdown) ? 0.85 : 0.6);
         // Reduce low-speed ground steering sensitivity without changing the
         // existing airborne/yaw envelope or runway-boundary rejection.
@@ -1080,7 +1084,7 @@ class RoutePilot {
         input.brakes = !this.rolling
             ? 1
             : this.touchdown && p.ground
-                ? (0, guidance_shaping_1.rolloutBrake)(this.rolloutState, gs, arrival.length - arr.along, input.brakes, dt, true)
+                ? (0, guidance_shaping_2.rolloutBrake)(this.rolloutState, gs, arrival.length - arr.along, input.brakes, dt, true)
                 : 0;
         if (!p.ground) {
             this.rolloutState = { decel: 0 };
@@ -1097,7 +1101,7 @@ class RoutePilot {
         if (this.touchdown && (nativeContact || t.routeActive === 1)) {
             const wheels = (0, gear_evidence_1.gearContact)(t), mask = t.routeControlMatched ?? 0;
             const forward = t.throttleRatio;
-            rolloutControl = (0, guidance_shaping_1.coordinatedRollout)(this.coordinatedState, { ground: p.ground === true, main: !!wheels?.left && !!wheels?.right, nose: !!wheels?.nose, speed: gs, remaining: arrival.length - arr.along, dt,
+            rolloutControl = (0, guidance_shaping_2.coordinatedRollout)(this.coordinatedState, { ground: p.ground === true, main: !!wheels?.left && !!wheels?.right, nose: !!wheels?.nose, speed: gs, remaining: arrival.length - arr.along, dt,
                 forward: forward != null && Number.isFinite(forward) ? forward : null, reverseDemand: t.routeReverseDemand, reverseReady: t.routeReverseReady === 1, reverseStowed: t.routeReverseStowed === 1 && t.routeReverseLeft != null && t.routeReverseRight != null && t.routeReverseLeft <= .02 && t.routeReverseRight <= .02,
                 reverseState: t.routeReverseState ?? undefined, reverseLeft: t.routeReverseLeft, reverseRight: t.routeReverseRight, reverseHandle: t.routeReverseHandle, strictReverse: t.routeActive === 1 || t.routeReverseHandle !== undefined, brakesVerified: (mask & 48) === 48 && t.leftBrakeRatio != null && t.rightBrakeRatio != null && t.leftBrakeRatio >= .95 && t.rightBrakeRatio >= .95,
                 spoilerVerified: (mask & 256) !== 0 && t.speedbrakeRatio != null && t.speedbrakeRatio >= .95, normal: !degraded });
@@ -1113,7 +1117,7 @@ class RoutePilot {
         if (!this.touchdown || !p.ground) {
             delete input.reverse;
             if (!this.touchdown)
-                this.coordinatedState = (0, guidance_shaping_1.newRolloutState)();
+                this.coordinatedState = (0, guidance_shaping_2.newRolloutState)();
         }
         const stage = missed
             ? ['', 'Go-around', 'Crosswind', 'Downwind', 'Base', 'Final intercept'][this.circuit]
@@ -1136,7 +1140,7 @@ class RoutePilot {
                                         : approach
                                             ? 'Approach'
                                             : this.independentProfile && !degraded
-                                                ? (0, guidance_shaping_1.enrouteStage)(this.enroutePhase, vs, slope, dt)
+                                                ? (0, guidance_shaping_2.enrouteStage)(this.enroutePhase, vs, slope, dt)
                                                 : vs > 1.5 ? 'Climb' : vs < -1.5 ? 'Descent' : 'Cruise';
         this.progress = {
             stage,
@@ -1163,7 +1167,7 @@ class RoutePilot {
             rolloutControl,
             speedCeilingKt: envelope.ceiling,
             energyPriority: departureRoll || this.touchdown ? 'normal' : energy.low > 0 ? 'low' : envelope.high > 0 ? 'high' : 'normal',
-            landingReserveM: this.final ? (0, guidance_shaping_1.landingReserve)(arr.along, arrival.length, gs) : undefined,
+            landingReserveM: this.final ? (0, guidance_shaping_2.landingReserve)(arr.along, arrival.length, gs) : undefined,
             targetCourseTrue: ((course % 360) + 360) % 360,
             targetAltitudeFt: aimAltitude / 0.3048,
             targetVerticalFpm: vs * 60 / 0.3048,
