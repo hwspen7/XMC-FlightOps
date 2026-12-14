@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "sourceCommit": "REPLACE_WITH_MANIFEST_SOURCE_SHA",
+  "ci": {
+    "run": "quality-run.json",
+    "jobs": "quality-jobs.json",
+    "publication": "publication-run.json"
+  },
+  "reports": [],
+  "roles": {
+    "normal": [],
+    "weather": [],
+    "systems": [],
+    "health": [],
+    "ftc": [],
+    "performanceTrain": [],
+    "performanceHoldout": [],
+    "fuelTrain": [],
+    "fuelHoldout": [],
+    "gainTrain": [],
+    "gainHoldout": [],
+    "gainBaseline": [],
+    "gainTrial": [],
+    "mission": []
+  }
+}
