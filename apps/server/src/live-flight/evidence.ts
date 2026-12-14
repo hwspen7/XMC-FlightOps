@@ -103,6 +103,11 @@ export class FlightAudit {
         if(trace.length>2400)trace.splice(0,trace.length-2400);
       }
     }
+    if(clock!=null&&Number.isFinite(clock)&&p.controlAuthority){
+      const value=p.controlAuthority,m=quality.controlAuthority??={latest:value,samples:0,events:[]};
+      for(const axis of ['pitch','roll','yaw'] as const)if((!m.samples||m.latest.axes[axis].status!==value.axes[axis].status)&&m.events.length<300)m.events.push({clock,axis,status:value.axes[axis].status,ratio:value.axes[axis].ratio});
+      m.latest=value;m.samples++;
+    }
     if(clock!=null&&Number.isFinite(clock)&&p.airData){
       const a=p.airData,m=quality.airData??={samples:0,armedSamples:0,isolatedSamples:0,ambiguousSamples:0,latest:a,events:[]};
       if(m.samples===0||m.latest.state!==a.state||m.latest.isolated.join('|')!==a.isolated.join('|')){

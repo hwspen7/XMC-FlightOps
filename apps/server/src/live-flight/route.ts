@@ -1,5 +1,6 @@
 import { AircraftMonitor } from './aircraft-health';
 import { AirDataVoter } from './air-data';
+import { AuthorityIdentifier } from './control-authority';
 import { GainTrial } from './gain-trial';
 import { gearContact } from './gear-evidence';
 import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower } from './guidance-shaping';
@@ -269,6 +270,7 @@ export class RoutePilot {
   private acceleration = 0;
   private readonly aircraftMonitor=new AircraftMonitor();
   private readonly airDataVoter=new AirDataVoter();
+  private readonly authorityIdentifier=new AuthorityIdentifier();
   private noProgress = 0;
   private lastDistance = 0;
   private final = false;
@@ -385,6 +387,7 @@ export class RoutePilot {
     if (Math.abs(p.roll!) > 48 || p.pitch! < -18 || p.pitch! > 28)
       throw Error('Attitude outside the route envelope.');
     const aircraftHealth=this.aircraftMonitor.observe(t,dt,this.inputs);
+    const controlAuthority=this.authorityIdentifier.observe(t,aircraftHealth.flags.length===0&&(!airData.armed||airData.state==='consistent'));
     const mass=aircraftHealth.performance.massKg;
     // Simulator airframe speeds are reference values. Scale for the
     // current mass and learn net propulsion response from both engines.
@@ -871,6 +874,7 @@ export class RoutePilot {
       stage,
       missionProfile:this.independentProfile?'geometry-based':'historical-reference',
       aircraftHealth,
+      controlAuthority,
       gainTrial:this.gainTrial?.report,
       airData,
       propulsion:glide?'Unpowered glide':direction>0?'Left engine out':direction<0?'Right engine out':'Normal',

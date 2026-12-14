@@ -115,6 +115,11 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   pilotIasKt?:number|null;
   copilotIasKt?:number|null;
   standbyIasKt?:number|null;
+  elevatorLeftDeg?:number|null;
+  elevatorRightDeg?:number|null;
+  aileronLeftDeg?:number|null;
+  aileronRightDeg?:number|null;
+  rudderDeflectionDeg?:number|null;
   pilotAltitudeFt?:number|null;
   pilotBaroInHg?:number|null;
   copilotAltitudeFt?:number|null;
@@ -578,7 +583,18 @@ export interface GainTrialEvidence {
  status:'not-exercised'|'exercised'|'aborted'; abortReason?:string;
  maxPitchError:number; maxBankError:number; maxIasError:number; maxBodyRate:number;
 }
+export type AuthorityAxis='pitch'|'roll'|'yaw';
+export interface AxisAuthority {
+ status:'unknown'|'nominal'|'reduced'|'lost';
+ regime:string|null; ratio:number|null; surfaceRatio:number|null; angularRatio:number|null;
+ baselineSamples:number; samples:number; confidence:'unverified'|'observed';
+ reason:string;
+}
+export interface ControlAuthority {
+ axes:Record<AuthorityAxis,AxisAuthority>; acceptedSamples:number; rejectedSamples:number; gaps:number;
+}
 export interface FlightQuality {
+ controlAuthority?:{latest:ControlAuthority;samples:number;events:{clock:number;axis:AuthorityAxis;status:AxisAuthority['status'];ratio:number|null}[]};
  subsystemManagement?:SubsystemEvidence;
  weatherQuality?:WeatherQuality;
  runwayPerformance?:RunwayEvidence;
@@ -758,6 +774,7 @@ export interface AircraftHealth {
  coverage:number;flags:string[];performance:AircraftPerformance;
 }
 export interface RouteProgress {
+ controlAuthority?:ControlAuthority;
  gainTrial?:GainTrialEvidence;
  fuelPlan?:FuelPlan;
  airData?:AirDataState;

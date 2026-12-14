@@ -16,7 +16,7 @@ private:
         int array_index;
         XPLMDataRef reference = nullptr;
     };
-    static constexpr std::size_t field_count = 133;
+    static constexpr std::size_t field_count = 138;
     std::array<Field, 12> channels_{{
         {"engFlow", "sim/cockpit2/engine/indicators/fuel_flow_kg_sec", 1, -1},
         {"engEgt", "sim/flightmodel2/engines/EGT_deg_cel", 1, -1},
@@ -149,6 +149,11 @@ private:
         {"flapDetentCount", "sim/aircraft/controls/acf_flap_detents", 1, -1},
         {"speedbrakeRatio", "sim/cockpit2/controls/speedbrake_ratio", 1, -1},
         {"elevatorTrimRatio", "sim/cockpit2/controls/elevator_trim", 1, -1},
+        {"elevatorLeftDeg", "sim/flightmodel2/wing/elevator1_deg", 1, 8},
+        {"elevatorRightDeg", "sim/flightmodel2/wing/elevator1_deg", 1, 9},
+        {"aileronLeftDeg", "sim/flightmodel2/wing/aileron1_deg", 1, 0},
+        {"aileronRightDeg", "sim/flightmodel2/wing/aileron1_deg", 1, 1},
+        {"rudderDeflectionDeg", "sim/flightmodel2/wing/rudder1_deg", 1, 10},
         {"gearHandleDown", "sim/cockpit2/controls/gear_handle_down", 1, -1},
         {"gearDeploy0Ratio", "sim/flightmodel2/gear/deploy_ratio", 1, 0},
         {"gearDeploy1Ratio", "sim/flightmodel2/gear/deploy_ratio", 1, 1},
