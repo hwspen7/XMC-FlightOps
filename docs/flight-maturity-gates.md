@@ -24,7 +24,7 @@ All 19 gates below are P0. Code acceptance is separate from actual simulator qua
 | MIS-01 | Archive-free independent route | P0 | IMPLEMENTED AND TEST PASSED | Archive-free route generation and completed simulator mission | UNVERIFIED |
 | MIS-02 | Complete airway and terrain planning | P0 | IMPLEMENTED AND TEST PASSED | Validated navigation data, route and scenery coverage with independent simulator execution | UNVERIFIED |
 | QA-01 | Mandatory landing-quality qualification | P0 | IMPLEMENTED AND TEST PASSED | Negative-test evidence, independent report review and simulator landing matrix | UNVERIFIED |
-| QA-02 | Integrated actual simulator qualification | P0 | OPEN — integrated qualification workflow | All 19 gates on same source/runtime build, CI and actual simulator reports | UNVERIFIED |
+| QA-02 | Integrated actual simulator qualification | P0 | IMPLEMENTED AND TEST PASSED | All 19 gates on same source/runtime build, CI and actual simulator reports | UNVERIFIED |
 
 ## Rules
 
@@ -101,4 +101,14 @@ Verified source: [a2a7f54](https://github.com/hwspen7/XMC-FlightOps/commit/a2a7f
 
 See [independent-mission-qualification.md](independent-mission-qualification.md) for setup and evidence commands. These are source-level simulator software tests, not actual simulator outcomes or flight dispatch certification. No historical flight replay or synthetic report can qualify an actual simulator gate.
 
-Code gates accepted: 18/19 within the documented supported simulator software scope. Actual simulator gates accepted: 0/19. All actual simulator verdicts remain UNVERIFIED. QA-02 remains open; integrated same-build qualification and actual simulator evidence are still required.
+### Integrated simulator qualification workflow
+
+Verified source: [06364cd](https://github.com/hwspen7/XMC-FlightOps/commit/06364cd1a163d0eb747baa2ba9e416160410e27d). [Quality Checks 49188470357](https://github.com/hwspen7/XMC-FlightOps/actions/runs/49188470357) completed successfully: web 145/145, server 305/305, physics feedback 36/36, integrated workflow 8/8 (494/494 total excluding native tests); release identity self-test and Linux, macOS and Windows native jobs passed. [Windows runtime publication 49188470355](https://github.com/hwspen7/XMC-FlightOps/actions/runs/49188470355) was still in progress at this check.
+
+| Gate | Accepted software scope and evidence | Code acceptance |
+| --- | --- | --- |
+| QA-02 | Unified 19-gate offline evidence workflow invokes independent reviewers for all 18 prerequisite gates, checks same-source CI and publication records, runtime/installed plugin file hashes at start and stop, distinct report identities, independent training/holdout and candidate-trial binding, fault cleanup, health retention and mass continuity, and rejects incomplete or failed evidence. All prerequisites are conjunctive. CLI produces gate-level PASS/FAIL/UNVERIFIED and exit 0/1/2. Eight dedicated workflow tests, including positive orchestration fixture, actual reviewer negative tests and CLI failure behavior; server health/identity tests 4/4. | IMPLEMENTED AND TEST PASSED |
+
+See [integrated-simulator-qualification.md](integrated-simulator-qualification.md) and [qualification-campaign.example.json](qualification-campaign.example.json). Positive orchestration tests use explicit synthetic reviewer fixtures; actual independent reviewers are also tested separately. Neither these fixtures nor supplied offline records authenticate the source of measurements or attest the loaded plugin binary. Local supported aircraft/scenery, DEM availability, actual fault/channel coverage, sufficient excitation and measured flight outcomes remain required.
+
+Code gates accepted: 19/19 within the documented supported simulator software scope. Actual simulator gates accepted: 0/19. All actual simulator verdicts remain UNVERIFIED until independent same-build native simulator reports and the full QA-02 campaign qualify. No actual aviation or certification claim.
