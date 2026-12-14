@@ -29,14 +29,22 @@ function regress(train:Row[],test:Row[],features:(r:Row)=>number[],output:(r:Row
  if(Math.sqrt(err)>zeroTolerance&&(!(variance>0)||1-err/variance<.5))return null;
  return coeff[0];
 }
-function fit(rows:Row[]):Fit|null{
+function fit(rows:Row[],baseline?:Fit):Fit|null{
  if(rows.length<180)return null;
  const cut=Math.floor(rows.length*2/3),a=rows.slice(0,cut),b=rows.slice(cut);
  const surface=rows[0].surface.map((_,i)=>regress(a,b,r=>[r.u],r=>r.surface[i],.3));
  // Angular response is independent of surface movement. Account for rate
  // damping and attitude; do not infer remaining authority from switch state.
  const angular=regress(a,b,r=>[r.u,r.rate,r.angle],r=>r.accel,.7);
- if(surface.some(v=>v===null)||angular===null)return null;
+ if(surface.some(v=>v===null))return null;
+ // Constant measured output under sustained bidirectional input can be a
+ // complete loss, not merely an ill-conditioned angular regression. Require
+ // a previously qualified local baseline and both independent observations.
+ if(angular===null&&baseline&&surface.every((v,i)=>Math.abs(v!)<.1*Math.abs(baseline.surface[i]))){
+  const meanAccel=mean(rows.map(r=>r.accel)),rms=Math.sqrt(mean(rows.map(r=>r.accel*r.accel)));
+  if(Math.abs(meanAccel)<.15&&rms<.3&&rows.every(r=>Math.abs(r.rate)<2))return {surface:surface as number[],angular:0,count:rows.length};
+ }
+ if(angular===null)return null;
  return {surface:surface as number[],angular,count:rows.length};
 }
 function sample(t:FlightTelemetry):Sample|null{
@@ -78,8 +86,8 @@ export class AuthorityIdentifier{
    b.rows.push({u:(s.u[i]+p.u[i])/2,surface:s.surfaces[i].map((v,j)=>(v+p.surfaces[i][j])/2),rate:(s.rates[i]+p.rates[i])/2,angle:(s.angles[i]+p.angles[i])/2,accel});
    if(b.rows.length>300)b.rows.shift();
    if(b.rows.length>=180&&s.clock-b.lastFit>=3){
-    b.lastFit=s.clock;const f=fit(b.rows);
-    if(!f){if(b.state.confidence!=='observed'||b.state.status==='nominal')b.state=unknown(s.regime,'Insufficient or unvalidated response excitation');}
+    b.lastFit=s.clock;const f=fit(b.rows,b.base);
+    if(!f){b.degraded=b.recovery=0;if(b.state.status==='reduced'||b.state.status==='lost')b.state={...b.state,confidence:'unverified',reason:'Current response excitation insufficient'};else b.state=unknown(s.regime,'Insufficient or unvalidated response excitation');}
     else if(!b.base){
      if(healthy&&t.incidentApplied===0&&f.surface.every(v=>Math.abs(v)>=2)&&f.angular>=3){
       if(b.candidate&&f.surface.every((v,j)=>Math.abs(v/b.candidate!.surface[j]-1)<=.25)&&Math.abs(f.angular/b.candidate.angular-1)<=.25){
@@ -93,7 +101,7 @@ export class AuthorityIdentifier{
      // Require both independent estimates to support a degradation. A
      // disagreement is unknown, not a license to retune a control axis.
      const agree=Math.abs(Math.min(1,surfaceRatio)-Math.min(1,angularRatio))<=.3;
-     if(!agree){b.degraded=b.recovery=0;if(b.state.status==='nominal'||b.state.status==='unknown')b.state=unknown(s.regime,'Surface and angular estimates disagree');}
+     if(!agree){b.degraded=b.recovery=0;if(b.state.status==='nominal'||b.state.status==='unknown')b.state={...unknown(s.regime,'Surface and angular estimates disagree'),surfaceRatio,angularRatio,baselineSamples:a.count,samples:f.count};else b.state={...b.state,confidence:'unverified',reason:'Current surface and angular estimates disagree'};}
      else{
       const status=ratio<.15?'lost':ratio<.65?'reduced':'nominal';
       if(status==='nominal'){b.recovery++;b.degraded=0;}

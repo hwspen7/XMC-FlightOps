@@ -106,7 +106,10 @@ export class IncidentRun {
     };
     for (const e of r.events) {
       const bit = 1 << (this.command.slots?.indexOf(e.channel) ?? e.channel);
-      const observation = observeFailure(failures[e.channel][0], t);
+      const selector=failures[e.channel][0];
+      const axis=/^rel_(elv_|fcon_elev)/.test(selector)?'pitch':/^rel_(ail_|fcon_ailn)/.test(selector)?'roll':/^rel_(rud_|fcon_rudd)/.test(selector)?'yaw':undefined;
+      const response=axis?p.controlAuthority?.axes[axis]:undefined;
+      const observation = axis?{label:axis+' observed local authority ratio',value:response?.confidence==='observed'?response.ratio:null,changed:(a:number,b:number)=>a>=.65&&b<.65}:observeFailure(selector,t);
       const signal = observation?.value;
       e.signalLabel = observation?.label;
       if (

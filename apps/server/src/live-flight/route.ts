@@ -362,7 +362,7 @@ export class RoutePilot {
     dt = Number.isFinite(dt)?clamp(dt, 0, 0.2):0;
     const airData=this.airDataVoter.observe(t,dt);
     this.latestAirData=airData;
-    if(airData.armed && t.onGround===0){
+    if((airData.armed||airData.instrumented) && t.onGround===0){
       if(airData.selectedKt===null){this.faultController.stop('Simulator instrument airspeed consensus lost');throw Error('Simulator instrument airspeed consensus lost.');}
       t={...t,indicatedAirspeedKnots:airData.selectedKt};
     }

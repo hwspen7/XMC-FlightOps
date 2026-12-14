@@ -15,13 +15,13 @@ export class FaultController{
  update(air:AirDataState,authority:ControlAuthority,health:AircraftHealth,dt:number,ground:boolean):FaultControlState{
   const prev=this.latest,step=Number.isFinite(dt)&&dt>0&&dt<=.2?dt:0;
   if(prev.mode==='stop-required')return prev;
-  if(!ground&&air.armed&&air.selectedKt===null)return this.stop('No independent instrument airspeed consensus');
+  if(!ground&&(air.armed||air.instrumented)&&air.selectedKt===null)return this.stop('No independent instrument airspeed consensus');
   const reasons:string[]=[];
   const severe=axes.filter(k=>authority.axes[k].status==='lost');
   if(!ground&&severe.length)return this.stop('No observed residual '+severe.join('/')+' control authority');
   const reduced=axes.filter(k=>authority.axes[k].status==='reduced');
   const systemLimited=health.flags.some(v=>v==='Both hydraulic indications low'||v==='Low measured electrical bus');
-  const sensorLimited=air.armed&&air.state!=='consistent'||air.altitude?.state==='isolated'||air.altitude?.state==='ambiguous'||air.attitude?.state==='ambiguous';
+  const sensorLimited=(air.armed||air.instrumented)&&air.state!=='consistent'||!!air.altitude?.confirmed.length||air.altitude?.state==='isolated'||air.altitude?.state==='ambiguous'||air.attitude?.state==='ambiguous';
   if(sensorLimited)reasons.push('Measured instrument disagreement or isolation');
   if(systemLimited)reasons.push('Measured system degradation');
   for(const axis of reduced)reasons.push(axis+' local authority reduced'+(authority.axes[axis].confidence==='unverified'?' (current response unverified)':''));

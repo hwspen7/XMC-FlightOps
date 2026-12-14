@@ -49,6 +49,7 @@ class TemporalVoter{
 }
 export class AirDataVoter{
  private armed=false;
+ private instrumented=false;
  private verified=0;
  private clock?:number;
  private breaks=0;
@@ -63,7 +64,8 @@ export class AirDataVoter{
   }else if(this.clock!==undefined){fresh=false;step=0;this.breaks++;this.ias.gap();this.altitude.gap();this.verified=0;}
   if(!valid(dt,0,.2)){this.ias.gap();this.altitude.gap();this.verified=0;}
   const r=readings([t.pilotIasKt,t.copilotIasKt,t.standbyIasKt],0,500),physics=valid(t.indicatedAirspeedKnots,0,500)?t.indicatedAirspeedKnots:null;
-  const out=this.ias.observe(r,8,step,this.armed?physics:null,20);
+  if(names.some(n=>r[n]!==null))this.instrumented=true;
+  const out=this.ias.observe(r,8,step,this.armed||(t.onGround===0&&physics!==null&&physics>=80)?physics:null,20);
   if(!this.armed){
    const good=t.onGround===0&&out.state==='consistent'&&physics!==null&&physics>=80&&out.selected!==null&&Math.abs(out.selected-physics)<=10;
    if(!good)this.verified=0;else this.verified+=step;
@@ -78,6 +80,6 @@ export class AirDataVoter{
   const pitch=a.slice(0,2).every(v=>valid(v,-90,90))?Math.abs(a[0]!-a[1]!):null;
   const roll=a.slice(2).every(v=>valid(v,-180,180))?Math.abs(((a[2]!-a[3]!+540)%360)-180):null;
   const attitude:NonNullable<AirDataState['attitude']>={state:pitch===null||roll===null?'unavailable':pitch>5||roll>5?'ambiguous':'consistent',pitchDifference:pitch,rollDifference:roll};
-  return {state:out.state,armed:this.armed,selectedKt:out.selected,isolated:out.isolated,unavailable:out.unavailable,readings:r,physicsReferenceKt:physics,confirmed:out.confirmed,commonMode:out.commonMode,fresh,continuityBreaks:this.breaks,altitude:alt,attitude};
+  return {state:out.state,armed:this.armed,selectedKt:out.selected,isolated:out.isolated,unavailable:out.unavailable,readings:r,physicsReferenceKt:physics,confirmed:out.confirmed,commonMode:out.commonMode,instrumented:this.instrumented,fresh,continuityBreaks:this.breaks,altitude:alt,attitude};
  }
 }

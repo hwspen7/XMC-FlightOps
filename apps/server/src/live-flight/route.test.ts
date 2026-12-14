@@ -913,6 +913,27 @@ describe('Simulator verification and interruptions', () => {
   it.each([1,2])('flies a reduced-thrust longitudinal plant after loss of engine %i',side=>{
     expect(fly(0,side)).toBeGreaterThan(0);
   });
+  it('FTC-01/03 integrates independent airspeed isolation into the route and stops on loss of consensus',()=>{
+    const {f,t}=climbing();
+    Object.assign(t,{pilotIasKt:155,copilotIasKt:155,standbyIasKt:155});
+    for(let i=0;i<25;i++)f.update(t,dt);
+    expect(f.progress?.airData?.armed).toBe(true);
+    t.pilotIasKt=80;f.update(t,dt);
+    expect(f.progress?.airData?.selectedKt).toBe(155);
+    expect(f.progress?.faultControl).toMatchObject({mode:'sensor-degraded',releaseAP:true,bankScale:.7});
+    t.copilotIasKt=80;
+    expect(()=>f.update(t,dt)).toThrow(/consensus lost/);
+    expect(f.faultController.latest.mode).toBe('stop-required');
+  });
+  it('FTC-03 applies degraded law to actual route pilot commands and freezes adaptive gain trial',()=>{
+    const {f,t}=climbing();
+    const a={status:'reduced',regime:'test',ratio:.4,surfaceRatio:.4,angularRatio:.4,baselineSamples:360,samples:180,confidence:'observed',reason:'fixture'};
+    const unknown={...a,status:'unknown',ratio:null,confidence:'unverified'};
+    const identifier=(f as unknown as {authorityIdentifier:{observe:(...args:unknown[])=>unknown}}).authorityIdentifier;
+    identifier.observe=()=>({axes:{pitch:a,roll:unknown,yaw:unknown},acceptedSamples:500,rejectedSamples:0,gaps:0});
+    f.update(t,dt);expect(f.progress?.faultControl).toMatchObject({mode:'limited-control',bankScale:.5,freezeIntegrators:true,releaseAP:true});
+    expect(f.progress?.faultControl?.pitchGain).toBeGreaterThan(1);
+  });
   it('distinguishes asymmetric thrust, engine restoration, total loss and missing data',()=>{
     for(const side of [1,2]){
       const {f,t}=climbing();

@@ -528,7 +528,7 @@ export interface AirDataState {
   state:'unavailable'|'consistent'|'isolated'|'ambiguous';
   armed:boolean; selectedKt:number|null; isolated:string[]; unavailable:string[];
   readings:Record<string,number|null>; physicsReferenceKt:number|null;
-  confirmed?:string[]; commonMode?:boolean; fresh?:boolean; continuityBreaks?:number;
+  confirmed?:string[]; commonMode?:boolean; instrumented?:boolean; fresh?:boolean; continuityBreaks?:number;
   altitude?:InstrumentConsensus; attitude?:{state:'consistent'|'ambiguous'|'unavailable';pitchDifference:number|null;rollDifference:number|null};
 }
 export interface InstrumentConsensus {

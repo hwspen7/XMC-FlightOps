@@ -24,3 +24,9 @@ describe('FTC-02 observed residual simulator control authority',()=>{
  it('never establishes a nominal baseline during an active failure',()=>{const a=new AuthorityIdentifier();expect(plant(a)(90,.5,1).axes.pitch.status).toBe('unknown');});
  it('rejects missing measured surfaces and AP-owned data; wire fields preserve sign',()=>{const a=new AuthorityIdentifier();expect(a.observe({...t,routeDirector:2},true).axes.roll.status).toBe('unknown');const x=parseNativeTelemetry(Buffer.from('XMT1|Token123|armed=0|elevatorLeftDeg=-12|rudderDeflectionDeg=3'),'Token123');expect(x?.values).toMatchObject({elevatorLeftDeg:-12,rudderDeflectionDeg:3});});
 });
+
+it('identifies an excited complete loss, retains it across regime changes, and never declares nominal from missing data',()=>{
+ const id=new AuthorityIdentifier(),fly=plant(id);expect(fly(80).axes.pitch.status).toBe('nominal');
+ const q=fly(100,0,1);expect(q.axes.pitch.status).toBe('lost');
+ expect(id.observe({...t,indicatedAirspeedKnots:260},true).axes.pitch.status).toBe('lost');
+});
