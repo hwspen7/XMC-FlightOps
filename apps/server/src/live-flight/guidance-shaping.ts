@@ -439,7 +439,7 @@ export function flareContactWindow(t:{height:number;sink:number;speed:number;alo
  const status=stationM<0||stationM>t.length*.45||reserveM<0?'outside-window' as const:seconds>8?'unverified' as const:'within-window' as const;
  return {seconds,stationM,reserveM,status};
 }
-export function flareTimeExceeded(elapsed:number,w:ReturnType<typeof flareContactWindow>){
+export function flareTimeExceeded(elapsed:number,w:Pick<ReturnType<typeof flareContactWindow>,'status'|'seconds'|'stationM'|'reserveM'>){
  // The old 12-second watchdog still rejects unobserved or prolonged float.
  // It does not create a new recovery command when measured descent predicts
  // imminent contact within the unchanged runway/stop-reserve envelope.
@@ -478,7 +478,7 @@ export function normalDerotationTarget(contactPitch:number,elapsed:number,nose:b
 // A late exception requires actual low height, downward motion, a short
 // valid contact projection and positive stopping reserve. Other approach
 // gates (alignment, runway end, gear, energy, terrain) remain independent.
-export function normalFlareTimeExceeded(elapsed:number,w:ReturnType<typeof flareContactWindow>,height:number,sink:number){
+export function normalFlareTimeExceeded(elapsed:number,w:Pick<ReturnType<typeof flareContactWindow>,'status'|'seconds'|'stationM'|'reserveM'>,height:number,sink:number){
  if(![elapsed,height,sink].every(Number.isFinite)||elapsed<0||height<0||elapsed>18)return true;
  if(!flareTimeExceeded(elapsed,w))return false;
  return !(height<=3.5&&sink<-.3&&w.status==='within-window'&&w.seconds!==null&&w.seconds>0&&w.seconds<=3&&w.reserveM!==null&&w.reserveM>0);
