@@ -490,8 +490,8 @@ export class RoutePilot {
     const direction=this.loss===1?1:this.loss===2?-1:0;
     if (!this.airborne && !p.ground && this.rolling && agl > 1) this.airborne = true;
     const window=flareContactWindow({height:agl,sink:p.climbMps,speed:gs,along:arr.along,length:arrival.length});
-    const observeLandingDecision=(outcome:LandingTransitionDecision['outcome'],reasons:string[])=>{
-      this.latestLandingDecision={clock:this.latestFaultClock??null,alongM:arr.along,lateralM:arr.lateral,runwayLengthM:arrival.length,aglM:agl,sinkMps:p.climbMps,speedMps:gs,flareSeconds:this.flareElapsed,projectedContactM:window.stationM,projectedReserveM:window.reserveM,contactSeconds:window.seconds,window:window.status,outcome,reasons:[...reasons]};
+    const observeLandingDecision=(outcome:LandingTransitionDecision['outcome'],reasons:string[],approachGuard?:LandingTransitionDecision['approachGuard'])=>{
+      this.latestLandingDecision={clock:this.latestFaultClock??null,alongM:arr.along,lateralM:arr.lateral,runwayLengthM:arrival.length,aglM:agl,sinkMps:p.climbMps,speedMps:gs,flareSeconds:this.flareElapsed,projectedContactM:window.stationM,projectedReserveM:window.reserveM,contactSeconds:window.seconds,window:window.status,outcome,reasons:[...reasons],approachGuard};
     };
     // Native measured landing: never promote an absent or contradictory wheel
     // observation into ground authority. Legacy SDK-free plants retain their
@@ -694,8 +694,7 @@ export class RoutePilot {
         // only in the explicitly bounded, higher approach region.
         const guard=assessApproach(this.approachGuard,{hard,moderate,height:agl,distance:dist,flaring:this.flare,dt});
         if(this.flare||guard.mode!=='stable'){
-          observeLandingDecision(guard.mode==='go-around'?'go-around':'continue',guard.reasons);
-          if(this.latestLandingDecision)this.latestLandingDecision.approachGuard=guard;
+          observeLandingDecision(guard.mode==='go-around'?'go-around':'continue',guard.reasons,guard);
         }
         if(guard.mode==='go-around')this.retry(this.requested?'Console request':guard.reasons.join(', '),p);
       }else{
