@@ -51,7 +51,7 @@ int probes=0;
 int transient_probe_misses=0;
 XPLMProbeRef XPLMCreateProbe(int){probes++;return &probes;}
 void XPLMDestroyProbe(XPLMProbeRef){probes--;}
-int XPLMProbeTerrainXYZ(XPLMProbeRef,float,float,float,XPLMProbeInfo_t* p){if(transient_probe_misses>0){--transient_probe_misses;return xplm_ProbeMissed;}p->locationY=90;return 0;}
+int XPLMProbeTerrainXYZ(XPLMProbeRef,float,float,float,XPLMProbeInfo_t* p){if(transient_probe_misses>0){--transient_probe_misses;return 1; /* non-hit result in SDK test stub */}p->locationY=90;return 0;}
 void XPLMSetDatai(XPLMDataRef r,int v){
     if(r==&values["sim/cockpit2/autopilot/flight_director_mode"]) values["sim/cockpit2/autopilot/servos_on"]=v==2;
     if(r==&values["sim/cockpit2/autopilot/autothrottle_enabled"]) values["sim/cockpit2/autopilot/autothrottle_on"]=v>0;
