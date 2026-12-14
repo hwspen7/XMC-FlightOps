@@ -1,8 +1,9 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.RecoveryMonitor = void 0;
+exports.NormalRecoveryMonitor = exports.RecoveryMonitor = void 0;
 exports.diversionTrack = diversionTrack;
 exports.chooseRecovery = chooseRecovery;
+exports.normalRecoveryChoice = normalRecoveryChoice;
 const route_1 = require("./route");
 const review_1 = require("./review");
 const trajectory_1 = require("./trajectory");
@@ -238,4 +239,45 @@ class RecoveryMonitor {
     }
 }
 exports.RecoveryMonitor = RecoveryMonitor;
+function normalRecoveryChoice(t, p, departure, arrival, runways, visited, preferred) {
+    const v = p.aircraftHealth?.performance, wind = t.windSpeedKnots, from = t.windFromTrueDegrees;
+    if (!v || v.massSource !== 'measured' || v.fuelKg == null || v.fuelFlowKgS == null || ![v.fuelKg, v.fuelFlowKgS, wind, from].every(x => typeof x === 'number' && Number.isFinite(x)) || v.fuelKg < 0 || v.fuelFlowKgS < 0 || wind < 0)
+        return [];
+    const flow = Math.max(2, v.fuelFlowKgS);
+    const available = runways.filter(r => r.name !== arrival.name && !visited.has(r.name));
+    const airport = arrival.name.split(' ')[0];
+    const tier = (r) => r.name.split(' ')[0] === airport ? 0 : r.name === preferred ? 1 : 2;
+    return [0, 1, 2].flatMap(k => chooseRecovery(t, p, departure.name, arrival.name, false, available.filter(r => tier(r) === k)).filter(c => v.fuelKg >= flow * (1800 + c.summary.distanceKm * 1000 / 90 + 180))).slice(0, 10);
+}
+class NormalRecoveryMonitor {
+    runways;
+    preferred;
+    handled = 0;
+    visited = new Set();
+    decisions = [];
+    constructor(runways, preferred) {
+        this.runways = runways;
+        this.preferred = preferred;
+    }
+    update(t, p, flight) {
+        const attempt = flight.recoveryAttempts;
+        if (!attempt || attempt === this.handled || flight.recoveryCircuit !== 2 || flight.managed || p.actual.ground || p.propulsion !== 'Normal' || !p.aircraftHealth || p.aircraftHealth.flags.length || t.autopilotServosOn !== 0 || t.autothrottleOn !== 0 || t.routeDirector === 1 || t.routeDirector === 2 || !Number.isFinite(t.routeClearance) || t.routeClearance < 12)
+            return;
+        if ((t.aglFeet ?? 0) < 1400 || t.routeReverseReady === 1 && (t.routeReverseAttempt !== flight.reverseAttempt || t.routeReverseStowed !== 1))
+            return;
+        this.handled = attempt;
+        const { departure, arrival } = flight.plan, at = p.elapsed;
+        this.visited.add(arrival.name);
+        const ranked = attempt >= 2 ? normalRecoveryChoice(t, p, departure, arrival, this.runways, this.visited, this.preferred) : [];
+        const best = ranked[0];
+        if (!best) {
+            this.decisions.push({ attempt, at, action: 'Retry', reason: attempt < 2 ? 'First recovery: retry original runway' : 'No locally verified fuel-compatible untried runway candidate', from: arrival.name, selected: arrival.name, candidates: [] });
+            return;
+        }
+        flight.redirectAfterRecovery(best.runway, best.points);
+        this.decisions.push({ attempt, at, action: best.runway.name.split(' ')[0] === arrival.name.split(' ')[0] ? 'Runway change' : 'Divert', reason: 'Repeated unstable approach; locally resolved runway and measured simulator fuel/wind screening', from: arrival.name, selected: best.runway.name, candidates: ranked.map(c => c.summary) });
+        return best.runway;
+    }
+}
+exports.NormalRecoveryMonitor = NormalRecoveryMonitor;
 //# sourceMappingURL=recovery.js.map

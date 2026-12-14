@@ -46,7 +46,7 @@ function recordLandingRollout(q, t, p, remaining, reverseAck) {
     }
     const observation = (0, gear_evidence_1.gearObservation)(t);
     a.samples.push({
-        exitGuidance: p.exitGuidance, handoverDwellSeconds: p.handoverDwellSeconds, latitude: n(t.latitudeDegrees), longitude: n(t.longitudeDegrees), clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), stage: p.stage, ground: n(t.onGround), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), wheels: observation.contact, wheelObservation: { reason: observation.reason, source: observation.source, raw: observation.raw },
+        attempt: p.attempts ?? 0, exitGuidance: p.exitGuidance, handoverDwellSeconds: p.handoverDwellSeconds, latitude: n(t.latitudeDegrees), longitude: n(t.longitudeDegrees), clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), stage: p.stage, ground: n(t.onGround), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), wheels: observation.contact, wheelObservation: { reason: observation.reason, source: observation.source, raw: observation.raw },
         speedKt: n(t.groundSpeedKnots), sinkFpm: n(t.verticalSpeedFpm), pitchDeg: n(t.pitchDegrees), bankDeg: n(t.rollDegrees), pitchRate: n(t.pitchRateDegreesPerSecond), normalG: n(t.normalLoadG),
         wheelForceN: (0, gear_evidence_1.wheelForceObservation)(t),
         flareContext: { aglFt: n(t.aglFeet), iasKt: n(t.indicatedAirspeedKnots), massKg: n(t.grossWeightKg), cgMac: n(t.cgPercentMac), flapRatio: n(t.flapDeployRatio), density: n(t.airDensity), aoaDeg: n(t.angleOfAttackDegrees), targetIasKt: n(p.targetKt), referenceKt: n(p.flareReferenceKt) },
@@ -97,7 +97,17 @@ function qualifyRollout(r) {
                 miss('Malformed landing transition observation');
         }
     }
-    const a = r.flightQuality?.landingRolloutEvidence;
+    const all = r.flightQuality?.landingRolloutEvidence;
+    let a = all;
+    if (all && r.normalRecovery && r.normalRecovery.attempts > 0 && Array.isArray(all.samples)) {
+        const n = r.normalRecovery.attempts;
+        if (!all.samples.every(s => Number.isInteger(s.attempt) && s.attempt >= 0 && s.attempt <= n) || all.samples.some((s, i) => i > 0 && s.attempt < all.samples[i - 1].attempt))
+            miss('Landing attempt identity unavailable or regressed');
+        else {
+            a = { ...all, samples: all.samples.filter(s => s.attempt === n) };
+            miss('Repeated recovery flight requires separate full mission qualification');
+        }
+    }
     if (!a || (a.revision !== 'ld12-1' && a.revision !== 'ld12-2') || !Array.isArray(a.samples) || a.samples.length === 0) {
         miss('LD-12 full landing/rollout observations unavailable');
         return result();
@@ -278,7 +288,7 @@ function qualifyRollout(r) {
         if (deepReverse) {
             const src = s.reverseSource;
             const integer = (v) => finite(v) && Number.isSafeInteger(v) && v >= 0;
-            if (!src || !integer(src.sourceUs) || !integer(src.issuedMs) || !binary(src.attempt) || !binary(src.ackAttempt) || !between(src.ackRequest, 0, 1))
+            if (!src || !integer(src.sourceUs) || !integer(src.issuedMs) || !between(src.attempt, 0, 4) || !integer(src.attempt) || !between(src.ackAttempt, 0, 4) || !integer(src.ackAttempt) || !between(src.ackRequest, 0, 1))
                 miss('Current reverse source and acknowledged request unavailable');
             else {
                 if ((lastReverseSource !== undefined && (src.sourceUs <= lastReverseSource || src.sourceUs - lastReverseSource > 450000)) || (lastReverseIssued !== undefined && src.issuedMs < lastReverseIssued) || (lastReverseAttempt !== undefined && src.attempt < lastReverseAttempt) || src.attempt !== src.ackAttempt)

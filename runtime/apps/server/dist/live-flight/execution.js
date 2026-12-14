@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.RouteExecution = void 0;
 exports.buildFms = buildFms;
+exports.normalLightMask = normalLightMask;
 const feedback_1 = require("./feedback");
 const guidance_shaping_1 = require("./guidance-shaping");
 const gear_evidence_1 = require("./gear-evidence");
@@ -64,6 +65,9 @@ class RouteExecution {
     elapsed = 0;
     loading = true;
     released = '';
+    originalFmsOnly = false;
+    recoveryRouteChanged() { this.originalFmsOnly = true; this.released = 'Replanned arrival · original cockpit FMS retained; direct feedback route active'; if (this.ops)
+        this.ops.engage = false; }
     waiting = 0;
     releasing = 0;
     lastLeg = 0;
@@ -227,14 +231,14 @@ class RouteExecution {
         const target = f.update(t, dt);
         const p = f.progress;
         this.inputs = { ...f.inputs };
-        this.progress = { ...p, elapsed: this.elapsed, guidance: 'Feedback control', fmsCount: this.fms.length };
+        this.progress = { ...p, elapsed: this.elapsed, guidance: 'Feedback control', fmsCount: this.fms.length, fmsOriginalOnly: this.originalFmsOnly, ...(this.originalFmsOnly ? { releaseReason: this.released } : {}) };
         if (o?.mcp) {
             const heading = p.targetCourseTrue ?? target.track;
             o.headingTrue = ((heading % 360) + 360) % 360;
             o.knots = clip(Math.round(p.targetKt), 100, 350);
             o.selected = clip(Math.round((p.targetAltitudeFt ?? target.mslM / 0.3048) / 100) * 100, -1000, 45000);
             o.verticalFpm = clip(Math.round((p.targetVerticalFpm ?? 0) / 50) * 50, -6000, 6000);
-            if (o.count && !coupled) {
+            if (o.count && !coupled && !this.originalFmsOnly) {
                 // Sequence the verified plan from measured route progress, not elapsed replay time.
                 const next = this.fms.findIndex(fix => fix.distance > p.distanceM + 450);
                 o.index = Math.max(1, next < 1 ? o.count - 1 : next);
@@ -588,8 +592,10 @@ class RouteExecution {
     }
     update(t, dt) {
         const target = this.next(t, (0, feedback_1.requireControlDt)(dt));
-        if (this.flight.reverseAttempt === 1)
-            this.inputs.reverseAttempt = 1;
+        if (this.flight.reverseAttempt > 0)
+            this.inputs.reverseAttempt = this.flight.reverseAttempt;
+        if (this.manualHandover && this.progress)
+            this.inputs.lights = normalLightMask(this.progress.stage, this.progress.actual.ground === true, t.aglFeet ?? Infinity, t.groundSpeedKnots ?? Infinity);
         if (this.progress) {
             this.progress.inputs = { ...this.inputs };
             const q = this.progress.rolloutControl;
@@ -614,4 +620,16 @@ class RouteExecution {
     }
 }
 exports.RouteExecution = RouteExecution;
+// Simulator exterior lighting schedule, retaining the five established bits.
+function normalLightMask(stage, ground, aglFt, speedKt) {
+    const navigation = 1, beacon = 2, strobe = 4, landing = 8, taxi = 16;
+    const base = navigation | beacon;
+    if (stage === 'Loading FMS' || stage === 'Preparing')
+        return base | taxi;
+    if (stage.startsWith('Rollout'))
+        return base | strobe | (speedKt > 30 ? landing : taxi);
+    if (ground && stage !== 'Takeoff roll' && stage !== 'Rotation')
+        return base | taxi;
+    return base | strobe | ((Number.isFinite(aglFt) && aglFt < 10000) || ['Final approach', 'Flare', 'Go-around', 'Initial climb'].includes(stage) ? landing : 0);
+}
 //# sourceMappingURL=execution.js.map

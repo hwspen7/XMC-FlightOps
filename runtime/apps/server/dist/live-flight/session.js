@@ -182,6 +182,13 @@ class LiveSession {
                 info.fms = (0, execution_1.buildFms)(new route_1.FlightRoute(points, info.plan, false, !info.scenarioId));
                 await (0, surface_2.addRunwaySceneryCoverage)(info, points);
                 // Normal flights hand control back before the manual runway exit.
+                if (!info.scenarioId && process.env.XMC_SIM_ROOT)
+                    try {
+                        info.recoveryRunways = await (0, surface_1.preloadRecoveryRunways)(info);
+                    }
+                    catch {
+                        info.recoveryRunways = [];
+                    }
             }
             this.archives.set(client, legs);
             return legs.map((l) => l.info);
@@ -353,6 +360,7 @@ class LiveSession {
             pilot: execution,
             audit: new evidence_1.FlightAudit(execution, callsign, run.started),
             scenario, recovery: scenario ? new recovery_1.RecoveryMonitor() : undefined,
+            normalRecovery: manualHandover && !native && !weather ? new recovery_1.NormalRecoveryMonitor(leg.info.recoveryRunways ?? [], leg.info.missionAlternate?.runway) : undefined,
             command: { incident: scenario?.command, start, initialize, inputs: (0, route_1.initialInputs)(), ops, historicalClock },
         };
         if (scenario)
@@ -802,6 +810,19 @@ class LiveSession {
                             }
                             run.route.audit.record(sim.telemetry, pilot.progress, now, issued, run.sentReverse.get(issued));
                             const report = run.route.audit.report;
+                            if (run.route.normalRecovery) {
+                                const monitor = run.route.normalRecovery, old = pilot.flight.plan.arrival.name;
+                                const alternate = monitor.update(sim.telemetry, pilot.progress, pilot.flight);
+                                report.normalRecovery = { revision: 'normal-recovery-1', attempts: pilot.flight.recoveryAttempts, decisions: monitor.decisions.slice(), fmsOriginalOnly: report.normalRecovery?.fmsOriginalOnly ?? false };
+                                if (alternate) {
+                                    pilot.recoveryRouteChanged();
+                                    report.originalArrival ??= old;
+                                    report.arrival = alternate.name;
+                                    if (report.manualHandover)
+                                        report.manualHandover.runway = alternate;
+                                    report.normalRecovery.fmsOriginalOnly = pilot.fms.length > 0;
+                                }
+                            }
                             if (sim.telemetry.routeEnvironmentSet === 1)
                                 report.environmentVerified = true;
                             if (sim.telemetry.routeSceneryStatus === 1)

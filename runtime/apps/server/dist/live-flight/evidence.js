@@ -111,6 +111,35 @@ class FlightAudit {
             m.latest = p.fuelPlan;
             m.observedBurnKg = p.fuelUsed ?? null;
         }
+        if (t.routeCockpitAxisMask != null || t.routeLandingSwitchCount != null || t.routeTillerOwned != null) {
+            const v = quality.cockpitIntegration ??= { samples: 0, axisMask: null, linkedYokeSamples: 0, maxLinkedYokeRoll: 0, maxLinkedYokePitch: 0, landingArraySamples: 0, landingArrayMatchedSamples: 0, brightnessSamples: 0, maxLandingBrightness: 0, tillerOwnedSamples: 0, tillerConflictSamples: 0, maxTillerDemandDeg: 0 };
+            v.samples++;
+            v.axisMask = t.routeCockpitAxisMask ?? null;
+            if (Number.isFinite(t.routeLinkedYokeRoll) && Number.isFinite(t.routeLinkedYokePitch)) {
+                v.linkedYokeSamples++;
+                v.maxLinkedYokeRoll = Math.max(v.maxLinkedYokeRoll, Math.abs(t.routeLinkedYokeRoll));
+                v.maxLinkedYokePitch = Math.max(v.maxLinkedYokePitch, Math.abs(t.routeLinkedYokePitch));
+            }
+            if ((t.routeLandingSwitchCount ?? 0) > 0) {
+                v.landingArraySamples++;
+                if (t.routeLandingSwitchCount === t.routeLandingSwitchMatched)
+                    v.landingArrayMatchedSamples++;
+            }
+            if (Number.isFinite(t.routeLandingBrightness)) {
+                v.brightnessSamples++;
+                v.maxLandingBrightness = Math.max(v.maxLandingBrightness, t.routeLandingBrightness);
+            }
+            if (t.routeTillerOwned === 1)
+                v.tillerOwnedSamples++;
+            if (t.routeTillerConflict === 1)
+                v.tillerConflictSamples++;
+            if (Number.isFinite(t.routeTillerDemand))
+                v.maxTillerDemandDeg = Math.max(v.maxTillerDemandDeg, Math.abs(t.routeTillerDemand));
+            if (Number.isFinite(t.routeTillerActual)) {
+                v.actualTillerSamples = (v.actualTillerSamples ?? 0) + 1;
+                v.maxActualTillerDeg = Math.max(v.maxActualTillerDeg ?? 0, Math.abs(t.routeTillerActual));
+            }
+        }
         this.controlReadback.observe(t);
         quality.controlReadback = this.controlReadback.report;
         if (p.rolloutControl) {

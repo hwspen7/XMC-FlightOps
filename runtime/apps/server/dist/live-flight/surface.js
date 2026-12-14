@@ -10,11 +10,13 @@ exports.routeSceneryTiles = routeSceneryTiles;
 exports.runwayExitClearance = runwayExitClearance;
 exports.planRunwayExits = planRunwayExits;
 exports.addRunwayExit = addRunwayExit;
+exports.preloadRecoveryRunways = preloadRecoveryRunways;
 const node_fs_1 = require("node:fs");
 const promises_1 = require("node:fs/promises");
 const node_path_1 = require("node:path");
 const route_1 = require("./route");
 const trajectory_1 = require("./trajectory");
+const review_1 = require("./review");
 const ground_motion_1 = require("./ground-motion");
 const gear_evidence_1 = require("./gear-evidence");
 // Keep byte offsets only. Parsing every taxiway in Global Airports would
@@ -713,5 +715,35 @@ async function addRunwayExit(info) {
     catch (e) {
         info.runwayExitError = e instanceof Error ? e.message : 'Runway exit data unavailable';
     }
+}
+async function preloadRecoveryRunways(info, root = process.env.XMC_SIM_ROOT) {
+    if (!root || !info.plan)
+        return [];
+    if (!roots.has(root))
+        roots.set(root, scenery(root));
+    const files = await roots.get(root);
+    const { departure, arrival } = info.plan;
+    const preferred = info.missionAlternate?.runway?.split(' ')[0];
+    const close = (0, review_1.nearbyRunways)(arrival, 180).sort((a, b) => (0, route_1.delta)(arrival, a).distance - (0, route_1.delta)(arrival, b).distance);
+    const codes = [...new Set([arrival.name.split(' ')[0], preferred, departure.name.split(' ')[0], ...close.map(r => r.name.split(' ')[0])].filter((x) => typeof x === 'string' && /^[A-Z0-9]{4}$/.test(x)))].slice(0, 24);
+    const out = [];
+    for (const code of codes) {
+        try {
+            const data = await airport(code, files);
+            const ids = [...new Set(data.split(/\r?\n/).flatMap(line => { const r = line.trim().split(/\s+/); return r[0] === '100' ? [r[8], r[17]] : []; }))];
+            for (const id of ids) {
+                if (!/^(0[1-9]|[12][0-9]|3[0-6])[LCR]?$/.test(id))
+                    continue;
+                try {
+                    out.push(parseLocalRunway(data, code, id));
+                }
+                catch { /* unsupported local geometry */ }
+            }
+        }
+        catch { /* unavailable candidate scenery */ }
+        if (out.length >= 64)
+            break;
+    }
+    return out.slice(0, 64);
 }
 //# sourceMappingURL=surface.js.map
