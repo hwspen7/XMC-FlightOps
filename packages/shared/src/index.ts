@@ -765,6 +765,7 @@ export interface MissionPlanEvidence {
  version:'independent-mission-1'; digest:string; routeDistanceM:number; fixCount:number; source:'local-scenery'; navigation:'geometry'|'airway'; alternateRouteDistanceM:number|null;
  terrain?:TerrainRoutePlan; alternateTerrain?:TerrainRoutePlan;
  alternateDigest?:string; alternateRunway?:string; alternatePhaseDistances?:FuelPhaseDistances;
+ airwayPlan?:MissionNavigation; alternateAirwayPlan?:MissionNavigation;
 }
 export interface RoutePlan {
  terrain?:TerrainRoutePlan;

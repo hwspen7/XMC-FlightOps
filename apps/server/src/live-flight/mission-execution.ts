@@ -1,4 +1,4 @@
-import type {FlightTelemetry,RouteProgress,RoutePlan,MissionPlanEvidence,MissionExecutionEvidence,FlightEvidence} from '@xplane/shared';
+import type {FlightTelemetry,RouteProgress,RoutePlan,MissionPlanEvidence,MissionExecutionEvidence,FlightEvidence,MissionNavigation} from '@xplane/shared';
 import {delta} from './route';
 const valid=(x:unknown,a:number,b:number):x is number=>typeof x==='number'&&Number.isFinite(x)&&x>=a&&x<=b;
 const required=['Takeoff roll','Rotation','Initial climb','Final approach','Flare'];
@@ -52,6 +52,11 @@ export function qualifyIndependentMission(r:FlightEvidence){
  if(!r?.completed||!r?.stopConfirmed||!Array.isArray(r.gaps)||r.gaps.length)missing.push('Completed continuous simulator outcome required');
  if(!e||e.plan.version!=='independent-mission-1'||!(/^[a-f0-9]{64}$/.test(e.plan.digest))||e.plan.source!=='local-scenery'||!valid(e.plan.routeDistanceM,70000,2700000)||!valid(e.plan.fixCount,5,1000))missing.push('Independent plan evidence missing');
  if(e?.verdict.status==='fail')failures.push('Measured corridor violation');else if(e?.verdict.status!=='pass')missing.push('Measured independent mission execution not qualified');
+ if(e&&(!valid(e.samples,100,1e8)||!valid(e.airborneSamples,20,e.samples)||!valid(e.coveredM,e.plan.routeDistanceM*.9,e.plan.routeDistanceM*1.01)||!valid(e.maxDistanceM,e.plan.routeDistanceM*.95,e.plan.routeDistanceM*1.01)||e.continuityBreaks!==0||e.missingProbeSamples!==0||e.replanDetected||!Array.isArray(e.stages)||required.some(x=>!e.stages.includes(x))||!e.stages.some(x=>x.startsWith('Rollout'))))missing.push('Measured route, clock or stage coverage invalid');
+ if(e&&(e.offCorridorSamples!==0||e.lowTerrainSamples!==0))failures.push('Measured corridor or terrain-margin violations');
+ const airway=(n:MissionNavigation|undefined)=>!!n&&/^\\d{4}$/.test(n.cycle)&&['default','custom'].includes(n.source)&&valid(n.cruiseAltitudeFt,8000,34000)&&valid(n.minAltitudeFt,0,n.cruiseAltitudeFt)&&valid(n.maxAltitudeFt,n.cruiseAltitudeFt,60000)&&valid(n.moraMaxFt,0,n.cruiseAltitudeFt)&&n.terminalClearance==='terrain-screened-synthetic'&&Array.isArray(n.fixes)&&n.fixes.length>=2&&n.fixes.length<=60&&n.fixes.every(f=>typeof f.id==='string'&&!!f.id&&valid(f.lat,-90,90)&&valid(f.lon,-180,180))&&Array.isArray(n.airways)&&n.airways.length===n.fixes.length-1&&n.airways.every(x=>typeof x==='string'&&!!x);
+ if(e?.plan.navigation==='airway'&&!airway(e.plan.airwayPlan))missing.push('Qualified airway chain, cycle or altitude constraints unavailable');
+ if(e?.plan.navigation==='airway'&&e.plan.alternateRouteDistanceM!==null&&(!airway(e.plan.alternateAirwayPlan)||e.plan.alternateAirwayPlan!.cycle!==e.plan.airwayPlan?.cycle||e.plan.alternateAirwayPlan!.source!==e.plan.airwayPlan?.source))missing.push('Same-cycle alternate airway route unavailable');
  const complete=(t:typeof terrain,distance:number)=>{
   if(!t||t.version!=='hgt-corridor-1'||t.source!=='local-hgt'||!Array.isArray(t.tiles)||!t.tiles.length||!Array.isArray(t.segments)||!t.segments.length||t.segments.length>6000||!valid(t.minMarginM,0,30000))return false;
   if(t.tiles.some(v=>!/^([NS]\\d{2}[EW]\\d{3})\\.hgt$/.test(v.name)||!(/^[a-f0-9]{64}$/.test(v.sha256))||![1201,3601].includes(v.resolution))||new Set(t.tiles.map(v=>v.name)).size!==t.tiles.length)return false;
@@ -63,7 +68,20 @@ export function qualifyIndependentMission(r:FlightEvidence){
   return Math.abs(end-distance)<=Math.max(1,distance*.0001);
  };
  if(!e||!complete(terrain,e.plan.routeDistanceM))missing.push('Terrain corridor coverage missing');
- if(e?.plan.alternateRouteDistanceM!==null&&e?.plan.alternateRouteDistanceM!==undefined&&!complete(e.plan.alternateTerrain,e.plan.alternateRouteDistanceM))missing.push('Alternate route terrain screening unavailable');
+ if(e?.plan.alternateRouteDistanceM!==null&&e?.plan.alternateRouteDistanceM!==undefined){const p=e.plan;if(!complete(p.alternateTerrain,p.alternateRouteDistanceM!))missing.push('Alternate route terrain screening unavailable');if(!p.alternateDigest||!(/^[a-f0-9]{64}$/.test(p.alternateDigest))||!p.alternateRunway||!p.alternatePhaseDistances||Object.values(p.alternatePhaseDistances).some(v=>!valid(v,0,1e7))||Math.abs(Object.values(p.alternatePhaseDistances).reduce((a,b)=>a+b,0)-p.alternateRouteDistanceM!)>1)missing.push('Complete alternate route identity and fuel profile unavailable');}
  if(r?.flightQuality?.landingQualification?.status==='fail')failures.push('Landing qualification failed');else if(r?.flightQuality?.landingQualification?.status!=='pass')missing.push('Independent landing qualification unavailable');
  return {status:failures.length?'fail':missing.length?'unverified':'pass',missing,failures,scope:'Offline simulator mission evidence; no report authentication or actual aviation use'};
+}
+
+export function qualifyMissionMatrix(reports:FlightEvidence[]){
+ const missing:string[]=[],seen=new Set<number>(),revision=reports[0]?.sourceCommit;
+ if(typeof revision!=='string'||!(/^[a-f0-9]{40}$/.test(revision))||reports.some(r=>r?.sourceCommit!==revision))missing.push('One recorded simulator source revision required');
+ for(const r of reports){if(!valid(r?.session,1,1e15)||seen.has(r.session))missing.push('Distinct simulator sessions required');else seen.add(r.session);}
+ const results=reports.map(r=>({session:r?.session,...qualifyIndependentMission(r)}));
+ const qualified=reports.filter((_,i)=>results[i].status==='pass');
+ if(!qualified.some(r=>r.missionExecution?.plan.navigation==='geometry'))missing.push('Independent geometry mission required');
+ if(!qualified.some(r=>r.missionExecution?.plan.navigation==='airway'))missing.push('Independent airway/MORA/DEM mission required');
+ if(!qualified.some(r=>r.missionExecution?.plan.alternateTerrain&&r.missionExecution.plan.alternateDigest))missing.push('Terrain-screened alternate mission required');
+ if(qualified.length!==reports.length)missing.push('All supplied missions must qualify');
+ return {sourceCommit:revision??null,status:results.some(r=>r.status==='fail')?'fail':missing.length?'unverified':'pass',missing,results,scope:'Representative independent native simulator missions; synthetic terminals only'};
 }
