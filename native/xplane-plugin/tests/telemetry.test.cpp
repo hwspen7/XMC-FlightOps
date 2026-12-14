@@ -12,6 +12,11 @@ namespace {
 float raw_roll = 0.2f;
 float pilot_ias=155, copilot_ias=154, standby_ias=156, cg_mac=25, runway_friction=2;
 float pilot_roll = 0.15f;
+float pilot_altitude=10000, copilot_altitude=10020, standby_altitude=10010;
+float pilot_baro=29.92f,copilot_baro=29.92f,standby_baro=29.92f;
+float pitch_pilot=4,pitch_copilot=5,roll_pilot=6,roll_copilot=-7;
+float elevators[12]={},ailerons[12]={},rudders[12]={};
+int rudder_array_length=12;
 float total_roll = 0.45f;
 int engines=4;
 float thrust[4]={200,300,400,500};
@@ -32,6 +37,19 @@ XPLMDataRef XPLMFindDataRef(const char* name) {
     if (!std::strcmp(name,"sim/cockpit2/gauges/indicators/airspeed_kts_pilot"))return &pilot_ias;
     if (!std::strcmp(name,"sim/cockpit2/gauges/indicators/airspeed_kts_copilot"))return &copilot_ias;
     if (!std::strcmp(name,"sim/cockpit2/gauges/indicators/airspeed_kts_stby"))return &standby_ias;
+    if (!std::strcmp(name,"sim/cockpit2/gauges/indicators/altitude_ft_pilot"))return &pilot_altitude;
+    if (!std::strcmp(name,"sim/cockpit2/gauges/indicators/altitude_ft_copilot"))return &copilot_altitude;
+    if (!std::strcmp(name,"sim/cockpit2/gauges/indicators/altitude_ft_stby"))return &standby_altitude;
+    if (!std::strcmp(name,"sim/cockpit2/gauges/actuators/barometer_setting_in_hg_pilot"))return &pilot_baro;
+    if (!std::strcmp(name,"sim/cockpit2/gauges/actuators/barometer_setting_in_hg_copilot"))return &copilot_baro;
+    if (!std::strcmp(name,"sim/cockpit2/gauges/actuators/barometer_setting_in_hg_stby"))return &standby_baro;
+    if (!std::strcmp(name,"sim/cockpit2/gauges/indicators/pitch_electric_deg_pilot"))return &pitch_pilot;
+    if (!std::strcmp(name,"sim/cockpit2/gauges/indicators/pitch_electric_deg_copilot"))return &pitch_copilot;
+    if (!std::strcmp(name,"sim/cockpit2/gauges/indicators/roll_electric_deg_pilot"))return &roll_pilot;
+    if (!std::strcmp(name,"sim/cockpit2/gauges/indicators/roll_electric_deg_copilot"))return &roll_copilot;
+    if (!std::strcmp(name,"sim/flightmodel2/wing/elevator1_deg"))return elevators;
+    if (!std::strcmp(name,"sim/flightmodel2/wing/aileron1_deg"))return ailerons;
+    if (!std::strcmp(name,"sim/flightmodel2/wing/rudder1_deg"))return rudders;
     if (!std::strcmp(name,"sim/flightmodel2/misc/cg_offset_z_mac"))return &cg_mac;
     if (!std::strcmp(name,"sim/weather/region/runway_friction"))return &runway_friction;
     if (!std::strcmp(name, "sim/aircraft/engine/acf_num_engines")) return &engines;
@@ -53,12 +71,16 @@ XPLMDataRef XPLMFindDataRef(const char* name) {
     if (std::strcmp(name, "sim/operation/override/override_joystick_roll") == 0) return &override_roll;
     return nullptr;
 }
-int XPLMGetDataRefTypes(XPLMDataRef ref) { return ref==thrust ? xplmType_FloatArray : ref==&engines ? xplmType_Int : ref == &override_roll || ref == &flap_detents ? xplmType_Int : ref == generator_states ? xplmType_IntArray : ref == aircraft_icao ? xplmType_Data : (ref == gear_ratios || ref == egt_pair) ? xplmType_FloatArray : xplmType_Float; }
+int XPLMGetDataRefTypes(XPLMDataRef ref) { return ref==thrust ? xplmType_FloatArray : ref==&engines ? xplmType_Int : ref == &override_roll || ref == &flap_detents ? xplmType_Int : ref == generator_states ? xplmType_IntArray : ref == aircraft_icao ? xplmType_Data : (ref == gear_ratios || ref == egt_pair || ref == elevators || ref == ailerons || ref == rudders) ? xplmType_FloatArray : xplmType_Float; }
 int XPLMGetDatai(XPLMDataRef ref) { return *static_cast<int*>(ref); }
 float XPLMGetDataf(XPLMDataRef ref) { return *static_cast<float*>(ref); }
 double XPLMGetDatad(XPLMDataRef) { return 0.0; }
 int XPLMGetDatavf(XPLMDataRef ref, float* out, int index, int count) {
     if (ref==thrust && count<=4 && !index) {std::memcpy(out,thrust,sizeof(float)*count);return count;}
+    if (out && count==1 && index>=0 && index<12 && (ref==elevators||ref==ailerons||ref==rudders)) {
+        if(ref==rudders&&index>=rudder_array_length)return 0;
+        *out=static_cast<float*>(ref)[index];return 1;
+    }
     if (!out || count != 1 || index < 0 || (ref != gear_ratios && ref != egt_pair)) return 0;
     if (ref == gear_ratios && index >= 3) return 0;
     if (ref == egt_pair && index >= 2) return 0;
@@ -69,12 +91,32 @@ int XPLMGetDatavi(XPLMDataRef ref, int* out, int index, int count) { if (ref != 
 int XPLMGetDatab(XPLMDataRef ref, void* out, int offset, int max) { if (ref != aircraft_icao || offset != 0 || max < 5) return 0; std::memcpy(out, aircraft_icao, 5); return 5; }
 
 int main() {
+    elevators[8]=-11; elevators[9]=-12; ailerons[0]=13; ailerons[1]=-14; rudders[10]=15;
     xmc::Telemetry telemetry;
     telemetry.resolve();
     const std::string snapshot = telemetry.packet("aaaaaaaaaaaaaaaa", true);
     assert(snapshot.find("|pilotIasKt=155")!=std::string::npos);
     assert(snapshot.find("|copilotIasKt=154")!=std::string::npos);
     assert(snapshot.find("|standbyIasKt=156")!=std::string::npos);
+    assert(snapshot.find("|pilotAltitudeFt=10000")!=std::string::npos);
+    assert(snapshot.find("|copilotAltitudeFt=10020")!=std::string::npos);
+    assert(snapshot.find("|standbyAltitudeFt=10010")!=std::string::npos);
+    assert(snapshot.find("|pilotBaroInHg=29.92")!=std::string::npos);
+    assert(snapshot.find("|copilotBaroInHg=29.92")!=std::string::npos);
+    assert(snapshot.find("|standbyBaroInHg=29.92")!=std::string::npos);
+    assert(snapshot.find("|pilotPitchInstrumentDeg=4")!=std::string::npos);
+    assert(snapshot.find("|copilotPitchInstrumentDeg=5")!=std::string::npos);
+    assert(snapshot.find("|pilotRollInstrumentDeg=6")!=std::string::npos);
+    assert(snapshot.find("|copilotRollInstrumentDeg=-7")!=std::string::npos);
+    assert(snapshot.find("|elevatorLeftDeg=-11")!=std::string::npos);
+    assert(snapshot.find("|elevatorRightDeg=-12")!=std::string::npos);
+    assert(snapshot.find("|aileronLeftDeg=13")!=std::string::npos);
+    assert(snapshot.find("|aileronRightDeg=-14")!=std::string::npos);
+    assert(snapshot.find("|rudderDeflectionDeg=15")!=std::string::npos);
+    rudder_array_length=10;
+    const auto missing=telemetry.packet("test",false);
+    assert(missing.find("|rudderDeflectionDeg=")==std::string::npos);
+    assert(missing.find("|aileronLeftDeg=13")!=std::string::npos);
     assert(snapshot.find("|cgPercentMac=25")!=std::string::npos);
     assert(snapshot.find("|regionRunwayFrictionCode=2")!=std::string::npos);
     assert(snapshot.find("|generatorLeftOn=1") != std::string::npos);
