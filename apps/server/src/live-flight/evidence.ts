@@ -320,6 +320,10 @@ export class FlightAudit {
     r.message = message;
     r.ended = now;
     r.completed = this.pilot.finished;
+    if(this.pilot.manualHandover&&this.pilot.flight.recoveryAttempts>0){
+      r.normalRecovery??={revision:'normal-recovery-1',attempts:0,decisions:[],fmsOriginalOnly:false};
+      r.normalRecovery.attempts=this.pilot.flight.recoveryAttempts;
+    }
     if(this.missionAudit)r.missionExecution=this.missionAudit.finish(r.completed,r.surfaceMode==='gate-to-gate'||r.surfaceMode==='runway-to-gate',r.parking);
     if(this.pilot.flight.gainTrial)r.gainTrial=this.pilot.flight.gainTrial.report;
     const finalFault=this.pilot.flight.faultController.latest;

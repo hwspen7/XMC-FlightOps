@@ -696,6 +696,10 @@ export class LiveSession {
             }
             run.route.audit.record(sim.telemetry, pilot.progress!, now, issued!,run.sentReverse.get(issued!));
             const report=run.route.audit.report;
+            if(pilot.manualHandover&&pilot.flight.recoveryAttempts>0){
+              report.normalRecovery??={revision:'normal-recovery-1',attempts:0,decisions:[],fmsOriginalOnly:false};
+              report.normalRecovery.attempts=pilot.flight.recoveryAttempts;
+            }
             if(run.route.normalRecovery){
               const monitor=run.route.normalRecovery,old=pilot.flight.plan.arrival.name;
               const alternate=monitor.update(sim.telemetry,pilot.progress!,pilot.flight);

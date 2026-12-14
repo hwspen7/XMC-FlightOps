@@ -258,3 +258,23 @@ it('recomputes full landing native source continuity and never substitutes reque
  s.reverseSource=original;
  expect(qualifyRollout(r).status).toBe('pass');
 });
+
+import {partitionLandingAttempts} from './landing-attempts';
+it('separates the measured 510-second KDAY recovery gap without waiving within-attempt or native identity failures',()=>{
+ const r=fixture(),base=r.flightQuality!.landingRolloutEvidence!.samples[0];
+ const make=(clock:number,sequence:number,stage:string,attempt:number)=>({...base,clock,sequence,stage,attempt,ground:0,wheels:null,reverseDemand:0,reverseRequest:0,reverseLeft:0,reverseRight:0,reverseSource:{sourceUs:Math.round(clock*1e6),issuedMs:Math.round(clock*1000),attempt,ackAttempt:attempt,ackRequest:0}});
+ const first=make(921.6,32449,'Flare',0),second=make(1432.4,50000,'Final approach',1);
+ const samples=[make(921.5,32448,'Final approach',0),first,second,make(1432.5,50001,'Final approach',1)];
+ const e={revision:'ld-r12-18-1',overflow:false,samples:[{clock:921.646973,sequence:32450,stage:'Go-around',decision:{outcome:'go-around'}}]} as import('@xplane/shared').LandingTransitionEvidence;
+ const a=partitionLandingAttempts(samples,e,1);
+ expect(a.segments.map(s=>s.length)).toEqual([2,2]);expect(a.failures).toEqual([]);expect(a.missing).toEqual([]);
+ expect(partitionLandingAttempts(samples,undefined,1).failures).toContain('Landing attempt transition not independently observed');
+ expect(partitionLandingAttempts(samples.map(({attempt,...s})=>s),e,1).segments.map(s=>s.length)).toEqual([2,2]);
+ const bad=[...samples];bad[2]={...second,reverseSource:{...second.reverseSource,issuedMs:1}};
+ expect(partitionLandingAttempts(bad,e,1).failures).toContain('Native identity regressed across landing observations');
+ bad[2]={...second,reverseSource:{...second.reverseSource,attempt:3,ackAttempt:3}};
+ expect(partitionLandingAttempts(bad,e,1).failures).toContain('Native reverse attempt identity regressed or skipped');
+ expect(partitionLandingAttempts(samples.slice(0,2),e,1).missing).toContain('Subsequent landing attempt not yet recorded');
+ const badContact=[{...samples[0],reverseDemand:.5},...samples.slice(1)];
+ expect(partitionLandingAttempts(badContact,e,1).failures).toContain('Reverse active during abandoned airborne attempt');
+});
