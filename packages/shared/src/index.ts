@@ -747,9 +747,20 @@ export interface RouteRunway {
 export interface MissionNavigation {
  cycle:string; source:'default'|'custom'; cruiseAltitudeFt:number;
  fixes:{id:string;lat:number;lon:number}[]; airways:string[]; minAltitudeFt:number; maxAltitudeFt:number; moraMaxFt:number;
- terminalClearance:'unverified';
+ terminalClearance:'unverified'|'terrain-screened-synthetic';
+}
+export interface TerrainRoutePlan {
+ version:'hgt-corridor-1'; source:'local-hgt'; tiles:{name:string;sha256:string;resolution:number}[];
+ segments:{fromM:number;toM:number;lat:number;lon:number;endLat:number;endLon:number;halfWidthM:number;terrainMaxM:number;plannedMinM:number;requiredClearanceM:number}[];
+ minMarginM:number; terminalScope:'synthetic-runway-aligned'; obstacleClearance:'unverified';
+}
+export interface MissionPlanEvidence {
+ version:'independent-mission-1'; digest:string; routeDistanceM:number; fixCount:number; source:'local-scenery'; navigation:'geometry'|'airway'; alternateRouteDistanceM:number|null;
+ terrain?:TerrainRoutePlan; alternateTerrain?:TerrainRoutePlan;
 }
 export interface RoutePlan {
+ terrain?:TerrainRoutePlan;
+ missionEvidence?:MissionPlanEvidence;
   navigation?:MissionNavigation;
   departure: RouteRunway;
   arrival: RouteRunway;

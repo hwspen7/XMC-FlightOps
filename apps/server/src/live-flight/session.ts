@@ -1,4 +1,5 @@
-import {missionRoute} from './mission';
+import {prepareIndependentMission} from './mission-preparation';
+import {localMissionRunways} from './surface';
 import {loadGainTrial, runtimeSource} from './gain-trial';
 import {settings} from '../configuration/settings';
 import {loadNavData} from './nav-data';
@@ -112,7 +113,7 @@ export class LiveSession {
     this.loading.add(client);
     try {
       const online = this.results.get(client)?.find((x) => x.row.key === request.catalogId);
-      const legs = request.mission!=null?[missionRoute(request.mission,undefined,Date.now(),(request.mission as {navigationMode?:unknown}).navigationMode==='airway'?await loadNavData(process.env.XMC_SIM_ROOT):undefined)]:request.scenarioId!=null?[caseRoute(request.scenarioId)]:online
+      const legs = request.mission!=null?[await prepareIndependentMission(request.mission,await localMissionRunways(process.env.XMC_SIM_ROOT,request.mission),(request.mission as {navigationMode?:unknown}).navigationMode==='airway'?await loadNavData(process.env.XMC_SIM_ROOT):undefined,process.env.XMC_TERRAIN_ROOT)]:request.scenarioId!=null?[caseRoute(request.scenarioId)]:online
         ? await onlineTrack(online)
         : request.catalogId != null
           ? this.catalog().open(request.catalogId)

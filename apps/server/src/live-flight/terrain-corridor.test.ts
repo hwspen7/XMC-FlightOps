@@ -1,0 +1,40 @@
+import {describe,it,expect} from 'vitest';
+import {HgtTerrain,hgtName,parseHgt,screenTerrain} from './terrain-corridor';
+import {prepareIndependentMission,missionDigest} from './mission-preparation';
+import {parseLocalRunway} from './surface';
+import type {LivePoint} from '@xplane/shared';
+const tile=()=>Buffer.alloc(1201*1201*2);
+const dep={name:'AAAA 09',lat:.5,lon:.5,course:90,elevation:0,length:3200,width:45};
+const arr={...dep,name:'BBBB 09',lon:2.3};
+const request={origin:'AAAA',departureRunway:'09',destination:'BBBB',arrivalRunway:'09'};
+const resolve=(code:string)=>code==='AAAA'?dep:arr;
+const pt=(lon:number,mslM:number)=>({lat:.5,lon,mslM,at:0,track:90,speedMps:120,climbMps:0,ground:false}) as LivePoint;
+describe('MIS-02 conservative local DEM coverage',()=>{
+ it('reads signed north-first HGT and rejects voids and wrong dimensions',async()=>{
+  expect(hgtName(-1,-2)).toBe('S01W002.hgt');expect(()=>parseHgt(Buffer.alloc(2),'bad')).toThrow();
+  const b=tile();b.writeInt16BE(123,(600*1201+600)*2);
+  expect(await new HgtTerrain(async()=>b).max(.4999,.4999,.5001,.5001)).toBe(123);
+  b.writeInt16BE(-32768,(600*1201+600)*2);
+  await expect(new HgtTerrain(async()=>b).max(.4999,.4999,.5001,.5001)).rejects.toThrow(/Missing/);
+ });
+ it('covers the entire buffered segment including off-center peaks and rejects insufficient clearance',async()=>{
+  const b=tile();b.writeInt16BE(1000,(598*1201+720)*2);
+  const p=[pt(.59,500),pt(.61,500)];
+  await expect(screenTerrain(p,dep,arr,new HgtTerrain(async()=>b))).rejects.toThrow(/conflict/);
+  const r=await screenTerrain([pt(.59,2000),pt(.61,2000)],dep,arr,new HgtTerrain(async()=>b));
+  expect(r.segments.length).toBeGreaterThan(1);expect(r.tiles[0].sha256).toHaveLength(64);expect(r.obstacleClearance).toBe('unverified');
+ });
+ it('rejects missing tiles at a degree boundary instead of silently skipping them',async()=>{
+  await expect(new HgtTerrain(async n=>{if(n.includes('E001'))throw Error('missing');return tile();}).max(.5,.999,.501,1.001)).rejects.toThrow(/missing/);
+ });
+ it('uses local apt runway coordinates and displaced thresholds',()=>{
+  const r=parseLocalRunway('1 100 0 0 AAAA Test\n100 45 1 0 0.25 1 2 0 09 0.5 0.5 100 0 3 0 0 0 27 0.5 0.54 0 0 3 0 0 0','AAAA','09');
+  expect(r.elevation).toBeCloseTo(30.48);expect(r.lon).toBeGreaterThan(.5);expect(r.length).toBeGreaterThan(4000);
+ });
+ it('fails closed for required terrain when unavailable, and records deterministic independent mission geometry',async()=>{
+  await expect(prepareIndependentMission({...request,terrainMode:'required'},resolve,undefined,undefined)).rejects.toThrow(/XMC_TERRAIN_ROOT/);
+  const a=await prepareIndependentMission(request,resolve,undefined,undefined,1000),b=await prepareIndependentMission(request,resolve,undefined,undefined,2000);
+  expect(a.info.plan!.missionEvidence!.digest).toBe(b.info.plan!.missionEvidence!.digest);
+  expect(a.info.plan!.missionEvidence!.digest).toBe(missionDigest(a.points,a.info.plan!));
+ });
+});

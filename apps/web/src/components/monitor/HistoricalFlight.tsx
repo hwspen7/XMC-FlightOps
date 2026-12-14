@@ -36,7 +36,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
     [hex, setHex] = useState(initialHex);
   const [record,selectRecord]=useState(incidentCases[0]);
   const [mission,setMission]=useState({origin:'',departureRunway:'',destination:'',arrivalRunway:'',alternate:'',alternateRunway:''});
-  const [airwayMode,setAirwayMode]=useState(false),[cruiseAltitude,setCruiseAltitude]=useState(18000);
+  const [airwayMode,setAirwayMode]=useState(false),[cruiseAltitude,setCruiseAltitude]=useState(18000),[terrainMode,setTerrainMode]=useState(false);
   const [day, setDay] = useState(date(Date.now() - 86400000));
   const [pending, setPending] = useState(false),
     [loading, setLoading] = useState(false);
@@ -167,10 +167,11 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               <summary>Plan independent flight</summary>
               {(['origin','departureRunway','destination','arrivalRunway'] as const).map(key=><label key={key}><input aria-label={key} placeholder={{origin:'Departure ICAO',departureRunway:'Departure runway',destination:'Arrival ICAO',arrivalRunway:'Arrival runway'}[key]} value={mission[key]} maxLength={4} onChange={e=>setMission({...mission,[key]:e.target.value.toUpperCase().trim()})}/></label>)}
               {(['alternate','alternateRunway'] as const).map(key=><label key={key}><input aria-label={key} placeholder={key==='alternate'?'Optional alternate ICAO':'Alternate runway'} value={mission[key]} maxLength={4} onChange={e=>setMission({...mission,[key]:e.target.value.toUpperCase().trim()})}/></label>)}
-              <button disabled={!pair||busy||!mission.origin||!mission.departureRunway||!mission.destination||!mission.arrivalRunway||!!mission.alternate!==!!mission.alternateRunway} onClick={()=>{setError('');if(send('flight-history',{pairingCode:code.trim(),mission:{...mission,navigationMode:airwayMode?'airway':'geometry',cruiseAltitudeFt:cruiseAltitude}}))setPending(true);}}>Generate simulation mission</button>
+              <button disabled={!pair||busy||!mission.origin||!mission.departureRunway||!mission.destination||!mission.arrivalRunway||!!mission.alternate!==!!mission.alternateRunway} onClick={()=>{setError('');if(send('flight-history',{pairingCode:code.trim(),mission:{...mission,navigationMode:airwayMode?'airway':'geometry',cruiseAltitudeFt:cruiseAltitude,terrainMode:terrainMode?'required':'preview'}}))setPending(true);}}>Generate simulation mission</button>
               <label><input type="checkbox" checked={airwayMode} onChange={e=>setAirwayMode(e.target.checked)}/> Use local simulator airway/MORA data</label>
               {airwayMode&&<label>Cruise altitude (ft)<input type="number" min={8000} max={34000} step={1000} value={cruiseAltitude} onChange={e=>setCruiseAltitude(Number(e.target.value))}/></label>}
-              <p>{airwayMode?'Enroute airway and MORA screening. Terminal procedure clearance remains unverified.':'Experimental geometry only. No ADS-B or airway clearance verification.'}</p>
+              <label><input type="checkbox" checked={terrainMode} onChange={e=>setTerrainMode(e.target.checked)}/> Require local DEM corridor screening (XMC_TERRAIN_ROOT)</label>
+              <p>{airwayMode?'Enroute airway and MORA screening. Synthetic terminals are not published procedures.':'Experimental geometry only. No ADS-B or airway clearance verification.'}</p>
             </details>
             <FlightCatalog
               socket={socket}
@@ -284,7 +285,8 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
           {progress?.controlAuthority&&<p>Observed control authority · {(['pitch','roll','yaw'] as const).map(axis=>{const a=progress.controlAuthority!.axes[axis];return axis+' '+a.status+(a.ratio!=null?' ('+Math.round(a.ratio*100)+'% local response)':'')+(a.confidence==='unverified'?' [unverified]':'');}).join(' · ')}</p>}
           {progress?.gainTrial&&<p role="alert">EXPERIMENTAL SIMULATOR GAIN TRIAL · {progress.gainTrial.profile.regime} · {progress.gainTrial.status} · {Math.round(progress.gainTrial.activeSeconds)} s applied. {progress.gainTrial.abortReason??''}</p>}
           {progress?.fuelPlan&&<div className="xinc"><small>SIMULATOR FUEL BUDGET · {progress.fuelPlan.status.toUpperCase()}</small><p>Trip {Math.round(progress.fuelPlan.tripKg)} kg · reserve {Math.round(progress.fuelPlan.reserveKg)} kg · alternate {progress.fuelPlan.alternateKg==null?'unverified':Math.round(progress.fuelPlan.alternateKg)+' kg'} · total {progress.fuelPlan.requiredKg==null?'unverified':Math.round(progress.fuelPlan.requiredKg)+' kg'}. {progress.fuelPlan.scope}.</p></div>}
-          {leg?.plan?.navigation&&<p>Local AIRAC {leg.plan.navigation.cycle} · {leg.plan.navigation.airways.join(' / ')} · {leg.plan.navigation.cruiseAltitudeFt} ft · enroute MORA max {leg.plan.navigation.moraMaxFt} ft. Terminal clearance unverified.</p>}
+          {leg?.plan?.navigation&&<p>Local AIRAC {leg.plan.navigation.cycle} · {leg.plan.navigation.airways.join(' / ')} · {leg.plan.navigation.cruiseAltitudeFt} ft · enroute MORA max {leg.plan.navigation.moraMaxFt} ft. Terminal terrain {leg.plan.navigation.terminalClearance}. Published procedure / obstacle clearance unverified.</p>}
+          {leg?.plan?.terrain&&<p>Local DEM corridor · {leg.plan.terrain.tiles.length} tiles · {leg.plan.terrain.segments.length} segments · minimum margin {Math.round(leg.plan.terrain.minMarginM)} m. Synthetic simulator planning only; obstacles unverified.</p>}
           {leg?.scenarioId&&<p role="alert">Synthetic route · simulated guidance and times. No recorded flight track. {leg.scenarioId==='AO-2023-007'?'Runways assumed.':'Runways from the investigation.'}</p>}
           {p ? (
             <AviationChart

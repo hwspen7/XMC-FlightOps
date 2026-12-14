@@ -108,6 +108,34 @@ async function airport(code: string, files: string[]) {
   throw Error('Missing scenery for ' + code + '.');
 }
 const roots = new Map<string, Promise<string[]>>();
+// Read runway endpoints from the installed, scenery-priority airport data.
+export function parseLocalRunway(text:string,icao:string,id:string):RouteRunway {
+ const rows=text.split(/\r?\n/).map(l=>l.trim().split(/\s+/));
+ const h=rows.find(r=>r[0]==='1'),elevation=Number(h?.[1])*.3048;
+ if(!Number.isFinite(elevation))throw Error('Local airport elevation unavailable: '+icao);
+ const matches=rows.filter(r=>r[0]==='100'&&(r[8]===id||r[17]===id));
+ if(matches.length!==1)throw Error('Local runway missing or ambiguous: '+icao+' '+id);
+ const r=matches[0],a=r[8]===id?8:17,b=a===8?17:8;
+ const from={lat:Number(r[a+1]),lon:Number(r[a+2])},to={lat:Number(r[b+1]),lon:Number(r[b+2])};
+ const width=Number(r[1]),displaced=Number(r[a+3]);
+ if(![from.lat,from.lon,to.lat,to.lon,width,displaced].every(Number.isFinite)||[from,to].some(p=>Math.abs(p.lat)>70||Math.abs(p.lon)>180)||width<29||displaced<0)throw Error('Invalid local runway geometry');
+ const d=delta(from,to);
+ if(!Number.isFinite(d.distance)||d.distance-displaced<1800)throw Error('Local runway too short');
+ const runway={...from,name:icao+' '+id,course:d.course,elevation,length:d.distance-displaced,width};
+ return {...runway,...station(runway,displaced)};
+}
+export async function localMissionRunways(root:string|undefined,request:unknown){
+ if(!root)throw Error('Configure X-Plane installation for independent missions');
+ const q=request as {origin?:string;destination?:string;departureRunway?:string;arrivalRunway?:string;alternate?:string;alternateRunway?:string};
+ if(!q||![q.origin,q.destination].every(x=>typeof x==='string'&&/^[A-Z0-9]{4}$/.test(x))||![q.departureRunway,q.arrivalRunway].every(x=>typeof x==='string'&&/^(0[1-9]|[12][0-9]|3[0-6])[LCR]?$/.test(x)))throw Error('Invalid mission airport/runway');
+ if(!roots.has(root))roots.set(root,scenery(root));
+ const files=await roots.get(root)!;
+ const pairs=[[q.origin!,q.departureRunway!],[q.destination!,q.arrivalRunway!]];
+ if(q.alternate||q.alternateRunway){if(!q.alternate||!q.alternateRunway||!/^[A-Z0-9]{4}$/.test(q.alternate)||!/^(0[1-9]|[12][0-9]|3[0-6])[LCR]?$/.test(q.alternateRunway))throw Error('Invalid alternate');pairs.push([q.alternate,q.alternateRunway]);}
+ const values=await Promise.all(pairs.map(async ([code,id])=>parseLocalRunway(await airport(code,files),code,id)));
+ const map=new Map(values.map(r=>[r.name,r]));
+ return (code:string,id:string)=>{const r=map.get(code+' '+id);if(!r)throw Error('Unresolved local mission runway');return r;};
+}
 export async function addSurface(info: FlightLeg, points: LivePoint[]) {
   if (!info.plan) return;
   const root = process.env.XMC_SIM_ROOT;
