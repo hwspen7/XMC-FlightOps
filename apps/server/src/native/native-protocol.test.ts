@@ -151,7 +151,8 @@ it('LD-R43/44 decodes signed reverser handle without conflating it with forward 
 it('LD-R42-B carries only a bounded monotonic attempt marker on simulator packets',()=>{
  const base={start:{lat:0,lon:0,course:90,length:3000,width:45,elevation:0,name:'test'},initialize:false,inputs:{roll:0,pitch:0,yaw:0,throttle:0,brakes:.5,gear:1,flap:.875,spoiler:1,lights:15,reverse:.5}};
  expect(encodeRoute(TOKEN,100,100,{...base,inputs:{...base.inputs,reverseAttempt:1}}).toString()).toContain('|REV|0.500000|RAT|1');
- for(const reverseAttempt of [-1,2,NaN])expect(()=>encodeRoute(TOKEN,100,100,{...base,inputs:{...base.inputs,reverseAttempt}})).toThrow();
+ expect(encodeRoute(TOKEN,100,100,{...base,inputs:{...base.inputs,reverseAttempt:4}}).toString()).toContain('|RAT|4');
+  for(const reverseAttempt of [-1,5,1.5,NaN])expect(()=>encodeRoute(TOKEN,100,100,{...base,inputs:{...base.inputs,reverseAttempt}})).toThrow();
  const p=(s:string)=>parseNativeTelemetry(Buffer.from('XMT1|'+TOKEN+'|armed=0|'+s),TOKEN);
- expect(p('routeReverseAttempt=1|routeControlFault=11')?.values).toMatchObject({routeReverseAttempt:1,routeControlFault:11});expect(p('routeReverseAttempt=2')).toBeNull();
+ expect(p('routeReverseAttempt=1|routeControlFault=11')?.values).toMatchObject({routeReverseAttempt:1,routeControlFault:11});expect(p('routeReverseAttempt=4')?.values.routeReverseAttempt).toBe(4);expect(p('routeReverseAttempt=5')).toBeNull();
 });

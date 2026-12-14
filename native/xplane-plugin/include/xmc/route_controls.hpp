@@ -419,8 +419,8 @@ public:
         // and stow observations; a bounce or regressed attempt cannot rearm.
         if(p.reverse_attempt!=reverse_attempt_){
             const float agl=trim_sensors_[1]?XPLMGetDataf(trim_sensors_[1]):NAN;
-            if(p.reverse_attempt!=1||reverse_attempt_!=0||ground||!no_wheel_contact()||!std::isfinite(agl)||agl<400||p.reverse!=0||reverse_owned_||reverse_inhibited_||!reverse_stowed())return reject_apply(12);
-            reverse_attempt_=1;reverse_cycle_used_=reverse_stowing_=reverse_deployed_=reverse_reducing_=false;reverse_state_=0;reverse_demand_=0;reverse_started_={};reverse_stow_started_={};
+            if(p.reverse_attempt>4||p.reverse_attempt!=reverse_attempt_+1||ground||!no_wheel_contact()||!std::isfinite(agl)||agl<400||p.reverse!=0||reverse_owned_||reverse_inhibited_||!reverse_stowed())return reject_apply(12);
+            reverse_attempt_=p.reverse_attempt;reverse_cycle_used_=reverse_stowing_=reverse_deployed_=reverse_reducing_=false;reverse_state_=0;reverse_demand_=0;reverse_started_={};reverse_stow_started_={};
         }
         // External reverse is not an owned request. Do not overwrite it or
         // apply forward power against observed deployed reversers.

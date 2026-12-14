@@ -1520,3 +1520,15 @@ it('isolates contradictory contact bits only with verified near-ground geometry 
  for(const patch of [{onGround:1},{wheelGround1:0},{wheelGround2:null},{wheelGround0:1},{aglFeet:50},{routeChecks:17},{routeReverseStowed:0},{leftBrakeRatio:.5},{routeFault:1}])expect(deferContactDisagreement({...t,...patch},x)).toBe(false);
  for(const patch of [{stage:'Cruise'},{now:1230},{activeReverse:true},{brakeRequest:.5},{spoilerRequest:1}])expect(deferContactDisagreement(t,{...x,...patch})).toBe(false);
 });
+
+it('permits repeated normal simulator recovery attempts with a bounded measured fuel budget',()=>{
+ const pilot=new RoutePilot(path,plan);pilot.manualHandover=true;
+ const q=pilot as unknown as {retry:(reason:string,p:LivePoint)=>void;circuit:number;circuitTime:number;final:boolean;airborne:boolean;touchdown:boolean;attemptCount:number;retryFuelKg:number|null;retryFlowKgS:number|null;reverseEpoch:number};
+ Object.assign(q,{airborne:true,final:true,retryFuelKg:8000,retryFlowKgS:2});
+ const p={...path[100],ground:false};
+ for(let i=1;i<=4;i++){q.final=true;q.circuit=i===1?0:6;q.circuitTime=800;expect(pilot.goAround()).toBe(true);q.retry('test',p);expect(pilot.recoveryAttempts).toBe(i);expect(q.circuit).toBe(1);expect(q.circuitTime).toBe(0);}
+ q.circuit=6;q.final=true;expect(()=>q.retry('test',p)).toThrow(/attempt budget exhausted/);
+ const low=new RoutePilot(path,plan);low.manualHandover=true;
+ const a=low as unknown as typeof q;Object.assign(a,{airborne:true,final:true,circuit:6,attemptCount:1,retryFuelKg:1000,retryFlowKgS:2});
+ expect(()=>a.retry('test',p)).toThrow(/fuel insufficient/);
+});

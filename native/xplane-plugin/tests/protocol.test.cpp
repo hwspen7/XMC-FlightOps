@@ -40,7 +40,7 @@ int main() {
     assert(parse_command(fly+"|REV|0.5",token)->live.pilot.reverse==.5);
     assert(parse_command(fly,token)->live.pilot.reverse==0);
     assert(parse_command(fly+"|REV|0.5|RAT|1",token)->live.pilot.reverse_attempt==1);
-    assert(!parse_command(fly+"|RAT|2",token));assert(!parse_command(fly+"|RAT|-1",token));
+    assert(parse_command(fly+"|RAT|2",token)->live.pilot.reverse_attempt==2);assert(parse_command(fly+"|RAT|4",token)->live.pilot.reverse_attempt==4);assert(!parse_command(fly+"|RAT|5",token));assert(!parse_command(fly+"|RAT|-1",token));
     assert(!parse_command("XMC1|A_ValidPrivateToken123|ARM|RAT|1",token));
     assert(!parse_command(fly+"|REV|1.1",token));
     assert(!parse_command(fly+"|REV|nan",token));

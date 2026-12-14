@@ -144,7 +144,7 @@ export function parseNativeTelemetry(packet: Buffer, token: string, onReject?: (
     if (['routeSystemsExpected','routeSystemsMatched','routeSystemsMismatch'].includes(key) && (!Number.isInteger(parsed)||parsed<0||parsed>1048575)) return reject('invalid-field:'+key);
     if (key==='routeSystemsInhibited' && ![0,1].includes(parsed)) return reject('invalid-field:'+key);
     if (['routeReverseReady','routeReverseStowed'].includes(key)&&![0,1].includes(parsed))return reject('invalid-field:'+key);
-    if (key==='routeReverseAttempt'&&![0,1].includes(parsed))return reject('invalid-field:'+key);
+    if (key==='routeReverseAttempt'&&(!Number.isInteger(parsed)||parsed<0||parsed>4))return reject('invalid-field:'+key);
     if (key==='routeReverseHandle'&&(parsed< -1.02||parsed>1.02))return reject('invalid-field:'+key);
     if (key==='routeReverseState'&&(!Number.isInteger(parsed)||parsed<0||parsed>5))return reject('invalid-field:'+key);
     if (['routeReverseDemand','routeReverseLeft','routeReverseRight'].includes(key)&&(parsed<0||parsed>1))return reject('invalid-field:'+key);
@@ -277,7 +277,7 @@ export function encodeRoute(token:string,session:number,at:number,command:import
     fields.push('REV',p.reverse.toFixed(6));
   }
   if(p.reverseAttempt!==undefined){
-    if(![0,1].includes(p.reverseAttempt)||(initialize&&p.reverseAttempt!==0))throw Error('Invalid simulator reverse attempt');
+    if(!Number.isInteger(p.reverseAttempt)||p.reverseAttempt<0||p.reverseAttempt>4||(initialize&&p.reverseAttempt!==0))throw Error('Invalid simulator reverse attempt');
     fields.push('RAT',p.reverseAttempt);
   }
   if(command.incident){

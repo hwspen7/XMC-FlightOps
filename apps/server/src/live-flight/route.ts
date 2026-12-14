@@ -287,6 +287,10 @@ export class RoutePilot {
   private reason = '';
   private circuit = 0;
   private circuitTime = 0;
+  private attemptCount=0;
+  private reverseEpoch=0;
+  private retryFuelKg:number|null=null;
+  private retryFlowKgS:number|null=null;
   private requested = false;
   private rejoin = 0;
   private availableThrust = 0;
@@ -345,15 +349,24 @@ export class RoutePilot {
   resetPreparation() {
     if (!this.rolling) this.readyTime = 0;
   }
-  get reverseAttempt(){return this.circuit>=2?1:0;}
+  get reverseAttempt(){return this.manualHandover?this.reverseEpoch:this.circuit>=2?1:0;}
+  get recoveryAttempts(){return this.attemptCount;}
+  get recoveryCircuit(){return this.circuit;}
   goAround() {
-    if (this.loss===3 || !this.final || this.touchdown || this.circuit || this.requested) return false;
+    if (this.loss===3 || !this.final || this.touchdown || (this.circuit&&!(this.manualHandover&&this.circuit===6)) || this.requested) return false;
     this.requested = true;
     return true;
   }
   private retry(reason: string, p: LivePoint) {
     if (this.loss===3) throw Error('No powered recovery available during glide. '+reason);
-    if (this.circuit || this.touchdown || p.ground) throw Error('Approach retry exhausted. ' + reason);
+    if ((this.circuit&&!(this.manualHandover&&this.circuit===6)) || this.touchdown || p.ground) throw Error('Approach retry unavailable in current state. ' + reason);
+    // Normal missions can fly more than one recovery circuit, with bounded
+    // attempts and measured fuel. The first necessary recovery is preserved.
+    if(this.manualHandover&&this.attemptCount>0){
+      if(this.attemptCount>=4)throw Error('Simulator recovery attempt budget exhausted. '+reason);
+      if(this.retryFuelKg===null||this.retryFlowKgS===null||this.retryFuelKg<Math.max(2,this.retryFlowKgS)*2400)throw Error('Measured fuel insufficient or unavailable for another simulator recovery. '+reason);
+    }
+    this.attemptCount++;this.circuitTime=0;
     this.recoveryContactStart=this.final&&this.flare&&this.adaptiveLanding?this.elapsed:undefined;
     this.recoveryGroundSeconds=0;this.recoveryGroundSeen=false;this.recoverySingleSeconds=0;this.recoveryClimbSeconds=0;this.recoveryClimbPrevious=false;
     this.recoveryEntryCommand=this.inputs.pitch;this.recoveryWheelLayout=this.landingWheelLayout;
@@ -437,6 +450,8 @@ export class RoutePilot {
     if(faultControl.mode==='stop-required')throw Error('Simulator fault-control stop: '+faultControl.reasons.join('; '));
     if(faultControl.freezeIntegrators){this.pitchBias*=Math.max(0,1-dt);this.speedBias*=Math.max(0,1-dt);}
     const mass=aircraftHealth.performance.massKg;
+    this.retryFuelKg=aircraftHealth.performance.fuelKg;
+    this.retryFlowKgS=aircraftHealth.performance.fuelFlowKgS;
     // Simulator airframe speeds are reference values. Scale for the
     // current mass and learn net propulsion response from both engines.
     const vs0 = t.speedVsoKnots,
@@ -706,13 +721,16 @@ export class RoutePilot {
         }
       }
     }
-    // A single simulated circuit uses runway-relative geometry. No position
+    // Each bounded simulated circuit uses runway-relative geometry. No position
     // reset or clock seek is performed. The aircraft must fly each leg.
     if (this.circuit) {
       this.circuitTime += dt;
       if (this.circuitTime > 1150 || Math.hypot(arr.along, arr.lateral) > 43000)
         throw Error('Unable to rejoin final approach.');
-      if (this.circuit === 1 && arr.along > 5500 && agl > 410) this.circuit++;
+      if (this.circuit === 1 && arr.along > 5500 && agl > 410){
+        if(this.manualHandover){const w=gearContact(t);if(t.routeReverseReady===1&&(t.routeReverseStowed!==1||t.routeReverseDemand!==0||!w||w.nose||w.left||w.right))throw Error('Measured airborne reverse rearm conditions unavailable.');this.reverseEpoch++;}
+        this.circuit++;
+      }
       if (this.circuit === 2 && arr.lateral * this.side > 8000) this.circuit++;
       if (this.circuit === 3 && dist > 18600) this.circuit++;
       if (this.circuit === 4 && arr.lateral * this.side < 2600) this.circuit++;
@@ -1131,7 +1149,7 @@ export class RoutePilot {
       gainTrial:this.gainTrial?.report,
       airData,
       propulsion:glide?'Unpowered glide':direction>0?'Left engine out':direction<0?'Right engine out':'Normal',
-      attempts: this.circuit ? 1 : 0,
+      attempts: this.manualHandover?this.attemptCount:this.circuit ? 1 : 0,
       circuitLeg: this.circuit || undefined,
       approachChecks: this.final && !this.touchdown ? checks : undefined,
       recovery: this.reason || undefined,

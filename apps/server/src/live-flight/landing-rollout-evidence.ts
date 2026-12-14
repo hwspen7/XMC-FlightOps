@@ -191,7 +191,7 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
   if(deepReverse){
    const src=s.reverseSource;
    const integer=(v:unknown):v is number=>finite(v)&&Number.isSafeInteger(v)&&v>=0;
-   if(!src||!integer(src.sourceUs)||!integer(src.issuedMs)||!binary(src.attempt)||!binary(src.ackAttempt)||!between(src.ackRequest,0,1))miss('Current reverse source and acknowledged request unavailable');
+   if(!src||!integer(src.sourceUs)||!integer(src.issuedMs)||!between(src.attempt,0,4)||!integer(src.attempt)||!between(src.ackAttempt,0,4)||!integer(src.ackAttempt)||!between(src.ackRequest,0,1))miss('Current reverse source and acknowledged request unavailable');
    else{
     if((lastReverseSource!==undefined&&(src.sourceUs<=lastReverseSource||src.sourceUs-lastReverseSource>450000))||(lastReverseIssued!==undefined&&src.issuedMs<lastReverseIssued)||(lastReverseAttempt!==undefined&&src.attempt!<lastReverseAttempt)||src.attempt!==src.ackAttempt)fail('Native reverse source or attempt continuity contradicted');
     if((s.reverseDemand??0)>0&&Math.abs(s.reverseDemand!-src.ackRequest)>.025)fail('Native reverse demand contradicts acknowledged request');

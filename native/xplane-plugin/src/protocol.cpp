@@ -82,7 +82,7 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
     std::uint64_t reverse_attempt=0;bool attempt_field=false;
     if(count>=5&&parts[count-2]=="RAT"){
         attempt_field=true;
-        if(!parse_sequence(parts[count-1],reverse_attempt)||reverse_attempt>1)return std::nullopt;
+        if(!parse_sequence(parts[count-1],reverse_attempt)||reverse_attempt>4)return std::nullopt;
         count-=2;
     }
     float reverse=0;bool reverse_field=false;
