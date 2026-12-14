@@ -255,7 +255,13 @@ export const newRolloutState=():RolloutState=>({decel:0,brake:0,reverse:0,spoile
 export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean;nose:boolean;speed:number;remaining:number;dt:number;forward:number|null;reverseReady:boolean;reverseStowed:boolean;reverseState?:number;reverseDemand?:number|null;reverseLeft?:number|null;reverseRight?:number|null;brakesVerified:boolean;spoilerVerified:boolean;normal:boolean}){
  const {speed,remaining,dt}=t;
  if(![speed,remaining,dt].every(Number.isFinite)||speed<0||dt<0||dt>.2)throw Error('Invalid simulator rollout observation');
- if(!t.ground){Object.assign(s,newRolloutState());return {decelMps2:0,targetDecelMps2:0,stopMarginM:remaining,reverse:0,brake:0,spoiler:0,stopped:false,reversePhase:s.reversePhase,forwardReadback:null};}
+ if(!t.ground){
+  // A bounce is not a new landing attempt. Do not erase a used reverse cycle.
+  const used=s.reverseBlocked||s.reversePhase!=='waiting';
+  Object.assign(s,newRolloutState());
+  if(used){s.reverseBlocked=true;s.reversePhase='blocked';}
+  return {decelMps2:0,targetDecelMps2:0,stopMarginM:remaining,reverse:0,brake:0,spoiler:0,stopped:false,reversePhase:s.reversePhase,forwardReadback:null};
+ }
  const c=(v:number,a:number,b:number)=>Math.max(a,Math.min(b,v));
  if(dt>0&&s.speed!==undefined)s.decel+=dt/(.65+dt)*(c((s.speed-speed)/dt,-3,9)-s.decel);
  s.speed=speed;s.contact=t.main?s.contact+dt:0;s.groundSeconds+=dt;s.noseSeen ||= t.nose;

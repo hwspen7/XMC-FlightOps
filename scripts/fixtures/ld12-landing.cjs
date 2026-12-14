@@ -37,4 +37,10 @@ function ld35Fixture(session=1){
  for(const s of evidence.samples){if(s.stage==='Flare')s.flareContext={aglFt:Math.max(1,10-(s.clock-9.37)*10),iasKt:145,massKg:70000,cgMac:24,flapRatio:.875,density:1.18,aoaDeg:5,targetIasKt:145};}
  return evidence;
 }
-module.exports={ld12Fixture,ld29Fixture,ld35Fixture};
+// Synthetic native wheel-force observations for reviewer tests only.
+function ld40Fixture(session=1){
+ const evidence=ld35Fixture(session);
+ for(const s of evidence.samples)s.wheelForceN=[s.wheels.nose?30000:0,s.wheels.left?200000:0,s.wheels.right?200000:0,0,0,0,0,0,0,0];
+ return evidence;
+}
+module.exports={ld12Fixture,ld29Fixture,ld35Fixture,ld40Fixture};

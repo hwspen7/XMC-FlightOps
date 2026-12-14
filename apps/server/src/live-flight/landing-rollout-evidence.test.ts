@@ -171,3 +171,19 @@ it('LD-R30/34 requires current revision raw flare context and does not accept mi
  r.flightQuality!.landingRolloutEvidence!.samples.find(s=>s.stage==='Flare')!.flareContext!.cgMac=null;
  expect(qualifyRollout(r).missing).toContain('Current flare configuration and native near-ground observations incomplete');
 });
+
+
+it('LD-R39/40 derives independent wheel impact brackets and rejects missing forces, nose recontact and pitch discontinuity',()=>{
+ const {ld40Fixture}=require('../../../../scripts/fixtures/ld12-landing.cjs') as {ld40Fixture:()=>LandingRolloutEvidence};
+ const r=fixture();r.flightQuality!.landingControlRevision='flare-response-6';r.flightQuality!.landingRolloutEvidence=ld40Fixture();
+ expect(qualifyRollout(r).status).toBe('pass');
+ expect(r.flightQuality!.wheelContactLoads).toMatchObject({left:{clock:10,forceN:200000},right:{clock:10.1,forceN:200000},nose:{clock:13,forceN:30000}});
+ const a=r.flightQuality!.landingRolloutEvidence!.samples;
+ const nose=a.find(s=>s.stage==='Rollout'&&s.wheels?.nose)!;
+ nose.wheelForceN![0]=null;expect(qualifyRollout(r).missing).toContain('Independent wheel impact observation unavailable: nose');
+ nose.wheelForceN![0]=30000;
+ const i=a.indexOf(nose);a[i+1].wheels={...a[i+1].wheels!,nose:false};
+ expect(qualifyRollout(r).failures).toContain('Recorded nose-wheel recontact after liftoff');
+ a[i+1].wheels={...a[i+1].wheels!,nose:true};nose.pitchRequest=.8;
+ expect(qualifyRollout(r).failures).toContain('Measured landing pitch authority discontinuity');
+});

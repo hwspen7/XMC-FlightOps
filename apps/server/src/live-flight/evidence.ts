@@ -59,7 +59,7 @@ export class FlightAudit {
       ground: !!pilot.surface,
       surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
       parking: false,
-      flightQuality: {phases:{},warnings:[],controllerEvidenceVersion:'adaptive-7-nonlinear-1',landingControlRevision:'flare-response-5',ftcRevision:'observed-ftc-1'},
+      flightQuality: {phases:{},warnings:[],controllerEvidenceVersion:'adaptive-7-nonlinear-1',landingControlRevision:'flare-response-6',ftcRevision:'observed-ftc-1'},
       fmsExpected: pilot.fms.length,
       verified: false,
       nativeRequested: pilot.flight.managed,

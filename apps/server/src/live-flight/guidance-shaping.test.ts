@@ -275,3 +275,13 @@ describe('LD-R30/34 simulator configuration and measured ground response',()=>{
   expect(a).toEqual(before);
  });
 });
+
+
+it('LD-R37 does not reopen a previously used reverse cycle after a transient airborne interval',()=>{
+ const s=newRolloutState(),t={ground:true,main:true,nose:true,speed:72,remaining:3000,dt:.1,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseDemand:0,reverseLeft:0,reverseRight:0,brakesVerified:false,spoilerVerified:true,normal:true};
+ for(let i=0;i<10;i++)coordinatedRollout(s,t);
+ expect(s.reverse).toBeGreaterThan(0);
+ expect(coordinatedRollout(s,{...t,ground:false,main:false,nose:false})).toMatchObject({reverse:0,brake:0,spoiler:0,stopped:false});
+ for(let i=0;i<30;i++)expect(coordinatedRollout(s,t).reverse).toBe(0);
+ expect(s.reversePhase).toBe('blocked');
+});

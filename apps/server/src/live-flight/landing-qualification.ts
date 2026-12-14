@@ -24,6 +24,7 @@ export function qualifyLanding(q:FlightQuality, completed:boolean):LandingQualif
     else check(gear.noseFirst===false,'Nose-first evidence unavailable');
     if(!Number.isInteger(gear.bounces)||gear.bounces<0)missing.push('Wheel bounce count unavailable');
     else if(gear.bounces>0)failures.push('Main-wheel bounce observed');
+    if((gear.noseRecontacts??0)>0)failures.push('Nose-wheel recontact observed');
     if(!Number.isInteger(gear.continuityBreaks)||gear.continuityBreaks!==0)missing.push('Wheel contact sampling gaps or unknown continuity');
     if(main!=null&&both!=null&&nose!=null&&[main,both,nose].every(Number.isFinite)){
       if(main<0||both<main||nose<=main||nose<both)failures.push('Invalid observed contact order');

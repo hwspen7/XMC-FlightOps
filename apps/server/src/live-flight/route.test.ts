@@ -385,7 +385,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-5');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-6');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -1145,15 +1145,46 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   expect(()=>pilot.update(t,.05)).not.toThrow();expect(pilot.progress?.stage).toBe('Rollout');expect(pilot.finished).toBe(false);
  });
  it('rejects contradictory main-wheel or late contact before declaring measured touchdown',()=>{
-  for(const bad of ['none','nose','late']){
+  for(const bad of ['none','nose','late','missing']){
    const {pilot,t}=nearContact();pilot.update(t,.05);
    Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});
    if(bad==='none')Object.assign(t,{wheelGround1:0,wheelGround2:0});
    if(bad==='nose')Object.assign(t,{wheelGround0:1});
    if(bad==='late')t.longitudeDegrees=(60000+1600)/111195;
+   if(bad==='missing')Object.assign(t,{wheelGround2:null});
    expect(()=>pilot.update(t,.05)).toThrow('Measured simulator touchdown outside contact conditions');
    expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');expect(pilot.finished).toBe(false);
   }
+ });
+ it('LD-R36/38 holds the derotation clock on a single main and rejects premature nose contact',()=>{
+  const {pilot,t}=nearContact();pilot.update(t,.05);
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:0});
+  pilot.update(t,.05);
+  const state=pilot as unknown as {contactElapsed:number;bothMainContactSeen:boolean;noseContactLatched:boolean};
+  expect(state.contactElapsed).toBe(0);expect(state.bothMainContactSeen).toBe(false);
+  Object.assign(t,{wheelGround0:1,wheelGround2:1});
+  expect(()=>pilot.update(t,.05)).toThrow(/nose contact outside contact conditions/);
+  expect(pilot.finished).toBe(false);
+ });
+ it('LD-R36/40 permits asymmetric main contact, then bilateral support and continuous pitch request',()=>{
+  const {pilot,t}=nearContact();pilot.update(t,.05);const prior=pilot.inputs.pitch;
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:0});pilot.update(t,.05);
+  expect(Math.abs(pilot.inputs.pitch-prior)).toBeLessThanOrEqual(.85*.05+1e-9);
+  const state=pilot as unknown as {contactElapsed:number;bothMainContactSeen:boolean;noseContactLatched:boolean};
+  Object.assign(t,{wheelGround2:1});pilot.update(t,.05);expect(state.contactElapsed).toBeCloseTo(.05);
+  Object.assign(t,{wheelGround0:1});pilot.update(t,.05);expect(state.noseContactLatched).toBe(true);
+ });
+ it('LD-R37 does not erase the measured bounce budget on a brief recontact',()=>{
+  const {pilot,t}=nearContact();pilot.update(t,.05);
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});pilot.update(t,.05);
+  const state=pilot as unknown as {bounceTime:number;contactElapsed:number};
+  const contactTime=state.contactElapsed;
+  Object.assign(t,{onGround:0,aglFeet:3,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:0});
+  pilot.update(t,.1);pilot.update(t,.1);expect(state.bounceTime).toBeCloseTo(.2);expect(state.contactElapsed).toBe(contactTime);
+  expect(pilot.progress?.stage).toBe('Landing bounce');expect(pilot.inputs.brakes).toBe(0);expect(pilot.inputs.spoiler).toBe(0);
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});pilot.update(t,.05);expect(state.bounceTime).toBeCloseTo(.2);
+  Object.assign(t,{onGround:0,aglFeet:3,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:0});pilot.update(t,.1);
+  expect(state.bounceTime).toBeCloseTo(.3);expect(pilot.finished).toBe(false);
  });
  it('retains stopping reserve and watchdog rejection for an excessive float',()=>{
   const {pilot,t}=nearContact(1450);

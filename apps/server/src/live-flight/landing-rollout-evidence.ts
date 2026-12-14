@@ -1,5 +1,5 @@
 import type {FlightEvidence,FlightQuality,FlightTelemetry,LandingQualification,LandingRolloutSample,LandingRolloutTerminal,RouteProgress,SimulatorStatus,IndexedSignal,LandingTransitionDecision,LandingTransitionFrame} from '@xplane/shared';
-import {gearContact,gearObservation} from './gear-evidence';
+import {gearContact,gearObservation,wheelForceObservation} from './gear-evidence';
 import {qualifyLanding} from './landing-qualification';
 import {forwardThrottleObservation} from './guidance-shaping';
 
@@ -30,6 +30,7 @@ export function recordLandingRollout(q:FlightQuality,t:FlightTelemetry,p:RoutePr
  a.samples.push({
   clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),stage:p.stage,ground:n(t.onGround),active:n(t.routeActive),hold:n(t.routeHold),checks:n(t.routeChecks),wheels:observation.contact,wheelObservation:{reason:observation.reason,source:observation.source,raw:observation.raw},
   speedKt:n(t.groundSpeedKnots),sinkFpm:n(t.verticalSpeedFpm),pitchDeg:n(t.pitchDegrees),bankDeg:n(t.rollDegrees),pitchRate:n(t.pitchRateDegreesPerSecond),normalG:n(t.normalLoadG),
+  wheelForceN:wheelForceObservation(t),
   flareContext:{aglFt:n(t.aglFeet),iasKt:n(t.indicatedAirspeedKnots),massKg:n(t.grossWeightKg),cgMac:n(t.cgPercentMac),flapRatio:n(t.flapDeployRatio),density:n(t.airDensity),aoaDeg:n(t.angleOfAttackDegrees),targetIasKt:n(p.targetKt)},
   pitchRequest:n(p.inputs.pitch),pitchReadback:n(t.simJoystickPitchRatio),throttleRequest:n(p.inputs.throttle),throttleReadback:n(t.throttleRatio),
   brakeRequest:n(p.inputs.brakes),brakeLeft:n(t.leftBrakeRatio),brakeRight:n(t.rightBrakeRatio),spoilerRequest:n(p.inputs.spoiler),spoilerReadback:n(t.speedbrakeRatio),
@@ -77,6 +78,9 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  let approachSeconds=0,flareSeconds=0,rolloutSeconds=0;
  let wheelLayout:string|undefined,mainClock:number|undefined,bothClock:number|undefined,noseClock:number|undefined;
  let maxLoad=0,maxPitchRate=0,phaseRank=0;
+ const current=r.flightQuality?.landingControlRevision==='flare-response-6';
+ let noseLost=false;
+ const impact:NonNullable<FlightQuality['wheelContactLoads']>={};
  let parkingSince:number|undefined,parkingDuration=0,parkedObserved=false;
  for(const s of a.samples.slice(0,CAP)){
   if(!s||typeof s.stage!=='string'||(!landing(s.stage)&&!taxi(s.stage))){miss('Malformed landing observation');continue;}
@@ -91,7 +95,7 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
   if((rank===1||rank===2)&&s.ground===1)fail('Ground contact recorded during airborne approach or flare');
   if(rank===4&&s.ground!==1)fail('Arrival taxi without observed ground contact');
   if(!between(s.speedKt,0,600)||!finite(s.sinkFpm)||!finite(s.pitchDeg)||!finite(s.bankDeg)||!finite(s.pitchRate)||!finite(s.normalG)||!between(s.pitchReadback,-1,1)||!finite(s.throttleReadback)||(landing(s.stage)&&(!finite(s.targetSinkFpm)||!finite(s.targetPitch))))miss('Measured attitude, motion or control evidence unavailable');
-  if(r.flightQuality?.landingControlRevision==='flare-response-5'&&s.stage==='Flare'){
+  if((current||r.flightQuality?.landingControlRevision==='flare-response-5')&&s.stage==='Flare'){
    const f=s.flareContext;
    if(!f||!between(f.aglFt,0,1000)||!between(f.iasKt,0,600)||!between(f.massKg,42000,82000)||!between(f.cgMac,-20,80)||!between(f.flapRatio,0,1)||!between(f.density,.05,2)||!between(f.aoaDeg,-90,90)||!between(f.targetIasKt,0,600))miss('Current flare configuration and native near-ground observations incomplete');
   }
@@ -107,6 +111,10 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
     if(observed.reason!==s.wheelObservation.reason||observed.source!==s.wheelObservation.source||!!w!==!!c||(w&&c&&(!layout(w)||w.layout.nose!==c.layout.nose||w.layout.left!==c.layout.left||w.layout.right!==c.layout.right||w.nose!==c.nose||w.left!==c.left||w.right!==c.right)))fail('Wheel contact summary contradicts raw wheel observations');
    }
   }
+  if(current&&continuous&&previous&&rank<=3&&phaseRank<=3){
+   if(!between(s.pitchRequest,-1,1)||!between(previous.pitchRequest,-1,1)||!between(s.pitchReadback,-1,1)||!between(previous.pitchReadback,-1,1))miss('Contact authority pitch evidence unavailable');
+   else if(Math.max(Math.abs(s.pitchRequest-previous.pitchRequest),Math.abs(s.pitchReadback-previous.pitchReadback))/dt!>2+1e-6)fail('Measured landing pitch authority discontinuity');
+  }
   if(layout(s.wheels)&&s.wheels&&finite(s.clock)){
    const w=s.wheels,key=[w.layout.nose,w.layout.left,w.layout.right].join('/');
    // A global ground bit is not independent wheel-contact evidence.
@@ -116,6 +124,20 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
    if(w.left&&w.right)bothClock??=s.clock;
    if(w.nose){noseClock??=s.clock;if(mainClock===undefined||bothClock===undefined||noseClock<=mainClock)fail('Recorded nose-first or simultaneous contact');}
    if(mainClock!==undefined&&!w.left&&!w.right)fail('Recorded main-wheel contact lost after touchdown');
+   if(current){
+    if(noseClock!==undefined&&!w.nose)noseLost=true;
+    if(noseLost&&w.nose)fail('Recorded nose-wheel recontact after liftoff');
+    if(w.nose&&(!w.left||!w.right))fail('Recorded nose contact without bilateral main support');
+    if(continuous&&previous&&layout(previous.wheels)&&previous.wheels&&[previous.wheels.layout.nose,previous.wheels.layout.left,previous.wheels.layout.right].join('/')===key){
+     for(const axis of ['left','right','nose'] as const){
+      const force=s.wheelForceN?.[w.layout[axis]];
+      if(!previous.wheels[axis]&&w[axis]&&!impact[axis]){
+       if(!Array.isArray(s.wheelForceN)||s.wheelForceN.length!==10||!finite(force)||!finite(s.normalG)||!finite(s.pitchRate))miss('Independent wheel impact observation unavailable: '+axis);
+       else impact[axis]={clock:s.clock,bracketMs:dt!*1000,forceN:force,normalG:s.normalG,pitchRateDegS:s.pitchRate};
+      }
+     }
+    }
+   }
   }
   if(!mask(s.expected)||!mask(s.matched)||!mask(s.mismatch)||(s.matched&s.mismatch)!==0||((s.matched|s.mismatch)&~s.expected)!==0)miss('Invalid actuator readback masks');
   if(s.reverseReady!==1||!between(s.reverseLeft,0,1)||!between(s.reverseRight,0,1)||!between(s.reverseDemand,0,1))miss('Independent reverse demand/deployment evidence unavailable');
@@ -141,7 +163,7 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
     if(s.reverseDemand>0){if(reverseWithdrawn)fail('Native reverse demand reactivated after withdrawal');reverseStarted=true;}
     else if(reverseStarted)reverseWithdrawn=true;
    }
-   if(r.flightQuality?.landingControlRevision==='flare-response-4'||r.flightQuality?.landingControlRevision==='flare-response-5'||s.reversePhase!==undefined){
+   if(current||r.flightQuality?.landingControlRevision==='flare-response-4'||r.flightQuality?.landingControlRevision==='flare-response-5'||s.reversePhase!==undefined){
     if(!['waiting','deploying','deployed','stowing','stowed','blocked'].includes(s.reversePhase??'')||s.forwardThrottleReadback===undefined)miss('Revised reverse lifecycle evidence unavailable');
     else if(s.forwardThrottleReadback!==forwardThrottleObservation(s.throttleReadback,s.reverseState,s.reverseDemand))fail('Resolved forward throttle contradicts native demand and raw throttle observation');
     if(s.reverseDemand!=null&&s.reverseDemand>0&&s.forwardThrottleReadback!==0)miss('Forward throttle idle not independently resolved during reverse');
@@ -183,6 +205,10 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
   const g=r.flightQuality?.gearEvidence;
   if(!g||!finite(g.mainContactSeconds)||!finite(g.bothMainContactSeconds)||!finite(g.noseContactSeconds))miss('Wheel contact summary cannot be corroborated');
   else if(Math.abs(g.mainContactSeconds-mainClock)>.3||Math.abs(g.bothMainContactSeconds-bothClock)>.3||Math.abs(g.noseContactSeconds-noseClock)>.3||Math.abs((r.flightQuality?.derotationSeconds??Infinity)-(noseClock-mainClock))>.3)fail('Wheel contact summary contradicts recorded observations');
+ }
+ if(current){
+  r.flightQuality!.wheelContactLoads=impact;
+  for(const axis of ['left','right','nose'] as const)if(!impact[axis])miss('Independent wheel impact observation unavailable: '+axis);
  }
  if(maxLoad>1.5)fail('Recorded rollout normal load exceeds project target');
  if(maxPitchRate>5)fail('Recorded rollout pitch rate exceeds project target');

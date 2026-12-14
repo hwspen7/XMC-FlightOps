@@ -23,3 +23,16 @@ export function gearObservation(t:FlightTelemetry){
  return {reason:'verified',source:a?'tire':'attachment',raw,contact:{layout,nose:ground[layout.nose]===1,left:ground[layout.left]===1,right:ground[layout.right]===1}};
 }
 export function gearContact(t:FlightTelemetry){return gearObservation(t).contact??undefined;}
+
+
+// Independent native contact evidence; never infer wheel state from altitude.
+export function landingContactObservation(t:FlightTelemetry){
+ const wheels=gearContact(t);
+ if(!wheels||!(t.onGround===0||t.onGround===1))return {status:'unavailable' as const,wheels};
+ const any=wheels.nose||wheels.left||wheels.right;
+ if(any!==(t.onGround===1))return {status:'contradictory' as const,wheels};
+ return {status:'verified' as const,wheels};
+}
+export function wheelForceObservation(t:FlightTelemetry){
+ return Array.from({length:10},(_,i)=>{const v=t[('wheelForce'+i) as IndexedSignal];return finite(v)?v:null;});
+}

@@ -3,7 +3,7 @@ import { AirDataVoter } from './air-data';
 import { AuthorityIdentifier } from './control-authority';
 import { FaultController } from './fault-control';
 import { GainTrial } from './gain-trial';
-import { gearContact } from './gear-evidence';
+import { gearContact, landingContactObservation } from './gear-evidence';
 import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage, coordinatedRollout, newRolloutState, adaptiveFlareEntry, adaptiveFlareSink, adaptiveFlarePitch, adaptiveFlarePower, landingPitchCommand, derotationTarget, newFlareResponse, measuredFlare, contactPitchCommand, flareContactWindow, flareTimeExceeded, flareAttemptReference } from './guidance-shaping';
 export { smoothTarget, controlGains, flareBlend, scheduledFlap } from './guidance-shaping';
 import type {
@@ -306,6 +306,7 @@ export class RoutePilot {
   private flareEntrySink = -3.8;
   private flareReference?:number;
   private noseContactLatched = false;
+  private bothMainContactSeen = false;
   private flareThrust = 0;
   private flareElapsed = 0;
   private adaptiveLanding = false;
@@ -343,7 +344,7 @@ export class RoutePilot {
     this.terrainTime = 0;
     this.final = this.flare = false;this.adaptiveLanding=false;this.flareResponse=newFlareResponse();this.flareReference=undefined;
     this.bleedSeconds=0;this.flareElapsed=0;
-    this.noseContactLatched=false;this.contactElapsed=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
+    this.noseContactLatched=false;this.bothMainContactSeen=false;this.contactElapsed=0;this.bounceTime=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
     this.pitchBias = this.speedBias = this.noProgress = 0;
   }
   constructor(
@@ -466,6 +467,14 @@ export class RoutePilot {
     const observeLandingDecision=(outcome:LandingTransitionDecision['outcome'],reasons:string[])=>{
       this.latestLandingDecision={clock:this.latestFaultClock??null,alongM:arr.along,lateralM:arr.lateral,runwayLengthM:arrival.length,aglM:agl,sinkMps:p.climbMps,speedMps:gs,flareSeconds:this.flareElapsed,projectedContactM:window.stationM,projectedReserveM:window.reserveM,contactSeconds:window.seconds,window:window.status,outcome,reasons:[...reasons]};
     };
+    // Native measured landing: never promote an absent or contradictory wheel
+    // observation into ground authority. Legacy SDK-free plants retain their
+    // explicitly unverified global-ground fallback.
+    const landingContact=this.airborne&&this.adaptiveLanding&&(this.final||this.touchdown)?landingContactObservation(t):undefined;
+    if(landingContact&&(landingContact.status==='contradictory'||((p.ground||this.touchdown)&&landingContact.status==='unavailable'))){
+      observeLandingDecision('rejected-contact',['Independent simulator wheel contact unavailable or contradictory']);
+      throw Error('Measured simulator touchdown outside contact conditions.');
+    }
     let recoveryContact=false;
     if(this.recoveryContactStart!=null&&(!p.ground&&(agl>25||this.elapsed-this.recoveryContactStart>4)))this.recoveryContactStart=undefined;
     if (this.airborne && p.ground) {
@@ -495,13 +504,14 @@ export class RoutePilot {
       }else{
         if(!this.touchdown&&this.adaptiveLanding){
           const wheels=gearContact(t);
-          if((wheels&&(!wheels.left&&!wheels.right||wheels.nose))||arr.along>arrival.length*.45){
+          if(!wheels||!wheels.left&&!wheels.right||wheels.nose||arr.along>arrival.length*.45){
             observeLandingDecision('rejected-contact',['Measured main-wheel or touchdown-window evidence invalid']);
             throw Error('Measured simulator touchdown outside contact conditions.');
           }
         }
-        if(!this.touchdown){this.noseContactLatched=false;this.contactPitch=clamp(p.pitch!,0,8);this.contactElapsed=0;this.contactCommand=this.inputs.pitch;
-          if(this.adaptiveLanding)this.pitchDemand={value:this.contactPitch,rate:0};
+        if(!this.touchdown){this.noseContactLatched=false;this.bothMainContactSeen=false;this.contactPitch=clamp(p.pitch!,0,8);this.contactElapsed=0;this.contactCommand=this.inputs.pitch;
+          // Preserve the last shaped pitch target across the authority handoff;
+          // the existing bounded target and actuator slew handle the transition.
           observeLandingDecision('touchdown',[]);
         }
         this.touchdown=true;
@@ -510,7 +520,7 @@ export class RoutePilot {
     if (this.touchdown && !p.ground) {
       this.bounceTime += dt;
 
-    } else this.bounceTime = 0;
+    } else if(!this.adaptiveLanding||!this.touchdown) this.bounceTime = 0;
     if(this.recoveryGroundSeen&&!p.ground){observeLandingDecision('recovery-airborne',[this.reason]);this.recoveryGroundSeen=false;this.recoveryContactStart=undefined;}
     const departureRoll = !this.airborne;
     if (
@@ -668,9 +678,19 @@ export class RoutePilot {
     }
     if(this.flare && !this.touchdown){this.flareElapsed+=dt;if(!this.latestLandingDecision)observeLandingDecision('continue',[]);}
     if(this.touchdown && p.ground){
-      this.contactElapsed+=dt;
       const wheels=gearContact(t);
-      if(wheels?.nose&&(wheels.left||wheels.right))this.noseContactLatched=true;
+      if(this.adaptiveLanding){
+        const both=!!wheels?.left&&!!wheels?.right;
+        if(wheels?.nose&&(!this.bothMainContactSeen||!both)){
+          observeLandingDecision('rejected-contact',['Nose contact without preceding verified bilateral main support']);
+          throw Error('Measured simulator nose contact outside contact conditions.');
+        }
+        if(both){this.bothMainContactSeen=true;this.contactElapsed+=dt;}
+        if(wheels?.nose&&both)this.noseContactLatched=true;
+      }else{
+        this.contactElapsed+=dt;
+        if(wheels?.nose&&(wheels.left||wheels.right))this.noseContactLatched=true;
+      }
     }
     const initial = !this.redirected && this.airborne && !this.final && s < 6000 && agl < 460;
     const look = clamp(gs * (this.final ? 6 : 12), 300, 4000);
@@ -952,7 +972,7 @@ export class RoutePilot {
       input.throttle=0;input.reverse=rolloutControl.reverse;input.brakes=rolloutControl.brake;input.spoiler=rolloutControl.spoiler;
       this.stopped=rolloutControl.stopped?2:0;
     }else if(this.touchdown){this.stopped=p.ground&&gs<1?this.stopped+dt:0;}
-    if(!this.touchdown||!p.ground){delete input.reverse;this.coordinatedState=newRolloutState();}
+    if(!this.touchdown||!p.ground){delete input.reverse;if(!this.touchdown)this.coordinatedState=newRolloutState();}
     const stage = missed
       ? ['', 'Go-around', 'Crosswind', 'Downwind', 'Base', 'Final intercept'][this.circuit]
       : this.rejoin > 0
