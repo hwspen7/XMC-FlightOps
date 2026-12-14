@@ -1017,3 +1017,23 @@ describe('Simulator verification and interruptions', () => {
 });
 
 it('MIS-01 executes a newly generated archive-free mission against an independent closed-loop test plant',()=>{expect(fly(0,0,true,true)).toBeGreaterThan(0);});
+
+it('LD-01–03 enters the measured-response flare before the former 350 m gate and preserves fallback without sensor evidence',()=>{
+  for(const measuredFeedback of [true,false]){
+    const pilot=new RoutePilot(path,plan,false,true);
+    const dist=450, height=25;
+    Object.assign(pilot,{rolling:true,airborne:true,final:true,pitchDemand:{value:1.58,rate:0},verticalDemand:{value:-4.18,rate:0}});
+    const s=pilot.path.total-dist-350;
+    Object.assign(pilot.path,{distance:s,index:Math.max(0,pilot.path.distances.findIndex(d=>d>s)-1)});
+    Object.assign(pilot.inputs,{pitch:.287595,throttle:.247759,gear:1,flap:.875});
+    const t={...telemetry(),longitudeDegrees:(60000-dist)/111195,groundSpeedKnots:163,indicatedAirspeedKnots:163.2384,trueAirspeedKnots:163.2384,
+      altitudeFeet:height/.3048,aglFeet:height/.3048,verticalSpeedFpm:-952.8422,pitchDegrees:1.581933,pitchRateDegreesPerSecond:-.08412066,onGround:0,
+      gearDeploy0Ratio:1,gearDeploy1Ratio:1,gearDeploy2Ratio:1,flapDeployRatio:.875,grossWeightKg:76900,
+      angleOfAttackDegrees:measuredFeedback?4.660758:null,normalLoadG:measuredFeedback?.9968038:null,simJoystickPitchRatio:measuredFeedback?.287595:null};
+    pilot.update(t,.05);
+    expect(pilot.progress!.stage).toBe(measuredFeedback?'Flare':'Final approach');
+    expect(pilot.inputs.pitch).toBeGreaterThan(0);
+    expect(pilot.inputs.throttle).toBeGreaterThan(0);
+    if(measuredFeedback)expect(pilot.progress!.targetVerticalFpm).toBeCloseTo(-952.8422,0);
+  }
+});

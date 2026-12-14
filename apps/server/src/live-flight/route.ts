@@ -601,7 +601,13 @@ export class RoutePilot {
     const missed = this.circuit > 0 && this.circuit < 6;
     if (this.touchdown && (arr.along > arrival.length || Math.abs(arr.lateral) > arrival.width * 0.5))
       throw Error('Rollout left runway limits.');
-    const enhanced=this.independentProfile&&!degraded;
+    // Enhanced near-ground feedback requires measured AoA, normal load and
+    // direct actuator readback. Do not infer those from geometry or a simple
+    // kinematic plant. Without them retain the validated nominal law.
+    const enhanced=this.independentProfile&&!degraded&&!nativeActive&&
+      t.angleOfAttackDegrees!=null&&Number.isFinite(t.angleOfAttackDegrees)&&Math.abs(t.angleOfAttackDegrees)<=15&&
+      t.normalLoadG!=null&&Number.isFinite(t.normalLoadG)&&t.normalLoadG>0&&t.normalLoadG<2&&
+      t.simJoystickPitchRatio!=null&&Number.isFinite(t.simJoystickPitchRatio)&&Math.abs(t.simJoystickPitchRatio)<=1;
     const adaptive=enhanced?adaptiveFlareEntry(p.climbMps,gs,agl):null;
     const flareEntry=adaptive?.height??flareEntryHeight(p.climbMps,agl);
     if(this.final && !this.touchdown && !this.flare && flareEntry!==null && agl<flareEntry && dist<(adaptive?.lookAhead??350)){

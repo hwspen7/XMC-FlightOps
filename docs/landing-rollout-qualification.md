@@ -4,7 +4,7 @@ Field session 1797215790534: ZGGG–ZGSZ, touchdown -608.573 fpm / 1.629844 G, r
 
 | Gate | Implementation | Evidence |
 |---|---|---|
-| LD-01 | Adaptive flare entry and continuous sink target for normal independent missions | Measured-input regression + existing route plant |
+| LD-01 | Adaptive flare entry and continuous sink target for normal independent missions with measured AoA, normal load and actuator readback | Measured-input regression + existing route plant |
 | LD-02 | Bounded near-ground attitude response and pitch reference continuity | Measured-input regression + route plant |
 | LD-03 | Bounded sink/airspeed-related thrust support | Measured-input regression + route plant |
 | LD-04 | Independent measured normal-load limits and rollout quality rejection | Qualification regression |
