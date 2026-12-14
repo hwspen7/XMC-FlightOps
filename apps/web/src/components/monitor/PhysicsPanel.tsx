@@ -222,6 +222,7 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
             FMS · {t.routeLoaded ?? 0}/{p.fmsCount} fixes · Active leg {t.routeLeg || '—'}
           </span>
         )}
+        {!!p.fmsCount && t.routeFmsVerticalBlocked===1 && <span role="alert">FMS vertical profile differs · native VNAV inhibited · fix {(t.routeFmsAltitudeIndex??-1)+1}: planned {n(t.routeFmsAltitudeExpected)} ft / native {n(t.routeFmsAltitudeActual)} ft · {n(t.routeFmsAltitudeDelta)} ft delta · {n(t.routeFmsAltitudeEvents)} changes</span>}
         {t.routeTrimReady!=null && <span>Pitch trim · {n(t.elevatorTrimRatio,3)} · {t.routeTrimReady===0?'Unavailable':['Standby','Monitoring','Tracking','Limited','Inhibited'][t.routeTrimState??0]??'Unknown'} · {n(t.routeTrimWrites)} verified writes</span>}
         {t.routeMcpReady === 1 && <span>MCP · IAS {n(t.routeMcpSpeed)} kt · ALT {n(t.routeMcpAltitude)} ft · HDG {n(t.routeMcpHeading)}°M · V/S {n(t.routeMcpVertical)} fpm · {t.routeMcpStatus === 15 ? 'Verified' : 'Awaiting readback'}</span>}
         {p.approachChecks && <span role="alert">Approach · {p.approachChecks.join(' · ')}</span>}
@@ -254,7 +255,8 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
                         ? 'Requested'
                         : 'Off',
               ],
-              ['FMS verified', !p.fmsCount ? '—' : (t.routeChecks ?? 0) & 2 ? 'Yes' : 'Pending'],
+              ['FMS lateral integrity', !p.fmsCount ? '—' : (t.routeChecks ?? 0) & 2 ? 'Verified' : 'Pending'],
+              ['FMS vertical compatibility', !p.fmsCount || t.routeFmsVerticalBlocked==null ? '—' : t.routeFmsVerticalBlocked===1 ? 'Diverged · AP inhibited' : (t.routeChecks??0)&2 ? 'Verified' : 'Pending'],
               ['Path override', t.routeChecks == null ? '—' : t.routeChecks & 1 ? 'Off' : 'Conflict'],
               ['Parking brake', t.routeChecks == null ? '—' : t.routeChecks & 4 ? 'Set' : 'Released'],
               ['Projected clearance · m', n(p.clearanceM)],
@@ -341,6 +343,7 @@ export function FlightResult({ report: r }: { report: FlightEvidence }) {
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
   const landing=r.flightQuality?.landingQualification;
+  const fmsAudit=r.feedbackDiagnostics?.terminalNativeDetail?.routeFmsAltitudeEvents!=null?r.feedbackDiagnostics.terminalNativeDetail:r.feedbackDiagnostics?.fmsAltitudeAudit;
   return (
     <section className="xlf-physics xlf-report" aria-label="Last flight report">
       <small>LAST PHYSICS FLIGHT · {r.callsign}{r.playerModel && ' · ' + r.playerModel}</small>
@@ -368,9 +371,10 @@ export function FlightResult({ report: r }: { report: FlightEvidence }) {
           Peak acknowledgement age {r.maxAckMs} ms · {r.terrainSamples} airborne frames with terrain data
         </p>
         <p>
-          FMS {!r.fmsExpected ? 'off' : r.verified ? 'verified' : 'unverified'} · Native AP{' '}
+          FMS {!r.fmsExpected ? 'off' : r.verified ? 'lateral route verified' : 'unverified'} · Native AP{' '}
           {r.nativeSeconds.toFixed(1)} s {r.nativeRelease && ' · ' + r.nativeRelease}
         </p>
+        {r.fmsExpected>0 && fmsAudit?.routeFmsVerticalBlocked!=null && <p role={fmsAudit.routeFmsVerticalBlocked===1?'alert':undefined}>FMS vertical profile · {fmsAudit.routeFmsVerticalBlocked===1?'Diverged · native VNAV inhibited':'No observed divergence'} · {n(fmsAudit.routeFmsAltitudeEvents)} changes{(fmsAudit.routeFmsAltitudeIndex??-1)>=0 && ` · Fix ${(fmsAudit.routeFmsAltitudeIndex??-1)+1}: ${n(fmsAudit.routeFmsAltitudeExpected)} → ${n(fmsAudit.routeFmsAltitudeActual)} ft (${n(fmsAudit.routeFmsAltitudeDelta)} ft delta)`}</p>}
         <p>
           {r.approachCount} final approaches{' '}
           {r.ground && (r.parking ? ' · Parking verified' : ' · Parking unconfirmed')}

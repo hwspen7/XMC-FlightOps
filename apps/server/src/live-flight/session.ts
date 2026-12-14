@@ -69,6 +69,7 @@ export class LiveSession {
         r.feedbackDiagnostics.nativeStaleCommands = Math.max(r.feedbackDiagnostics.nativeStaleCommands ?? 0, sim.telemetry.routeStaleCommands ?? 0);
         r.feedbackDiagnostics.clockCorrections = Math.max(r.feedbackDiagnostics.clockCorrections ?? 0, sim.telemetry.routeClockCorrections ?? 0);
         r.feedbackDiagnostics.blockedCommands = Math.max(r.feedbackDiagnostics.blockedCommands ?? 0, sim.telemetry.routeBlockedCommands ?? 0);
+        if(sim.telemetry.routeFmsAltitudeEvents!=null)r.feedbackDiagnostics.fmsAltitudeAudit={routeFmsAltitudeEvents:sim.telemetry.routeFmsAltitudeEvents,routeFmsAltitudeMismatchCount:sim.telemetry.routeFmsAltitudeMismatchCount,routeFmsVerticalBlocked:sim.telemetry.routeFmsVerticalBlocked,routeFmsAltitudeIndex:sim.telemetry.routeFmsAltitudeIndex,routeFmsAltitudeExpected:sim.telemetry.routeFmsAltitudeExpected,routeFmsAltitudeActual:sim.telemetry.routeFmsAltitudeActual,routeFmsAltitudeDelta:sim.telemetry.routeFmsAltitudeDelta};
       }
     }
     else if (Date.now() - r.ended < 3500) return;
