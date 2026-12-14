@@ -423,6 +423,10 @@ function coordinatedRollout(s, t) {
     s.contact = t.main ? s.contact + dt : 0;
     s.groundSeconds += dt;
     s.noseSeen ||= t.nose;
+    s.noseStableSeconds = t.main && t.nose ? (s.noseStableSeconds ?? 0) + dt : 0;
+    const settled = t.noseStable ?? s.noseSeen;
+    const rapidDerotation = t.pitchRate != null && Number.isFinite(t.pitchRate) && t.pitchRate < -2;
+    const stableForNewReverse = settled && !rapidDerotation;
     const feedbackValid = !t.strictReverse || nativeReverseFeedbackValid({ state: t.reverseState, demand: t.reverseDemand, handle: t.reverseHandle, left: t.reverseLeft, right: t.reverseRight, stowed: t.reverseStowed });
     const forward = feedbackValid ? forwardThrottleObservation(t.forward, t.reverseState, t.reverseDemand, t.strictReverse ? t.reverseHandle ?? null : undefined) : null;
     const acknowledged = (t.reverseState === 1 || t.reverseState === 2) && forward === 0;
@@ -454,7 +458,7 @@ function coordinatedRollout(s, t) {
     // One deployment cycle per continuous simulator rollout.
     if (s.reversePhase === 'waiting' && s.reverseBlocked)
         s.reversePhase = 'blocked';
-    if (s.reversePhase === 'waiting' && dt > 0 && eligible && forward !== null && forward <= .025 && t.reverseStowed && demand > 0 && (s.noseSeen || urgent)) {
+    if (s.reversePhase === 'waiting' && dt > 0 && eligible && forward !== null && forward <= .025 && t.reverseStowed && demand > 0 && (stableForNewReverse || urgent)) {
         s.reversePhase = 'deploying';
         s.reversePending = 0;
         s.reverseTarget = demand;
@@ -491,8 +495,11 @@ function coordinatedRollout(s, t) {
     if (s.reversePhase === 'waiting' || s.reversePhase === 'stowed' || s.reversePhase === 'blocked')
         s.reverse = 0;
     // Shape initial contact only with adequate stopping reserve.
-    const gentle = !s.noseSeen && !urgent && needed < 2.3;
-    s.spoiler = t.main && s.contact >= .15 ? slew(s.spoiler, speed > 5 ? 1 : 0, gentle ? .8 : 2) : 0;
+    const gentle = (!settled || rapidDerotation) && !urgent && needed < 2.3;
+    // Moderate lift dumping during derotation; never retract already deployed
+    // spoilers solely because the nose unloads with bilateral mains verified.
+    const spoilerGoal = speed <= 5 ? 0 : gentle ? Math.max(s.spoiler, .35) : 1;
+    s.spoiler = t.main && s.contact >= .15 ? slew(s.spoiler, spoilerGoal, gentle ? .45 : 2) : 0;
     const feed = goal / 5 + (goal - s.decel) * .17;
     const brake = c(feed - (verified && t.spoilerVerified ? .15 : 0), 0, gentle ? .25 : 1);
     s.stopLatched ||= speed < .35;
@@ -503,7 +510,7 @@ function coordinatedRollout(s, t) {
         s.weakSeconds = 0;
     if (s.weakSeconds > 5)
         throw Error('Simulator rollout braking response insufficient');
-    const held = feedbackValid && speed < .35 && t.main && t.nose && t.reverseStowed && s.reverse === 0 && s.brake >= .95 && t.brakesVerified && forward !== null && forward <= .025;
+    const held = feedbackValid && speed < .35 && t.main && t.nose && settled && t.reverseStowed && s.reverse === 0 && s.brake >= .95 && t.brakesVerified && forward !== null && forward <= .025;
     s.stopSeconds = held ? s.stopSeconds + dt : 0;
     s.stationaryUnverified = speed < .35 && !held ? s.stationaryUnverified + dt : 0;
     if (s.stationaryUnverified > 8)
@@ -558,11 +565,15 @@ function measuredFlare(s, t) {
     s.power = c(pGoal, s.power - .12 * dt, s.power + .35 * dt);
     return { pitch: s.pitch, command: s.command, power: c(s.power, 0, .55), accel: s.accel, sinkBias: s.sinkBias };
 }
-function contactPitchCommand(target, actual, rate, entry, elapsed, nose) {
+function contactPitchCommand(target, actual, rate, entry, elapsed, nose, recovering = false) {
     if (![target, actual, rate, entry, elapsed].every(Number.isFinite) || elapsed < 0 || Math.abs(entry) > 1)
         throw Error('Invalid simulator contact feedback');
-    const hold = nose ? 0 : Math.max(0, Math.min(.8, entry)) * Math.max(0, 1 - elapsed / 4);
-    return Math.max(-.3, Math.min(.8, hold + .13 * (target - actual) - (nose ? .19 : .22) * rate));
+    if (nose || recovering) {
+        const groundTarget = Math.max(-.25, Math.min(.35, target));
+        return Math.max(-.25, Math.min(.45, .16 * (groundTarget - actual) - .23 * rate));
+    }
+    const hold = Math.max(0, Math.min(.8, entry)) * Math.max(0, 1 - elapsed / 4);
+    return Math.max(-.3, Math.min(.8, hold + .13 * (target - actual) - .22 * rate));
 }
 // X-Plane geometry-only prediction. Never use as a certified landing or
 // takeoff-performance calculation. Keep the existing runway and stopping

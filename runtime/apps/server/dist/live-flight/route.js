@@ -293,6 +293,9 @@ class RoutePilot {
     flareEntrySink = -3.8;
     flareReference;
     noseContactLatched = false;
+    noseStableSeconds = 0;
+    noseRecoverySeconds = 0;
+    noseRecovery = false;
     bothMainContactSeen = false;
     previousBilateralMain = false;
     landingWheelLayout;
@@ -344,6 +347,8 @@ class RoutePilot {
         this.bleedSeconds = 0;
         this.flareElapsed = 0;
         this.noseContactLatched = false;
+        this.noseStableSeconds = this.noseRecoverySeconds = 0;
+        this.noseRecovery = false;
         this.bothMainContactSeen = false;
         this.previousBilateralMain = false;
         this.landingWheelLayout = undefined;
@@ -549,6 +554,8 @@ class RoutePilot {
                 }
                 if (!this.touchdown) {
                     this.noseContactLatched = false;
+                    this.noseStableSeconds = this.noseRecoverySeconds = 0;
+                    this.noseRecovery = false;
                     this.bothMainContactSeen = false;
                     this.previousBilateralMain = false;
                     this.contactPitch = clamp(p.pitch, 0, 8);
@@ -556,6 +563,7 @@ class RoutePilot {
                     this.contactCommand = this.inputs.pitch;
                     // Preserve the last shaped pitch target across the authority handoff;
                     // the existing bounded target and actuator slew handle the transition.
+                    this.pitchDemand = { value: this.contactPitch, rate: 0 };
                     observeLandingDecision('touchdown', []);
                 }
                 this.touchdown = true;
@@ -768,10 +776,29 @@ class RoutePilot {
             const wheels = (0, gear_evidence_1.gearContact)(t);
             if (nativeContact) {
                 const both = !!wheels?.left && !!wheels?.right;
-                if (this.noseContactLatched && (!wheels?.nose || !both)) {
-                    observeLandingDecision('rejected-contact', ['Previously verified nose or bilateral main support lost']);
+                // Nose-wheel unloading alone is not loss of runway support.
+                // Retain independently verified bilateral mains, runway and ownership guards.
+                if (this.noseContactLatched && !both) {
+                    observeLandingDecision('rejected-contact', ['Previously verified bilateral main support lost']);
                     throw Error('Measured simulator settled wheel support lost.');
                 }
+                if (this.noseContactLatched && !wheels?.nose) {
+                    this.noseStableSeconds = 0;
+                    this.noseRecovery = true;
+                    this.noseRecoverySeconds += dt;
+                    observeLandingDecision('continue', ['Nose-wheel unloading with verified bilateral main support']);
+                }
+                else if (wheels?.nose && both && dt > 0) {
+                    this.noseStableSeconds += dt;
+                    if (this.noseStableSeconds >= .4) {
+                        this.noseRecovery = false;
+                        this.noseRecoverySeconds = 0;
+                    }
+                }
+                else
+                    this.noseStableSeconds = 0;
+                if (this.noseRecovery && this.noseRecoverySeconds >= 1)
+                    observeLandingDecision('continue', ['Sustained nose-wheel unloading; controlled runway deceleration']);
                 if (wheels?.nose && (!this.bothMainContactSeen || !this.previousBilateralMain || !both)) {
                     observeLandingDecision('rejected-contact', ['Nose contact without preceding verified bilateral main support']);
                     throw Error('Measured simulator nose contact outside contact conditions.');
@@ -984,6 +1011,16 @@ class RoutePilot {
         }
         if (this.touchdown)
             pitch = !p.ground ? this.contactPitch : this.adaptiveLanding ? (0, guidance_shaping_2.derotationTarget)(this.contactPitch, this.contactElapsed, this.noseContactLatched) : this.noseContactLatched ? 0 : this.contactPitch * (1 - (0, guidance_shaping_2.flareBlend)(Math.max(0, 4 - this.contactElapsed), 4));
+        // Do not retain the airborne pitch target after observed nose contact.
+        if (this.touchdown && p.ground && nativeContact && this.noseContactLatched) {
+            const cap = Math.max(0, p.pitch) + .35;
+            if (this.pitchDemand.value > cap) {
+                this.pitchDemand.value = cap;
+                this.pitchDemand.rate = Math.min(0, this.pitchDemand.rate);
+            }
+            if (this.noseRecovery)
+                pitch = 0;
+        }
         if (degraded && !departureRoll && !this.touchdown && !this.flare)
             pitch = Math.min(pitch, glide ? pitchBase : clamp(7 + (ias - targetKt) * .18, -4, 11));
         if (departureRoll && ias < rotation)
@@ -1071,7 +1108,7 @@ class RoutePilot {
         input.pitch = slew(input.pitch, departureRoll && ias < rotation
             ? 0
             : this.adaptiveLanding && (this.flare || this.touchdown)
-                ? clamp(faultControl.pitchGain * (this.touchdown ? (0, guidance_shaping_2.contactPitchCommand)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.contactCommand, this.contactElapsed, this.noseContactLatched) : flareFeedback?.command ?? (0, guidance_shaping_2.landingPitchCommand)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.pitchBias, this.flare, false)), -.75, .8)
+                ? clamp(faultControl.pitchGain * (this.touchdown ? (0, guidance_shaping_2.contactPitchCommand)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.contactCommand, this.contactElapsed, this.noseContactLatched, this.noseRecovery) : flareFeedback?.command ?? (0, guidance_shaping_2.landingPitchCommand)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.pitchBias, this.flare, false)), -.75, .8)
                 : clamp(faultControl.pitchGain * (.065 * gains.p * trial.pitchP * pitchError - .08 * gains.d * trial.pitchD * t.pitchRateDegreesPerSecond) + (this.touchdown ? 0 : this.pitchBias), -0.75, 0.8), this.adaptiveLanding && (this.flare || this.touchdown) ? 0.85 : 0.6);
         // Reduce low-speed ground steering sensitivity without changing the
         // existing airborne/yaw envelope or runway-boundary rejection.
@@ -1101,7 +1138,7 @@ class RoutePilot {
         if (this.touchdown && (nativeContact || t.routeActive === 1)) {
             const wheels = (0, gear_evidence_1.gearContact)(t), mask = t.routeControlMatched ?? 0;
             const forward = t.throttleRatio;
-            rolloutControl = (0, guidance_shaping_2.coordinatedRollout)(this.coordinatedState, { ground: p.ground === true, main: !!wheels?.left && !!wheels?.right, nose: !!wheels?.nose, speed: gs, remaining: arrival.length - arr.along, dt,
+            rolloutControl = (0, guidance_shaping_2.coordinatedRollout)(this.coordinatedState, { ground: p.ground === true, main: !!wheels?.left && !!wheels?.right, nose: !!wheels?.nose, noseStable: !!wheels?.nose && this.noseStableSeconds >= .4 && !this.noseRecovery, pitchRate: t.pitchRateDegreesPerSecond, speed: gs, remaining: arrival.length - arr.along, dt,
                 forward: forward != null && Number.isFinite(forward) ? forward : null, reverseDemand: t.routeReverseDemand, reverseReady: t.routeReverseReady === 1, reverseStowed: t.routeReverseStowed === 1 && t.routeReverseLeft != null && t.routeReverseRight != null && t.routeReverseLeft <= .02 && t.routeReverseRight <= .02,
                 reverseState: t.routeReverseState ?? undefined, reverseLeft: t.routeReverseLeft, reverseRight: t.routeReverseRight, reverseHandle: t.routeReverseHandle, strictReverse: t.routeActive === 1 || t.routeReverseHandle !== undefined, brakesVerified: (mask & 48) === 48 && t.leftBrakeRatio != null && t.rightBrakeRatio != null && t.leftBrakeRatio >= .95 && t.rightBrakeRatio >= .95,
                 spoilerVerified: (mask & 256) !== 0 && t.speedbrakeRatio != null && t.speedbrakeRatio >= .95, normal: !degraded });
