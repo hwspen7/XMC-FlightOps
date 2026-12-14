@@ -27,7 +27,7 @@ function ciEvidence(ci,revision){
  const missing=[],failures=[];
  const run=ci?.run,jobs=ci?.jobs?.jobs,pub=ci?.publication;
  const repo='hwspen7/XMC-FlightOps';
- if(run?.head_sha!==revision||run?.repository?.full_name!==repo||run?.name!=='Quality Checks'||!count(run?.id)||run?.status!=='completed')missing.push('Completed exact-source Quality Checks run required');
+ if(run?.head_sha!==revision||run?.repository?.full_name!==repo||run?.name!=='Quality Checks'||!count(run?.id)||run.id===0||run?.status!=='completed')missing.push('Completed exact-source Quality Checks run required');
  else if(run.conclusion!=='success')failures.push('Quality Checks did not succeed');
  const names=['validate','Native core (windows-latest)','Native core (macos-latest)','Native core (ubuntu-latest)'];
  if(!Array.isArray(jobs)||ci.jobs.total_count!==jobs.length||jobs.length!==names.length)missing.push('Complete Quality Checks job list required');
@@ -36,7 +36,7 @@ function ciEvidence(ci,revision){
   if(j.length!==1||j[0].run_id!==run?.id||j[0].head_sha!==revision||j[0].status!=='completed')missing.push('Exact-source completed CI job: '+n);
   else if(j[0].conclusion!=='success')failures.push('Failed CI job: '+n);
  }
- if(pub?.head_sha!==revision||pub?.repository?.full_name!==repo||pub?.name!=='Publish Windows adaptive flight-control runtime'||pub?.status!=='completed'||!count(pub?.id))missing.push('Completed exact-source Windows publication required');
+ if(pub?.head_sha!==revision||pub?.repository?.full_name!==repo||pub?.name!=='Publish Windows adaptive flight-control runtime'||pub?.status!=='completed'||!count(pub?.id)||pub.id===0)missing.push('Completed exact-source Windows publication required');
  else if(pub.conclusion!=='success')failures.push('Windows runtime publication did not succeed');
  return gate(missing,failures,{qualityRun:run?.id??null,publicationRun:pub?.id??null,scope:'Supplied GitHub API records; offline provenance not authenticated'});
 }
@@ -104,7 +104,7 @@ function handling(reports){
 }
 function modelGate(m,label){
  if(m?.status==='validated')return gate([],[],{model:m});
- return gate([label+' independent model not validated'],m?.status==='rejected'?[label+' held-out prediction rejected']:[],{model:m});
+ return gate([label+' independent model not validated'],['rejected','fail','FAIL'].includes(m?.status)?[label+' held-out prediction rejected']:[],{model:m});
 }
 function runwayGate(models){
  const m=[],f=[],entries=Object.entries(models??{});
@@ -187,10 +187,11 @@ function main(args){
  const file=path.resolve(args[0]),dir=path.dirname(file),c=readJson(file,1024*1024),campaign=c.value;
  const root=path.resolve(__dirname,'../runtime');
  if(!Array.isArray(campaign.reports)||!campaign.reports.length||campaign.reports.length>200||campaign.reports.some(p=>typeof p!=='string')||new Set(campaign.reports).size!==campaign.reports.length)throw Error('Invalid report file list');
- const reports=campaign.reports.map(p=>readJson(path.resolve(dir,p),32*1024*1024));
- const ci={run:readJson(path.resolve(dir,campaign.ci.run),2*1024*1024).value,jobs:readJson(path.resolve(dir,campaign.ci.jobs),4*1024*1024).value,publication:readJson(path.resolve(dir,campaign.ci.publication),2*1024*1024).value};
+ let bytes=0;const reports=campaign.reports.map(p=>{const file=path.resolve(dir,p);bytes+=fs.statSync(file).size;if(bytes>256*1024*1024)throw Error('Combined report input exceeds 256 MiB');return readJson(file,32*1024*1024);});
+ const ciFiles={run:readJson(path.resolve(dir,campaign.ci.run),2*1024*1024),jobs:readJson(path.resolve(dir,campaign.ci.jobs),4*1024*1024),publication:readJson(path.resolve(dir,campaign.ci.publication),2*1024*1024)};
+ const ci=Object.fromEntries(Object.entries(ciFiles).map(([k,x])=>[k,x.value]));
  const r=integrated(campaign,reports.map(x=>x.value),check(root,args[1]),ci,loadReviewers(path.join(root,'apps/server/dist/live-flight')));
- return {...r,campaignSha256:c.sha256,reports:reports.map(x=>({session:x.value.session,sha256:x.sha256}))};
+ return {...r,campaignSha256:c.sha256,ciSha256:Object.fromEntries(Object.entries(ciFiles).map(([k,x])=>[k,x.sha256])),reports:reports.map(x=>({session:x.value.session,sha256:x.sha256}))};
 }
 module.exports={GATES,ROLES,integrated,ciEvidence,loadReviewers,readbacks,health,mass,runwayGate};
 if(require.main===module){try{const r=main(process.argv.slice(2));console.log(JSON.stringify(r,null,2));process.exitCode=r.status==='PASS'?0:r.status==='FAIL'?1:2;}catch(e){console.log(JSON.stringify({status:'UNVERIFIED',error:e.message}));process.exitCode=2;}}

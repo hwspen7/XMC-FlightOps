@@ -8,9 +8,9 @@ export class HealthContinuityAudit{
  private episodes=new Map<Flag,Episode>();
  private clock?:number;
  private acceptedMass?:number;
- observe(t:FlightTelemetry,h:AircraftHealth,ground:boolean){
+ observe(t:FlightTelemetry,h:AircraftHealth,ground:boolean|undefined){
   const c=t.routeSimTimeSec,r=this.report;
-  if(!valid(c,0,1e9)){r.gaps++;this.episodes.clear();return;}
+  if(!valid(c,0,1e9)||typeof ground!=='boolean'){r.gaps++;this.episodes.clear();return;}
   if(c===this.clock)return;
   const dt=this.clock===undefined?0:c-this.clock;
   if(this.clock!==undefined&&(dt<=0||dt>.3)){r.gaps++;this.episodes.clear();}

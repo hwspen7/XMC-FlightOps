@@ -71,3 +71,5 @@ test('loads actual built source reviewers and refuses synthetic labels without m
  const f=fixture();f.api=loadReviewers(path.resolve(__dirname,'../apps/server/dist/live-flight'));
  const r=evaluate(f);assert.notEqual(r.status,'PASS');assert.notEqual(r.gates['FC-01'].status,'PASS');assert.notEqual(r.gates['FTC-01'].status,'PASS');assert.notEqual(r.gates['MIS-01'].status,'PASS');
 });
+
+test('CLI rejects an absent campaign with structured UNVERIFIED result and exit 2',()=>{const {spawnSync}=require('node:child_process');const p=spawnSync(process.execPath,[path.resolve(__dirname,'qualify-integrated.cjs'),'missing-campaign.json','missing-sim'],{encoding:'utf8'});assert.equal(p.status,2);assert.equal(JSON.parse(p.stdout).status,'UNVERIFIED');});
