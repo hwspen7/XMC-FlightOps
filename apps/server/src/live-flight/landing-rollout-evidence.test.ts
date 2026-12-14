@@ -156,10 +156,10 @@ it('LD-R30/34 records raw configuration and near-ground context without inventin
  const q={warnings:[],phases:{}} as FlightQuality;
  const p={stage:'Flare',targetKt:150,targetPitch:4,targetVerticalFpm:-180,inputs:{pitch:.2,throttle:.1,brakes:0,spoiler:0}} as RouteProgress;
  const t={aglFeet:14,indicatedAirspeedKnots:152,grossWeightKg:72000,cgPercentMac:24,flapDeployRatio:.875,airDensity:1.18,angleOfAttackDegrees:5} as FlightTelemetry;
- recordLandingRollout(q,t,p,null);recordLandingRollout(q,{...t,cgPercentMac:null,airDensity:NaN},p,null);
+ recordLandingRollout(q,t,{...p,flareReferenceKt:145},null);recordLandingRollout(q,{...t,cgPercentMac:null,airDensity:NaN},p,null);
  const a=q.landingRolloutEvidence!.samples;
- expect(a[0].flareContext).toEqual({aglFt:14,iasKt:152,massKg:72000,cgMac:24,flapRatio:.875,density:1.18,aoaDeg:5,targetIasKt:150});
- expect(a[1].flareContext).toMatchObject({cgMac:null,density:null});
+ expect(a[0].flareContext).toEqual({aglFt:14,iasKt:152,massKg:72000,cgMac:24,flapRatio:.875,density:1.18,aoaDeg:5,targetIasKt:150,referenceKt:145});
+ expect(a[1].flareContext).toMatchObject({cgMac:null,density:null,referenceKt:null});
 });
 
 
