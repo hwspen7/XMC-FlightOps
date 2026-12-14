@@ -33,6 +33,7 @@ export function recordLandingRollout(q:FlightQuality,t:FlightTelemetry,p:RoutePr
   brakeRequest:n(p.inputs.brakes),brakeLeft:n(t.leftBrakeRatio),brakeRight:n(t.rightBrakeRatio),spoilerRequest:n(p.inputs.spoiler),spoilerReadback:n(t.speedbrakeRatio),
   expected:n(t.routeControlExpected),matched:n(t.routeControlMatched),mismatch:n(t.routeControlMismatch),
   reverseRequest:n(p.inputs.reverse),reverseDemand:n(t.routeReverseDemand),reverseReady:n(t.routeReverseReady),reverseState:n(t.routeReverseState),reverseStowed:n(t.routeReverseStowed),reverseLeft:n(t.routeReverseLeft),reverseRight:n(t.routeReverseRight),
+  forwardThrottleReadback:n(p.rolloutControl?.forwardReadback),reversePhase:p.rolloutControl?.reversePhase,
   targetSinkFpm:n(p.targetVerticalFpm),targetPitch:n(p.targetPitch),decelEstimateMps2:n(p.rolloutControl?.decelMps2),targetDecelMps2:n(p.rolloutControl?.targetDecelMps2),predictedStopMarginM:n(p.rolloutControl?.stopMarginM),runwayRemainingM:n(remaining)
  });
 }
@@ -69,7 +70,7 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  if(!a||a.revision!=='ld12-1'||!Array.isArray(a.samples)||a.samples.length===0){miss('LD-12 full landing/rollout observations unavailable');return result();}
  if(a.overflow!==false||a.samples.length>CAP)miss('Landing/rollout observation buffer incomplete');
  let previous:LandingRolloutSample|undefined,contact:LandingRolloutSample|undefined,preContact:LandingRolloutSample|undefined,lastRoll:LandingRolloutSample|undefined;
- let reverseObserved=false,brakesObserved=false,spoilerObserved=false,stowAfterReverse=false,stoppedSince:number|undefined,stopDuration=0,initialSpeed:number|undefined;
+ let reverseObserved=false,reverseStarted=false,reverseWithdrawn=false,brakesObserved=false,spoilerObserved=false,stowAfterReverse=false,stoppedSince:number|undefined,stopDuration=0,initialSpeed:number|undefined;
  let approach=0,flare=0,rollout=0,taxiObserved=false;
  let approachSeconds=0,flareSeconds=0,rolloutSeconds=0;
  let wheelLayout:string|undefined,mainClock:number|undefined,bothClock:number|undefined,noseClock:number|undefined;
@@ -128,6 +129,11 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
    if(!between(s.reverseReady,0,1)||s.reverseReady!==1||!between(s.reverseDemand,0,1)||!between(s.reverseState,0,5)||!Number.isInteger(s.reverseState)||!binary(s.reverseStowed)||!between(s.reverseLeft,0,1)||!between(s.reverseRight,0,1)||!between(s.reverseRequest,0,1))miss('Independent reverse demand/deployment evidence unavailable');
    if(mask(s.mismatch)&&(s.mismatch&304)!==0)fail('Native brake or spoiler readback mismatch observed');
    if(s.reverseStowed===1&&((finite(s.reverseLeft)&&s.reverseLeft>.02)||(finite(s.reverseRight)&&s.reverseRight>.02)))fail('Reverse stow contradicts deployment readback');
+   if(continuous&&finite(s.reverseDemand)){
+    if(s.reverseDemand>0){if(reverseWithdrawn)fail('Native reverse demand reactivated after withdrawal');reverseStarted=true;}
+    else if(reverseStarted)reverseWithdrawn=true;
+   }
+   if(s.reversePhase!==undefined&&s.reverseDemand!=null&&s.reverseDemand>0&&s.forwardThrottleReadback!==0)miss('Forward throttle idle not independently resolved during reverse');
    if(s.reverseDemand!=null&&s.reverseDemand>0&&s.reverseReady===1&&between(s.reverseLeft,.9,1)&&between(s.reverseRight,.9,1))reverseObserved=true;
    if(reverseObserved&&stowed(s))stowAfterReverse=true;
    if(matched(s,48)&&between(s.brakeLeft,.05,1)&&between(s.brakeRight,.05,1))brakesObserved=true;

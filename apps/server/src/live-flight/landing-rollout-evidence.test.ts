@@ -121,3 +121,10 @@ it('LD-R17 retains the rejected native frame independently of the previous succe
  expect(q.landingTransitionEvidence?.rejected).toMatchObject({clock:768.987854,ground:1,speedKt:153.9319,stage:'Go-around'});
  expect(qualifyRollout(r).failures).toContain('Controller rejected a measured flight update');
 });
+
+it('LD-R21 independently rejects a second native reverse deployment after withdrawal',()=>{
+ const r=fixture(),a=r.flightQuality!.landingRolloutEvidence!.samples;
+ const i=a.findIndex(s=>s.stage==='Rollout'&&s.reverseDemand===.6);
+ a[i+2].reverseDemand=0;a[i+2].reverseState=4;
+ expect(qualifyRollout(r).failures).toContain('Native reverse demand reactivated after withdrawal');
+});

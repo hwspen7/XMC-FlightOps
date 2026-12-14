@@ -153,3 +153,57 @@ describe('LD-R12–16 field-observed flare window and residual response',()=>{
   expect(s.sinkBias).toBe(0);
  });
 });
+
+
+import {forwardThrottleObservation,coordinatedRollout,newRolloutState} from './guidance-shaping';
+describe('LD-R19–29 simulator field regression 1797225158921',()=>{
+ const base={ground:true,main:true,nose:true,speed:78,remaining:3000,dt:.06,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseDemand:0,reverseLeft:0,reverseRight:0,brakesVerified:false,spoilerVerified:true,normal:true};
+ it('distinguishes the magnitude alias observed in the field from true forward power',()=>{
+  for(const v of [.0197,.0595,.037,.0443,.0209,.0617,.0218,.0664])expect(forwardThrottleObservation(v,1,v)).toBe(0);
+  expect(forwardThrottleObservation(.0595,0,0)).toBe(.0595);
+  expect(forwardThrottleObservation(.5,1,.0595)).toBeNull();
+  expect(forwardThrottleObservation(.0595,1,null)).toBeNull();
+  expect(forwardThrottleObservation(.0595,5,.0595)).toBeNull();
+ });
+ it('maintains one reverse cycle against a delayed magnitude readback and verifies deployment',()=>{
+  const s=newRolloutState();let reverse=0,door=0,speed=78,withdrawals=0,starts=0,prior=0,fullyDeployed=false;
+  for(let i=0;i<750;i++){
+   const state=reverse>0?(door>=.9?2:1):door>.02?4:0;
+   const out=coordinatedRollout(s,{...base,speed,forward:reverse,reverseDemand:reverse,reverseState:state,reverseStowed:door<=.02,reverseLeft:door,reverseRight:door});
+   reverse=out.reverse;if(reverse>0&&prior===0)starts++;if(reverse===0&&prior>0)withdrawals++;prior=reverse;
+   fullyDeployed ||= out.reversePhase==='deployed';
+   door=Math.max(0,Math.min(1,door+base.dt*(reverse>0?1:-1)));
+   speed=Math.max(0,speed-.15);
+   if(speed<10&&door<=.02&&reverse===0)break;
+  }
+  expect(fullyDeployed).toBe(true);expect(starts).toBe(1);expect(withdrawals).toBe(1);expect(s.reversePhase).toBe('stowed');
+ });
+ it('latches off on lost main contact, mismatched magnitude or blocked native state',()=>{
+  for(const bad of [{main:false},{forward:.8,reverseDemand:.1,reverseState:1},{reverseState:5},{reverseState:3}]){
+   const s=newRolloutState();for(let i=0;i<10;i++)coordinatedRollout(s,base);
+   expect(s.reverse).toBeGreaterThan(0);
+   expect(coordinatedRollout(s,{...base,...bad}).reverse).toBe(0);
+   for(let i=0;i<30;i++)expect(coordinatedRollout(s,base).reverse).toBe(0);
+  }
+ });
+ it('retains full emergency brake authority while shaping the normal initial nose-down transient',()=>{
+  const gentle=newRolloutState(),urgent=newRolloutState();
+  for(let i=0;i<8;i++){
+   const a=coordinatedRollout(gentle,{...base,nose:false,spoilerVerified:false,speed:78-i*.12,remaining:3300});
+   const b=coordinatedRollout(urgent,{...base,nose:false,spoilerVerified:false,speed:78-i*.12,remaining:250});
+   expect(a.brake).toBeLessThanOrEqual(.25);expect(b.brake).toBe(1);
+  }
+  expect(gentle.spoiler).toBeLessThan(urgent.spoiler);
+ });
+ it('keeps measured sink-deficit correction bounded through representative field inputs',()=>{
+  const s=newFlareResponse();
+  const rows=[[85.7,-930,-930,.79,-.06,162.9],[55,-906,-441,4.1,2,162],[35,-368,-298,5.83,0,160],[34,-39,-293,3.69,-1.5,158],[29,-179,-253,3.66,0,157],[18,-331,-198,3.66,0,156],[4,-411,-154,4.56,0,154],[.5,-382,-148,4.6,0,154]];
+  for(const [h,sink,target,pitch,rate,ias] of rows){
+   for(let i=0;i<20;i++){
+    const o=measuredFlare(s,{dt:.1,height:h*.3048,start:85.7*.3048,sink:sink*.3048/60,target:target*.3048/60,pitch,rate,g:1,ias,reference:155,power:.25,command:.275});
+    expect(o.pitch).toBeLessThanOrEqual(8);expect(o.command).toBeLessThanOrEqual(.8);expect(o.power).toBeLessThanOrEqual(.55);
+   }
+  }
+  expect(s.power).toBeGreaterThan(0);expect(s.command).toBeGreaterThan(0);
+ });
+});

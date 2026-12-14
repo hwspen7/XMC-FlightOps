@@ -385,7 +385,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-3');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-4');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -483,6 +483,10 @@ describe('Physics flight', () => {
     expect(audit.report.flightQuality?.derotationSource).toBe('wheel contact');
     expect(audit.report.flightQuality?.derotationSeconds).toBeCloseTo(.2);
     expect(audit.report.flightQuality?.gearEvidence?.bothMainContactSeconds).toBe(10.2);
+    audit.record({...t,routeSimTimeSec:10.4,wheelGround8:1,wheelGround2:1,wheelGround5:0},rollout,1400,1350);
+    audit.record({...t,routeSimTimeSec:10.5,wheelGround8:1,wheelGround2:1,wheelGround5:1},rollout,1500,1450);
+    expect(audit.report.flightQuality?.derotationSeconds).toBeCloseTo(.2);
+    expect(audit.report.flightQuality?.gearEvidence).toMatchObject({noseContactSeconds:10.3,noseRecontacts:1});
   });
   it('prioritizes energy recovery and applies symmetric bounded decrab feedforward',()=>{
     expect(energyGuard(150,150,143,true).low).toBe(0);
@@ -1063,7 +1067,7 @@ describe('LD-06–11 coordinated simulator rollout',()=>{
      const s=newRolloutState();let v=72,left=3000,brake=0,reverse=0,spoiler=0,stopped=false;
      for(let i=0;i<1400;i++){
        const deployed=reverse>0?1:0;
-       const o=coordinatedRollout(s,{...input,speed:v,remaining:left,reverseReady:available,reverseStowed:!deployed,reverseLeft:deployed,reverseRight:deployed,brakesVerified:brake>=.95,spoilerVerified:spoiler>=.95});
+       const o=coordinatedRollout(s,{...input,speed:v,remaining:left,reverseReady:available,forward:reverse,reverseDemand:reverse,reverseState:deployed?2:0,reverseStowed:!deployed,reverseLeft:deployed,reverseRight:deployed,brakesVerified:brake>=.95,spoilerVerified:spoiler>=.95});
        brake=o.brake;reverse=o.reverse;spoiler=o.spoiler;
        v=Math.max(0,v-.1*(.1+4.5*brake+1.1*spoiler+1.5*reverse));left-=v*.1;
        expect(left).toBeGreaterThan(0);

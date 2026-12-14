@@ -660,6 +660,7 @@ export interface LandingRolloutSample {
  wheelObservation?:{reason:string;source:string|null;raw:{radius:(number|null)[];tireX:(number|null)[];attachX:(number|null)[];deploy:(number|null)[];ground:(number|null)[]}};
  speedKt:number|null;sinkFpm:number|null;pitchDeg:number|null;bankDeg:number|null;pitchRate:number|null;normalG:number|null;
  pitchRequest:number|null;pitchReadback:number|null;throttleRequest:number|null;throttleReadback:number|null;
+ forwardThrottleReadback?:number|null;reversePhase?:'waiting'|'deploying'|'deployed'|'stowing'|'stowed'|'blocked';
  brakeRequest:number|null;brakeLeft:number|null;brakeRight:number|null;spoilerRequest:number|null;spoilerReadback:number|null;
  expected:number|null;matched:number|null;mismatch:number|null;
  reverseRequest:number|null;reverseDemand:number|null;reverseReady:number|null;reverseState:number|null;reverseStowed:number|null;reverseLeft:number|null;reverseRight:number|null;
@@ -714,7 +715,7 @@ export interface FlightQuality {
   touchdown?:{pitchDeg:number;bankDeg:number;headingErrorDeg:number;sinkFpm:number;normalG:number|null};
   derotationSeconds?:number;
   derotationSource?:'pitch proxy'|'wheel contact';
-  gearEvidence?: { layout:{nose:number;left:number;right:number}; mainContactSeconds?:number; bothMainContactSeconds?:number; noseContactSeconds?:number; bracketMs?:number; bounces:number; continuityBreaks:number; noseFirst:boolean };
+  gearEvidence?: { layout:{nose:number;left:number;right:number}; mainContactSeconds?:number; bothMainContactSeconds?:number; noseContactSeconds?:number; bracketMs?:number; noseRecontacts?:number; bounces:number; continuityBreaks:number; noseFirst:boolean };
   trim?:{samples:number;minRatio:number;maxRatio:number;verifiedWrites:number;fault:boolean};
   warnings:string[];
 }
@@ -938,7 +939,7 @@ export interface RouteProgress {
   inputs: PilotInputs;
   elapsed: number;
   fuelUsed?: number;
-  rolloutControl?: {decelMps2:number;targetDecelMps2:number;stopMarginM:number|null;reverse:number;brake:number;spoiler:number;stopped:boolean};
+  rolloutControl?: {decelMps2:number;targetDecelMps2:number;stopMarginM:number|null;reverse:number;brake:number;spoiler:number;stopped:boolean;reversePhase?:'waiting'|'deploying'|'deployed'|'stowing'|'stowed'|'blocked';forwardReadback?:number|null};
 }
 import type { IncidentReport } from './incidents';
 export * from './incidents';
