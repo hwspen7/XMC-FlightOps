@@ -121,6 +121,8 @@ class FlightAudit {
         const clock = t.routeSimTimeSec, air = !p.actual.ground;
         const arrival = this.pilot.flight.plan.arrival;
         (0, landing_rollout_evidence_1.recordLandingRollout)(quality, t, p, p.stage.startsWith('Rollout') ? arrival.length - (0, route_1.offset)(arrival, p.actual, arrival.course).along : null);
+        if (p.landingDecision && (!p.stage.startsWith('Rollout') || p.landingDecision.outcome === 'touchdown'))
+            (0, landing_rollout_evidence_1.recordLandingTransition)(quality, t, p.stage, p.recovery ?? null, p.landingDecision);
         if (clock != null && Number.isFinite(clock) && (['Final approach', 'Flare', 'Landing bounce'].includes(p.stage) || p.stage.startsWith('Rollout')) && (air || this.contactClock == null || clock - this.contactClock <= 6)) {
             const trace = quality.landingTrace ??= [];
             const last = trace.at(-1);
@@ -403,6 +405,9 @@ class FlightAudit {
             }
         }
         this.previous = { at: now, air: !p.actual.ground, sink: t.verticalSpeedFpm, native };
+    }
+    recordRejectedUpdate(t, reason) {
+        (0, landing_rollout_evidence_1.recordLandingTransition)(this.report.flightQuality, t, this.pilot.progress?.stage ?? 'Unknown', reason, this.pilot.flight.latestLandingDecision ?? null, true);
     }
     end(now, message) {
         const r = this.report;

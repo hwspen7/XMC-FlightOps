@@ -33,6 +33,8 @@ exports.derotationTarget = derotationTarget;
 exports.coordinatedRollout = coordinatedRollout;
 exports.measuredFlare = measuredFlare;
 exports.contactPitchCommand = contactPitchCommand;
+exports.flareContactWindow = flareContactWindow;
+exports.flareTimeExceeded = flareTimeExceeded;
 function smoothTarget(state, demand, dt, rate, accel, lag) {
     if (!Number.isFinite(dt) || dt <= 0 || dt > .3 || !Number.isFinite(demand))
         return state.value;
@@ -401,14 +403,14 @@ function coordinatedRollout(s, t) {
         throw Error('Simulator stopped, but wheel/brake or reverser stow evidence unavailable');
     return { decelMps2: s.decel, targetDecelMps2: goal, stopMarginM: margin, reverse: s.reverse, brake: s.brake, spoiler: s.spoiler, stopped: s.stopSeconds >= 2 };
 }
-const newFlareResponse = () => ({ entryPitch: 0, entryPower: 0, entryCommand: 0, pitch: 0, power: 0, command: 0, lastSink: 0, accel: 0, initialized: false });
+const newFlareResponse = () => ({ entryPitch: 0, entryPower: 0, entryCommand: 0, pitch: 0, power: 0, command: 0, lastSink: 0, accel: 0, sinkBias: 0, initialized: false });
 exports.newFlareResponse = newFlareResponse;
 function measuredFlare(s, t) {
     if (!Object.values(t).every(Number.isFinite) || t.dt < 0 || t.dt > .2 || t.start <= 0)
         throw Error('Invalid measured simulator flare feedback');
     const c = (x, a, b) => Math.max(a, Math.min(b, x));
     if (!s.initialized) {
-        Object.assign(s, { entryPitch: t.pitch, entryPower: t.power, entryCommand: t.command, pitch: t.pitch, power: t.power, command: t.command, lastSink: t.sink, accel: 0, initialized: true });
+        Object.assign(s, { entryPitch: t.pitch, entryPower: t.power, entryCommand: t.command, pitch: t.pitch, power: t.power, command: t.command, lastSink: t.sink, accel: 0, sinkBias: 0, initialized: true });
     }
     const dt = t.dt, blend = c(1 - t.height / t.start, 0, 1), err = t.target - t.sink;
     if (dt > 0)
@@ -420,22 +422,48 @@ function measuredFlare(s, t) {
     const target = c(base + 1.15 * err - .38 * s.accel + .8 * (1 - t.g), .5, 8);
     const pitchGoal = Math.max(base, target);
     s.pitch = c(pitchGoal, s.pitch - 1.1 * dt, s.pitch + 4.0 * dt);
-    const desired = c(s.entryCommand + .13 * (s.pitch - t.pitch) - .12 * t.rate + .12 * Math.max(0, err) - .035 * s.accel, -.45, .8);
+    // Compensate persistent measured sink deficit only in the late flare.
+    // Reset on a new attempt, unwind on overshoot, and never integrate into saturation.
+    if (blend <= .45 || err <= .1)
+        s.sinkBias = Math.max(0, s.sinkBias - dt * .12);
+    else if (s.command < .75)
+        s.sinkBias = c(s.sinkBias + dt * .055 * (err - .1), 0, .12);
+    // At saturation hold the bounded correction; do not keep integrating or
+    // erase it while the measured deficit persists. Unwind after sink arrest.
+    const desired = c(s.entryCommand + .13 * (s.pitch - t.pitch) - .12 * t.rate + .12 * Math.max(0, err) - .035 * s.accel + s.sinkBias, -.45, .8);
     s.command = c(desired, s.command - .45 * dt, s.command + .9 * dt);
     // Do not cut the captured energy solely on elapsed flare time. The
     // height-based taper retains modest support while downward acceleration
     // or underspeed is observed, with a bounded low-height idle transition.
     const taper = c(t.height / Math.max(1, s.entryPower > 0 ? t.start * .55 : t.start), 0, 1);
-    const support = c(.075 * Math.max(0, err - .2) + .05 * Math.max(0, -s.accel) + .012 * Math.max(0, t.reference - t.ias), 0, .28);
+    const support = c(.075 * Math.max(0, err - .2) + .05 * Math.max(0, -s.accel) + .012 * Math.max(0, t.reference - t.ias) + (err > .1 ? .35 * s.sinkBias : 0), 0, .28);
     const nominal = c(s.entryPower, 0, .55) * taper;
     const pGoal = Math.max(nominal, support);
     s.power = c(pGoal, s.power - .12 * dt, s.power + .35 * dt);
-    return { pitch: s.pitch, command: s.command, power: c(s.power, 0, .55), accel: s.accel };
+    return { pitch: s.pitch, command: s.command, power: c(s.power, 0, .55), accel: s.accel, sinkBias: s.sinkBias };
 }
 function contactPitchCommand(target, actual, rate, entry, elapsed, nose) {
     if (![target, actual, rate, entry, elapsed].every(Number.isFinite))
         throw Error('Invalid simulator contact feedback');
     const hold = nose ? 0 : Math.max(0, Math.min(.8, entry)) * Math.max(0, 1 - elapsed / 3);
     return Math.max(-.3, Math.min(.8, hold + .13 * (target - actual) - .19 * rate));
+}
+// X-Plane geometry-only prediction. Never use as a certified landing or
+// takeoff-performance calculation. Keep the existing runway and stopping
+// reserve limits; elapsed flare time alone is not a contact observation.
+function flareContactWindow(t) {
+    const unknown = { seconds: null, stationM: null, reserveM: null, status: 'unverified' };
+    if (!Object.values(t).every(Number.isFinite) || t.height < 0 || t.speed <= 0 || t.length <= 0 || t.sink >= -.3)
+        return unknown;
+    const seconds = t.height / (-t.sink), stationM = t.along + t.speed * seconds;
+    const reserveM = landingReserve(stationM, t.length, t.speed);
+    const status = stationM < 0 || stationM > t.length * .45 || reserveM < 0 ? 'outside-window' : seconds > 8 ? 'unverified' : 'within-window';
+    return { seconds, stationM, reserveM, status };
+}
+function flareTimeExceeded(elapsed, w) {
+    // The old 12-second watchdog still rejects unobserved or prolonged float.
+    // It does not create a new recovery command when measured descent predicts
+    // imminent contact within the unchanged runway/stop-reserve envelope.
+    return !Number.isFinite(elapsed) || elapsed > 12 && !(w.status === 'within-window' && w.seconds !== null && w.seconds <= 3);
 }
 //# sourceMappingURL=guidance-shaping.js.map

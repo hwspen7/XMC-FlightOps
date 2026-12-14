@@ -661,6 +661,7 @@ class LiveSession {
                         }
                     }
                     catch (e) {
+                        run.route.audit.recordRejectedUpdate(sim.telemetry, e.message);
                         if (run.route.scenario && pilot.progress && pilot.flight.faultController.latest.mode === 'stop-required')
                             run.route.scenario.observeTerminal(sim.telemetry, pilot.progress, clock);
                         return this.stop(e.message);

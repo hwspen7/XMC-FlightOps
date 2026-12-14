@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.recordLandingTransition = recordLandingTransition;
 exports.recordLandingRollout = recordLandingRollout;
 exports.captureLandingTerminal = captureLandingTerminal;
 exports.qualifyRollout = qualifyRollout;
@@ -15,6 +16,21 @@ const landing = (s) => ['Final approach', 'Flare', 'Landing bounce'].includes(s)
 const taxi = (s) => ['Taxi in', 'Docking', 'Verifying parking brake', 'Parked'].includes(s);
 const scope = 'X-Plane project landing and rollout evidence only; supplied observations are not authenticated provenance or flightworthiness.';
 const CAP = 60000;
+const TRANSITION_CAP = 12000;
+function recordLandingTransition(q, t, stage, reason, decision, rejected = false) {
+    const e = q.landingTransitionEvidence ??= { revision: 'ld-r12-18-1', samples: [], overflow: false };
+    const frame = { clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), stage, reason, decision: decision ? { ...decision, reasons: [...decision.reasons] } : null,
+        ground: n(t.onGround), aglFt: n(t.aglFeet), sinkFpm: n(t.verticalSpeedFpm), speedKt: n(t.groundSpeedKnots), pitchDeg: n(t.pitchDegrees), bankDeg: n(t.rollDegrees), normalG: n(t.normalLoadG), latitude: n(t.latitudeDegrees), longitude: n(t.longitudeDegrees), pitchRate: n(t.pitchRateDegreesPerSecond), pitchReadback: n(t.simJoystickPitchRatio), throttleReadback: n(t.throttleRatio), spoilerReadback: n(t.speedbrakeRatio), brakeLeft: n(t.leftBrakeRatio), brakeRight: n(t.rightBrakeRatio), reverseDemand: n(t.routeReverseDemand), reverseStowed: n(t.routeReverseStowed), wheels: (0, gear_evidence_1.gearContact)(t) ?? null };
+    if (rejected) {
+        e.rejected = frame;
+        return;
+    }
+    if (e.samples.length >= TRANSITION_CAP) {
+        e.overflow = true;
+        return;
+    }
+    e.samples.push(frame);
+}
 function recordLandingRollout(q, t, p, remaining) {
     if (!landing(p.stage) && !(q.landingRolloutEvidence && taxi(p.stage)))
         return;
@@ -56,6 +72,19 @@ function qualifyRollout(r) {
         miss('Flight did not complete');
     if (r.stopConfirmed !== true)
         miss('Native stop/release acknowledgement unavailable');
+    const transition = r.flightQuality?.landingTransitionEvidence;
+    if (transition) {
+        if (transition.revision !== 'ld-r12-18-1' || transition.overflow !== false || !Array.isArray(transition.samples) || transition.samples.length > TRANSITION_CAP)
+            miss('Landing transition observations incomplete');
+        if (transition.rejected)
+            fail('Controller rejected a measured flight update');
+        if (Array.isArray(transition.samples)) {
+            if (transition.samples.some(s => s?.decision?.outcome === 'recovery-contact'))
+                miss('Go-around ground transition requires separate simulator recovery qualification');
+            if (transition.samples.some(s => !s || !finite(s.clock) || !finite(s.sequence) || !s.decision || !Array.isArray(s.decision.reasons) || s.decision.outcome === 'rejected-contact'))
+                miss('Malformed landing transition observation');
+        }
+    }
     const a = r.flightQuality?.landingRolloutEvidence;
     if (!a || a.revision !== 'ld12-1' || !Array.isArray(a.samples) || a.samples.length === 0) {
         miss('LD-12 full landing/rollout observations unavailable');
