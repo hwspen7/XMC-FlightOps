@@ -70,6 +70,8 @@ export class RouteExecution {
   private elapsed = 0;
   private loading = true;
   private released = '';
+  private originalFmsOnly=false;
+  recoveryRouteChanged(){this.originalFmsOnly=true;this.released='Replanned arrival · original cockpit FMS retained; direct feedback route active';if(this.ops)this.ops.engage=false;}
   private waiting = 0;
   private releasing = 0;
   private lastLeg = 0;
@@ -229,14 +231,14 @@ export class RouteExecution {
     const target = f.update(t, dt);
     const p = f.progress!;
     this.inputs = { ...f.inputs };
-    this.progress = { ...p, elapsed: this.elapsed, guidance: 'Feedback control', fmsCount: this.fms.length };
+    this.progress = { ...p, elapsed: this.elapsed, guidance: 'Feedback control', fmsCount: this.fms.length, fmsOriginalOnly:this.originalFmsOnly, ...(this.originalFmsOnly?{releaseReason:this.released}:{}) };
     if (o?.mcp) {
       const heading = p.targetCourseTrue ?? target.track;
       o.headingTrue = ((heading % 360) + 360) % 360;
       o.knots = clip(Math.round(p.targetKt), 100, 350);
       o.selected = clip(Math.round((p.targetAltitudeFt ?? target.mslM / 0.3048) / 100) * 100, -1000, 45000);
       o.verticalFpm = clip(Math.round((p.targetVerticalFpm ?? 0) / 50) * 50, -6000, 6000);
-      if (o.count && !coupled) {
+      if (o.count && !coupled&&!this.originalFmsOnly) {
         // Sequence the verified plan from measured route progress, not elapsed replay time.
         const next = this.fms.findIndex(fix => fix.distance > p.distanceM + 450);
         o.index = Math.max(1, next < 1 ? o.count - 1 : next);

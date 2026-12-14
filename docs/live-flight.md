@@ -317,3 +317,5 @@ A contradictory global/wheel contact bit with otherwise verified geometry may en
 
 ### Repeated normal simulator recovery
 Normal direct-feedback flights may attempt up to four bounded go-around circuits, with measured fuel required for additional attempts after the first. The conservative simulator budget is 40 minutes at at least 2 kg/s (not a certified fuel policy). Native reverse-attempt IDs advance monotonically from 0 to 4, one step only after independently observed airborne wheel release, adequate height and stowed reverse. Legacy incident/trial behavior is unchanged. Prior landing/route qualification criteria remain in force.
+
+Normal direct-feedback missions preload locally resolved alternate runways. After a first retry, further go-arounds may select an untried runway at the same airport or a preferred/nearby alternate, with measured fuel, wind, health and clearance checks. Original cockpit FMS remains loaded but is explicitly marked original-only after rerouting. New synthetic route is not a published procedure or independent HGT corridor qualification. All raw landing attempts are retained.

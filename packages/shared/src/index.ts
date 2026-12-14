@@ -448,6 +448,7 @@ export interface HistoricalWeather {
 export interface FlightLeg {
   plannedMission?:boolean;
   missionAlternate?:{runway:string;distanceM:number;phaseDistances?:FuelPhaseDistances};
+  recoveryRunways?:RouteRunway[];
   recorder?:{samples:number;maxGapSec:number;columns:string[]};
   scenarioId?:string;
   surface?:SurfacePlan;
@@ -661,6 +662,7 @@ export interface RuntimeFileIdentity {sourceCommit:string;manifestSha256:string;
 // Raw simulator observations for independent LD-12 review. Controller
 // requests and native sensor readbacks are deliberately separate.
 export interface LandingRolloutSample {
+ attempt?:number;
  exitGuidance?:ExitGuidanceEvidence;
  handoverDwellSeconds?:number;
  clock:number|null;sequence:number|null;stage:string;ground:number|null;active:number|null;hold:number|null;checks:number|null;
@@ -778,6 +780,8 @@ export interface FlightEvidence {
   maxAckMs:number;
   ground:boolean;
   parking:boolean;
+  originalArrival?:string;
+  normalRecovery?:{revision:'normal-recovery-1';attempts:number;decisions:{attempt:number;at:number;action:'Retry'|'Runway change'|'Divert';reason:string;from:string;selected:string;candidates:RecoveryDecision['candidates']}[];fmsOriginalOnly:boolean};
   surfaceMode?: 'runway-to-runway' | 'runway-to-gate' | 'gate-to-runway' | 'gate-to-gate' | 'runway-to-exit' | 'runway-to-pilot';
   manualHandover?:{runway:RouteRunway;position?:SurfacePoint;speedKt?:number;handoverRequested?:boolean;handoverAttempts?:number;handoverLastIssuedMs?:number;handoverDispatchErrors?:number;terminalPosition?:SurfacePoint};
   runwayExit?:{guidanceRevision?:'exit-profile-1';runways:RouteRunway[];position?:SurfacePoint;path?:SurfacePoint[];exit?:string;handoverRequested?:boolean;handoverAttempts?:number;handoverLastIssuedMs?:number;handoverDispatchErrors?:number;terminalPosition?:SurfacePoint};
@@ -969,6 +973,7 @@ export interface RouteProgress {
   response?:number;
   gate?:string;
   fmsCount?:number;
+  fmsOriginalOnly?:boolean;
   apRequested?:boolean;
   surfaceRemaining?:number;
   stage: string;

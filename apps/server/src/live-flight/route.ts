@@ -6,7 +6,7 @@ import { AirDataVoter } from './air-data';
 import { AuthorityIdentifier } from './control-authority';
 import { FaultController } from './fault-control';
 import { GainTrial } from './gain-trial';
-import { gearContact, landingContactObservation } from './gear-evidence';
+import { gearContact, gearObservation, landingContactObservation } from './gear-evidence';
 import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage, coordinatedRollout, newRolloutState, adaptiveFlareEntry, adaptiveFlareSink, adaptiveFlarePitch, adaptiveFlarePower, landingPitchCommand, derotationTarget, newFlareResponse, measuredFlare, contactPitchCommand, flareContactWindow, flareTimeExceeded, flareAttemptReference, normalContactPitch, normalDerotationTarget, normalFlareTimeExceeded, recoveryPitchDemand } from './guidance-shaping';
 export { smoothTarget, controlGains, flareBlend, scheduledFlap } from './guidance-shaping';
 import type {
@@ -394,6 +394,14 @@ export class RoutePilot {
   redirect(arrival:RouteRunway,points:LivePoint[]){
     if(!this.airborne || this.final || this.circuit || this.touchdown || this.managed || points.length<4)
       throw Error('Recovery route unavailable in the current control state.');
+    this.installRecoveryRoute(arrival,points);
+  }
+  redirectAfterRecovery(arrival:RouteRunway,points:LivePoint[]){
+    if(!this.manualHandover||!this.airborne||this.final||this.circuit!==2||this.touchdown||this.managed||!this.progress||this.progress.actual.ground||points.length<4)throw Error('Normal simulator diversion unavailable in current state.');
+    this.installRecoveryRoute(arrival,points);
+    this.circuit=0;this.circuitTime=0;this.recoveryContactStart=undefined;this.recoveryGroundSeen=false;this.reason='Replanned arrival · '+arrival.name;
+  }
+  private installRecoveryRoute(arrival:RouteRunway,points:LivePoint[]){
     const plan={...this.plan,arrival,first:1,last:points.length-2};
     const next=new FlightRoute(points,plan,true);
     if(!Number.isFinite(next.total) || next.total<12000)throw Error('Invalid recovery geometry.');
@@ -728,8 +736,8 @@ export class RoutePilot {
       if (this.circuitTime > 1150 || Math.hypot(arr.along, arr.lateral) > 43000)
         throw Error('Unable to rejoin final approach.');
       if (this.circuit === 1 && arr.along > 5500 && agl > 410){
-        if(this.manualHandover){const w=gearContact(t);if(t.routeReverseReady===1&&(t.routeReverseStowed!==1||t.routeReverseDemand!==0||!w||w.nose||w.left||w.right))throw Error('Measured airborne reverse rearm conditions unavailable.');this.reverseEpoch++;}
-        this.circuit++;
+        const eligible=!this.manualHandover||t.routeReverseReady!==1||t.routeReverseStowed===1&&t.routeReverseDemand===0&&gearObservation(t).raw.ground.every(v=>v===0);
+        if(eligible){if(this.manualHandover)this.reverseEpoch++;this.circuit++;}
       }
       if (this.circuit === 2 && arr.lateral * this.side > 8000) this.circuit++;
       if (this.circuit === 3 && dist > 18600) this.circuit++;

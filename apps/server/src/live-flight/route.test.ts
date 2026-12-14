@@ -1532,3 +1532,15 @@ it('permits repeated normal simulator recovery attempts with a bounded measured 
  const a=low as unknown as typeof q;Object.assign(a,{airborne:true,final:true,circuit:6,attemptCount:1,retryFuelKg:1000,retryFlowKgS:2});
  expect(()=>a.retry('test',p)).toThrow(/fuel insufficient/);
 });
+
+import {normalRecoveryChoice} from './recovery';
+it('filters normal recovery candidates using measured fuel and wind and prior runway visits',()=>{
+ const a={...plan.arrival,name:'BBBB 09'},b={...a,name:'BBBB 27',course:270,lon:a.lon+.02},c={...a,name:'CCCC 09',lon:a.lon+.3};
+ const p={actual:{...path[100],mslM:1000,ground:false,speedMps:95,track:90},elapsed:100,aircraftHealth:{performance:{massSource:'measured',massKg:65000,fuelKg:9000,fuelFlowKgS:2}}} as unknown as import('@xplane/shared').RouteProgress;
+ const t={...telemetry(),windSpeedKnots:0,windFromTrueDegrees:90,grossWeightKg:65000};
+ const ranked=normalRecoveryChoice(t,p,plan.departure,a,[a,b,c],new Set([a.name]),c.name);
+ expect(ranked.length).toBeGreaterThan(0);expect(ranked.every(x=>x.runway.name!==a.name)).toBe(true);
+ expect(normalRecoveryChoice(t,p,plan.departure,a,[a,b,c],new Set([a.name,b.name,c.name]),undefined)).toEqual([]);
+ expect(normalRecoveryChoice({...t,windSpeedKnots:null},p,plan.departure,a,[b],new Set(),undefined)).toEqual([]);
+ expect(normalRecoveryChoice(t,{...p,aircraftHealth:{...p.aircraftHealth!,performance:{...p.aircraftHealth!.performance,fuelKg:50}}},plan.departure,a,[b],new Set(),undefined)).toEqual([]);
+});

@@ -12,6 +12,7 @@ import type {
 } from '@xplane/shared';
 import { delta, offset, station, initialInputs } from './route';
 import { shortest } from './trajectory';
+import { nearbyRunways } from './review';
 import { groundHeadingError,groundSlew,newTaxiMotion,taxiMotion } from './ground-motion';
 import { gearContact } from './gear-evidence';
 
@@ -591,4 +592,27 @@ export async function addRunwayExit(info:FlightLeg){
   const r=info.plan.arrival;
   info.runwayExit=planRunwayExits(await airport(r.name.split(' ')[0],await roots.get(root)!),r);
  }catch(e){info.runwayExitError=e instanceof Error?e.message:'Runway exit data unavailable';}
+}
+
+export async function preloadRecoveryRunways(info:FlightLeg,root=process.env.XMC_SIM_ROOT):Promise<RouteRunway[]>{
+ if(!root||!info.plan)return [];
+ if(!roots.has(root))roots.set(root,scenery(root));
+ const files=await roots.get(root)!;
+ const {departure,arrival}=info.plan;
+ const preferred=info.missionAlternate?.runway?.split(' ')[0];
+ const close=nearbyRunways(arrival,180).sort((a,b)=>delta(arrival,a).distance-delta(arrival,b).distance);
+ const codes=[...new Set([arrival.name.split(' ')[0],preferred,departure.name.split(' ')[0],...close.map(r=>r.name.split(' ')[0])].filter((x):x is string=>typeof x==='string'&&/^[A-Z0-9]{4}$/.test(x)))].slice(0,24);
+ const out:RouteRunway[]=[];
+ for(const code of codes){
+  try{
+   const data=await airport(code,files);
+   const ids=[...new Set(data.split(/\r?\n/).flatMap(line=>{const r=line.trim().split(/\s+/);return r[0]==='100'?[r[8],r[17]]:[];}))];
+   for(const id of ids){
+    if(!/^(0[1-9]|[12][0-9]|3[0-6])[LCR]?$/.test(id))continue;
+    try{out.push(parseLocalRunway(data,code,id));}catch{/* unsupported local geometry */}
+   }
+  }catch{/* unavailable candidate scenery */}
+  if(out.length>=64)break;
+ }
+ return out.slice(0,64);
 }

@@ -1,10 +1,10 @@
 import {prepareIndependentMission,missionDigest} from './mission-preparation';
-import {localMissionRunways} from './surface';
+import {localMissionRunways,preloadRecoveryRunways} from './surface';
 import {loadGainTrial, runtimeSource} from './gain-trial';
 import {runtimeFileIdentity} from './runtime-file-identity';
 import {settings} from '../configuration/settings';
 import {loadNavData} from './nav-data';
-import {RecoveryMonitor} from './recovery';
+import {RecoveryMonitor,NormalRecoveryMonitor} from './recovery';
 import {caseRoute} from './case-route';
 import {IncidentRun} from './incidents';
 import { FlightAudit, stopped, pauseAndReleaseObserved, reverseStowObserved, handoverRetryAllowed, terminalMotionObserved, saveEvidence, saveInterruptedEvidence } from './evidence';
@@ -151,6 +151,7 @@ export class LiveSession {
         info.fms = buildFms(new FlightRoute(points, info.plan, false, !info.scenarioId));
         await addRunwaySceneryCoverage(info, points);
         // Normal flights hand control back before the manual runway exit.
+        if(!info.scenarioId&&process.env.XMC_SIM_ROOT)try{info.recoveryRunways=await preloadRecoveryRunways(info);}catch{info.recoveryRunways=[];}
       }
       this.archives.set(client, legs);
       return legs.map((l) => l.info);
@@ -320,6 +321,7 @@ export class LiveSession {
       pilot: execution,
       audit: new FlightAudit(execution, callsign, run.started),
       scenario,recovery:scenario?new RecoveryMonitor():undefined,
+      normalRecovery:manualHandover&&!native&&!weather?new NormalRecoveryMonitor(leg.info.recoveryRunways??[],leg.info.missionAlternate?.runway):undefined,
       command: { incident:scenario?.command, start, initialize, inputs: initialInputs(), ops, historicalClock },
     };
     if(scenario)run.route.audit.report.incident=scenario.report;
@@ -694,6 +696,12 @@ export class LiveSession {
             }
             run.route.audit.record(sim.telemetry, pilot.progress!, now, issued!,run.sentReverse.get(issued!));
             const report=run.route.audit.report;
+            if(run.route.normalRecovery){
+              const monitor=run.route.normalRecovery,old=pilot.flight.plan.arrival.name;
+              const alternate=monitor.update(sim.telemetry,pilot.progress!,pilot.flight);
+              report.normalRecovery={revision:'normal-recovery-1',attempts:pilot.flight.recoveryAttempts,decisions:monitor.decisions.slice(),fmsOriginalOnly:report.normalRecovery?.fmsOriginalOnly??false};
+              if(alternate){pilot.recoveryRouteChanged();report.originalArrival??=old;report.arrival=alternate.name;if(report.manualHandover)report.manualHandover.runway=alternate;report.normalRecovery.fmsOriginalOnly=pilot.fms.length>0;}
+            }
             if(sim.telemetry.routeEnvironmentSet===1) report.environmentVerified=true;
             if(sim.telemetry.routeSceneryStatus===1) report.sceneryDrySamples=(report.sceneryDrySamples??0)+1;
             else if(sim.telemetry.routeSceneryStatus===2) report.sceneryWetSamples=(report.sceneryWetSamples??0)+1;
@@ -798,7 +806,7 @@ function newRun(owner: object, selected: LiveAircraft, sim: SimulatorStatus) {
     lastApplied: 0,
     lastSent: 0,
     feedbackDiagnostics: { peakHeartbeatAgeMs: 0, peakAckAgeMs: 0, maxFeedbackGapMs: 0, degradedTicks: 0, recoveries: 0, events: [], nativeLinkStart: sim.nativeLinkDiagnostics } as PhysicsFeedbackDiagnostics,
-    route: null as { scenario?:IncidentRun; recovery?:RecoveryMonitor; audit: FlightAudit; pilot: RouteExecution; command: RouteCommand } | null,
+    route: null as { scenario?:IncidentRun; recovery?:RecoveryMonitor; normalRecovery?:NormalRecoveryMonitor; audit: FlightAudit; pilot: RouteExecution; command: RouteCommand } | null,
     playback: null as {
       leg: Leg;
       path: LivePoint[];
