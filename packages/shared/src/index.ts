@@ -698,7 +698,7 @@ export interface FlightQuality {
   handling?:HandlingEvidence;
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
-  landingControlRevision?:'flare-response-3';
+  landingControlRevision?:'flare-response-3'|'flare-response-4';
   landingRolloutEvidence?:LandingRolloutEvidence;
   landingTransitionEvidence?:LandingTransitionEvidence;
   landingRolloutQualification?:LandingQualification;

@@ -197,10 +197,11 @@ describe('LD-R19–29 simulator field regression 1797225158921',()=>{
  });
  it('keeps measured sink-deficit correction bounded through representative field inputs',()=>{
   const s=newFlareResponse();
-  const rows=[[85.7,-930,-930,.79,-.06,162.9],[55,-906,-441,4.1,2,162],[35,-368,-298,5.83,0,160],[34,-39,-293,3.69,-1.5,158],[29,-179,-253,3.66,0,157],[18,-331,-198,3.66,0,156],[4,-411,-154,4.56,0,154],[.5,-382,-148,4.6,0,154]];
-  for(const [h,sink,target,pitch,rate,ias] of rows){
+  const rows=[[84.85875,-929.6117,-929.6117,.785285,-.064605,.994344,162.8963,.251613,.283216],[51.96312,-905.7136,-440.854993,4.09915,2.769432,1.153737,162.3587,.251613,.59113],[37.22099,-367.9571,-298.081784,5.834318,-.975574,1.098477,160.0805,.200661,.411652],[36.57272,-38.88021,-292.886919,3.69406,-.380341,.94293,159.331,.197166,.422024],[31.12094,-179.3242,-252.810832,3.660475,-.057558,.9643,157.4749,.167775,.416406],[21.45094,-330.924,-197.60576,3.66251,.339043,.976,155.4928,.115643,.588852],[7.600211,-410.8947,-153.910434,4.557934,.315514,1.028708,153.3235,.185725,.717337],[1.793109,-381.8224,-147.986946,4.602846,-.276829,1.045055,152.5041,.182042,.72825]];
+  // Representative raw samples held for 2 s in this bounded-response test; not a counterfactual flight simulation.
+  for(const [h,sink,target,pitch,rate,g,ias,power,command] of rows){
    for(let i=0;i<20;i++){
-    const o=measuredFlare(s,{dt:.1,height:h*.3048,start:85.7*.3048,sink:sink*.3048/60,target:target*.3048/60,pitch,rate,g:1,ias,reference:155,power:.25,command:.275});
+    const o=measuredFlare(s,{dt:.1,height:h*.3048,start:84.85875*.3048,sink:sink*.3048/60,target:target*.3048/60,pitch,rate,g,ias,reference:155,power,command});
     expect(o.pitch).toBeLessThanOrEqual(8);expect(o.command).toBeLessThanOrEqual(.8);expect(o.power).toBeLessThanOrEqual(.55);
    }
   }
