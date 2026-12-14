@@ -54,4 +54,10 @@ function ld45Fixture(session=1){
  evidence.terminal.reverseHandle=0;
  return evidence;
 }
-module.exports={ld12Fixture,ld29Fixture,ld35Fixture,ld40Fixture,ld45Fixture};
+// Synthetic paired engine observations and authenticated-path metadata for tests only.
+function ld45DeepFixture(session=1){
+ const evidence=ld45Fixture(session);
+ for(const s of evidence.samples){s.engineThrustN=s.reverseDemand>0?[-10000,-9800]:[1000,1000];s.reverseSource={sourceUs:Math.round(s.clock*1000000),issuedMs:Math.round(s.clock*1000),attempt:0,ackRequest:s.reverseDemand,ackAttempt:0};}
+ return evidence;
+}
+module.exports={ld12Fixture,ld29Fixture,ld35Fixture,ld40Fixture,ld45Fixture,ld45DeepFixture};

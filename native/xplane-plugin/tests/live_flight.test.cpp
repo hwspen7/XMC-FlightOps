@@ -21,7 +21,7 @@ std::string model=stock;
 std::string initialized;
 bool writable=true;
 bool ignore_pitch_write=false;
-bool ignore_reverse_write=false;
+bool ignore_reverse_write=false,ignore_reverse_stow=false;
 int reverse_writes=0,forward_writes=0;
 std::array<float,2> reverse_doors{};
 std::array<float,10> wheel_radii{.4f,.6f,.6f},wheel_lateral{0,-3,3},wheel_attach{0,-3,3},wheel_deploy{1,1,1};
@@ -119,7 +119,7 @@ void XPLMSetDataf(XPLMDataRef ref,float v){
             assert(name.starts_with("sim/flightmodel/forces/") || name.starts_with("sim/cockpit2/autopilot/") || name.starts_with("sim/joystick/") || name.starts_with("sim/cockpit2/controls/") ||
               name=="sim/cockpit2/engine/actuators/throttle_ratio_all" || name=="sim/cockpit2/engine/actuators/throttle_jet_rev_ratio_all" || name=="sim/time/zulu_time_sec");
             if(ignore_pitch_write && name=="sim/joystick/yoke_pitch_ratio")return;
-            if(name=="sim/cockpit2/engine/actuators/throttle_jet_rev_ratio_all"){++reverse_writes;if(ignore_reverse_write&&v<0)return;}
+            if(name=="sim/cockpit2/engine/actuators/throttle_jet_rev_ratio_all"){++reverse_writes;if((ignore_reverse_write&&v<0)||(ignore_reverse_stow&&v==0))return;}
             if(name=="sim/cockpit2/engine/actuators/throttle_ratio_all")++forward_writes;
             value=v;return;
         }
@@ -761,6 +761,11 @@ int main(int argc,char** argv){
         assert(rc.apply(a,now+124000ms));assert(reverse_writes==stow_writes);
         assert(!rc.apply(a,now+124200ms));assert(rc.telemetry(true).find("|routeControlFault=11|")!=std::string::npos);
         const int before_release=forward_writes;rc.release(true);assert(forward_writes==before_release);reverse_doors={0,0};
+        // Refused stow write is detected immediately, not mistaken for stow.
+        position("groundspeed")=0;assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+125s));
+        position("groundspeed")=50;a.pilot.reverse=.5;assert(rc.apply(a,now+125050ms));reverse_doors={1,1};assert(rc.apply(a,now+125100ms));
+        a.pilot.reverse=0;ignore_reverse_stow=true;assert(!rc.apply(a,now+125150ms)&&handle==-.5);assert(rc.telemetry(true).find("|routeControlFault=11|")!=std::string::npos);
+        const int failed_stow_writes=reverse_writes;rc.release(true);assert(reverse_writes==failed_stow_writes);ignore_reverse_stow=false;handle=0;reverse_doors={0,0};
         // External modification during stow is not overwritten on release.
         position("groundspeed")=0;assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+130s));
         position("groundspeed")=50;a.pilot.reverse=.5;assert(rc.apply(a,now+130050ms));reverse_doors={1,1};assert(rc.apply(a,now+130100ms));

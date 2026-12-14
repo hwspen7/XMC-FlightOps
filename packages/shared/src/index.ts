@@ -668,6 +668,8 @@ export interface LandingRolloutSample {
  forwardThrottleReadback?:number|null;reversePhase?:'waiting'|'deploying'|'deployed'|'stowing'|'stowed'|'blocked';
  brakeRequest:number|null;brakeLeft:number|null;brakeRight:number|null;spoilerRequest:number|null;spoilerReadback:number|null;
  expected:number|null;matched:number|null;mismatch:number|null;
+ reverseSource?:{sourceUs:number|null;issuedMs:number|null;attempt:number|null;ackRequest:number|null;ackAttempt:number|null};
+ engineThrustN?:[number|null,number|null];
  reverseHandle?:number|null;
  reverseRequest:number|null;reverseDemand:number|null;reverseReady:number|null;reverseState:number|null;reverseStowed:number|null;reverseLeft:number|null;reverseRight:number|null;
  targetSinkFpm:number|null;targetPitch:number|null;decelEstimateMps2:number|null;targetDecelMps2:number|null;predictedStopMarginM:number|null;runwayRemainingM:number|null;
@@ -705,7 +707,8 @@ export interface FlightQuality {
   handling?:HandlingEvidence;
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
-  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7';
+  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8';
+  reverseThrustEvidence?:{samples:number;observedSeconds:number;peakDifferenceN:number;peakRelativeDifference:number;source:string};
   wheelContactLoads?:Partial<Record<'left'|'right'|'nose',{clock:number;bracketMs:number;forceN:number;normalG:number;pitchRateDegS:number;peakAbsForceN:number;peakNormalG:number;peakAbsPitchRateDegS:number;samples:number;observedSeconds:number}>>;
   landingRolloutEvidence?:LandingRolloutEvidence;
   landingTransitionEvidence?:LandingTransitionEvidence;

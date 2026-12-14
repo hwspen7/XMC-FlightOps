@@ -65,6 +65,7 @@ export function flightClockStep(current: number | null | undefined, previous: nu
 export function reverseFrameIssue(t:FlightTelemetry,lastSequence:number,lastSource:number|null,sent:{reverse:number;attempt:number}|undefined):string{
  const seq=t.nativeSampleSequence,source=t.nativeSampleTimeUs;
  if(seq==null||source==null||!Number.isSafeInteger(seq)||!Number.isSafeInteger(source)||seq<0||source<0)return 'Native reverse source identity unavailable';
+ if(seq<lastSequence||(lastSource!==null&&seq===lastSequence&&source!==lastSource))return 'Native reverse source identity regressed';
  if(lastSource!==null&&seq>lastSequence&&(source<=lastSource||source-lastSource>450000))return 'Native reverse source clock discontinuity';
  if(!sent)return 'Native reverse acknowledgement has no matching request';
  if(t.routeReverseAttempt!==sent.attempt)return 'Native reverse attempt acknowledgement mismatch';

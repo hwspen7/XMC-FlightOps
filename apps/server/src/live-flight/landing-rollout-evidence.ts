@@ -22,7 +22,7 @@ export function recordLandingTransition(q:FlightQuality,t:FlightTelemetry,stage:
  e.samples.push(frame);
 }
 
-export function recordLandingRollout(q:FlightQuality,t:FlightTelemetry,p:RouteProgress,remaining:number|null){
+export function recordLandingRollout(q:FlightQuality,t:FlightTelemetry,p:RouteProgress,remaining:number|null,reverseAck?:{reverse:number;attempt:number}){
  if(!landing(p.stage)&&!(q.landingRolloutEvidence&&taxi(p.stage)))return;
  const a=q.landingRolloutEvidence??={revision:'ld12-1',samples:[],overflow:false};
  if(a.samples.length>=CAP){a.overflow=true;return;}
@@ -35,6 +35,8 @@ export function recordLandingRollout(q:FlightQuality,t:FlightTelemetry,p:RoutePr
   pitchRequest:n(p.inputs.pitch),pitchReadback:n(t.simJoystickPitchRatio),throttleRequest:n(p.inputs.throttle),throttleReadback:n(t.throttleRatio),
   brakeRequest:n(p.inputs.brakes),brakeLeft:n(t.leftBrakeRatio),brakeRight:n(t.rightBrakeRatio),spoilerRequest:n(p.inputs.spoiler),spoilerReadback:n(t.speedbrakeRatio),
   expected:n(t.routeControlExpected),matched:n(t.routeControlMatched),mismatch:n(t.routeControlMismatch),
+  reverseSource:{sourceUs:n(t.nativeSampleTimeUs),issuedMs:n(t.nativePathIssuedMs),attempt:n(t.routeReverseAttempt),ackRequest:n(reverseAck?.reverse),ackAttempt:n(reverseAck?.attempt)},
+  engineThrustN:[n(t.engThrust0),n(t.engThrust1)],
   reverseRequest:n(p.inputs.reverse),reverseHandle:n(t.routeReverseHandle),reverseDemand:n(t.routeReverseDemand),reverseReady:n(t.routeReverseReady),reverseState:n(t.routeReverseState),reverseStowed:n(t.routeReverseStowed),reverseLeft:n(t.routeReverseLeft),reverseRight:n(t.routeReverseRight),
   forwardThrottleReadback:n(p.rolloutControl?.forwardReadback),reversePhase:p.rolloutControl?.reversePhase,
   targetSinkFpm:n(p.targetVerticalFpm),targetPitch:n(p.targetPitch),decelEstimateMps2:n(p.rolloutControl?.decelMps2),targetDecelMps2:n(p.rolloutControl?.targetDecelMps2),predictedStopMarginM:n(p.rolloutControl?.stopMarginM),runwayRemainingM:n(remaining)
@@ -78,7 +80,11 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  let approachSeconds=0,flareSeconds=0,rolloutSeconds=0;
  let wheelLayout:string|undefined,mainClock:number|undefined,bothClock:number|undefined,noseClock:number|undefined;
  let maxLoad=0,maxPitchRate=0,phaseRank=0;
- const strictReverse=r.flightQuality?.landingControlRevision==='flare-response-7';
+ const deepReverse=r.flightQuality?.landingControlRevision==='flare-response-8';
+ const strictReverse=deepReverse||r.flightQuality?.landingControlRevision==='flare-response-7';
+ let thrustSamples=0,thrustSeconds=0,peakThrustDifferenceN=0,peakRelativeDifference=0,priorThrustPair=false;
+ let lastReverseSource:number|undefined,lastReverseIssued:number|undefined,lastReverseAttempt:number|undefined;
+ let serverPeak=0,nativePeak=0,serverReduced=false,nativeReduced=false;
  const current=strictReverse||r.flightQuality?.landingControlRevision==='flare-response-6';
  let requestStarted=false,requestWithdrawn=false,bilateralSeconds=0,maxBilateralSeconds=0;
  const lost={left:false,right:false,nose:false};
@@ -156,6 +162,33 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
   if(s.ground===0){
    if(finite(s.reverseDemand)&&s.reverseDemand>0)fail('Native reverse demand observed airborne');
    if((finite(s.reverseLeft)&&s.reverseLeft>.02)||(finite(s.reverseRight)&&s.reverseRight>.02))fail('Reverser deployment observed airborne');
+  }
+  if(deepReverse){
+   const src=s.reverseSource;
+   const integer=(v:unknown):v is number=>finite(v)&&Number.isSafeInteger(v)&&v>=0;
+   if(!src||!integer(src.sourceUs)||!integer(src.issuedMs)||!binary(src.attempt)||!binary(src.ackAttempt)||!between(src.ackRequest,0,1))miss('Current reverse source and acknowledged request unavailable');
+   else{
+    if((lastReverseSource!==undefined&&(src.sourceUs<=lastReverseSource||src.sourceUs-lastReverseSource>450000))||(lastReverseIssued!==undefined&&src.issuedMs<lastReverseIssued)||(lastReverseAttempt!==undefined&&src.attempt!<lastReverseAttempt)||src.attempt!==src.ackAttempt)fail('Native reverse source or attempt continuity contradicted');
+    if((s.reverseDemand??0)>0&&Math.abs(s.reverseDemand!-src.ackRequest)>.025)fail('Native reverse demand contradicts acknowledged request');
+    lastReverseSource=src.sourceUs;lastReverseIssued=src.issuedMs;lastReverseAttempt=src.attempt!;
+   }
+   const request=s.reverseRequest??0,demand=s.reverseDemand??0;
+   if(request<serverPeak-1e-5)serverReduced=true;
+   if(demand<nativePeak-1e-5)nativeReduced=true;
+   if(serverReduced&&finite(previous?.reverseRequest)&&request>previous!.reverseRequest!+1e-5)fail('Server reverse magnitude renewed after reduction');
+   if(nativeReduced&&finite(previous?.reverseDemand)&&demand>previous!.reverseDemand!+1e-5)fail('Native reverse magnitude renewed after reduction');
+   serverPeak=Math.max(serverPeak,request);nativePeak=Math.max(nativePeak,demand);
+   const deployed=s.reverseState===2&&between(s.reverseLeft,.9,1)&&between(s.reverseRight,.9,1)&&(s.reverseDemand??0)>0;
+   if(deployed){
+    const pair=s.engineThrustN;
+    if(!pair||!Array.isArray(pair)||pair.length!==2||!finite(pair[0])||!finite(pair[1])){miss('Independent bilateral engine thrust observations unavailable');priorThrustPair=false;}
+    else{
+     const magnitude=Math.max(Math.abs(pair[0]),Math.abs(pair[1])),difference=Math.abs(pair[0]-pair[1]);
+     if(magnitude===0){miss('Independent bilateral engine thrust observations unavailable');priorThrustPair=false;}
+     else if(pair[0]===0||pair[1]===0||Math.sign(pair[0])!==Math.sign(pair[1])){fail('Observed bilateral engine thrust response inconsistent');priorThrustPair=false;}
+     else {thrustSamples++;if(priorThrustPair&&continuous)thrustSeconds+=dt!;priorThrustPair=true;peakThrustDifferenceN=Math.max(peakThrustDifferenceN,difference);peakRelativeDifference=Math.max(peakRelativeDifference,difference/magnitude);}
+    }
+   }else priorThrustPair=false;
   }
   if(strictReverse){
    if(!between(s.reverseHandle,-1.02,1.02)||!between(s.reverseDemand,0,1)||!between(s.reverseLeft,0,1)||!between(s.reverseRight,0,1)||!between(s.reverseState,0,5)||!binary(s.reverseStowed))miss('Signed native reverse lifecycle observation unavailable');
@@ -240,6 +273,10 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  if(maxPitchRate>5)fail('Recorded rollout pitch rate exceeds project target');
  if(!reverseObserved)miss('Both reversers not observed deployed under native demand');
  if(strictReverse&&maxBilateralSeconds<.2-1e-6)miss('Continuous verified bilateral reverse deployment unavailable');
+ if(deepReverse){
+  r.flightQuality!.reverseThrustEvidence={samples:thrustSamples,observedSeconds:thrustSeconds,peakDifferenceN:peakThrustDifferenceN,peakRelativeDifference,source:'raw per-engine thrust_n; direction and force symmetry require simulator validation'};
+  if(thrustSamples<2||thrustSeconds<.2-1e-6)miss('Continuous independent bilateral engine thrust observations unavailable');
+ }
  if(!stowAfterReverse)miss('Post-deployment reverser stow not observed');
  if(!brakesObserved||!spoilerObserved)miss('Independent brake and spoiler readbacks required');
  if(!finite(initialSpeed)||!finite(lastRoll?.speedKt)||initialSpeed-lastRoll.speedKt<10)miss('Measured rollout speed reduction unavailable');

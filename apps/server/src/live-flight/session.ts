@@ -671,7 +671,7 @@ export class LiveSession {
               diag.mcpSamples = (diag.mcpSamples ?? 0) + 1;
               if (sim.telemetry.routeMcpStatus === 15) diag.mcpVerifiedSamples = (diag.mcpVerifiedSamples ?? 0) + 1;
             }
-            run.route.audit.record(sim.telemetry, pilot.progress!, now, issued!);
+            run.route.audit.record(sim.telemetry, pilot.progress!, now, issued!,run.sentReverse.get(issued!));
             const report=run.route.audit.report;
             if(sim.telemetry.routeEnvironmentSet===1) report.environmentVerified=true;
             if(sim.telemetry.routeSceneryStatus===1) report.sceneryDrySamples=(report.sceneryDrySamples??0)+1;

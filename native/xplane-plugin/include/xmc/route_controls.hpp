@@ -73,11 +73,12 @@ class RouteControls {
         return reverse_deploy_&&(XPLMGetDataRefTypes(reverse_deploy_)&xplmType_FloatArray)&&XPLMGetDatavf(reverse_deploy_,v,0,2)==2&&
             std::all_of(v,v+2,[](float x){return std::isfinite(x)&&x>=0&&x<=1;});
     }
+    bool stowed_snapshot(float handle,const float (&v)[2]) const {
+        return !(reverse_owned_&&!reverse_stowing_&&reverse_demand_>0)&&std::isfinite(handle)&&handle>=-.02f&&handle<=1.02f&&v[0]<=.02f&&v[1]<=.02f;
+    }
     bool reverse_stowed() const {
         float v[2]{};
-        if(!reverse_.ref||!deployment(v)||(reverse_owned_&&!reverse_stowing_&&reverse_demand_>0))return false;
-        const float handle=XPLMGetDataf(reverse_.ref);
-        return std::isfinite(handle)&&handle>=-.02f&&handle<=1.02f&&v[0]<=.02f&&v[1]<=.02f;
+        return reverse_.ref&&deployment(v)&&stowed_snapshot(XPLMGetDataf(reverse_.ref),v);
     }
     // Actual tire coordinates relative to CG, not the obsolete extended-gear
     // configuration values (all zero in the recorded B738 field session).
@@ -145,6 +146,8 @@ class RouteControls {
             if(!reverse_stowing_){reverse_stowing_=true;reverse_stow_started_=now;}
             write_reverse_if_changed(0);
             reverse_demand_=0;
+            const float handle=XPLMGetDataf(reverse_.ref);
+            if(!std::isfinite(handle)||std::abs(handle)>.025){reverse_stow_timeout_=reverse_inhibited_=true;reverse_state_=5;return true;}
             if(reverse_stowed()){reverse_owned_=false;if(!reverse_inhibited_)reverse_state_=p.reverse>0?3:0;}
             else if(now-reverse_stow_started_>=std::chrono::seconds(4)){reverse_stow_timeout_=reverse_inhibited_=true;reverse_state_=5;}
             else if(!reverse_inhibited_)reverse_state_=4;
@@ -282,7 +285,7 @@ public:
           "|routeReverseDemand="+std::to_string(reverse_demand_)+
           "|routeReverseAttempt="+std::to_string(reverse_attempt_)+
           (std::isfinite(handle)&&std::abs(handle)<=1.02f?"|routeReverseHandle="+std::to_string(handle):"")+
-          (seen?"|routeReverseStowed="+std::to_string(reverse_stowed()?1:0)+"|routeReverseLeft="+std::to_string(v[0])+"|routeReverseRight="+std::to_string(v[1]):"");
+          (seen?"|routeReverseStowed="+std::to_string(stowed_snapshot(handle,v)?1:0)+"|routeReverseLeft="+std::to_string(v[0])+"|routeReverseRight="+std::to_string(v[1]):"");
     }
     int capability() const { return ready_ ? (init_?2:1) : 0; }
     bool clear() const {
@@ -447,10 +450,10 @@ public:
         if(same_aircraft&&reverse_owned_&&reverse_.ref&&XPLMCanWriteDataRef(reverse_.ref)){
             const float handle=XPLMGetDataf(reverse_.ref);
             const double expected=reverse_stowing_?0.:-reverse_demand_;
-            if(!std::isfinite(handle)||std::abs(handle-expected)>.025){foreign_reverse=true;reverse_inhibited_=true;reverse_state_=5;}
+            if(!std::isfinite(handle)||std::abs(handle-expected)>.025){foreign_reverse=true;reverse_inhibited_=true;reverse_state_=5;reverse_demand_=0;}
             else {reverse_stowing_=true;write_reverse_if_changed(0);reverse_demand_=0;reverse_state_=reverse_stowed()?(reverse_inhibited_?5:0):(reverse_inhibited_?5:4);}
         }
-        const bool throttle_release_safe=!foreign_reverse&&(!reverse_cycle_used_||reverse_stowed());
+        const bool throttle_release_safe=!foreign_reverse&&(!reverse_.ref||reverse_stowed());
         reverse_owned_=false;
         systems_.release();
         if(same_aircraft)flight_.disconnect(false);

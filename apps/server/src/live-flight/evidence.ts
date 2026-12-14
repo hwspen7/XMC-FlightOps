@@ -59,7 +59,7 @@ export class FlightAudit {
       ground: !!pilot.surface,
       surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
       parking: false,
-      flightQuality: {phases:{},warnings:[],controllerEvidenceVersion:'adaptive-7-nonlinear-1',landingControlRevision:'flare-response-7',ftcRevision:'observed-ftc-1'},
+      flightQuality: {phases:{},warnings:[],controllerEvidenceVersion:'adaptive-7-nonlinear-1',landingControlRevision:'flare-response-8',ftcRevision:'observed-ftc-1'},
       fmsExpected: pilot.fms.length,
       verified: false,
       nativeRequested: pilot.flight.managed,
@@ -76,7 +76,7 @@ export class FlightAudit {
   private flag(reason: string) {
     if (!this.report.gaps.includes(reason)) this.report.gaps.push(reason);
   }
-  record(t: FlightTelemetry, p: RouteProgress, now: number, issued: number) {
+  record(t: FlightTelemetry, p: RouteProgress, now: number, issued: number, reverseAck?:{reverse:number;attempt:number}) {
     const r = this.report,
       prev = this.previous;
     const native =
@@ -113,7 +113,7 @@ export class FlightAudit {
     }
     const clock=t.routeSimTimeSec, air=!p.actual.ground;
     const arrival=this.pilot.flight.plan.arrival;
-    recordLandingRollout(quality,t,p,p.stage.startsWith('Rollout')?arrival.length-offset(arrival,p.actual,arrival.course).along:null);
+    recordLandingRollout(quality,t,p,p.stage.startsWith('Rollout')?arrival.length-offset(arrival,p.actual,arrival.course).along:null,reverseAck);
     if(p.landingDecision&&(!p.stage.startsWith('Rollout')||p.landingDecision.outcome==='touchdown'))recordLandingTransition(quality,t,p.stage,p.recovery??null,p.landingDecision);
     if(clock!=null&&Number.isFinite(clock)&&(['Final approach','Flare','Landing bounce'].includes(p.stage)||p.stage.startsWith('Rollout'))&&(air||this.contactClock==null||clock-this.contactClock<=6)){
       const trace=quality.landingTrace??=[];

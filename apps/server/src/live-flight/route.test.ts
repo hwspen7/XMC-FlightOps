@@ -385,7 +385,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-7');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-8');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -1230,4 +1230,23 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
    expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');
   }
  });
+});
+
+
+import {reverseFrameIssue,feedbackIssue} from './feedback';
+it('LD-R44/45 rejects independent source and ACK regressions during deterministic delayed and dropped-frame sequences',()=>{
+ let seq=10,source=1000000,issued=1000,priorSeq=9,priorSource=950000;
+ for(let i=0;i<6000;i++){
+  seq+=1+i%3;source+=[25000,50000,100000,200000,400000][i%5];issued+=25;
+  const t={...telemetry(),nativeSampleSequence:seq,nativeSampleTimeUs:source,nativePathIssuedMs:issued,routeActive:1,routeCapability:2,routeReverseAttempt:0,routeReverseDemand:.4};
+  const sent=new Map([[issued,{}]]),ack={reverse:.4,attempt:0};
+  expect(feedbackIssue(t,issued+100,100,sent,priorSeq)).toBe('');expect(reverseFrameIssue(t,priorSeq,priorSource,ack)).toBe('');
+  expect(reverseFrameIssue({...t,nativeSampleTimeUs:priorSource},priorSeq,priorSource,ack)).toMatch(/clock discontinuity/);
+  expect(reverseFrameIssue({...t,nativeSampleTimeUs:null},priorSeq,priorSource,ack)).toMatch(/identity unavailable/);
+  expect(reverseFrameIssue(t,priorSeq,priorSource,{...ack,reverse:.1})).toMatch(/demand acknowledgement mismatch/);
+  expect(feedbackIssue(t,issued+451,100,sent,priorSeq)).toMatch(/acknowledgement stale/);
+  priorSeq=seq;priorSource=source;
+ }
+ const t={...telemetry(),nativeSampleSequence:seq+1,nativeSampleTimeUs:source+500000,routeReverseAttempt:0,routeReverseDemand:.4};
+ expect(reverseFrameIssue(t,seq,source,{reverse:.4,attempt:0})).toMatch(/clock discontinuity/);
 });

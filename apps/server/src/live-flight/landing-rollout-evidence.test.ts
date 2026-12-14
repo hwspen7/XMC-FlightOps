@@ -214,3 +214,18 @@ it('LD-R41–45 independently rejects forged signed handles, unilateral deployme
  a[i].reverseHandle=-.6;a[i].throttleRequest=.3;expect(qualifyRollout(r).failures).toContain('Forward throttle requested during reverse lifecycle');
  a[i].throttleRequest=0;const last=a.find(s=>s.stage==='Rollout'&&s.clock>30)!;last.reverseRequest=.2;expect(qualifyRollout(r).failures).toContain('Server reverse request reactivated after withdrawal');
 });
+
+
+it('LD-R43/44/45 independently reviews paired raw thrust, source clocks and acknowledged demand',()=>{
+ const {ld45DeepFixture}=require('../../../../scripts/fixtures/ld12-landing.cjs') as {ld45DeepFixture:()=>LandingRolloutEvidence};
+ const r=fixture();r.flightQuality!.landingControlRevision='flare-response-8';r.flightQuality!.landingRolloutEvidence=ld45DeepFixture();
+ expect(qualifyRollout(r).status).toBe('pass');expect(r.flightQuality!.reverseThrustEvidence?.samples).toBeGreaterThan(100);
+ const a=r.flightQuality!.landingRolloutEvidence!.samples,i=a.findIndex(s=>s.reverseDemand===.6);
+ a[i].engineThrustN=[-10000,-7000];qualifyRollout(r);expect(r.flightQuality!.reverseThrustEvidence?.peakRelativeDifference).toBeCloseTo(.3);
+ a[i].engineThrustN=[-10000,null];expect(qualifyRollout(r).missing).toContain('Independent bilateral engine thrust observations unavailable');
+ a[i].engineThrustN=[-10000,0];expect(qualifyRollout(r).failures).toContain('Observed bilateral engine thrust response inconsistent');
+ a[i].engineThrustN=[-10000,-10000];a[i].reverseSource!.ackRequest=.2;expect(qualifyRollout(r).failures).toContain('Native reverse demand contradicts acknowledged request');
+ a[i].reverseSource!.ackRequest=.6;a[i].reverseSource!.sourceUs=a[i-1].reverseSource!.sourceUs;expect(qualifyRollout(r).failures).toContain('Native reverse source or attempt continuity contradicted');
+ a[i].reverseSource!.sourceUs=(a[i-1].reverseSource!.sourceUs??0)+100000;
+ a[i+2].reverseRequest=.4;a[i+3].reverseRequest=.6;expect(qualifyRollout(r).failures).toContain('Server reverse magnitude renewed after reduction');
+});
