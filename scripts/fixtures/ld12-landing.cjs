@@ -3,7 +3,7 @@ function ld12Fixture(session=1){
  const samples=[];const layout={nose:0,left:1,right:2};
  function row(clock,stage,ground,speedKt,overrides={}){
   const nose=ground===1&&clock>=13,main=ground===1;
-  samples.push({clock,sequence:samples.length+1,stage,ground,active:1,hold:0,wheels:{layout,nose,left:main,right:main},
+  samples.push({clock,sequence:samples.length+1,stage,ground,active:1,hold:0,checks:0,wheels:{layout,nose,left:main,right:main},
    speedKt,sinkFpm:ground?0:-180,pitchDeg:4,bankDeg:1,pitchRate:0,normalG:ground?1.2:1.05,
    pitchRequest:0,pitchReadback:0,throttleRequest:0,throttleReadback:0,brakeRequest:ground?1:0,brakeLeft:ground?1:0,brakeRight:ground?1:0,
    spoilerRequest:ground?1:0,spoilerReadback:ground?1:0,expected:32767,matched:32767,mismatch:0,

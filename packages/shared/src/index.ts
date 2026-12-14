@@ -654,7 +654,7 @@ export interface RuntimeFileIdentity {sourceCommit:string;manifestSha256:string;
 // Raw simulator observations for independent LD-12 review. Controller
 // requests and native sensor readbacks are deliberately separate.
 export interface LandingRolloutSample {
- clock:number|null;sequence:number|null;stage:string;ground:number|null;active:number|null;hold:number|null;
+ clock:number|null;sequence:number|null;stage:string;ground:number|null;active:number|null;hold:number|null;checks:number|null;
  wheels:{layout:{nose:number;left:number;right:number};nose:boolean;left:boolean;right:boolean}|null;
  speedKt:number|null;sinkFpm:number|null;pitchDeg:number|null;bankDeg:number|null;pitchRate:number|null;normalG:number|null;
  pitchRequest:number|null;pitchReadback:number|null;throttleRequest:number|null;throttleReadback:number|null;

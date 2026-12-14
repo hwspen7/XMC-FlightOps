@@ -46,9 +46,24 @@ describe('LD-12 independent landing/rollout reviewer',()=>{
   a.samples.splice(i+1);
   const last=a.samples.at(-1)!;
   a.samples.push({...last,clock:last.clock!+.1,sequence:last.sequence!+1,stage:'Taxi in',speedKt:5,brakeRequest:0,brakeLeft:0,brakeRight:0});
+  expect(qualifyRollout(r).missing).toContain('Continuous measured parking brake dwell unavailable');
+  const taxi=a.samples.at(-1)!;
+  for(let j=1;j<=8;j++)a.samples.push({...taxi,clock:taxi.clock!+j*.1,sequence:taxi.sequence!+j,stage:j===8?'Parked':'Verifying parking brake',speedKt:0,checks:4});
   expect(qualifyRollout(r).status).toBe('pass');
+  a.samples.at(-1)!.checks=0;
+  expect(qualifyRollout(r).missing).toContain('Continuous measured parking brake dwell unavailable');
+  a.samples.at(-1)!.checks=4;
   a.samples.at(-1)!.reverseStowed=0;
   expect(qualifyRollout(r).missing).toContain('Arrival taxi reverse stow not independently verified');
+ });
+ it('rejects reordered landing phases, ground contact during flare and mismatched terminal wheel identity',()=>{
+  const r=fixture(),a=r.flightQuality!.landingRolloutEvidence!;
+  a.samples.find(s=>s.stage==='Flare')!.ground=1;
+  a.samples.at(-1)!.stage='Final approach';
+  a.terminal!.wheels={layout:{nose:1,left:0,right:2},nose:true,left:true,right:true};
+  const v=qualifyRollout(r);
+  expect(v.failures).toEqual(expect.arrayContaining(['Recorded landing phases out of order','Ground contact recorded during airborne approach or flare']));
+  expect(v.missing).toContain('Terminal wheel layout differs from landing observations');
  });
  it('requires actual bilateral deployment and stow, not demand or a software stopped flag',()=>{
   const r=fixture(),a=r.flightQuality!.landingRolloutEvidence!;
@@ -83,10 +98,10 @@ describe('LD-12 independent landing/rollout reviewer',()=>{
  });
  it('stores native observations separately from requests and captures terminal session identity',()=>{
   const r=fixture(),q=r.flightQuality!;delete q.landingRolloutEvidence;
-  const t={routeSimTimeSec:22,nativeSampleSequence:7,onGround:1,routeActive:1,routeHold:0,groundSpeedKnots:60,routeReverseDemand:.2,routeReverseLeft:.9,routeReverseRight:.1,leftBrakeRatio:.3,rightBrakeRatio:.4,speedbrakeRatio:.5} as FlightTelemetry;
+  const t={routeSimTimeSec:22,nativeSampleSequence:7,onGround:1,routeActive:1,routeHold:0,routeChecks:4,groundSpeedKnots:60,routeReverseDemand:.2,routeReverseLeft:.9,routeReverseRight:.1,leftBrakeRatio:.3,rightBrakeRatio:.4,speedbrakeRatio:.5} as FlightTelemetry;
   const p={stage:'Rollout',inputs:{pitch:.2,throttle:0,reverse:.6,brakes:.8,spoiler:1}} as RouteProgress;
   recordLandingRollout(q,t,p,300);
-  expect(q.landingRolloutEvidence?.samples[0]).toMatchObject({reverseRequest:.6,reverseDemand:.2,reverseLeft:.9,reverseRight:.1,brakeRequest:.8,brakeLeft:.3,brakeRight:.4,wheels:null,runwayRemainingM:300});
+  expect(q.landingRolloutEvidence?.samples[0]).toMatchObject({reverseRequest:.6,reverseDemand:.2,reverseLeft:.9,reverseRight:.1,brakeRequest:.8,brakeLeft:.3,brakeRight:.4,wheels:null,checks:4,runwayRemainingM:300});
   captureLandingTerminal(r,{telemetry:t,livePlugin:{session:2,state:'stopped'},telemetryFresh:true,simPaused:true} as SimulatorStatus);
   expect(q.landingRolloutEvidence?.terminal).toMatchObject({session:2,paused:true});
   expect(qualifyRollout(r).status).not.toBe('pass');

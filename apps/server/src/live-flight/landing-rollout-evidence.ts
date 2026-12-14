@@ -17,7 +17,7 @@ export function recordLandingRollout(q:FlightQuality,t:FlightTelemetry,p:RoutePr
  const a=q.landingRolloutEvidence??={revision:'ld12-1',samples:[],overflow:false};
  if(a.samples.length>=CAP){a.overflow=true;return;}
  a.samples.push({
-  clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),stage:p.stage,ground:n(t.onGround),active:n(t.routeActive),hold:n(t.routeHold),wheels:gearContact(t)??null,
+  clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),stage:p.stage,ground:n(t.onGround),active:n(t.routeActive),hold:n(t.routeHold),checks:n(t.routeChecks),wheels:gearContact(t)??null,
   speedKt:n(t.groundSpeedKnots),sinkFpm:n(t.verticalSpeedFpm),pitchDeg:n(t.pitchDegrees),bankDeg:n(t.rollDegrees),pitchRate:n(t.pitchRateDegreesPerSecond),normalG:n(t.normalLoadG),
   pitchRequest:n(p.inputs.pitch),pitchReadback:n(t.simJoystickPitchRatio),throttleRequest:n(p.inputs.throttle),throttleReadback:n(t.throttleRatio),
   brakeRequest:n(p.inputs.brakes),brakeLeft:n(t.leftBrakeRatio),brakeRight:n(t.rightBrakeRatio),spoilerRequest:n(p.inputs.spoiler),spoilerReadback:n(t.speedbrakeRatio),
@@ -54,12 +54,20 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  let approach=0,flare=0,rollout=0,taxiObserved=false;
  let approachSeconds=0,flareSeconds=0,rolloutSeconds=0;
  let wheelLayout:string|undefined,mainClock:number|undefined,bothClock:number|undefined,noseClock:number|undefined;
- let maxLoad=0,maxPitchRate=0;
+ let maxLoad=0,maxPitchRate=0,phaseRank=0;
+ let parkingSince:number|undefined,parkingDuration=0,parkedObserved=false;
  for(const s of a.samples.slice(0,CAP)){
   if(!s||typeof s.stage!=='string'||(!landing(s.stage)&&!taxi(s.stage))){miss('Malformed landing observation');continue;}
   if(!finite(s.clock)||s.clock<0||!finite(s.sequence)||!Number.isInteger(s.sequence)||s.sequence<0||s.active!==1||s.hold!==0||!binary(s.ground)){miss('Invalid or inactive landing observation');}
   const dt=finite(s.clock)&&finite(previous?.clock)?s.clock-previous.clock:null;
-  if(previous&&(dt===null||dt<=0||dt>.3||!finite(s.sequence)||!finite(previous.sequence)||s.sequence<=previous.sequence)){miss('Landing/rollout observation continuity break');stoppedSince=undefined;}
+  const continuous=!!previous&&dt!==null&&dt>0&&dt<=.3&&finite(s.sequence)&&finite(previous.sequence)&&s.sequence>previous.sequence;
+  if(previous&&!continuous){miss('Landing/rollout observation continuity break');stoppedSince=parkingSince=undefined;stopDuration=parkingDuration=0;}
+  const rank=s.stage==='Final approach'?1:s.stage==='Flare'?2:s.stage==='Landing bounce'?3:s.stage.startsWith('Rollout')?3:4;
+  if(rank<phaseRank)fail('Recorded landing phases out of order');
+  if(rank>phaseRank+1)miss('Recorded landing phase transition incomplete');
+  phaseRank=Math.max(phaseRank,rank);
+  if((rank===1||rank===2)&&s.ground===1)fail('Ground contact recorded during airborne approach or flare');
+  if(rank===4&&s.ground!==1)fail('Arrival taxi without observed ground contact');
   if(!between(s.speedKt,0,600)||!finite(s.sinkFpm)||!finite(s.pitchDeg)||!finite(s.bankDeg)||!finite(s.pitchRate)||!finite(s.normalG)||!between(s.pitchReadback,-1,1)||!finite(s.throttleReadback)||(landing(s.stage)&&(!finite(s.targetSinkFpm)||!finite(s.targetPitch))))miss('Measured attitude, motion or control evidence unavailable');
   if(s.stage!=='Final approach'&&!layout(s.wheels))miss('Independent wheel contact observations unavailable');
   if(layout(s.wheels)&&s.wheels&&finite(s.clock)){
@@ -103,6 +111,11 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
   }else if(taxi(s.stage)){
    taxiObserved=true;
    if(!stowed(s)||s.reverseDemand!==0)miss('Arrival taxi reverse stow not independently verified');
+   if(!layout(s.wheels)||!allWheels(s.wheels))miss('Arrival taxi wheel contact evidence unavailable');
+   if(mask(s.mismatch)&&(s.mismatch&304)!==0)fail('Native brake or spoiler readback mismatch observed');
+   const parking=(s.stage==='Verifying parking brake'||s.stage==='Parked')&&mask(s.checks)&&(s.checks&4)===4&&s.ground===1&&allWheels(s.wheels)&&stowed(s)&&s.reverseDemand===0&&between(s.speedKt,0,.35*1.94384449)&&between(s.throttleReadback,0,.025);
+   if(parking&&finite(s.clock)){parkingSince??=s.clock;parkingDuration=s.clock-parkingSince;parkedObserved=s.stage==='Parked';}
+   else {parkingSince=undefined;parkingDuration=0;parkedObserved=false;}
   }
   previous=s;
  }
@@ -130,10 +143,13 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  if(!brakesObserved||!spoilerObserved)miss('Independent brake and spoiler readbacks required');
  if(!finite(initialSpeed)||!finite(lastRoll?.speedKt)||initialSpeed-lastRoll.speedKt<10)miss('Measured rollout speed reduction unavailable');
  const inbound=r.surfaceMode==='gate-to-gate'||r.surfaceMode==='runway-to-gate';
- if(inbound){if(!taxiObserved||r.parking!==true||!lastRoll||!between(lastRoll.speedKt,0,5*1.94384449)||!stowed(lastRoll))miss('Low-speed runway exit and arrival parking evidence incomplete');}
- else if(!lastRoll||!stowed(lastRoll)||stopDuration<1.8)miss('Continuous stationary wheel/brake/stow dwell unavailable');
+ if(inbound){if(!taxiObserved||r.parking!==true||!lastRoll||!between(lastRoll.speedKt,0,5*1.94384449)||!stowed(lastRoll))miss('Low-speed runway exit and arrival parking evidence incomplete');
+  if(!parkedObserved||parkingDuration<.5-1e-6)miss('Continuous measured parking brake dwell unavailable');}
+ else if(taxiObserved)fail('Arrival taxi recorded for runway-only arrival');
+ if(!inbound&&(!lastRoll||!stowed(lastRoll)||stopDuration<1.8))miss('Continuous stationary wheel/brake/stow dwell unavailable');
  const z=a.terminal;
  if(!z||z.session!==r.session||z.fresh!==true||z.paused!==true||z.state!=='stopped'||z.active!==0||!mask(z.checks)||(z.checks&25)!==17||z.ap!==0||z.autothrottle!==0||z.fault!==0||z.ground!==1||!between(z.speedKt,0,2)||!allWheels(z.wheels)||!stowed(z))miss('Independent same-session terminal stop, wheel and reverse stow evidence incomplete');
+ if(z&&layout(z.wheels)&&wheelLayout!==[z.wheels!.layout.nose,z.wheels!.layout.left,z.wheels!.layout.right].join('/'))miss('Terminal wheel layout differs from landing observations');
  return result();
 }
 
