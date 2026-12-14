@@ -1,7 +1,7 @@
 {
-  "sourceCommit": "cf2f330cb5579289be4b57522c2019c9616b5e50",
-  "nativeSourceCommit": "cf2f330cb5579289be4b57522c2019c9616b5e50",
-  "webSourceCommit": "cf2f330cb5579289be4b57522c2019c9616b5e50",
+  "sourceCommit": "93d963b4bbe156a30d30e57542e76f53d293410d",
+  "nativeSourceCommit": "93d963b4bbe156a30d30e57542e76f53d293410d",
+  "webSourceCommit": "93d963b4bbe156a30d30e57542e76f53d293410d",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "serverUpdate": "Strict landing evidence validation; full source-aligned runtime rebuild pending publication.",
@@ -50,9 +50,9 @@
     },
     {
       "path": "apps/server/dist/flight-recording/flight-package.js",
-      "bytes": 11374,
-      "crc32": "cfdf4ffb",
-      "sha256": "cff009cc462443b4f369ce5ab5a6531099e9133d4e872f98a73a80a95c8811b6"
+      "bytes": 12437,
+      "crc32": "7e7f0469",
+      "sha256": "3d11d3f7c94b2f42808b9c1fd6bf004abe1674c3a6806173821d4832cf6bf62a"
     },
     {
       "path": "apps/server/dist/flight-recording/flight-recorder.js",
@@ -86,9 +86,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/control-authority.js",
-      "bytes": 14725,
-      "crc32": "c4ecf696",
-      "sha256": "b7965f2540c054883f3d71fc110f4f0af35673f9dc2af46bd2373fea09eeeac5"
+      "bytes": 15165,
+      "crc32": "c3415130",
+      "sha256": "5a77649c320d93adefff36fee583415b160b8e614f4f4604fa5b303870f6d78d"
     },
     {
       "path": "apps/server/dist/live-flight/control-readback.js",
@@ -290,9 +290,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
-      "bytes": 41661,
-      "crc32": "bc85fcbc",
-      "sha256": "3b23fa6f231cdecb7f58e7ecb254340ff13f9bfd776902bc147822681f5548e5"
+      "bytes": 42216,
+      "crc32": "af12b50a",
+      "sha256": "d0294a4ea3f01631ea651a2e5fefad39a9098f7a2f79de48a14d19e5d74dff1e"
     },
     {
       "path": "apps/server/dist/live-flight/source.js",
@@ -356,9 +356,9 @@
     },
     {
       "path": "apps/server/dist/native/native-protocol.js",
-      "bytes": 22160,
-      "crc32": "b3f35f65",
-      "sha256": "3f9b68cc779328255604cbe36ea749cc830b82571a17e3661d33faf8fce4237c"
+      "bytes": 23313,
+      "crc32": "141b2581",
+      "sha256": "c03cb31aff423d7e4444d0876d2c2a74051691066d7e2ccb12b907ae74647d2b"
     },
     {
       "path": "apps/server/dist/transport/control-phase.js",
@@ -506,15 +506,15 @@
     },
     {
       "path": "plugin/64/win.xpl",
-      "bytes": 244224,
-      "crc32": "fb1500c5",
-      "sha256": "747a1df43f9d7d4facc3c979bff1eef8c3dbf327a2744b72a38b5a182435c91e"
+      "bytes": 248320,
+      "crc32": "b65dcafb",
+      "sha256": "0002b0d4dd2fc21e72cfb10a0855e096efc93ad9e63b3cf891f1c40dbe8668be"
     },
     {
       "path": "plugin/BUILD-REVISION.txt",
       "bytes": 41,
-      "crc32": "71c64981",
-      "sha256": "7aadfc4e1b698b44bd4c11cda450ad55073350a7694dc08fafc1d1b0ce6b02fc"
+      "crc32": "0900f6e4",
+      "sha256": "f407881193c45c67c3f2fa839e49058b495415ac90c2e476677f02c5e6aba768"
     },
     {
       "path": "plugin/FEEDBACK-PROTOCOL.txt",
@@ -578,5 +578,5 @@
     }
   ],
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverSourceCommit": "cf2f330cb5579289be4b57522c2019c9616b5e50"
+  "serverSourceCommit": "93d963b4bbe156a30d30e57542e76f53d293410d"
 }

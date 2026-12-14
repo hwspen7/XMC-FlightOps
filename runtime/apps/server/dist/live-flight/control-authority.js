@@ -110,11 +110,17 @@ class AuthorityIdentifier {
         }
         if (p && s.clock === p.clock)
             return this.current;
+        // Sub-25 ms simulator updates are valid; accumulate to the minimum
+        // identification interval rather than clearing a whole observation window.
+        if (p && s.clock > p.clock && s.clock - p.clock < .025) {
+            if (s.regime === p.regime && s.eligible.every((v, i) => v === p.eligible[i]) && s.healthy === p.healthy && Math.abs(s.trim - p.trim) <= .002)
+                return this.current;
+        }
         this.previous = s;
         if (!p)
             return this.unavailable('Awaiting continuous measured response');
         const dt = s.clock - p.clock;
-        if (dt < .025 || dt > .2 + 1e-8 || s.regime !== p.regime || Math.abs(s.trim - p.trim) > .002 || Math.abs(s.ias - p.ias) > 2 || Math.abs(s.mass - p.mass) > 50) {
+        if (dt < .025 || dt > .2 + 1e-8 || s.regime !== p.regime || Math.abs(s.ias - p.ias) > 2 || Math.abs(s.mass - p.mass) > 50) {
             if (dt < .025 || dt > .2 + 1e-8)
                 this.gaps++;
             for (const b of this.bins.values()) {
@@ -133,7 +139,7 @@ class AuthorityIdentifier {
                 b = { rows: [], state: unknown(s.regime, 'Insufficient local excitation'), lastFit: -Infinity, degraded: 0, recovery: 0 };
                 this.bins.set(key, b);
             }
-            if (!s.eligible[i] || !p.eligible[i]) {
+            if (!s.eligible[i] || !p.eligible[i] || (i === 0 && Math.abs(s.trim - p.trim) > .002)) {
                 b.rows = [];
                 b.degraded = b.recovery = 0;
                 b.state = { ...unknown(s.regime, i === 0 && t.routeTrimState === 2 ? 'Active pitch trim; pitch fit deferred' : 'Axis-specific observation unavailable'), baselineSamples: b.base?.count ?? 0 };
