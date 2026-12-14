@@ -66,7 +66,7 @@ class RouteControls {
         float v[2]{};
         if(!reverse_.ref||!deployment(v))return false;
         const float handle=XPLMGetDataf(reverse_.ref);
-        return std::isfinite(handle)&&handle>=-.02f&&v[0]<=.02f&&v[1]<=.02f;
+        return std::isfinite(handle)&&handle>=-.02f&&handle<=1.02f&&v[0]<=.02f&&v[1]<=.02f;
     }
     bool main_contact() const {
         if(!wheel_ground_||!wheel_x_||!wheel_radius_||!wheel_deploy_)return false;
@@ -84,7 +84,7 @@ class RouteControls {
     bool reverse_step(const LiveFrame& f,bool ground,float speed){
         const auto& p=f.pilot;float actual[2]{};
         const bool sensed=reverse_ready_&&deployment(actual);
-        const bool eligible=sensed&&!reverse_inhibited_&&ground&&std::isfinite(speed)&&speed>0&&p.gear==1&&main_contact()&&
+        const bool eligible=sensed&&!reverse_inhibited_&&ground&&std::isfinite(speed)&&speed>5&&p.gear==1&&main_contact()&&
             !flight_.coupled()&&ownsAll()&&!f.initialize&&!f.ops.engage&&!f.ops.park&&!f.ops.tow&&!f.ops.moment&&p.throttle==0;
         reverse_demand_=0;
         if(p.reverse>0&&eligible){
@@ -105,7 +105,7 @@ class RouteControls {
             return true; // inhibit forward until a later frame confirms stow
         }
         if(p.reverse<=0&&!reverse_inhibited_)reverse_state_=0;
-        return p.reverse>0;
+        return false; // caller writes the requested forward idle when reverse is blocked
     }
     FlightManagement flight_;
     TrimController trim_;

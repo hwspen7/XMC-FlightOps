@@ -21,6 +21,9 @@ std::string model=stock;
 std::string initialized;
 bool writable=true;
 bool ignore_pitch_write=false;
+bool ignore_reverse_write=false;
+std::array<float,2> reverse_doors{};
+std::array<float,10> wheel_radii{.4f,.6f,.6f},wheel_lateral{0,-3,3},wheel_deploy{1,1,1};
 bool ignore_system_write=false;
 std::map<void*,std::array<int,16>> system_arrays;
 double& position(std::string name) {return values["sim/flightmodel/position/"+name];}
@@ -59,6 +62,12 @@ void XPLMSetDatai(XPLMDataRef r,int v){
     if(ignore_system_write && r==&values["sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump_on"])return;
     *static_cast<double*>(r)=v;}
 int XPLMGetDatavf(XPLMDataRef r,float* dst,int,int n){
+    if(r==&values["sim/flightmodel2/engines/thrust_reverser_deploy_ratio"]&&dst&&n==2){std::copy_n(reverse_doors.begin(),n,dst);return n;}
+    if(dst&&n==10){
+        if(r==&values["sim/flightmodel2/gear/tire_radius_mtrs"]){std::copy_n(wheel_radii.begin(),n,dst);return n;}
+        if(r==&values["sim/aircraft/parts/acf_gear_latE"]){std::copy_n(wheel_lateral.begin(),n,dst);return n;}
+        if(r==&values["sim/flightmodel2/gear/deploy_ratio"]){std::copy_n(wheel_deploy.begin(),n,dst);return n;}
+    }
     if (!dst) return 3;
     assert(n==3||n==2);
     std::copy_n(weather[r].data(),n,dst);
@@ -74,6 +83,8 @@ int XPLMGetDataRefTypes(XPLMDataRef ref) {
     for(auto& [key,v]:values) if(ref==&v && key.starts_with("sim/operation/failures/")) return xplmType_Int;
     if(ref==&values["sim/time/sim_speed"]||ref==&values["sim/time/ground_speed"]||ref==&values["sim/time/zulu_date_days"]||ref==&values["sim/time/use_system_time"])return xplmType_Int;
     if(ref==&values["sim/cockpit2/controls/gear_handle_down"]||ref==&values["sim/cockpit2/switches/beacon_on"])return xplmType_Int;
+    if(ref==&values["sim/flightmodel2/engines/thrust_reverser_deploy_ratio"]||ref==&values["sim/flightmodel2/gear/tire_radius_mtrs"]||ref==&values["sim/aircraft/parts/acf_gear_latE"]||ref==&values["sim/flightmodel2/gear/deploy_ratio"])return xplmType_FloatArray;
+    if(ref==&values["sim/flightmodel2/gear/on_ground"])return xplmType_IntArray;
     if(ref==&values["sim/cockpit2/engine/indicators/N1_percent"]||ref==&values["sim/aircraft/parts/acf_gear_deploy"])return xplmType_FloatArray;
     for(auto key:{"flight_director_mode","autothrottle_enabled","fms_vnav"})
         if(ref==&values[std::string("sim/cockpit2/autopilot/")+key])return xplmType_Int;
@@ -104,8 +115,9 @@ void XPLMSetDataf(XPLMDataRef ref,float v){
     if(path==0){
         for(auto& [name,value]:values) if(&value==ref){
             assert(name.starts_with("sim/flightmodel/forces/") || name.starts_with("sim/cockpit2/autopilot/") || name.starts_with("sim/joystick/") || name.starts_with("sim/cockpit2/controls/") ||
-              name=="sim/cockpit2/engine/actuators/throttle_ratio_all" || name=="sim/time/zulu_time_sec");
+              name=="sim/cockpit2/engine/actuators/throttle_ratio_all" || name=="sim/cockpit2/engine/actuators/throttle_jet_rev_ratio_all" || name=="sim/time/zulu_time_sec");
             if(ignore_pitch_write && name=="sim/joystick/yoke_pitch_ratio")return;
+            if(ignore_reverse_write && name=="sim/cockpit2/engine/actuators/throttle_jet_rev_ratio_all"&&v<0)return;
             value=v;return;
         }
         assert(false);
@@ -657,6 +669,36 @@ int main(int argc,char** argv){
         upload();fixes[4][2]=-100000;
         assert(!fm.sync_mcp(o,now+22s));assert(fm.telemetry(false,false).find("|routeFmsFaultFields=1|")!=std::string::npos);
         upload();--size_fms;assert(!fm.load(o,false));assert(fm.telemetry(false,false).find("|routeFmsFaultDetail=1|")!=std::string::npos);
+    }
+    // LD-06/07: real RouteControls/SDK boundary, not a simulated force.
+    {
+        RouteControls rc;rc.resolve();LiveFrame a{};a.physics=true;a.pilot.gear=1;a.pilot.brakes=1;
+        values["sim/cockpit2/autopilot/servos_on"]=0;values["sim/cockpit2/autopilot/autothrottle_on"]=0;
+        values["sim/flightmodel/failures/onground_any"]=1;position("groundspeed")=0;
+        values["sim/cockpit2/engine/actuators/throttle_ratio_all"]=0;
+        auto& handle=values["sim/cockpit2/engine/actuators/throttle_jet_rev_ratio_all"];
+        auto& wheels=system_arrays[&values["sim/flightmodel2/gear/on_ground"]];
+        assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+23s));
+        a.pilot.reverse=.5;a.pilot.brakes=.4;a.pilot.spoiler=1;position("groundspeed")=50;
+        assert(rc.apply(a,now+23050ms)&&handle==0); // no main-wheel evidence
+        wheels[1]=wheels[2]=1;assert(rc.apply(a,now+23100ms)&&handle==-.5);
+        assert(rc.telemetry(true).find("|routeReverseState=1|")!=std::string::npos);
+        reverse_doors={1,1};assert(rc.apply(a,now+23150ms));
+        assert(rc.telemetry(true).find("|routeReverseState=2|")!=std::string::npos);
+        assert(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]==0);
+        // Lost ground contact must immediately stow, not sustain reverse.
+        values["sim/flightmodel/failures/onground_any"]=0;assert(rc.apply(a,now+23200ms)&&handle==0);
+        assert(values["sim/cockpit2/controls/left_brake_ratio"]==0);
+        a.pilot.reverse=0;a.pilot.throttle=.4;assert(rc.apply(a,now+23250ms));
+        assert(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]==0);
+        reverse_doors={0,0};assert(rc.apply(a,now+23300ms));assert(rc.apply(a,now+23350ms));
+        assert(std::abs(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]-.4)<.001);
+        values["sim/flightmodel/failures/onground_any"]=1;position("groundspeed")=50;
+        a.pilot.throttle=0;assert(rc.apply(a,now+23400ms));
+        a.pilot.reverse=.5;ignore_reverse_write=true;assert(rc.apply(a,now+23450ms)&&handle==0);
+        assert(rc.telemetry(true).find("|routeReverseState=5|")!=std::string::npos);
+        ignore_reverse_write=false;assert(rc.apply(a,now+23500ms)&&handle==0);
+        rc.release(true);assert(handle==0&&!rc.ownsAll());
     }
     std::cout<<"Live Flight lifecycle passed\n";
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { encodeNativeAction, encodeNativeControl, encodeNativeResume, encodeNativeSuspend, encodeNativePedal, parseNativeTelemetry } from './native-protocol';
+import { encodeRoute, encodeNativeAction, encodeNativeControl, encodeNativeResume, encodeNativeSuspend, encodeNativePedal, parseNativeTelemetry } from './native-protocol';
 
 const TOKEN = 'A_ValidPrivateToken123';
 
@@ -119,4 +119,11 @@ it('parses separate native reverser deployment and rejects invalid telemetry',()
  const p=(s:string)=>parseNativeTelemetry(Buffer.from('XMT1|'+TOKEN+'|armed=0|'+s),TOKEN);
  expect(p('routeReverseReady=1|routeReverseState=2|routeReverseDemand=0.5|routeReverseStowed=0|routeReverseLeft=1|routeReverseRight=1')?.values).toMatchObject({routeReverseState:2,routeReverseLeft:1,routeReverseRight:1});
  for(const s of ['routeReverseState=6','routeReverseReady=2','routeReverseLeft=-.1','routeReverseRight=1.1'])expect(p(s)).toBeNull();
+});
+
+it('encodes optional simulator reverse suffix without changing the legacy packet',()=>{
+ const base={start:{lat:0,lon:0,course:90,length:3000,width:45,elevation:0,name:'test'},initialize:false,inputs:{roll:0,pitch:0,yaw:0,throttle:0,brakes:.5,gear:1,flap:.875,spoiler:1,lights:15}};
+ expect(encodeRoute(TOKEN,100,100,base).toString()).not.toContain('|REV|');
+ expect(encodeRoute(TOKEN,100,100,{...base,inputs:{...base.inputs,reverse:.5}}).toString()).toContain('|REV|0.500000');
+ expect(()=>encodeRoute(TOKEN,100,100,{...base,inputs:{...base.inputs,throttle:.2,reverse:.5}})).toThrow();
 });

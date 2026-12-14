@@ -234,8 +234,8 @@ export function derotationTarget(contactPitch:number,elapsed:number,nose:boolean
 
 // X-Plane rollout controller: no virtual forces or aircraft position writes.
 // Uses observed ground speed; never credits a requested but unconfirmed reverse.
-export type RolloutState={speed?:number;decel:number;brake:number;reverse:number;spoiler:number;contact:number;stopSeconds:number;weakSeconds:number;reverseBlocked:boolean;reversePending:number};
-export const newRolloutState=():RolloutState=>({decel:0,brake:0,reverse:0,spoiler:0,contact:0,stopSeconds:0,weakSeconds:0,reverseBlocked:false,reversePending:0});
+export type RolloutState={speed?:number;decel:number;brake:number;reverse:number;spoiler:number;contact:number;stopSeconds:number;weakSeconds:number;reverseBlocked:boolean;reversePending:number;stationaryUnverified:number};
+export const newRolloutState=():RolloutState=>({decel:0,brake:0,reverse:0,spoiler:0,contact:0,stopSeconds:0,weakSeconds:0,reverseBlocked:false,reversePending:0,stationaryUnverified:0});
 export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean;speed:number;remaining:number;dt:number;forward:number;reverseReady:boolean;reverseStowed:boolean;reverseState?:number;reverseLeft?:number|null;reverseRight?:number|null;brakesVerified:boolean;spoilerVerified:boolean;normal:boolean}){
  const {speed,remaining,dt}=t;
  if(![speed,remaining,dt,t.forward].every(Number.isFinite)||speed<0||dt<0||dt>.2)throw Error('Invalid simulator rollout observation');
@@ -246,7 +246,7 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  const verified=t.reverseLeft!=null&&t.reverseRight!=null&&t.reverseLeft>=.9&&t.reverseRight>=.9;
  if(s.reverse>.05&&!verified)s.reversePending+=dt;else s.reversePending=0;
  if(t.reverseState===5||s.reversePending>4)s.reverseBlocked=true;
- const usable=t.reverseReady&&t.main&&s.contact>=.35&&t.normal&&!s.reverseBlocked&&t.forward<=.025;
+ const usable=t.reverseReady&&t.main&&s.contact>=.35&&t.normal&&!s.reverseBlocked&&t.forward<=.025&&t.spoilerVerified;
  // A measured deceleration estimate is capped conservatively; never assume
  // reverse or wheel friction from a requested actuator value.
  const effective=c(s.decel,1,3.5),reserve=Math.max(0,remaining-180-speed*.8);
@@ -257,11 +257,13 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  s.reverse=!t.main||!usable?0:slew(s.reverse,demand,.6);
  s.spoiler=t.main?slew(s.spoiler,speed>5?1:0,2):0;
  const feed=goal/5+(goal-s.decel)*.17;
- const brake=c(feed-(verified?.15:0),0,1);
+ const brake=c(feed-(verified&&t.spoilerVerified?.15:0),0,1);
  s.brake=speed<.35||urgent?1:slew(s.brake,brake,brake>s.brake?.7:.55);
  if(s.brake>.9&&speed>5&&s.decel<.4&&s.contact>3)s.weakSeconds+=dt;else s.weakSeconds=0;
  if(s.weakSeconds>5)throw Error('Simulator rollout braking response insufficient');
  const held=speed<.35&&t.main&&t.reverseStowed&&s.reverse===0&&s.brake>=.95&&t.brakesVerified&&t.forward<=.025;
  s.stopSeconds=held?s.stopSeconds+dt:0;
+ s.stationaryUnverified=speed<.35&&!held?s.stationaryUnverified+dt:0;
+ if(s.stationaryUnverified>8)throw Error('Simulator stopped, but wheel/brake or reverser stow evidence unavailable');
  return {decelMps2:s.decel,targetDecelMps2:goal,stopMarginM:margin,reverse:s.reverse,brake:s.brake,spoiler:s.spoiler,stopped:s.stopSeconds>=2};
 }

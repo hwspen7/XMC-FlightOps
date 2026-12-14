@@ -878,8 +878,8 @@ export class RoutePilot {
       const forward=t.throttleRatio;
       rolloutControl=coordinatedRollout(this.coordinatedState,{ground:p.ground===true,main:!!wheels?.left&&!!wheels?.right,speed:gs,remaining:arrival.length-arr.along,dt,
         forward:forward!=null&&Number.isFinite(forward)?Math.max(0,forward):1,reverseReady:t.routeReverseReady===1,reverseStowed:t.routeReverseStowed===1||t.routeReverseReady===0&&t.routeReverseState===0,
-        reverseState:t.routeReverseState??undefined,reverseLeft:t.routeReverseLeft,reverseRight:t.routeReverseRight,brakesVerified:(mask&48)===48,
-        spoilerVerified:(mask&256)!==0,normal:!degraded});
+        reverseState:t.routeReverseState??undefined,reverseLeft:t.routeReverseLeft,reverseRight:t.routeReverseRight,brakesVerified:(mask&48)===48&&t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio>=.95&&t.rightBrakeRatio>=.95,
+        spoilerVerified:(mask&256)!==0&&t.speedbrakeRatio!=null&&t.speedbrakeRatio>=.95,normal:!degraded});
       input.throttle=0;input.reverse=rolloutControl.reverse;input.brakes=rolloutControl.brake;input.spoiler=rolloutControl.spoiler;
       this.stopped=rolloutControl.stopped?2:0;
     }else if(this.touchdown){this.stopped=p.ground&&gs<1?this.stopped+dt:0;}

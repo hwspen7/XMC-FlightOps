@@ -334,7 +334,9 @@ export function stopped(r: FlightEvidence, sim: SimulatorStatus) {
     t.routeActive === 0 &&
     ((t.routeChecks ?? 0) & 25) === 17 &&
     t.autopilotServosOn === 0 &&
-    t.autothrottleOn === 0
+    t.autothrottleOn === 0 &&
+    (t.routeReverseReady!==1||t.routeReverseStowed===1) &&
+    (!r.completed||(t.onGround===1&&(t.groundSpeedKnots??Infinity)<2))
   );
 }
 export async function saveEvidence(r: FlightEvidence) {

@@ -1037,3 +1037,49 @@ it('LD-01–03 enters the measured-response flare before the former 350 m gate a
     if(measuredFeedback)expect(pilot.progress!.targetVerticalFpm).toBeCloseTo(-952.8422,0);
   }
 });
+
+import {coordinatedRollout,newRolloutState} from './guidance-shaping';
+describe('LD-06–11 coordinated simulator rollout',()=>{
+ const input={ground:true,main:true,speed:70,remaining:2800,dt:.1,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseLeft:0,reverseRight:0,brakesVerified:false,spoilerVerified:true,normal:true};
+ it('separates forward power, wheel contact, reverse deployment and braking fallback',()=>{
+   const s=newRolloutState();
+   for(let i=0;i<20;i++)expect(coordinatedRollout(s,{...input,main:false}).reverse).toBe(0);
+   for(let i=0;i<10;i++)expect(coordinatedRollout(s,{...input,forward:.5}).reverse).toBe(0);
+   for(let i=0;i<15;i++)coordinatedRollout(s,input);
+   expect(s.reverse).toBeGreaterThan(0);
+   const old=s.brake;const out=coordinatedRollout(s,{...input,reverseState:5});
+   expect(out.reverse).toBe(0);expect(out.brake).toBeGreaterThanOrEqual(old);
+   const bounce=coordinatedRollout(s,{...input,ground:false,main:false});
+   expect(bounce).toMatchObject({brake:0,reverse:0,spoiler:0,stopped:false});
+ });
+ it('applies ordinary slew-limited braking and prioritizes stopping reserve when short',()=>{
+   const s=newRolloutState();
+   for(let i=0;i<10;i++){const old=s.brake;const o=coordinatedRollout(s,{...input,speed:65-i*.25,reverseReady:false});expect(o.brake-old).toBeLessThanOrEqual(.071);}
+   const o=coordinatedRollout(s,{...input,speed:65,remaining:300,reverseReady:false});
+   expect(o.brake).toBe(1);expect(o.stopMarginM).toBeLessThan(0);
+ });
+ it('runs a bounded simulator ground plant to a verified stop with and without reverse',()=>{
+   for(const available of [true,false]){
+     const s=newRolloutState();let v=72,left=3000,brake=0,reverse=0,spoiler=0,stopped=false;
+     for(let i=0;i<1400;i++){
+       const deployed=reverse>0?1:0;
+       const o=coordinatedRollout(s,{...input,speed:v,remaining:left,reverseReady:available,reverseStowed:!deployed,reverseLeft:deployed,reverseRight:deployed,brakesVerified:brake>=.95,spoilerVerified:spoiler>=.95});
+       brake=o.brake;reverse=o.reverse;spoiler=o.spoiler;
+       v=Math.max(0,v-.1*(.1+4.5*brake+1.1*spoiler+1.5*reverse));left-=v*.1;
+       expect(left).toBeGreaterThan(0);
+       if(o.stopped){stopped=true;expect(v).toBeLessThan(.35);expect(reverse).toBe(0);expect(brake).toBe(1);break;}
+     }
+     expect(stopped).toBe(true);
+   }
+ });
+ it('does not mark stationary completion without independent brake and stow evidence',()=>{
+   const s=newRolloutState();
+   for(let i=0;i<30;i++)expect(coordinatedRollout(s,{...input,speed:0,reverseStowed:false,brakesVerified:true}).stopped).toBe(false);
+   for(let i=0;i<25;i++)coordinatedRollout(s,{...input,speed:0,reverseStowed:true,brakesVerified:true});
+   expect(s.stopSeconds).toBeGreaterThanOrEqual(2);
+ });
+ it('detects sustained commanded braking without a measured deceleration response',()=>{
+   const s=newRolloutState();
+   expect(()=>{for(let i=0;i<130;i++)coordinatedRollout(s,{...input,speed:60,remaining:400,reverseReady:false});}).toThrow(/braking response insufficient/);
+ });
+});

@@ -339,6 +339,9 @@ export class RouteExecution {
       // until the native deployment readback confirms both doors stowed.
       const reverseStowed=t.routeReverseReady!==1||t.routeReverseStowed===1;
       if(p.rolloutControl){
+        if(speed>7){ // preserve coordinated high-speed rollout, including reverse
+          this.progress.inputs={...this.inputs};this.progress.stage='Rollout · taxi exit';return target;
+        }
         this.inputs.reverse=0;this.inputs.throttle=0;
         if(!reverseStowed){this.progress.inputs={...this.inputs};return target;}
       }
