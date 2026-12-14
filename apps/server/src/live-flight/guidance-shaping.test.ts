@@ -351,3 +351,9 @@ it('LD-R30/35 zero-time initialization cannot consume a different entry referenc
  expect(a).toEqual(before);expect(measuredFlare(a,base)).toEqual(measuredFlare(b,base));expect(a).toEqual(b);
  for(const elapsed of [-1,NaN])expect(()=>contactPitchCommand(3,3,0,.2,elapsed,false)).toThrow();
 });
+
+it('limits residual nose-up demand after independently observed nose contact',()=>{
+ expect(contactPitchCommand(4.65,-.07,-4.79,.72,1.3,true)).toBeLessThanOrEqual(.45);
+ expect(contactPitchCommand(3.85,-.39,2.16,.72,1.87,true,true)).toBeLessThanOrEqual(0);
+ expect(contactPitchCommand(0,-.3,-2,.72,2,true,true)).toBeGreaterThan(0);
+});

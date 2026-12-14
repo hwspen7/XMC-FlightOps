@@ -1170,14 +1170,23 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   expect(()=>pilot.update(t,.05)).toThrow('Measured simulator touchdown outside contact conditions');
   expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');expect(pilot.finished).toBe(false);
  });
- it('LD-R38 rejects loss of settled nose support and cannot silently continue rollout',()=>{
+ it('maintains runway control through nose-only unloading and rejects main support loss',()=>{
+  const {pilot,t}=nearContact();pilot.update(t,.05);
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});pilot.update(t,.05);pilot.update(t,.05);
+  Object.assign(t,{wheelGround0:1});pilot.update(t,.05);
+  Object.assign(t,{wheelGround0:0,groundSpeedKnots:145.9,pitchDegrees:-.39,pitchRateDegreesPerSecond:2});
+  for(let i=0;i<18;i++){
+   expect(()=>pilot.update(t,.05)).not.toThrow();expect(pilot.finished).toBe(false);expect(pilot.progress?.stage).toBe('Rollout');
+   expect(pilot.inputs.throttle).toBe(0);
+  }
+  Object.assign(t,{wheelGround0:1});for(let i=0;i<10;i++)pilot.update(t,.05);
+  expect(pilot.finished).toBe(false);
   for(const airborne of [false,true]){
-   const {pilot,t}=nearContact();pilot.update(t,.05);
-   Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});pilot.update(t,.05);
-   Object.assign(t,{wheelGround0:1});pilot.update(t,.05);
-   Object.assign(t,{wheelGround0:0});if(airborne)Object.assign(t,{onGround:0,wheelGround1:0,wheelGround2:0});
-   expect(()=>pilot.update(t,.05)).toThrow('Measured simulator settled wheel support lost.');
-   expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');expect(pilot.finished).toBe(false);
+   const {pilot:bad,t:q}=nearContact();bad.update(q,.05);
+   Object.assign(q,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});bad.update(q,.05);bad.update(q,.05);
+   Object.assign(q,{wheelGround0:1});bad.update(q,.05);
+   Object.assign(q,{wheelGround0:0,wheelGround2:0});if(airborne)Object.assign(q,{onGround:0,wheelGround1:0});
+   expect(()=>bad.update(q,.05)).toThrow('Measured simulator settled wheel support lost.');expect(bad.finished).toBe(false);
   }
  });
  it('LD-R36/38 holds the derotation clock on a single main and rejects premature nose contact',()=>{

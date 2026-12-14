@@ -308,6 +308,9 @@ export class RoutePilot {
   private flareEntrySink = -3.8;
   private flareReference?:number;
   private noseContactLatched = false;
+  private noseStableSeconds = 0;
+  private noseRecoverySeconds = 0;
+  private noseRecovery = false;
   private bothMainContactSeen = false;
   private previousBilateralMain = false;
   private landingWheelLayout?:string;
@@ -349,7 +352,7 @@ export class RoutePilot {
     this.terrainTime = 0;
     this.final = this.flare = false;this.adaptiveLanding=false;this.flareResponse=newFlareResponse();this.flareReference=undefined;
     this.bleedSeconds=0;this.flareElapsed=0;
-    this.noseContactLatched=false;this.bothMainContactSeen=false;this.previousBilateralMain=false;this.landingWheelLayout=undefined;this.contactElapsed=0;this.bounceTime=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
+    this.noseContactLatched=false;this.noseStableSeconds=this.noseRecoverySeconds=0;this.noseRecovery=false;this.bothMainContactSeen=false;this.previousBilateralMain=false;this.landingWheelLayout=undefined;this.contactElapsed=0;this.bounceTime=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
     this.pitchBias = this.speedBias = this.noProgress = 0;
     this.lastSpeed=undefined;this.acceleration=0;
   }
@@ -528,9 +531,10 @@ export class RoutePilot {
             throw Error('Measured simulator touchdown outside contact conditions.');
           }
         }
-        if(!this.touchdown){this.noseContactLatched=false;this.bothMainContactSeen=false;this.previousBilateralMain=false;this.contactPitch=clamp(p.pitch!,0,8);this.contactElapsed=0;this.contactCommand=this.inputs.pitch;
+        if(!this.touchdown){this.noseContactLatched=false;this.noseStableSeconds=this.noseRecoverySeconds=0;this.noseRecovery=false;this.bothMainContactSeen=false;this.previousBilateralMain=false;this.contactPitch=clamp(p.pitch!,0,8);this.contactElapsed=0;this.contactCommand=this.inputs.pitch;
           // Preserve the last shaped pitch target across the authority handoff;
           // the existing bounded target and actuator slew handle the transition.
+          this.pitchDemand={value:this.contactPitch,rate:0};
           observeLandingDecision('touchdown',[]);
         }
         this.touchdown=true;
@@ -706,10 +710,21 @@ export class RoutePilot {
       const wheels=gearContact(t);
       if(nativeContact){
         const both=!!wheels?.left&&!!wheels?.right;
-        if(this.noseContactLatched&&(!wheels?.nose||!both)){
-          observeLandingDecision('rejected-contact',['Previously verified nose or bilateral main support lost']);
+        // Nose-wheel unloading alone is not loss of runway support.
+        // Retain independently verified bilateral mains, runway and ownership guards.
+        if(this.noseContactLatched&&!both){
+          observeLandingDecision('rejected-contact',['Previously verified bilateral main support lost']);
           throw Error('Measured simulator settled wheel support lost.');
         }
+        if(this.noseContactLatched&&!wheels?.nose){
+          this.noseStableSeconds=0;this.noseRecovery=true;this.noseRecoverySeconds+=dt;
+          observeLandingDecision('continue',['Nose-wheel unloading with verified bilateral main support']);
+        }else if(wheels?.nose&&both&&dt>0){
+          this.noseStableSeconds+=dt;
+          if(this.noseStableSeconds>=.4){this.noseRecovery=false;this.noseRecoverySeconds=0;}
+        }else this.noseStableSeconds=0;
+        if(this.noseRecovery&&this.noseRecoverySeconds>=1)
+          observeLandingDecision('continue',['Sustained nose-wheel unloading; controlled runway deceleration']);
         if(wheels?.nose&&(!this.bothMainContactSeen||!this.previousBilateralMain||!both)){
           observeLandingDecision('rejected-contact',['Nose contact without preceding verified bilateral main support']);
           throw Error('Measured simulator nose contact outside contact conditions.');
@@ -893,6 +908,12 @@ export class RoutePilot {
       pitch=flareFeedback?.pitch??(this.adaptiveLanding?adaptiveFlarePitch(sink,p.climbMps,gs,aoa):flarePitch);
     }
     if(this.touchdown)pitch=!p.ground?this.contactPitch:this.adaptiveLanding?derotationTarget(this.contactPitch,this.contactElapsed,this.noseContactLatched):this.noseContactLatched?0:this.contactPitch*(1-flareBlend(Math.max(0,4-this.contactElapsed),4));
+    // Do not retain the airborne pitch target after observed nose contact.
+    if(this.touchdown&&p.ground&&nativeContact&&this.noseContactLatched){
+      const cap=Math.max(0,p.pitch!)+.35;
+      if(this.pitchDemand.value>cap){this.pitchDemand.value=cap;this.pitchDemand.rate=Math.min(0,this.pitchDemand.rate);}
+      if(this.noseRecovery)pitch=0;
+    }
     if(degraded&&!departureRoll&&!this.touchdown&&!this.flare)pitch=Math.min(pitch,glide?pitchBase:clamp(7+(ias-targetKt)*.18,-4,11));
     if(departureRoll && ias<rotation)this.pitchDemand={value:0,rate:0};
     else if(flareFeedback){
@@ -976,7 +997,7 @@ export class RoutePilot {
       departureRoll && ias < rotation
         ? 0
         : this.adaptiveLanding && (this.flare||this.touchdown)
-          ? clamp(faultControl.pitchGain*(this.touchdown?contactPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.contactCommand,this.contactElapsed,this.noseContactLatched):flareFeedback?.command??landingPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.pitchBias,this.flare,false)),-.75,.8)
+          ? clamp(faultControl.pitchGain*(this.touchdown?contactPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.contactCommand,this.contactElapsed,this.noseContactLatched,this.noseRecovery):flareFeedback?.command??landingPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.pitchBias,this.flare,false)),-.75,.8)
           : clamp(
             faultControl.pitchGain*(.065*gains.p*trial.pitchP*pitchError-.08*gains.d*trial.pitchD*t.pitchRateDegreesPerSecond!)+(this.touchdown?0:this.pitchBias),
             -0.75,
@@ -1006,7 +1027,7 @@ export class RoutePilot {
     if(this.touchdown&&(nativeContact||t.routeActive===1)){
       const wheels=gearContact(t),mask=t.routeControlMatched??0;
       const forward=t.throttleRatio;
-      rolloutControl=coordinatedRollout(this.coordinatedState,{ground:p.ground===true,main:!!wheels?.left&&!!wheels?.right,nose:!!wheels?.nose,speed:gs,remaining:arrival.length-arr.along,dt,
+      rolloutControl=coordinatedRollout(this.coordinatedState,{ground:p.ground===true,main:!!wheels?.left&&!!wheels?.right,nose:!!wheels?.nose,noseStable:!!wheels?.nose&&this.noseStableSeconds>=.4&&!this.noseRecovery,pitchRate:t.pitchRateDegreesPerSecond!,speed:gs,remaining:arrival.length-arr.along,dt,
         forward:forward!=null&&Number.isFinite(forward)?forward:null,reverseDemand:t.routeReverseDemand,reverseReady:t.routeReverseReady===1,reverseStowed:t.routeReverseStowed===1&&t.routeReverseLeft!=null&&t.routeReverseRight!=null&&t.routeReverseLeft<=.02&&t.routeReverseRight<=.02,
         reverseState:t.routeReverseState??undefined,reverseLeft:t.routeReverseLeft,reverseRight:t.routeReverseRight,reverseHandle:t.routeReverseHandle,strictReverse:t.routeActive===1||t.routeReverseHandle!==undefined,brakesVerified:(mask&48)===48&&t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio>=.95&&t.rightBrakeRatio>=.95,
         spoilerVerified:(mask&256)!==0&&t.speedbrakeRatio!=null&&t.speedbrakeRatio>=.95,normal:!degraded});
