@@ -549,9 +549,17 @@ export interface PerformanceObservation {
 export interface PerformanceTrace {
  version:1; samples:PerformanceObservation[]; rejected:number; gaps:number; truncated:boolean;
 }
+export type FuelPhase='taxi'|'climb'|'cruise'|'descent'|'approach';
+export interface FuelMissionEvidence {
+ initial:FuelPlan; final:FuelPlan; initialTankKg:number|null; finalTankKg:number|null;
+ flowBurnKg:number; tankBurnKg:number|null; phaseBurnKg:Record<FuelPhase,number>;
+ phaseSeconds:Record<FuelPhase,number>; samples:number; gaps:number; invalid:number; refuel:boolean;
+ verdict:LandingQualification;
+}
 export interface FuelPlan {
  scope:string; status:'unverified'|'adequate'|'below-plan';
  taxiKg:number; tripKg:number; contingencyKg:number; alternateKg:number|null; reserveKg:number; requiredKg:number|null;
+ phaseKg?:Record<FuelPhase,number>; modelCoverage?:FuelPhase[];
  availableKg:number|null; estimatedArrivalKg:number|null; model:'experimental-default'|'observed-phase';
 }
 export interface RunwayMeasurement {
@@ -606,6 +614,7 @@ export interface SensorIntegrityEvidence {
  samples:number; airborneSamples:number; armedSamples:number; events:{clock:number;ias:AirDataState['state'];isolated:string[];confirmed:string[];commonMode:boolean;altitude:InstrumentConsensus['state'];altitudeConfirmed:string[];altitudeIsolated:string[];attitude:'consistent'|'ambiguous'|'unavailable'}[];
 }
 export interface FlightQuality {
+ fuelMission?:FuelMissionEvidence;
  sensorIntegrity?:SensorIntegrityEvidence;
  ftcRevision?:'observed-ftc-1';
  faultControl?:FaultControlEvidence;

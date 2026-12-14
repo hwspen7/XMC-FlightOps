@@ -4,6 +4,7 @@ import { HandlingAudit } from './handling-audit';
 import { WeatherAudit } from './weather-audit';
 import { SubsystemAudit } from './subsystem-audit';
 import { PerformanceRecorder } from './performance-model';
+import { FuelMissionAudit } from './fuel-mission';
 import { RunwayAudit } from './runway-audit';
 import { CoupledIdentifier } from './coupled-identification';
 import { qualifyLanding } from './landing-qualification';
@@ -27,6 +28,7 @@ export class FlightAudit {
   private readonly weatherAudit=new WeatherAudit();
   private readonly subsystemAudit=new SubsystemAudit();
   private readonly performance=new PerformanceRecorder();
+  private readonly fuelMission=new FuelMissionAudit();
   private readonly runwayAudit=new RunwayAudit();
   private readonly coupledIdentifier=new CoupledIdentifier();
   private qualityPrev: { clock:number; stage:string; rates:number[]; g:number|null; axes:number[]; air:boolean; sink:number|null } | undefined;
@@ -88,6 +90,7 @@ export class FlightAudit {
     this.performance.observe(t,p);
     this.runwayAudit.observe(t,p,this.pilot.flight.plan.departure,this.pilot.flight.plan.arrival);
     if(p.fuelPlan){
+      this.fuelMission.observe(t,p,p.fuelPlan);
       const m=quality.fuelPlan??={initial:p.fuelPlan,latest:p.fuelPlan,observedBurnKg:null};
       m.latest=p.fuelPlan;m.observedBurnKg=p.fuelUsed??null;
     }
@@ -294,6 +297,7 @@ export class FlightAudit {
       quality.responseIdentification.coupled=this.coupledIdentifier.report();
       quality.responseIdentification.gainScreening=screenResponse(quality.responseIdentification);
       quality.performanceTrace=this.performance.report;
+      quality.fuelMission=this.fuelMission.finish(r.completed);
       quality.runwayPerformance=this.runwayAudit.report;
       quality.weatherQuality=this.weatherAudit.finish(r.completed);
       quality.handling=this.handling.finish(r.completed);

@@ -10,6 +10,7 @@ import type {
 } from '@xplane/shared';
 import { FlightRoute, RoutePilot, measured, delta, offset, station, initialInputs } from './route';
 import { FuelPlanner } from './performance-model';
+import { remainingFuelDistances } from './fuel-mission';
 import { SurfaceDriver } from './surface';
 import { shortest } from './trajectory';
 
@@ -357,7 +358,7 @@ export class RouteExecution {
       this.fuel??=t.fuelWeightKg;
       if(t.fuelWeightKg<=this.fuel)this.progress!.fuelUsed=this.fuel-t.fuelWeightKg;
     }
-    this.progress!.fuelPlan=this.fuelPlanner.update(t,this.progress!,dt,this.flight.path.total);
+    this.progress!.fuelPlan=this.fuelPlanner.update(t,this.progress!,dt,this.flight.path.total,remainingFuelDistances(this.flight.path,this.progress!.remainingM));
     return target;
   }
 }

@@ -37,6 +37,7 @@ type Rates=Record<Phase,number>;
 const initialRates:Rates={taxi:.25,climb:1.6,cruise:.8,descent:.45,approach:.7};
 export interface FuelRequest {
  distanceM:number;availableKg:number|null;departureTaxiMin:number;arrivalTaxiMin:number;alternateDistanceM:number|null;
+ phaseDistances?:Record<Exclude<Phase,'taxi'>,number>; observedPhases?:Phase[];
  massKg:number;headwindKt:number;rates?:Rates;
 }
 // Experimental simulator budget; default rates are explicitly assumptions.
@@ -48,26 +49,29 @@ export function planFuel(q:FuelRequest):FuelPlan{
  const groundSpeed=Math.max(75,145-q.headwindKt/1.94384449);
  const climb=Math.min(q.distanceM*.32,65000),approach=Math.min(q.distanceM*.18,25000),descent=Math.min(q.distanceM*.22,50000),cruise=Math.max(0,q.distanceM-climb-approach-descent);
  const scale=Math.sqrt(q.massKg/65000);
- const trip=scale*(climb/Math.min(groundSpeed,110)*rates.climb+cruise/groundSpeed*rates.cruise+descent/Math.min(groundSpeed,125)*rates.descent+approach/Math.min(groundSpeed,80)*rates.approach);
+ const distances=q.phaseDistances??{climb,cruise,descent,approach};
+ if(Object.values(distances).some(v=>!valid(v,0,1e7))||Math.abs(Object.values(distances).reduce((a,b)=>a+b,0)-q.distanceM)>Math.max(1,q.distanceM*.001))throw Error('Incomplete fuel route phase distances');
+ const phaseKg={taxi:(q.departureTaxiMin+q.arrivalTaxiMin)*60*rates.taxi,climb:scale*distances.climb/Math.min(groundSpeed,110)*rates.climb,cruise:scale*distances.cruise/groundSpeed*rates.cruise,descent:scale*distances.descent/Math.min(groundSpeed,125)*rates.descent,approach:scale*distances.approach/Math.min(groundSpeed,80)*rates.approach};
+ const trip=phaseKg.climb+phaseKg.cruise+phaseKg.descent+phaseKg.approach;
  const taxi=(q.departureTaxiMin+q.arrivalTaxiMin)*60*rates.taxi,contingency=trip*.05,reserve=30*60*rates.cruise*scale,alternate=q.alternateDistanceM===null?null:scale*(q.alternateDistanceM/groundSpeed*rates.cruise+300*rates.approach);
  const available=value(q.availableKg,0,30000),required=alternate===null?null:taxi+trip+contingency+reserve+alternate;
- return {scope:'Simulator planning estimate; not aircraft dispatch or certified data',status:available===null||required===null?'unverified':available>=required?'adequate':'below-plan',taxiKg:taxi,tripKg:trip,contingencyKg:contingency,alternateKg:alternate,reserveKg:reserve,requiredKg:required,availableKg:available,estimatedArrivalKg:available===null?null:available-trip-taxi,model:q.rates?'observed-phase':'experimental-default'};
+ return {phaseKg,modelCoverage:q.observedPhases??[],scope:'Simulator planning estimate; not aircraft dispatch or certified data',status:available===null||required===null?'unverified':available>=required?'adequate':'below-plan',taxiKg:taxi,tripKg:trip,contingencyKg:contingency,alternateKg:alternate,reserveKg:reserve,requiredKg:required,availableKg:available,estimatedArrivalKg:available===null?null:available-trip-taxi,model:q.rates?'observed-phase':'experimental-default'};
 }
 export class FuelPlanner{
  private stats=Object.fromEntries(phases.map(k=>[k,{seconds:0,integral:0}])) as Record<Phase,{seconds:number;integral:number}>;
  private previous?:{phase:Phase;flow:number};
  constructor(private readonly alternateDistanceM:number|null=null,private readonly departureTaxiMin=10,private readonly arrivalTaxiMin=8){}
- update(t:FlightTelemetry,p:RouteProgress,dt:number,totalM:number):FuelPlan{
+ update(t:FlightTelemetry,p:RouteProgress,dt:number,totalM:number,phaseDistances?:FuelRequest['phaseDistances']):FuelPlan{
   const phase=fuelPhase(p.stage),flow=sum(t.fuelFlowLeftKgS,t.fuelFlowRightKgS,5);
   if(valid(dt,.001,.2)&&flow!==null){
    if(this.previous?.phase===phase){const s=this.stats[phase];s.seconds+=dt;s.integral+=(this.previous.flow+flow)*.5*dt;}
    this.previous={phase,flow};
   }else this.previous=undefined;
-  const rates={...initialRates};let measured=false;
-  for(const k of phases){const s=this.stats[k];if(s.seconds>=30&&valid(s.integral/s.seconds,.01,10)){rates[k]=s.integral/s.seconds;measured=true;}}
+  const rates={...initialRates};let measured=false;const observedPhases:Phase[]=[];
+  for(const k of phases){const s=this.stats[k];if(s.seconds>=30&&valid(s.integral/s.seconds,.01,10)){rates[k]=s.integral/s.seconds;measured=true;observedPhases.push(k);}}
   const mass=p.aircraftHealth?.performance.massKg??value(t.grossWeightKg,42000,82000)??65000;
   const remaining=value(p.remainingM,0,1e7)??totalM;
   const wind=valid(t.windSpeedKnots,0,100)&&valid(t.windFromTrueDegrees,0,360)&&valid(p.targetCourseTrue,0,360)?t.windSpeedKnots*Math.cos((t.windFromTrueDegrees-p.targetCourseTrue)*Math.PI/180):0;
-  return planFuel({distanceM:remaining,availableKg:value(t.fuelWeightKg,0,30000),departureTaxiMin:p.actual.ground&&p.distanceM<100?this.departureTaxiMin:0,arrivalTaxiMin:p.stage==='Parked'?0:this.arrivalTaxiMin,alternateDistanceM:this.alternateDistanceM,massKg:mass,headwindKt:wind,...(measured?{rates}:{})});
+  return planFuel({distanceM:remaining,availableKg:value(t.fuelWeightKg,0,30000),departureTaxiMin:p.actual.ground&&p.distanceM<100?this.departureTaxiMin:0,arrivalTaxiMin:p.stage==='Parked'?0:this.arrivalTaxiMin,alternateDistanceM:this.alternateDistanceM,massKg:mass,headwindKt:wind,phaseDistances,observedPhases,...(measured?{rates}:{})});
  }
 }
