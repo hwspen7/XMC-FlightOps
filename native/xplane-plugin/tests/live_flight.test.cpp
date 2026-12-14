@@ -697,7 +697,9 @@ int main(int argc,char** argv){
         assert(values["sim/cockpit2/controls/speedbrake_ratio"]==0);
         wheels[1]=wheels[2]=1;
         wheel_lateral.fill(0); // actual coordinate failure: independently measured attachment geometry remains valid
-        assert(rc.apply(a,now+23100ms)&&handle==-.5);
+        a.pilot.reverse=.015;assert(rc.apply(a,now+23075ms)&&handle==0);
+        assert(rc.telemetry(true).find("|routeReverseState=0|")!=std::string::npos);
+        a.pilot.reverse=.5;assert(rc.apply(a,now+23100ms)&&handle==-.5);
         assert(values["sim/cockpit2/controls/speedbrake_ratio"]==1);
         wheel_lateral={0,-3,3};
         assert(rc.telemetry(true).find("|routeReverseState=1|")!=std::string::npos);

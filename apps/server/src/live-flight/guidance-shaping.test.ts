@@ -302,7 +302,10 @@ describe('LD-R41–45 strict native reverse lifecycle',()=>{
    const live={...base,reverseStowed:false,reverseState:2,reverseDemand:s.reverse,reverseHandle:-s.reverse,forward:s.reverse,reverseLeft:1,reverseRight:1};
    expect(coordinatedRollout(s,live).reversePhase).toBe('deployed');
    expect(coordinatedRollout(s,{...live,...bad}).reverse).toBe(0);
-   for(let i=0;i<2400;i++)expect(coordinatedRollout(s,{...base,speed:40-i*.01}).reverse).toBe(0);
+   // Feed a consistent measured deceleration followed by independently
+   // verified stationary braking; keep the existing weak-brake guard enabled.
+   for(let i=0;i<2400;i++)expect(coordinatedRollout(s,{...base,speed:Math.max(0,70-i*.1),brakesVerified:true}).reverse).toBe(0);
+   expect(coordinatedRollout(s,{...base,speed:70}).reverse).toBe(0);
   }
  });
  it('never credits a single side or renews the deployment timeout',()=>{

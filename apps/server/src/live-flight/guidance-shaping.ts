@@ -248,7 +248,7 @@ export function forwardThrottleObservation(raw:number|null|undefined,state:numbe
  // The generic throttle channel reports its magnitude in these states.
  if(handle!==undefined){
   if(handle===null||!Number.isFinite(handle)||Math.abs(handle)>1.02)return null;
-  if(state===1||state===2)return demand!=null&&Number.isFinite(demand)&&demand>0&&demand<=1&&Math.abs(handle+demand)<=.025&&(Math.abs(raw)<=.025||Math.abs(Math.abs(raw)-demand)<=.025)?0:null;
+  if(state===1||state===2)return demand!=null&&Number.isFinite(demand)&&demand>0&&demand<=1&&handle<0&&Math.abs(handle+demand)<=.025&&(Math.abs(raw)<=.025||Math.abs(Math.abs(raw)-demand)<=.025)?0:null;
   if(handle<-.02)return null;
  }
  if(state===1||state===2)return demand!=null&&Number.isFinite(demand)&&demand>0&&demand<=1&&Math.abs(Math.abs(raw)-demand)<=.025?0:null;
@@ -261,7 +261,7 @@ export function nativeReverseFeedbackValid(t:{state?:number|null;demand?:number|
  if(!ratio(t.demand)||!ratio(t.left)||!ratio(t.right)||t.handle==null||!Number.isFinite(t.handle)||Math.abs(t.handle)>1.02||t.state==null||!Number.isInteger(t.state)||t.state<0||t.state>5)return false;
  const doorsStowed=t.left<=.02&&t.right<=.02;
  if(t.stowed&&(!doorsStowed||t.handle<-.02))return false;
- if(t.state===1||t.state===2)return t.demand>0&&Math.abs(t.handle+t.demand)<=.025&&!t.stowed&&(t.state!==2||t.left>=.9&&t.right>=.9);
+ if(t.state===1||t.state===2)return t.demand>0&&t.handle<0&&Math.abs(t.handle+t.demand)<=.025&&!t.stowed&&(t.state!==2||t.left>=.9&&t.right>=.9);
  return t.state!==5&&t.demand===0&&t.handle>=-.02&&(t.state!==0||doorsStowed&&t.stowed);
 }
 export type RolloutState={speed?:number;decel:number;brake:number;reverse:number;spoiler:number;contact:number;groundSeconds:number;stopSeconds:number;weakSeconds:number;reverseBlocked:boolean;reversePending:number;stationaryUnverified:number;reversePhase:ReversePhase;reverseAcknowledged:boolean;noseSeen:boolean;urgent:boolean};

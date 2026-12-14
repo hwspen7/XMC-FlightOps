@@ -65,7 +65,7 @@ class RouteControls {
     }
     bool reverse_stowed() const {
         float v[2]{};
-        if(!reverse_.ref||!deployment(v))return false;
+        if(!reverse_.ref||!deployment(v)||(reverse_owned_&&!reverse_stowing_&&reverse_demand_>0))return false;
         const float handle=XPLMGetDataf(reverse_.ref);
         return std::isfinite(handle)&&handle>=-.02f&&handle<=1.02f&&v[0]<=.02f&&v[1]<=.02f;
     }
@@ -109,17 +109,20 @@ class RouteControls {
         const bool eligible=sensed&&!reverse_inhibited_&&!reverse_stowing_&&(!reverse_cycle_used_||reverse_owned_)&&ground&&std::isfinite(speed)&&speed>5&&p.gear==1&&main_contact()&&
             !flight_.coupled()&&ownsAll()&&!f.initialize&&!f.ops.engage&&!f.ops.park&&!f.ops.tow&&!f.ops.moment&&p.throttle==0;
         reverse_demand_=0;
-        if(p.reverse>0&&eligible){
+        // A sub-resolution request at the start of the slew is not an
+        // independently observable deployment. Wait for a measurable request.
+        if(p.reverse>0&&p.reverse<=.025&&!reverse_owned_&&!reverse_cycle_used_&&eligible){reverse_state_=0;return false;}
+        if(p.reverse>.025&&eligible){
             const float forward=XPLMGetDataf(inputs_[3].ref);
             if(reverse_owned_||(std::isfinite(forward)&&forward<=.025f)){
                 if(!reverse_owned_){reverse_started_=now;reverse_cycle_used_=true;}
                 reverse_owned_=true;reverse_demand_=p.reverse;
                 XPLMSetDataf(reverse_.ref,-float(p.reverse));
                 const float handle=XPLMGetDataf(reverse_.ref);
-                if(std::isfinite(handle)&&std::abs(handle+p.reverse)<=.025){reverse_deployed_=reverse_deployed_||bilateral;reverse_state_=bilateral?2:1;return true;}
+                if(std::isfinite(handle)&&handle<0&&std::abs(handle+p.reverse)<=.025){reverse_deployed_=reverse_deployed_||bilateral;reverse_state_=bilateral?2:1;return true;}
                 reverse_inhibited_=true;reverse_state_=5;
             }else reverse_state_=3;
-        }else if(p.reverse>0&&!reverse_inhibited_)reverse_state_=3;
+        }else if(p.reverse>0&&!reverse_inhibited_&&!reverse_owned_)reverse_state_=3;
         if(reverse_owned_){
             reverse_stowing_=true;
             XPLMSetDataf(reverse_.ref,0);
