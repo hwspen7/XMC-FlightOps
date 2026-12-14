@@ -19,10 +19,10 @@ All 19 gates below are P0. Code acceptance is separate from actual simulator qua
 | PERF-01 | Mass data continuity | P0 | IMPLEMENTED AND TEST PASSED | Measured mass continuity, validity and simulator cross-check | UNVERIFIED |
 | PERF-02 | Center-of-gravity performance model | P0 | IMPLEMENTED AND TEST PASSED | Simulator-calibrated CG observations and independent validation | UNVERIFIED |
 | PERF-03 | Thrust performance model | P0 | IMPLEMENTED AND TEST PASSED | Measured thrust response across tested simulator conditions and validation | UNVERIFIED |
-| PERF-04 | Complete fuel planning | P0 | IN PROGRESS — fuel budget, alternate routing and phase models tested; independent whole-mission prediction validation pending | Measured fuel use and independent route fuel prediction validation | UNVERIFIED |
+| PERF-04 | Complete fuel planning | P0 | IMPLEMENTED AND TEST PASSED | Measured fuel use and independent route fuel prediction validation | UNVERIFIED |
 | PERF-05 | Takeoff and runway performance | P0 | IMPLEMENTED AND TEST PASSED | Simulator-calibrated takeoff/landing and runway-condition evidence | UNVERIFIED |
-| MIS-01 | Archive-free independent route | P0 | IN PROGRESS — archive-free mission, alternate and route profile tested; end-to-end mission acceptance pending | Archive-free route generation and completed simulator mission | UNVERIFIED |
-| MIS-02 | Complete airway and terrain planning | P0 | IN PROGRESS — local airway graph and enroute MORA tested; terminal clearance and complete terrain planning pending | Validated navigation data, route and scenery coverage with independent simulator execution | UNVERIFIED |
+| MIS-01 | Archive-free independent route | P0 | IMPLEMENTED AND TEST PASSED | Archive-free route generation and completed simulator mission | UNVERIFIED |
+| MIS-02 | Complete airway and terrain planning | P0 | IMPLEMENTED AND TEST PASSED | Validated navigation data, route and scenery coverage with independent simulator execution | UNVERIFIED |
 | QA-01 | Mandatory landing-quality qualification | P0 | IMPLEMENTED AND TEST PASSED | Negative-test evidence, independent report review and simulator landing matrix | UNVERIFIED |
 | QA-02 | Integrated actual simulator qualification | P0 | OPEN — integrated qualification workflow | All 19 gates on same source/runtime build, CI and actual simulator reports | UNVERIFIED |
 
@@ -89,4 +89,16 @@ Verified source: [aa4a435](https://github.com/hwspen7/XMC-FlightOps/commit/aa4a4
 | FTC-02 | Local passive surface and angular response identification, independent baseline windows, held-out fits and explicit unknown/reduced/lost states; no extrapolated authority. | IMPLEMENTED AND TEST PASSED |
 | FTC-03 | Bounded measured-response gain changes, degraded guidance envelope, AP release, integrator inhibition, terminal stop and independent incident outcome review for representative supported cases. Not arbitrary effector substitution or all failure selectors. | IMPLEMENTED AND TEST PASSED |
 
-Code gates accepted: 15/19. Actual simulator gates accepted: 0/19. Actual simulator verdicts remain UNVERIFIED. PERF-04, MIS-01/02 and QA-02 remain open.
+### Independent mission, fuel and terrain software qualification
+
+Verified source: [a2a7f54](https://github.com/hwspen7/XMC-FlightOps/commit/a2a7f54ec409fe280e07e2dfe2a13dee117e9e43). [Quality Checks 49185416887](https://github.com/hwspen7/XMC-FlightOps/actions/runs/49185416887) completed successfully: web 145/145, server 301/301, physics feedback 36/36 (482/482 total excluding native tests); Linux, Windows and macOS native jobs passed. [Windows runtime publication](https://github.com/hwspen7/XMC-FlightOps/actions/runs/49185416909) was still in progress when this source-test result was recorded.
+
+| Gate | Accepted software scope and evidence | Code acceptance |
+| --- | --- | --- |
+| PERF-04 | Full phase-distance fuel budget, taxi/trip/contingency/alternate/reserve accounting, measured mass/wind provenance, actual planned alternate phase profile, in-flight observed phase flow, tank/flow reconciliation and independent whole-mission training/holdout validation. Fuel mission suite 6/6. Actual calibrated rates require independent simulator reports and are not automatically deployed. | IMPLEMENTED AND TEST PASSED |
+| MIS-01 | Local installed scenery runway resolution, archive-free deterministic route generation, primary/alternate plan identity, closed-loop generated-route test, continuous measured execution/stage/corridor audit and independent same-build review. Mission execution suite 5/5; route integration 65/65. | IMPLEMENTED AND TEST PASSED |
+| MIS-02 | Within the supported simulator synthetic-terminal route scope: directed same-cycle local airway chain, altitude/MORA constraints, bounded full primary/alternate HGT corridor screening including terminal connections, missing/void data rejection, exact terrain segment coverage, actual native-probe and flown-corridor audit, and independent geometry/airway matrix. Terrain corridor 8/8; nav-data 4/4. Arbitrary published SID/STAR/APPCH execution and obstacle clearance are not implemented or claimed. Local DEM files must be supplied separately; preview geometry is not accepted as terrain-screened. | IMPLEMENTED AND TEST PASSED |
+
+See [independent-mission-qualification.md](independent-mission-qualification.md) for setup and evidence commands. These are source-level simulator software tests, not actual simulator outcomes or flight dispatch certification. No historical flight replay or synthetic report can qualify an actual simulator gate.
+
+Code gates accepted: 18/19 within the documented supported simulator software scope. Actual simulator gates accepted: 0/19. All actual simulator verdicts remain UNVERIFIED. QA-02 remains open; integrated same-build qualification and actual simulator evidence are still required.
