@@ -472,9 +472,9 @@ export class RoutePilot {
     // Native measured landing: never promote an absent or contradictory wheel
     // observation into ground authority. Legacy SDK-free plants retain their
     // explicitly unverified global-ground fallback.
-    const nativeContact=this.adaptiveLanding||this.landingWheelLayout!==undefined||t.routeReverseReady!=null;
+    const nativeContact=this.adaptiveLanding||this.landingWheelLayout!==undefined||t.routeActive===1||t.routeReverseReady!=null;
     const landingContact=this.airborne&&nativeContact&&(this.final||this.touchdown)?landingContactObservation(t):undefined;
-    if(landingContact&&(landingContact.status==='contradictory'||((p.ground||this.touchdown)&&landingContact.status==='unavailable'))){
+    if(landingContact&&(landingContact.status==='contradictory'||((p.ground||this.touchdown||this.flare)&&landingContact.status==='unavailable'))){
       observeLandingDecision('rejected-contact',['Independent simulator wheel contact unavailable or contradictory']);
       throw Error('Measured simulator touchdown outside contact conditions.');
     }
@@ -529,9 +529,10 @@ export class RoutePilot {
       }
     }
     if (this.touchdown && !p.ground) {
+      if(nativeContact&&this.noseContactLatched){observeLandingDecision('rejected-contact',['Airborne after verified nose contact']);throw Error('Measured simulator settled wheel support lost.');}
       this.bounceTime += dt;
 
-    } else if(!this.adaptiveLanding||!this.touchdown) this.bounceTime = 0;
+    } else if(!nativeContact||!this.touchdown) this.bounceTime = 0;
     if(this.recoveryGroundSeen&&!p.ground){observeLandingDecision('recovery-airborne',[this.reason]);this.recoveryGroundSeen=false;this.recoveryContactStart=undefined;}
     const departureRoll = !this.airborne;
     if (
@@ -682,6 +683,10 @@ export class RoutePilot {
     const adaptive=enhanced?adaptiveFlareEntry(p.climbMps,gs,agl):null;
     const flareEntry=adaptive?.height??flareEntryHeight(p.climbMps,agl);
     if(this.final && !this.touchdown && !this.flare && flareEntry!==null && agl<flareEntry && dist<(adaptive?.lookAhead??350)){
+      // A native independent attempt must not silently select the SDK-free
+      // fallback when the measured flare observations are missing.
+      if(t.routeActive===1&&this.independentProfile&&!degraded&&!nativeActive&&!enhanced)throw Error('Measured simulator flare entry feedback unavailable.');
+      if(nativeContact&&landingContact?.status!=='verified')throw Error('Independent simulator flare entry wheel evidence unavailable.');
       this.adaptiveLanding=enhanced;
       this.flare=true;this.flareResponse=newFlareResponse();this.flareHeight=Math.max(agl,1);this.flareThrust=this.inputs.throttle;this.flareElapsed=0;
       this.flareEntrySink=clamp(this.adaptiveLanding?p.climbMps:this.verticalDemand.value,-7,-1.2);
@@ -690,8 +695,12 @@ export class RoutePilot {
     if(this.flare && !this.touchdown){this.flareElapsed+=dt;if(!this.latestLandingDecision)observeLandingDecision('continue',[]);}
     if(this.touchdown && p.ground){
       const wheels=gearContact(t);
-      if(this.adaptiveLanding){
+      if(nativeContact){
         const both=!!wheels?.left&&!!wheels?.right;
+        if(this.noseContactLatched&&(!wheels?.nose||!both)){
+          observeLandingDecision('rejected-contact',['Previously verified nose or bilateral main support lost']);
+          throw Error('Measured simulator settled wheel support lost.');
+        }
         if(wheels?.nose&&(!this.bothMainContactSeen||!both)){
           observeLandingDecision('rejected-contact',['Nose contact without preceding verified bilateral main support']);
           throw Error('Measured simulator nose contact outside contact conditions.');
@@ -1033,6 +1042,7 @@ export class RoutePilot {
       lateralM: lateral,
       verticalM: vertical,
       targetKt,
+      flareReferenceKt:this.flare&&!this.touchdown?this.flareReference:undefined,
       rolloutControl,
       speedCeilingKt:envelope.ceiling,
       energyPriority:departureRoll||this.touchdown?'normal':energy.low>0?'low':envelope.high>0?'high':'normal',

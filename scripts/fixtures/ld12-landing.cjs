@@ -60,4 +60,10 @@ function ld45DeepFixture(session=1){
  for(const s of evidence.samples){s.engineThrustN=s.reverseDemand>0?[-10000,-9800]:[1000,1000];s.reverseSource={sourceUs:Math.round(s.clock*1000000),issuedMs:Math.round(s.clock*1000),attempt:0,ackRequest:s.reverseDemand,ackAttempt:0};}
  return evidence;
 }
-module.exports={ld12Fixture,ld29Fixture,ld35Fixture,ld40Fixture,ld45Fixture,ld45DeepFixture};
+// Synthetic current deep landing fixture, not a physical simulator session.
+function ld40DeepFixture(session=1){
+ const evidence=ld45DeepFixture(session);
+ for(const s of evidence.samples)if(s.stage==='Flare')s.flareContext.referenceKt=145;
+ return evidence;
+}
+module.exports={ld12Fixture,ld29Fixture,ld35Fixture,ld40Fixture,ld45Fixture,ld45DeepFixture,ld40DeepFixture};

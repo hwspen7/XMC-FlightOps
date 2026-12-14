@@ -229,3 +229,16 @@ it('LD-R43/44/45 independently reviews paired raw thrust, source clocks and ackn
  a[i].reverseSource!.sourceUs=(a[i-1].reverseSource!.sourceUs??0)+100000;
  a[i+2].reverseRequest=.4;a[i+3].reverseRequest=.6;expect(qualifyRollout(r).failures).toContain('Server reverse magnitude renewed after reduction');
 });
+
+
+it('LD-R30/39 deep reviewer requires a stable measured reference and contact-window coverage',()=>{
+ const {ld40DeepFixture}=require('../../../../scripts/fixtures/ld12-landing.cjs') as {ld40DeepFixture:()=>LandingRolloutEvidence};
+ const r=fixture();r.flightQuality!.landingControlRevision='flare-response-10';r.flightQuality!.landingRolloutEvidence=ld40DeepFixture();
+ expect(qualifyRollout(r).status).toBe('pass');
+ const a=r.flightQuality!.landingRolloutEvidence!.samples,i=a.findIndex(s=>s.stage==='Flare');
+ a[i+1].flareContext!.referenceKt=160;expect(qualifyRollout(r).failures).toContain('Measured flare reference changed within attempt');
+ a[i+1].flareContext!.referenceKt=null;expect(qualifyRollout(r).missing).toContain('Measured flare attempt reference unavailable');
+ a[i+1].flareContext!.referenceKt=145;
+ const j=a.findIndex(s=>s.stage==='Rollout'&&s.wheels?.nose);a.splice(j+2,1);
+ expect(qualifyRollout(r).missing).toContain('Incomplete wheel impact sampling window: nose');
+});

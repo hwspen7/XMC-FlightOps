@@ -664,7 +664,7 @@ export interface LandingRolloutSample {
  pitchRequest:number|null;pitchReadback:number|null;throttleRequest:number|null;throttleReadback:number|null;
  // Optional for historical reports. Raw measured configuration, never inferred.
  wheelForceN?:(number|null)[];
- flareContext?:{aglFt:number|null;iasKt:number|null;massKg:number|null;cgMac:number|null;flapRatio:number|null;density:number|null;aoaDeg:number|null;targetIasKt:number|null};
+ flareContext?:{aglFt:number|null;iasKt:number|null;massKg:number|null;cgMac:number|null;flapRatio:number|null;density:number|null;aoaDeg:number|null;targetIasKt:number|null;referenceKt?:number|null};
  forwardThrottleReadback?:number|null;reversePhase?:'waiting'|'deploying'|'deployed'|'stowing'|'stowed'|'blocked';
  brakeRequest:number|null;brakeLeft:number|null;brakeRight:number|null;spoilerRequest:number|null;spoilerReadback:number|null;
  expected:number|null;matched:number|null;mismatch:number|null;
@@ -715,7 +715,7 @@ export interface FlightQuality {
   handling?:HandlingEvidence;
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
-  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9';
+  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9'|'flare-response-10';
   groundMotionEvidence?:GroundMotionEvidence;
   groundMotionQualification?:LandingQualification;
   groundMotionMetrics?:Record<string,{samples:number;seconds:number;maxPitchRate:number;maxRollRate:number;maxYawRate:number;maxNormalJerk:number;maxSpeedAcceleration:number;maxFilteredLongitudinalJerk:number;maxYawCommandSlew:number;maxBrakeCommandSlew:number;maxThrottleCommandSlew:number;maxCrossTrackM:number}>;
@@ -942,6 +942,7 @@ export interface RouteProgress {
   attempts?:number;
   recovery?:string;
   landingDecision?:LandingTransitionDecision;
+  flareReferenceKt?:number;
   maxThrust?:number;
   response?:number;
   gate?:string;

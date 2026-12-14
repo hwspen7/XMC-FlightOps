@@ -385,7 +385,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-9');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-10');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -1090,7 +1090,7 @@ describe('LD-06–11 coordinated simulator rollout',()=>{
 
 it('LD-06–11 drives the actual RoutePilot and encoder from independent wheel and brake observations',()=>{
  const pilot=new RoutePilot(path,plan,false,true);
- Object.assign(pilot,{rolling:true,airborne:true,final:true,flare:true,touchdown:true});
+ Object.assign(pilot,{rolling:true,airborne:true,final:true,flare:true,touchdown:true,bothMainContactSeen:true,noseContactLatched:true});
  const t={...telemetry(),longitudeDegrees:(60000+220)/111195,groundSpeedKnots:130,indicatedAirspeedKnots:130,onGround:1,
   flapDeployRatio:.875,throttleRatio:0,routeReverseReady:1,routeReverseState:0,routeReverseStowed:1,
   routeReverseLeft:0,routeReverseRight:0,routeControlMatched:32767,leftBrakeRatio:1,rightBrakeRatio:1,speedbrakeRatio:1};
@@ -1142,7 +1142,8 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   expect(pilot.progress?.targetVerticalFpm).toBeCloseTo(internal.verticalDemand.value*60/.3048);
   const refState=pilot as unknown as {flareReference?:number};
   expect(refState.flareReference).toBeGreaterThan(0);const captured=refState.flareReference;
-  pilot.update({...t,grossWeightKg:77000},.05);expect(refState.flareReference).toBe(captured);
+  expect(pilot.progress?.flareReferenceKt).toBe(captured);
+  pilot.update({...t,grossWeightKg:77000},.05);expect(refState.flareReference).toBe(captured);expect(pilot.progress?.flareReferenceKt).toBe(captured);
   Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});
   expect(()=>pilot.update(t,.05)).not.toThrow();expect(pilot.progress?.stage).toBe('Rollout');expect(pilot.finished).toBe(false);
  });
@@ -1163,6 +1164,21 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   Object.assign(t,{wheelX1:2.84988,wheelX2:-2.84988,wheelAttachX1:2.84988,wheelAttachX2:-2.84988});
   expect(()=>pilot.update(t,.05)).toThrow('Measured simulator wheel identity changed.');
   expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');expect(pilot.finished).toBe(false);
+ });
+ it('LD-R36 rejects missing wheel observations during a measured flare before touchdown',()=>{
+  const {pilot,t}=nearContact();pilot.update(t,.05);Object.assign(t,{wheelGround2:null});
+  expect(()=>pilot.update(t,.05)).toThrow('Measured simulator touchdown outside contact conditions');
+  expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');expect(pilot.finished).toBe(false);
+ });
+ it('LD-R38 rejects loss of settled nose support and cannot silently continue rollout',()=>{
+  for(const airborne of [false,true]){
+   const {pilot,t}=nearContact();pilot.update(t,.05);
+   Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});pilot.update(t,.05);
+   Object.assign(t,{wheelGround0:1});pilot.update(t,.05);
+   Object.assign(t,{wheelGround0:0});if(airborne)Object.assign(t,{onGround:0,wheelGround1:0,wheelGround2:0});
+   expect(()=>pilot.update(t,.05)).toThrow('Measured simulator settled wheel support lost.');
+   expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');expect(pilot.finished).toBe(false);
+  }
  });
  it('LD-R36/38 holds the derotation clock on a single main and rejects premature nose contact',()=>{
   const {pilot,t}=nearContact();pilot.update(t,.05);

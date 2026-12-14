@@ -342,3 +342,12 @@ it('LD-R45-A shapes one magnitude ramp under nonuniform frame periods and fluctu
  }
  expect(reduced).toBe(true);expect(s.reverse).toBe(0);
 });
+
+
+it('LD-R30/35 zero-time initialization cannot consume a different entry reference or derivative baseline',()=>{
+ const base={dt:.05,height:20,start:25,sink:-3,target:-2,pitch:3,rate:.2,g:1.05,ias:151,reference:150,power:.25,command:.3};
+ const a=newFlareResponse(),b=newFlareResponse();const before={...a};
+ for(let i=0;i<1000;i++)measuredFlare(a,{...base,dt:0,sink:-6,pitch:6,power:.5,command:.7});
+ expect(a).toEqual(before);expect(measuredFlare(a,base)).toEqual(measuredFlare(b,base));expect(a).toEqual(b);
+ for(const elapsed of [-1,NaN])expect(()=>contactPitchCommand(3,3,0,.2,elapsed,false)).toThrow();
+});

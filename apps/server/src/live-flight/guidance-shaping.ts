@@ -348,9 +348,9 @@ export const newFlareResponse=():FlareResponse=>({entryPitch:0,entryPower:0,entr
 export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:number;sink:number;target:number;pitch:number;rate:number;g:number;ias:number;reference:number;power:number;command:number}){
  if(!Object.values(t).every(Number.isFinite)||t.dt<0||t.dt>.2||t.start<=0||t.height<0||t.ias<0||t.reference<=0||t.power<0||t.power>1||Math.abs(t.command)>1)throw Error('Invalid measured simulator flare feedback');
  const c=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
+ // Duplicate/zero-duration observations must not initialize or replace the derivative baseline.
+ if(t.dt===0)return {pitch:s.initialized?s.pitch:t.pitch,command:s.initialized?s.command:t.command,power:c(s.initialized?s.power:t.power,0,.55),accel:s.accel,sinkBias:s.sinkBias};
  if(!s.initialized){Object.assign(s,{entryPitch:t.pitch,entryPower:t.power,entryCommand:t.command,pitch:t.pitch,power:t.power,command:t.command,lastSink:t.sink,accel:0,sinkBias:0,filteredError:t.target-t.sink,initialized:true});}
- // Duplicate/zero-duration observations must not replace the derivative baseline.
- if(t.dt===0)return {pitch:s.pitch,command:s.command,power:c(s.power,0,.55),accel:s.accel,sinkBias:s.sinkBias};
  const dt=t.dt, blend=c(1-t.height/t.start,0,1),err=t.target-t.sink;
  if(dt>0)s.accel+=dt/(.45+dt)*(c((t.sink-s.lastSink)/dt,-5,5)-s.accel);
  s.lastSink=t.sink;
@@ -385,7 +385,7 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
  return {pitch:s.pitch,command:s.command,power:c(s.power,0,.55),accel:s.accel,sinkBias:s.sinkBias};
 }
 export function contactPitchCommand(target:number,actual:number,rate:number,entry:number,elapsed:number,nose:boolean){
- if(![target,actual,rate,entry,elapsed].every(Number.isFinite))throw Error('Invalid simulator contact feedback');
+ if(![target,actual,rate,entry,elapsed].every(Number.isFinite)||elapsed<0||Math.abs(entry)>1)throw Error('Invalid simulator contact feedback');
  const hold=nose?0:Math.max(0,Math.min(.8,entry))*Math.max(0,1-elapsed/4);
  return Math.max(-.3,Math.min(.8,hold+.13*(target-actual)-(nose?.19:.22)*rate));
 }
