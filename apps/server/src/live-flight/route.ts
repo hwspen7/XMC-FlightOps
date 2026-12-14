@@ -6,7 +6,7 @@ import { AuthorityIdentifier } from './control-authority';
 import { FaultController } from './fault-control';
 import { GainTrial } from './gain-trial';
 import { gearContact, landingContactObservation } from './gear-evidence';
-import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage, coordinatedRollout, newRolloutState, adaptiveFlareEntry, adaptiveFlareSink, adaptiveFlarePitch, adaptiveFlarePower, landingPitchCommand, derotationTarget, newFlareResponse, measuredFlare, contactPitchCommand, flareContactWindow, flareTimeExceeded, flareAttemptReference } from './guidance-shaping';
+import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage, coordinatedRollout, newRolloutState, adaptiveFlareEntry, adaptiveFlareSink, adaptiveFlarePitch, adaptiveFlarePower, landingPitchCommand, derotationTarget, newFlareResponse, measuredFlare, contactPitchCommand, flareContactWindow, flareTimeExceeded, flareAttemptReference, normalContactPitch } from './guidance-shaping';
 export { smoothTarget, controlGains, flareBlend, scheduledFlap } from './guidance-shaping';
 import type {
   FlightTelemetry,
@@ -300,6 +300,7 @@ export class RoutePilot {
   private rolloutState:{speed?:number;decel:number}={decel:0};
   private coordinatedState=newRolloutState();
   rolloutExitTravel=false;
+  manualHandover=false;
   private bankDemand = {value:0,rate:0};
   private pitchDemand = {value:0,rate:0};
   private speedDemand = {value:0,rate:0};
@@ -1018,13 +1019,13 @@ export class RoutePilot {
       departureRoll && ias < rotation
         ? 0
         : this.adaptiveLanding && (this.flare||this.touchdown)
-          ? clamp(faultControl.pitchGain*(this.touchdown?contactPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.contactCommand,this.contactElapsed,this.noseContactLatched,this.noseRecovery):flareFeedback?.command??landingPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.pitchBias,this.flare,false)),-.75,.8)
+          ? clamp(faultControl.pitchGain*(this.touchdown?(this.manualHandover?normalContactPitch:contactPitchCommand)(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.contactCommand,this.contactElapsed,this.noseContactLatched,this.noseRecovery):flareFeedback?.command??landingPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.pitchBias,this.flare,false)),-.75,this.manualHandover&&this.touchdown?.95:.8)
           : clamp(
             faultControl.pitchGain*(.065*gains.p*trial.pitchP*pitchError-.08*gains.d*trial.pitchD*t.pitchRateDegreesPerSecond!)+(this.touchdown?0:this.pitchBias),
             -0.75,
             0.8,
           ),
-      this.adaptiveLanding&&(this.flare||this.touchdown)?(this.touchdown?.60:.85):0.6,
+      this.adaptiveLanding&&(this.flare||this.touchdown)?(this.touchdown?(this.manualHandover&&!this.noseContactLatched?.9:.60):.85):0.6,
     );
     // Reduce low-speed ground steering sensitivity without changing the
     // existing airborne/yaw envelope or runway-boundary rejection.
@@ -1051,7 +1052,7 @@ export class RoutePilot {
       rolloutControl=coordinatedRollout(this.coordinatedState,{ground:p.ground===true,main:!!wheels?.left&&!!wheels?.right,nose:!!wheels?.nose,noseStable:!!wheels?.nose&&this.noseStableSeconds>=.4&&!this.noseRecovery,pitchRate:t.pitchRateDegreesPerSecond!,speed:gs,remaining:arrival.length-arr.along,dt,
         forward:forward!=null&&Number.isFinite(forward)?forward:null,reverseDemand:t.routeReverseDemand,reverseReady:t.routeReverseReady===1,reverseStowed:t.routeReverseStowed===1&&t.routeReverseLeft!=null&&t.routeReverseRight!=null&&t.routeReverseLeft<=.02&&t.routeReverseRight<=.02,
         reverseState:t.routeReverseState??undefined,reverseLeft:t.routeReverseLeft,reverseRight:t.routeReverseRight,reverseHandle:t.routeReverseHandle,strictReverse:t.routeActive===1||t.routeReverseHandle!==undefined,brakesVerified:(mask&48)===48&&t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio>=.95&&t.rightBrakeRatio>=.95,
-        spoilerVerified:(mask&256)!==0&&t.speedbrakeRatio!=null&&t.speedbrakeRatio>=.95,normal:!degraded,exitTravel:this.rolloutExitTravel});
+        spoilerVerified:(mask&256)!==0&&t.speedbrakeRatio!=null&&t.speedbrakeRatio>=.95,normal:!degraded,exitTravel:this.rolloutExitTravel,manualHandover:this.manualHandover});
       input.throttle=0;input.reverse=rolloutControl.reverse;input.brakes=rolloutControl.brake;input.spoiler=rolloutControl.spoiler;
       this.stopped=rolloutControl.stopped?2:0;
     }else if(this.touchdown){this.stopped=p.ground&&gs<1?this.stopped+dt:0;}

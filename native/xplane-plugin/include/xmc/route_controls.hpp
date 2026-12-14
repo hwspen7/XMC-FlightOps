@@ -206,9 +206,12 @@ class RouteControls {
         for(unsigned i=0;i<s.size();i++)s[i]=XPLMGetDataf(trim_sensors_[i]);
         const bool finite=std::all_of(s.begin(),s.end(),[](double x){return std::isfinite(x);});
         const auto& p=f.pilot;
-        const bool eligible=finite && !handoff_active_ && !ground && s[1]>500 && s[2]>170 && s[2]<330 &&
-            std::abs(s[3])<1.2 && std::abs(s[4])<12 && std::abs(s[5])<12 && s[6]<0.03 &&
-            p.gear==0 && p.flap==0 && p.spoiler==0 && std::abs(p.roll)<0.20 && p.throttle>0.1 && p.throttle<0.95;
+        const bool clean=s[1]>500 && s[2]>170 && s[2]<330 && s[6]<0.03 && p.gear==0 && p.flap==0;
+        // Unload persistent approach elevator demand only well above flare.
+        const bool approach=!f.incident_mask && s[1]>150 && s[1]<1200 && s[2]>140 && s[2]<205 && p.gear==1 && p.flap>=.375 && std::abs(s[6]-p.flap)<.05;
+        const bool eligible=finite && !handoff_active_ && !ground && (clean||approach) &&
+            std::abs(s[3])<1.2 && std::abs(s[4])<12 && std::abs(s[5])<12 &&
+            p.spoiler==0 && std::abs(p.roll)<0.20 && p.throttle>0.1 && p.throttle<0.95;
         if(const auto next=trim_.step(s[0],owns,eligible,XPLMGetDataf(trim_ref_.ref),p.pitch)){
             XPLMSetDataf(trim_ref_.ref,float(*next));
             trim_.acknowledge(*next,XPLMGetDataf(trim_ref_.ref));

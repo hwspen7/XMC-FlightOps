@@ -269,9 +269,9 @@ export function nativeReverseFeedbackValid(t:{state?:number|null;demand?:number|
  if(t.state===1||t.state===2)return t.demand>0&&t.handle<0&&Math.abs(t.handle+t.demand)<=.025&&!t.stowed&&(t.state!==2||t.left>=.9&&t.right>=.9);
  return t.state!==5&&t.demand===0&&t.handle>=-.02&&(t.state!==0||doorsStowed&&t.stowed);
 }
-export type RolloutState={speed?:number;decel:number;brake:number;reverse:number;spoiler:number;contact:number;groundSeconds:number;stopSeconds:number;weakSeconds:number;reverseBlocked:boolean;reversePending:number;stationaryUnverified:number;reversePhase:ReversePhase;reverseAcknowledged:boolean;noseSeen:boolean;urgent:boolean;heldPrevious?:boolean;reverseTarget?:number;reverseStowSeconds?:number;decelVariation?:number;measuredSeconds?:number;stopLatched?:boolean};
+export type RolloutState={speed?:number;decel:number;brake:number;reverse:number;spoiler:number;contact:number;groundSeconds:number;stopSeconds:number;weakSeconds:number;reverseBlocked:boolean;reversePending:number;stationaryUnverified:number;reversePhase:ReversePhase;reverseAcknowledged:boolean;noseSeen:boolean;urgent:boolean;heldPrevious?:boolean;reverseTarget?:number;reverseStowSeconds?:number;decelVariation?:number;measuredSeconds?:number;stopLatched?:boolean;negativeMarginSeconds?:number};
 export const newRolloutState=():RolloutState=>({speed:undefined,reverseTarget:undefined,reverseStowSeconds:undefined,decelVariation:undefined,measuredSeconds:undefined,stopLatched:undefined,heldPrevious:undefined,decel:0,brake:0,reverse:0,spoiler:0,contact:0,groundSeconds:0,stopSeconds:0,weakSeconds:0,reverseBlocked:false,reversePending:0,stationaryUnverified:0,reversePhase:'waiting',reverseAcknowledged:false,noseSeen:false,urgent:false});
-export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean;nose:boolean;noseStable?:boolean;pitchRate?:number;speed:number;remaining:number;dt:number;forward:number|null;reverseReady:boolean;reverseStowed:boolean;reverseState?:number;reverseDemand?:number|null;reverseLeft?:number|null;reverseRight?:number|null;reverseHandle?:number|null;strictReverse?:boolean;brakesVerified:boolean;spoilerVerified:boolean;normal:boolean;exitTravel?:boolean}){
+export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean;nose:boolean;noseStable?:boolean;pitchRate?:number;speed:number;remaining:number;dt:number;forward:number|null;reverseReady:boolean;reverseStowed:boolean;reverseState?:number;reverseDemand?:number|null;reverseLeft?:number|null;reverseRight?:number|null;reverseHandle?:number|null;strictReverse?:boolean;brakesVerified:boolean;spoilerVerified:boolean;normal:boolean;exitTravel?:boolean;manualHandover?:boolean}){
  const {speed,remaining,dt}=t;
  if(![speed,remaining,dt].every(Number.isFinite)||speed<0||dt<0||dt>.2)throw Error('Invalid simulator rollout observation');
  if(!t.ground){
@@ -298,8 +298,13 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  const needed=speed*speed/(2*Math.max(1,reserve));
  const margin=stoppingMargin(s,speed,remaining);
  const goal=c(needed+.35,1.8,4.5);
- const needsUrgent=needed>=3.8||s.groundSeconds>=1.5&&(margin!==null&&margin<0||margin===null&&needed>=2.3)||!t.exitTravel&&s.groundSeconds>=2.5&&margin===null;
- // Preserve the immediate emergency gate; require a positive release margin.
+ const hard=needed>=3.8;
+ // During derotation a negative extrapolation from undeveloped braking
+ // force is not by itself a geometric emergency. Retain hard protection.
+ const established=settled&&s.groundSeconds>=3&&s.contact>=2;
+ const deficit=margin!==null&&margin<0||margin===null&&needed>=2.3;
+ s.negativeMarginSeconds=t.manualHandover&&established&&deficit?(s.negativeMarginSeconds??0)+dt:0;
+ const needsUrgent=t.manualHandover?hard||needed>=2.3&&!settled&&s.groundSeconds>=2.5||established&&((s.negativeMarginSeconds??0)>=1||s.groundSeconds>=5&&margin===null&&!t.exitTravel):hard||s.groundSeconds>=1.5&&(margin!==null&&margin<0||margin===null&&needed>=2.3)||!t.exitTravel&&s.groundSeconds>=2.5&&margin===null;
  s.urgent=needsUrgent||(s.urgent&&speed>5&&(margin===null&&!t.exitTravel||margin!==null&&margin<100||needed>3.3));
  const urgent=s.urgent;
  const slew=(old:number,next:number,rate:number)=>c(next,old-rate*dt,old+rate*dt);
@@ -330,12 +335,12 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  const gentle=(!settled||rapidDerotation)&&!urgent&&needed<2.3;
  // Moderate lift dumping during derotation; never retract already deployed
  // spoilers solely because the nose unloads with bilateral mains verified.
- const spoilerGoal=speed<=5?0:gentle?Math.max(s.spoiler,.18):1;
+ const spoilerGoal=speed<=5?0:gentle?Math.max(s.spoiler,t.manualHandover?.12:.18):1;
  s.spoiler=t.main&&s.contact>=.15?slew(s.spoiler,spoilerGoal,gentle?.45:2):0;
  const feed=goal/5+(goal-s.decel)*.17;
  const brake=c(feed-(verified&&t.spoilerVerified?.15:0),0,gentle?.10:1);
  if(t.exitTravel)s.stopLatched=false;else s.stopLatched ||= speed<.35;
- s.brake=!t.main?0:s.stopLatched||urgent?1:slew(s.brake,brake,brake>s.brake?.7:.55);
+ s.brake=!t.main?0:s.stopLatched||urgent&&(!t.manualHandover||hard)?1:slew(s.brake,urgent?1:brake,urgent?1.1:brake>s.brake?.7:.55);
  if(!t.exitTravel&&s.brake>.9&&speed>5&&s.decel<.4&&s.groundSeconds>3)s.weakSeconds+=dt;else s.weakSeconds=0;
  if(s.weakSeconds>5)throw Error('Simulator rollout braking response insufficient');
  const held=!t.exitTravel&&feedbackValid&&speed<.35&&t.main&&t.nose&&settled&&t.reverseStowed&&s.reverse===0&&s.brake>=.95&&t.brakesVerified&&forward!==null&&forward<=.025;
@@ -439,4 +444,13 @@ export function boundedBias(value:number,error:number,dt:number,gain:number,limi
     throw Error('Invalid simulator integrator state.');
   if((actuator<=low&&error<0)||(actuator>=high&&error>0))return Math.max(-limit,Math.min(limit,value));
   return Math.max(-limit,Math.min(limit,value+error*dt*gain));
+}
+
+// Normal simulator contact feedback with explicit bounded pitch authority.
+export function normalContactPitch(target:number,actual:number,rate:number,entry:number,elapsed:number,nose:boolean,recovering:boolean){
+ if(![target,actual,rate,entry,elapsed].every(Number.isFinite)||elapsed<0||Math.abs(entry)>1)throw Error('Invalid normal contact feedback');
+ const c=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
+ if(nose||recovering)return c(.22*(c(target,-.25,.35)-actual)-.31*rate,-.25,.65);
+ const hold=c(entry,0,.9)*Math.max(0,1-elapsed/5);
+ return c(hold+.16*(target-actual)-.32*rate,-.30,.95);
 }
