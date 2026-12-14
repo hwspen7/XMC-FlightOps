@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.FlightAudit = void 0;
 exports.pauseAndReleaseObserved = pauseAndReleaseObserved;
 exports.reverseStowObserved = reverseStowObserved;
+exports.handoverRetryAllowed = handoverRetryAllowed;
 exports.stopped = stopped;
 exports.saveEvidence = saveEvidence;
 exports.saveInterruptedEvidence = saveInterruptedEvidence;
@@ -62,7 +63,7 @@ class FlightAudit {
             message: '',
             completed: false,
             ground: !!pilot.surface,
-            runwayExit: pilot.exitOnly && pilot.exitPlan ? { runways: pilot.exitPlan.runways } : undefined,
+            runwayExit: pilot.exitOnly && pilot.exitPlan ? { guidanceRevision: 'exit-profile-1', runways: pilot.exitPlan.runways } : undefined,
             surfaceMode: pilot.exitOnly ? 'runway-to-exit' : pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
             parking: false,
             flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-11', ftcRevision: 'observed-ftc-1' },
@@ -124,6 +125,10 @@ class FlightAudit {
             a.stationaryVerified ||= q.stopped;
             a.lastReverseState = t.routeReverseState ?? null;
             a.lastReverseStowed = t.routeReverseStowed ?? null;
+        }
+        if (r.runwayExit && p.exitGuidance) {
+            r.runwayExit.exit = p.exitGuidance.name;
+            r.runwayExit.path = this.pilot.selectedExitPath;
         }
         const clock = t.routeSimTimeSec, air = !p.actual.ground;
         const arrival = this.pilot.flight.plan.arrival;
@@ -515,11 +520,17 @@ function reverseStowObserved(sim) {
         return undefined;
     return sim.telemetryFresh && t.routeReverseStowed === 1 && t.routeReverseLeft != null && t.routeReverseRight != null && t.routeReverseLeft >= 0 && t.routeReverseRight >= 0 && t.routeReverseLeft <= .02 && t.routeReverseRight <= .02 && t.routeReverseHandle != null && Math.abs(t.routeReverseHandle) <= .025;
 }
+// Retry only a release of an already stationary, independently verified
+// same-session runway-exit hold. Never re-arm, resume or drive the aircraft.
+function handoverRetryAllowed(r, sim) {
+    const q = r.runwayExit, t = sim.telemetry, w = (0, gear_evidence_1.gearContact)(t);
+    return r.surfaceMode === 'runway-to-exit' && !!q?.handoverRequested && !!q.position && sim.telemetryFresh && sim.livePlugin?.session === r.session && sim.livePlugin.state === 'tracking' && sim.simPaused === false && t.routeActive === 1 && ((t.routeChecks ?? 0) & 29) === 13 && t.routeFault === 0 && t.autopilotServosOn === 0 && t.autothrottleOn === 0 && t.onGround === 1 && !!w?.nose && w.left && w.right && reverseStowObserved(sim) === true && t.routeReverseDemand === 0 && Number.isFinite(t.groundSpeedKnots) && t.groundSpeedKnots >= 0 && t.groundSpeedKnots < .35 * 1.94384449 && Number.isFinite(t.leftBrakeRatio) && t.leftBrakeRatio >= .95 && Number.isFinite(t.rightBrakeRatio) && t.rightBrakeRatio >= .95 && Number.isFinite(t.throttleRatio) && t.throttleRatio >= 0 && t.throttleRatio <= .025 && Number.isFinite(t.speedbrakeRatio) && t.speedbrakeRatio >= 0 && t.speedbrakeRatio <= .05 && (0, surface_1.runwayExitClearance)(q.runways, q.position) >= 0 && (0, surface_1.runwayExitClearance)(q.runways, { lat: t.latitudeDegrees ?? NaN, lon: t.longitudeDegrees ?? NaN }) >= 0;
+}
 function stopped(r, sim) {
     const t = sim.telemetry;
     if (r.surfaceMode === 'runway-to-exit' && r.runwayExit?.handoverRequested) {
         const w = (0, gear_evidence_1.gearContact)(t), q = r.runwayExit;
-        return sim.telemetryFresh && sim.livePlugin?.session === r.session && sim.livePlugin.state === 'stopped' && sim.simPaused === false && t.routeActive === 0 && ((t.routeChecks ?? 0) & 29) === 21 && t.autopilotServosOn === 0 && t.autothrottleOn === 0 && t.routeFault === 0 && t.onGround === 1 && Number.isFinite(t.groundSpeedKnots) && t.groundSpeedKnots >= 0 && t.groundSpeedKnots < 2 && !!w?.nose && w.left && w.right && reverseStowObserved(sim) === true && !!q.position && (0, surface_1.runwayExitClearance)(q.runways, q.position) >= 0 && (0, surface_1.runwayExitClearance)(q.runways, { lat: t.latitudeDegrees ?? NaN, lon: t.longitudeDegrees ?? NaN }) >= 0;
+        return sim.telemetryFresh && sim.livePlugin?.session === r.session && sim.livePlugin.state === 'stopped' && sim.simPaused === false && t.routeActive === 0 && ((t.routeChecks ?? 0) & 29) === 21 && t.autopilotServosOn === 0 && t.autothrottleOn === 0 && t.routeFault === 0 && t.onGround === 1 && Number.isFinite(t.groundSpeedKnots) && t.groundSpeedKnots >= 0 && t.groundSpeedKnots < .35 * 1.94384449 && !!w?.nose && w.left && w.right && reverseStowObserved(sim) === true && !!q.position && (0, surface_1.runwayExitClearance)(q.runways, q.position) >= 0 && (0, surface_1.runwayExitClearance)(q.runways, { lat: t.latitudeDegrees ?? NaN, lon: t.longitudeDegrees ?? NaN }) >= 0;
     }
     if (!pauseAndReleaseObserved(r, sim) || (t.routeReverseReady === 1 && t.routeReverseStowed !== 1))
         return false;

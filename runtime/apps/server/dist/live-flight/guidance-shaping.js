@@ -442,9 +442,9 @@ function coordinatedRollout(s, t) {
     const needed = speed * speed / (2 * Math.max(1, reserve));
     const margin = (0, ground_motion_1.stoppingMargin)(s, speed, remaining);
     const goal = c(needed + .35, 1.8, 4.5);
-    const needsUrgent = needed >= 3.8 || s.groundSeconds >= 1.5 && (margin !== null && margin < 0 || margin === null && needed >= 2.3) || s.groundSeconds >= 2.5 && margin === null;
+    const needsUrgent = needed >= 3.8 || s.groundSeconds >= 1.5 && (margin !== null && margin < 0 || margin === null && needed >= 2.3) || !t.exitTravel && s.groundSeconds >= 2.5 && margin === null;
     // Preserve the immediate emergency gate; require a positive release margin.
-    s.urgent = needsUrgent || (s.urgent && speed > 5 && (margin === null || margin < 100 || needed > 3.3));
+    s.urgent = needsUrgent || (s.urgent && speed > 5 && (margin === null && !t.exitTravel || margin !== null && margin < 100 || needed > 3.3));
     const urgent = s.urgent;
     const slew = (old, next, rate) => c(next, old - rate * dt, old + rate * dt);
     const eligible = feedbackValid && t.reverseReady && t.main && s.contact >= .35 && t.normal && t.spoilerVerified;
@@ -501,22 +501,25 @@ function coordinatedRollout(s, t) {
     s.spoiler = t.main && s.contact >= .15 ? slew(s.spoiler, spoilerGoal, gentle ? .45 : 2) : 0;
     const feed = goal / 5 + (goal - s.decel) * .17;
     const brake = c(feed - (verified && t.spoilerVerified ? .15 : 0), 0, gentle ? .10 : 1);
-    s.stopLatched ||= speed < .35;
+    if (t.exitTravel)
+        s.stopLatched = false;
+    else
+        s.stopLatched ||= speed < .35;
     s.brake = !t.main ? 0 : s.stopLatched || urgent ? 1 : slew(s.brake, brake, brake > s.brake ? .7 : .55);
-    if (s.brake > .9 && speed > 5 && s.decel < .4 && s.groundSeconds > 3)
+    if (!t.exitTravel && s.brake > .9 && speed > 5 && s.decel < .4 && s.groundSeconds > 3)
         s.weakSeconds += dt;
     else
         s.weakSeconds = 0;
     if (s.weakSeconds > 5)
         throw Error('Simulator rollout braking response insufficient');
-    const held = feedbackValid && speed < .35 && t.main && t.nose && settled && t.reverseStowed && s.reverse === 0 && s.brake >= .95 && t.brakesVerified && forward !== null && forward <= .025;
+    const held = !t.exitTravel && feedbackValid && speed < .35 && t.main && t.nose && settled && t.reverseStowed && s.reverse === 0 && s.brake >= .95 && t.brakesVerified && forward !== null && forward <= .025;
     s.stopSeconds = held ? (s.heldPrevious ? s.stopSeconds + dt : 0) : 0;
     if (dt > 0 || !held)
         s.heldPrevious = held;
-    s.stationaryUnverified = speed < .35 && !held ? s.stationaryUnverified + dt : 0;
+    s.stationaryUnverified = !t.exitTravel && speed < .35 && !held ? s.stationaryUnverified + dt : 0;
     if (s.stationaryUnverified > 8)
         throw Error('Simulator stopped, but wheel/brake or reverser stow evidence unavailable');
-    return { decelMps2: s.decel, targetDecelMps2: goal, stopMarginM: margin, reverse: s.reverse, brake: s.brake, spoiler: s.spoiler, stopped: s.stopSeconds >= 2, reversePhase: s.reversePhase, forwardReadback: forward };
+    return { decelMps2: s.decel, targetDecelMps2: goal, stopMarginM: margin, reverse: s.reverse, brake: s.brake, spoiler: s.spoiler, stopped: s.stopSeconds >= 2, reversePhase: s.reversePhase, forwardReadback: forward, urgent, noseStable: settled };
 }
 const newFlareResponse = () => ({ entryPitch: 0, entryPower: 0, entryCommand: 0, pitch: 0, power: 0, command: 0, lastSink: 0, lastIas: 0, iasRate: 0, accel: 0, sinkBias: 0, filteredError: 0, initialized: false });
 exports.newFlareResponse = newFlareResponse;
@@ -569,9 +572,13 @@ function measuredFlare(s, t) {
     const developingSink = err > -.65 || s.accel < -.15;
     const projectedIas = t.ias + 1.5 * Math.min(0, s.iasRate);
     const speedDeficit = developingSink ? Math.max(0, t.reference + 1 - projectedIas) : Math.max(0, t.reference - t.ias);
-    const support = c(.075 * Math.max(0, projectedDeficit - .2, s.filteredError - .2) + .05 * Math.max(0, -s.accel) + .014 * speedDeficit + (err > .1 ? .35 * s.sinkBias : 0), 0, .28);
+    const support = c(.085 * Math.max(0, projectedDeficit - .2, s.filteredError - .2) + .05 * Math.max(0, -s.accel) + .014 * speedDeficit + (err > .1 ? .35 * s.sinkBias : 0), 0, .28);
     const nominal = c(s.entryPower, 0, .55) * taper;
-    const pGoal = Math.max(nominal, support);
+    // Protect energy earlier in the measured secondary descent instead of
+    // waiting until the sink error is large at only a few feet AGL. Preserve
+    // the existing cap and do not retain entry power during a float/overspeed.
+    const retention = t.height <= 14 && t.ias < t.reference && s.iasRate < -.25 && err > -.4 && t.sink < -.5 ? c(s.entryPower * c(.55 + .10 * speedDeficit, .55, 1), 0, .28) : 0;
+    const pGoal = Math.max(nominal, support, retention);
     s.power = c(pGoal, s.power - .12 * dt, s.power + .35 * dt);
     return { pitch: s.pitch, command: s.command, power: c(s.power, 0, .55), accel: s.accel, sinkBias: s.sinkBias };
 }

@@ -73,13 +73,34 @@ class LiveSession {
                     r.feedbackDiagnostics.fmsAltitudeAudit = { routeFmsAltitudeEvents: sim.telemetry.routeFmsAltitudeEvents, routeFmsAltitudeMismatchCount: sim.telemetry.routeFmsAltitudeMismatchCount, routeFmsVerticalBlocked: sim.telemetry.routeFmsVerticalBlocked, routeFmsAltitudeIndex: sim.telemetry.routeFmsAltitudeIndex, routeFmsAltitudeExpected: sim.telemetry.routeFmsAltitudeExpected, routeFmsAltitudeActual: sim.telemetry.routeFmsAltitudeActual, routeFmsAltitudeDelta: sim.telemetry.routeFmsAltitudeDelta };
             }
         }
-        else if (Date.now() - r.ended < 3500)
+        else if (Date.now() - r.ended < 3500) {
+            const q = r.runwayExit, now = Date.now();
+            if (q?.handoverRequested && (q.handoverAttempts ?? 0) < 6 && now - r.ended < 1500 && now - (q.handoverLastIssuedMs ?? r.ended) >= 180 && (0, evidence_1.handoverRetryAllowed)(r, sim)) {
+                q.handoverAttempts = (q.handoverAttempts ?? 0) + 1;
+                q.handoverLastIssuedMs = now;
+                try {
+                    this.bridge.liveFrame(r.session, now, null, undefined, true);
+                }
+                catch (e) {
+                    q.handoverDispatchErrors = (q.handoverDispatchErrors ?? 0) + 1;
+                    console.error('Native handover retry failed', e);
+                }
+            }
             return;
+        }
         else {
             if (r.surfaceMode === 'runway-to-exit' && r.runwayExit?.handoverRequested) {
                 r.completed = false;
                 r.pilotHandoverConfirmed = false;
                 r.message = 'Runway exit handover unconfirmed.';
+                r.gaps.push('Independent unpaused pilot handover unavailable');
+                if (r.missionExecution) {
+                    const v = r.missionExecution.verdict;
+                    if (v.status === 'pass')
+                        v.status = 'unverified';
+                    if (!v.missing.includes('Verified pilot handover unavailable'))
+                        v.missing.push('Verified pilot handover unavailable');
+                }
             }
             r.gaps.push(r.pauseReleaseConfirmed ? (r.reverseStowConfirmed === false ? 'Pause and input release verified; reverser stow unconfirmed' : 'Pause and input release verified; full terminal stop unconfirmed') : 'Pause or input release unconfirmed');
         }
@@ -499,8 +520,15 @@ class LiveSession {
                 if (!report.gaps.includes('Flight interrupted'))
                     report.gaps.push('Flight interrupted');
             }
-            if (handover)
+            if (handover) {
                 report.completed = false; // actual native acknowledgement is the completion gate
+                if (report.runwayExit) {
+                    report.runwayExit.handoverAttempts = 2;
+                    report.runwayExit.handoverLastIssuedMs = report.ended;
+                    if (stopError)
+                        report.runwayExit.handoverDispatchErrors = 1;
+                }
+            }
             report.message = message;
             report.session = run.session || run.started;
             if (stopError) {
