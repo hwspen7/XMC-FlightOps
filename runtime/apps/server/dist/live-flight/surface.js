@@ -4,6 +4,7 @@ exports.SurfaceDriver = void 0;
 exports.parseLocalRunway = parseLocalRunway;
 exports.localMissionRunways = localMissionRunways;
 exports.addSurface = addSurface;
+exports.addRunwaySceneryCoverage = addRunwaySceneryCoverage;
 exports.groundPlan = groundPlan;
 exports.routeSceneryTiles = routeSceneryTiles;
 const node_fs_1 = require("node:fs");
@@ -207,6 +208,13 @@ async function addSurface(info, points) {
     catch (e) {
         info.surfaceError = options.departureError = options.arrivalError = message(e);
     }
+    await addRunwaySceneryCoverage(info, points);
+}
+/** Active runway-only missions do not resolve stands or taxi graphs. */
+async function addRunwaySceneryCoverage(info, points) {
+    const root = process.env.XMC_SIM_ROOT;
+    if (!info.plan || !root)
+        return;
     const inventory = routeSceneryTiles(points);
     const signed = (x, width) => (x < 0 ? '-' : '+') + String(Math.abs(x)).padStart(width, '0');
     const missing = [];
