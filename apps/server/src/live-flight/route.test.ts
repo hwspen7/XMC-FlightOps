@@ -1040,7 +1040,7 @@ it('LD-01–03 enters the measured-response flare before the former 350 m gate a
 
 import {coordinatedRollout,newRolloutState} from './guidance-shaping';
 describe('LD-06–11 coordinated simulator rollout',()=>{
- const input={ground:true,main:true,speed:70,remaining:2800,dt:.1,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseLeft:0,reverseRight:0,brakesVerified:false,spoilerVerified:true,normal:true};
+ const input={ground:true,main:true,nose:true,speed:70,remaining:2800,dt:.1,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseLeft:0,reverseRight:0,brakesVerified:false,spoilerVerified:true,normal:true};
  it('separates forward power, wheel contact, reverse deployment and braking fallback',()=>{
    const s=newRolloutState();
    for(let i=0;i<20;i++)expect(coordinatedRollout(s,{...input,main:false}).reverse).toBe(0);
@@ -1082,4 +1082,24 @@ describe('LD-06–11 coordinated simulator rollout',()=>{
    const s=newRolloutState();
    expect(()=>{for(let i=0;i<130;i++)coordinatedRollout(s,{...input,speed:60,remaining:400,reverseReady:false});}).toThrow(/braking response insufficient/);
  });
+});
+
+it('LD-06–11 drives the actual RoutePilot and encoder from independent wheel and brake observations',()=>{
+ const pilot=new RoutePilot(path,plan,false,true);
+ Object.assign(pilot,{rolling:true,airborne:true,final:true,flare:true,touchdown:true});
+ const t={...telemetry(),longitudeDegrees:(60000+220)/111195,groundSpeedKnots:130,indicatedAirspeedKnots:130,onGround:1,
+  flapDeployRatio:.875,throttleRatio:0,routeReverseReady:1,routeReverseState:0,routeReverseStowed:1,
+  routeReverseLeft:0,routeReverseRight:0,routeControlMatched:32767,leftBrakeRatio:1,rightBrakeRatio:1,speedbrakeRatio:1};
+ for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:0,['wheelDeploy'+i]:0,['wheelX'+i]:0,['wheelGround'+i]:0});
+ for(const [i,x] of [[0,0],[1,-3],[2,3]])Object.assign(t,{['wheelRadius'+i]:.6,['wheelDeploy'+i]:1,['wheelX'+i]:x,['wheelGround'+i]:1});
+ for(let i=0;i<15;i++)pilot.update(t,.1);
+ expect(pilot.progress?.stage).toBe('Rollout');expect(pilot.inputs.reverse).toBeGreaterThan(0);
+ expect(encodeRoute('A_ValidPrivateToken123',100,100,{start:plan.departure,initialize:false,inputs:pilot.inputs}).toString()).toContain('|REV|');
+ expect(pilot.inputs.throttle).toBe(0);
+ Object.assign(t,{groundSpeedKnots:0,indicatedAirspeedKnots:0,routeReverseStowed:0,routeReverseLeft:1,routeReverseRight:1});
+ for(let i=0;i<25;i++)pilot.update(t,.1);
+ expect(pilot.finished).toBe(false);
+ Object.assign(t,{routeReverseStowed:1,routeReverseLeft:0,routeReverseRight:0});
+ for(let i=0;i<25;i++)pilot.update(t,.1);
+ expect(pilot.finished).toBe(true);expect(pilot.inputs.reverse).toBe(0);expect(pilot.inputs.brakes).toBe(1);
 });

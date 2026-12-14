@@ -102,6 +102,14 @@ export class FlightAudit {
     }
     this.controlReadback.observe(t);
     quality.controlReadback=this.controlReadback.report;
+    if(p.rolloutControl){
+      const q=p.rolloutControl,a=quality.rolloutAudit??={samples:0,reverseRequestedSamples:0,bothDeployedSamples:0,reverseInhibitedSamples:0,minStopMarginM:q.stopMarginM,peakDecelMps2:0,stationaryVerified:false,lastReverseState:null,lastReverseStowed:null};
+      a.samples++;if((p.inputs.reverse??0)>0)a.reverseRequestedSamples++;
+      if((t.routeReverseLeft??-1)>=.9&&(t.routeReverseRight??-1)>=.9)a.bothDeployedSamples++;
+      if(t.routeReverseState===3||t.routeReverseState===5)a.reverseInhibitedSamples++;
+      a.minStopMarginM=Math.min(a.minStopMarginM,q.stopMarginM);a.peakDecelMps2=Math.max(a.peakDecelMps2,q.decelMps2);
+      a.stationaryVerified ||= q.stopped;a.lastReverseState=t.routeReverseState??null;a.lastReverseStowed=t.routeReverseStowed??null;
+    }
     const clock=t.routeSimTimeSec, air=!p.actual.ground;
     if(clock!=null&&Number.isFinite(clock)&&(['Final approach','Flare','Landing bounce'].includes(p.stage)||p.stage.startsWith('Rollout'))&&(air||this.contactClock==null||clock-this.contactClock<=6)){
       const trace=quality.landingTrace??=[];

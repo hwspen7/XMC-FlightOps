@@ -50,7 +50,7 @@ export function nativeFaultName(code: number | null | undefined): string {
 }
 
 export function nativeControlFaultName(code:number|null|undefined):string {
-    return code==null?'unavailable':['none','input-ownership-conflict','fms-load-or-integrity','mcp-or-fms-entry-integrity','input-reacquisition','post-handoff-ownership-conflict','ground-tow','parking-interlock','external-tug','handoff-clock'][code]??'unknown';
+    return code==null?'unavailable':['none','input-ownership-conflict','fms-load-or-integrity','mcp-or-fms-entry-integrity','input-reacquisition','post-handoff-ownership-conflict','ground-tow','parking-interlock','external-tug','handoff-clock','foreign-reverse-state'][code]??'unknown';
 }
 
 export function flightClockStep(current: number | null | undefined, previous: number | null, reset: boolean): number {

@@ -14,7 +14,9 @@ Field session 1797215790534: ZGGG–ZGSZ, touchdown -608.573 fpm / 1.629844 G, r
 | LD-08 | Coordinated reverse, spoiler and brake demand; no credit for unconfirmed deployment | Closed-loop simulator ground plant |
 | LD-09 | Deceleration feedback and brake slew, weak response detection | Ground plant + response-failure regression |
 | LD-10 | Runway reserve estimate and urgent braking | Reserve regression |
-| LD-11 | Verified stationary dwell, reverse stow, brake readback, release evidence | Stop and failure regression |
+| LD-11 | Verified stationary dwell, three-wheel contact, reverse stow, brake readback, release evidence | Stop and failure regression |
+
+The monitor and basic rollout summary expose measured deployment separately from requests. Complete archival and independent report qualification remain LD-12. Foreign reverse state is a separate fail-closed native fault.
 | LD-12 | Full landing evidence qualification and archival audit | Pending |
 
 Software tests are not X-Plane acceptance. Real simulator landing dynamics and wheel layout remain unverified until repeat field evidence. Existing non-independent and degraded flight flare policy retained. No artificial forces, position writes or lowered sink acceptance threshold.

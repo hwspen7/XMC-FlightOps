@@ -161,7 +161,7 @@ export function parseNativeTelemetry(packet: Buffer, token: string, onReject?: (
     if (['routeFmsFaultDetail','routeFmsFaultFields','routeOwnershipFault'].includes(key) && (!Number.isInteger(parsed)||parsed<0||parsed>(key==='routeOwnershipFault'?511:key==='routeFmsFaultFields'?7:9))) return reject('invalid-field:'+key);
     if (['routeFmsFaultIndex','routeFmsFaultCount','routeFmsFaultDestination'].includes(key) && (!Number.isInteger(parsed)||parsed< -1||parsed>1000)) return reject('invalid-field:'+key);
     if (['routeTerrainAttempts','routeTerrainMisses','routeTerrainMissingMask'].includes(key) && (!Number.isInteger(parsed)||parsed<0||parsed>(key==='routeTerrainMissingMask'?63:1000000000))) return reject('invalid-field:'+key);
-    if (key === 'routeControlFault' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 9)) return reject('invalid-field:routeControlFault');
+    if (key === 'routeControlFault' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 10)) return reject('invalid-field:routeControlFault');
     if (key==='routeFmsAltitudeEvents' && (!Number.isInteger(parsed)||parsed<0||parsed>1000000000)) return reject('invalid-field:'+key);
     if (key==='routeFmsAltitudeMismatchCount' && (!Number.isInteger(parsed)||parsed<0||parsed>96)) return reject('invalid-field:'+key);
     if (key==='routeFmsVerticalBlocked' && ![0,1].includes(parsed)) return reject('invalid-field:'+key);

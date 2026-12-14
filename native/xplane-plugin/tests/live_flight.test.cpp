@@ -698,7 +698,12 @@ int main(int argc,char** argv){
         a.pilot.reverse=.5;ignore_reverse_write=true;assert(rc.apply(a,now+23450ms)&&handle==0);
         assert(rc.telemetry(true).find("|routeReverseState=5|")!=std::string::npos);
         ignore_reverse_write=false;assert(rc.apply(a,now+23500ms)&&handle==0);
-        rc.release(true);assert(handle==0&&!rc.ownsAll());
+        assert(rc.telemetry(true).find("|routeReverseState=5|")!=std::string::npos);
+        // Foreign reverse request must fail closed, without stealing ownership.
+        a.pilot.reverse=0;a.pilot.throttle=.4;handle=-.2;
+        assert(!rc.apply(a,now+23550ms)&&handle==-.2);
+        assert(rc.telemetry(true).find("|routeControlFault=10|")!=std::string::npos);
+        handle=0;rc.release(true);assert(handle==0&&!rc.ownsAll());
     }
     std::cout<<"Live Flight lifecycle passed\n";
 }

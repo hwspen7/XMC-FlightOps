@@ -233,6 +233,7 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
             {p.nextTaxi} · Target {n(p.targetGroundKt, 1)} kt
           </span>
         )}
+        {p.rolloutControl&&<span>Rollout · deceleration {n(p.rolloutControl.decelMps2,2)} / {n(p.rolloutControl.targetDecelMps2,2)} m/s² · predicted stop margin {n(p.rolloutControl.stopMarginM)} m · brake {n(p.inputs.brakes*100)}% · spoiler {n(p.inputs.spoiler*100)}% · reverse {n((p.inputs.reverse??0)*100)}% · {t.routeReverseReady===0?'Unavailable':['Stowed','Deploying','Deployed','Inhibited','Stowing','Readback fault'][t.routeReverseState??0]??'Unknown'} · left/right doors {n(t.routeReverseLeft==null?null:t.routeReverseLeft*100)}/{n(t.routeReverseRight==null?null:t.routeReverseRight*100)}%</span>}
         {p.brakingMargin != null && <span>Exit braking margin · {n(p.brakingMargin)} m</span>}
         {p.recovery && <span role="alert">Approach retry · {p.recovery}</span>}
       </div>

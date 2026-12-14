@@ -876,7 +876,7 @@ export class RoutePilot {
     if(this.touchdown&&t.routeReverseReady!=null){
       const wheels=gearContact(t),mask=t.routeControlMatched??0;
       const forward=t.throttleRatio;
-      rolloutControl=coordinatedRollout(this.coordinatedState,{ground:p.ground===true,main:!!wheels?.left&&!!wheels?.right,speed:gs,remaining:arrival.length-arr.along,dt,
+      rolloutControl=coordinatedRollout(this.coordinatedState,{ground:p.ground===true,main:!!wheels?.left&&!!wheels?.right,nose:!!wheels?.nose,speed:gs,remaining:arrival.length-arr.along,dt,
         forward:forward!=null&&Number.isFinite(forward)?Math.max(0,forward):1,reverseReady:t.routeReverseReady===1,reverseStowed:t.routeReverseStowed===1||t.routeReverseReady===0&&t.routeReverseState===0,
         reverseState:t.routeReverseState??undefined,reverseLeft:t.routeReverseLeft,reverseRight:t.routeReverseRight,brakesVerified:(mask&48)===48&&t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio>=.95&&t.rightBrakeRatio>=.95,
         spoilerVerified:(mask&256)!==0&&t.speedbrakeRatio!=null&&t.speedbrakeRatio>=.95,normal:!degraded});

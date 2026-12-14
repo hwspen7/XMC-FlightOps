@@ -96,7 +96,7 @@ class RouteControls {
                 if(std::isfinite(handle)&&std::abs(handle+p.reverse)<=.025){reverse_state_=actual[0]>=.9f&&actual[1]>=.9f?2:1;return true;}
                 reverse_inhibited_=true;reverse_state_=5;
             }else reverse_state_=3;
-        }else if(p.reverse>0)reverse_state_=3;
+        }else if(p.reverse>0&&!reverse_inhibited_)reverse_state_=3;
         if(reverse_owned_){
             XPLMSetDataf(reverse_.ref,0);
             reverse_demand_=0;
@@ -347,6 +347,14 @@ public:
                 values[i]=handoff_[i];
             }
             handoff_active_=!complete;
+        }
+        // External reverse is not an owned request. Do not overwrite it or
+        // apply forward power against observed deployed reversers.
+        if(!reverse_owned_&&reverse_.ref){
+            float doors[2]{};const auto handle=XPLMGetDataf(reverse_.ref);
+            if(!std::isfinite(handle)||handle<-.025f||(deployment(doors)&&(doors[0]>.02f||doors[1]>.02f))){
+                reverse_state_=5;return reject_apply(10);
+            }
         }
         const bool inhibit_forward=reverse_step(f,ground,speed);
         requested_=matched_=mismatched_=0;
