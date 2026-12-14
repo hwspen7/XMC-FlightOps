@@ -65,8 +65,20 @@ class RouteControls {
     // Simulator request-register readback, not actual aerodynamic surface motion.
     // Bits 0..9 correspond to inputs_, bits 10..14 to lights_.
     unsigned requested_{}, matched_{}, mismatched_{};
-    int apply_fault_{};
-    bool reject_apply(int reason){apply_fault_=reason;return false;}
+    int apply_fault_{},ownership_fault_{};
+    // Capture the conflicting values before release changes ownership.
+    bool reject_apply(int reason){
+        apply_fault_=reason;ownership_fault_=0;
+        if(!ready_)ownership_fault_|=1;
+        else {
+            if(!flight_.coupled()&&XPLMGetDatai(servos_))ownership_fault_|=2;
+            if(!flight_.coupled()&&XPLMGetDatai(autothrottle_))ownership_fault_|=4;
+            if(XPLMGetDatai(global_))ownership_fault_|=8;
+            if(XPLMGetDatai(power_))ownership_fault_|=16;
+            for(unsigned i=0;i<overrides_.size();i++)if(XPLMGetDatai(overrides_[i].ref)!=int(i<owned_))ownership_fault_|=32<<i;
+        }
+        return false;
+    }
     void verify_request(unsigned bit,const Input& input,double demand) {
         const unsigned mask=1u<<bit;
         requested_|=mask;
@@ -153,6 +165,7 @@ public:
           "|routeTrimState="+std::to_string(active?trim_.state():0)+
           "|routeTrimWrites="+std::to_string(trim_.writes())+
           "|routeControlFault="+std::to_string(apply_fault_)+
+          "|routeOwnershipFault="+std::to_string(ownership_fault_)+
           "|routeControlExpected="+std::to_string(active?requested_:0)+
           "|routeControlMatched="+std::to_string(active?matched_:0)+
           "|routeControlMismatch="+std::to_string(active?mismatched_:0);
@@ -169,7 +182,7 @@ public:
         trim_.reset();
         systems_.reset(f.initialize);
         requested_=matched_=mismatched_=0;
-        apply_fault_=0;
+        apply_fault_=ownership_fault_=0;
         handoff_active_=false;
         if(!flight_.begin(f.ops))return false;
         const auto& p=f.pilot;
@@ -215,7 +228,7 @@ public:
         return clear();
     }
     bool apply(const LiveFrame& f,std::chrono::steady_clock::time_point now) {
-        apply_fault_=0;
+        apply_fault_=ownership_fault_=0;
         if (!clear()) return reject_apply(1);
         const auto& p=f.pilot;
         const bool ground=XPLMGetDatai(ground_)!=0;

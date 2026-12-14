@@ -21,6 +21,13 @@ class FlightManagement {
     int mcp_status_{};
     int leg_sync_{}; // 0 not requested, 1 matched, 2 pending/unavailable
     int leg_request_=-1;
+    int detail_=0,detail_index_=-1,detail_count_=-1,detail_destination_=-1;
+    int detail_fields_=0;
+    void reset_detail(){detail_=detail_fields_=0;detail_index_=detail_count_=detail_destination_=-1;}
+    bool fault(int code,int index=-1,int fields=0){
+        detail_=code;detail_index_=index;detail_fields_=fields;
+        detail_count_=XPLMCountFMSEntries();detail_destination_=XPLMGetDestinationFMSEntry();return false;
+    }
     Clock::time_point leg_write_{};
     XPLMDataRef hdg_{},vsi_{},true_heading_{},mag_heading_{};
     Clock::time_point requested_{};
@@ -30,13 +37,14 @@ class FlightManagement {
         auto ref=XPLMFindDataRef(name);
         return ref && (XPLMGetDataRefTypes(ref)&type) && XPLMCanWriteDataRef(ref)?ref:nullptr;
     }
-    bool matches(int i) const {
+    int differences(int i) const {
         const auto& f=fixes_[i];
         int alt=-100000;
         float lat=1000,lon=1000;
         XPLMGetFMSEntryInfo(i,nullptr,nullptr,nullptr,&alt,&lat,&lon);
-        return std::abs(alt-f.feet)<=1 && std::abs(lat-f.lat)<.0001f && std::abs(lon-f.lon)<.0001f;
+        return (std::abs(double(alt)-f.feet)>1?1:0) | (!std::isfinite(lat)||std::abs(lat-f.lat)>=.0001f?2:0) | (!std::isfinite(lon)||std::abs(lon-f.lon)>=.0001f?4:0);
     }
+    bool matches(int i) const {return differences(i)==0;}
 public:
     void resolve() {
         fd_=writable("sim/cockpit2/autopilot/flight_director_mode",xplmType_Int);
@@ -63,7 +71,7 @@ public:
         tug_=force_ && moment_ && attached_;
     }
     bool begin(const LiveFrame::Operations& o) {
-        loaded_=director_=reason_=audit_=0;
+        reset_detail();loaded_=director_=reason_=audit_=0;
         programmed_=false; mcp_status_=leg_sync_=0;leg_request_=-1;leg_write_={};
         return (!o.mcp || mcp_ready_) && !o.engage && !o.index && !o.tow && !o.moment && !o.park;
     }
@@ -71,43 +79,46 @@ public:
         if(!o.count) return true;
         if(programmed_){
             // Audit every entry in rotation, including the route ahead of the active leg.
-            if(XPLMCountFMSEntries()!=loaded_ || !matches(audit_)){
-                disconnect(true);
-                programmed_=false; director_=4; return false;
+            if(XPLMCountFMSEntries()!=loaded_){
+                fault(1,audit_);disconnect(true);programmed_=false;director_=4;return false;
+            }
+            if(const int mismatch=differences(audit_);mismatch){
+                fault(2,audit_,mismatch);disconnect(true);programmed_=false;director_=4;return false;
             }
             audit_=(audit_+1)%loaded_;
             return true;
         }
-        if(!stationary || o.engage || o.tow || o.moment) return false;
+        if(!stationary || o.engage || o.tow || o.moment) return fault(3,o.index);
         if(o.index!=loaded_){
-            if(o.index<0 || o.index>=loaded_)return false;
+            if(o.index<0 || o.index>=loaded_)return fault(4,o.index);
             const auto& seen=fixes_[o.index];
-            return seen.lat==float(o.lat) && seen.lon==float(o.lon) && seen.feet==o.altitude;
+            const int diff=(seen.feet!=o.altitude?1:0)|(seen.lat!=float(o.lat)?2:0)|(seen.lon!=float(o.lon)?4:0);
+            return diff?fault(4,o.index,diff):true;
         }
         fixes_[loaded_++]={float(o.lat),float(o.lon),o.altitude};
         if(loaded_<o.count) return true;
         const auto original=XPLMCountFMSEntries();
-        if(original<0 || original>100)return false;
+        if(original<0 || original>100)return fault(5,o.index);
         for(int i=original-1;i>=0;--i)XPLMClearFMSEntry(i);
         for(int i=0;i<loaded_;++i){
             const auto& p=fixes_[i];
             XPLMSetFMSEntryLatLon(i,p.lat,p.lon,p.feet);
         }
         programmed_=XPLMCountFMSEntries()==loaded_;
-        for(int i=0;i<loaded_ && programmed_;++i)programmed_=matches(i);
-        if(!programmed_){director_=4;return false;}
+        if(!programmed_){director_=4;return fault(1);}
+        for(int i=0;i<loaded_;++i)if(const int mismatch=differences(i);mismatch){programmed_=false;director_=4;return fault(2,i,mismatch);}
         XPLMSetDisplayedFMSEntry(1);
         XPLMSetDestinationFMSEntry(1);
-        if(XPLMGetDestinationFMSEntry()!=1){programmed_=false;director_=4;return false;}
+        if(XPLMGetDestinationFMSEntry()!=1){programmed_=false;director_=4;return fault(6,1);}
         return true;
     }
     // Targets are real writable selector values, never fabricated PFD mode or servo status.
     bool sync_mcp(const LiveFrame::Operations& o,Clock::time_point now) {
         if(!o.mcp) return true;
-        if(!mcp_ready_) return false;
+        if(!mcp_ready_) return fault(7,o.index);
         if(o.knots<100) {mcp_status_=0; return true;} // transfer/setup has no guidance yet
         const double truth=XPLMGetDataf(true_heading_), magnetic=XPLMGetDataf(mag_heading_);
-        if(!std::isfinite(truth) || !std::isfinite(magnetic)) return false;
+        if(!std::isfinite(truth) || !std::isfinite(magnetic)) return fault(8,o.index);
         const float heading=float(std::fmod(o.heading_true+std::remainder(magnetic-truth,360.)+360.,360.));
         const auto write=[](XPLMDataRef ref,float target,float tolerance,bool angle=false){
             const auto diff=[&](float actual){return angle?std::abs(std::remainder(actual-target,360.f)):std::abs(actual-target);};
@@ -121,7 +132,7 @@ public:
             (write(vsi_,float(o.vertical_fpm),50.f)?8:0);
         // Do not steal active-leg authority from the native autopilot.
         if(programmed_ && !coupled() && !o.engage && o.index>0 && o.index<loaded_) {
-            if(!matches(o.index)) return false;
+            if(const int mismatch=differences(o.index);mismatch)return fault(9,o.index,mismatch);
             if(XPLMGetDestinationFMSEntry()!=o.index && (leg_request_!=o.index || now-leg_write_>=std::chrono::milliseconds(250))) {
                 leg_request_=o.index;leg_write_=now;
                 XPLMSetDestinationFMSEntry(o.index);
@@ -215,6 +226,11 @@ public:
             "|routeMcpReady="+std::to_string(mcp_ready_?1:0)+
             "|routeMcpStatus="+std::to_string(active ? mcp_status_:0)+
             "|routeFmsLegSync="+std::to_string(active?leg_sync_:0)+
+            "|routeFmsFaultDetail="+std::to_string(detail_)+
+            "|routeFmsFaultIndex="+std::to_string(detail_index_)+
+            "|routeFmsFaultCount="+std::to_string(detail_count_)+
+            "|routeFmsFaultDestination="+std::to_string(detail_destination_)+
+            "|routeFmsFaultFields="+std::to_string(detail_fields_)+
             (mcp_ready_ ? field("routeMcpSpeed",speed_)+field("routeMcpAltitude",dial_)+
               field("routeMcpHeading",hdg_)+field("routeMcpVertical",vsi_) : "");
     }
