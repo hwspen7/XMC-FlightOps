@@ -1,3 +1,5 @@
+import {observeStop,stoppingMargin} from './ground-motion';
+
 export function smoothTarget(state:{value:number;rate:number}, demand:number, dt:number, rate:number, accel:number, lag:number) {
     if (!Number.isFinite(dt) || dt <= 0 || dt > .3 || !Number.isFinite(demand)) return state.value;
     const desired = Math.max(-rate, Math.min(rate, (demand-state.value)/lag));
@@ -130,8 +132,8 @@ export function exitControl(s:{speed?:number;decel:number;brake:number;throttle:
  const goal=Math.min(4.5,Math.max(0,required+.25));
  const demand=speed>=7?Math.max(.12,Math.min(1,goal/4.5+.1*(goal-s.decel))):Math.max(0,Math.min(1,(speed-4)*.3));
  s.brake=required>=4?1:Math.max(0,Math.min(1,s.brake+Math.max(-.65*dt,Math.min(.85*dt,demand-s.brake))));
- const power=speed<7&&s.brake<.05&&gap>0?Math.max(0,Math.min(.2,(4-speed)*.06)):0;
- s.throttle=s.brake>=.05?0:Math.max(0,Math.min(.2,s.throttle+Math.max(-.4*dt,Math.min(.2*dt,power-s.throttle))));
+ const power=speed<7&&s.brake<=1e-6&&gap>0?Math.max(0,Math.min(.2,(4-speed)*.06)):0;
+ s.throttle=s.brake>1e-6?0:Math.max(0,Math.min(.2,s.throttle+Math.max(-.4*dt,Math.min(.2*dt,power-s.throttle))));
  return {brake:s.brake,throttle:s.throttle,spoiler:speed>=7?1:0};
 }
 
@@ -264,7 +266,7 @@ export function nativeReverseFeedbackValid(t:{state?:number|null;demand?:number|
  if(t.state===1||t.state===2)return t.demand>0&&t.handle<0&&Math.abs(t.handle+t.demand)<=.025&&!t.stowed&&(t.state!==2||t.left>=.9&&t.right>=.9);
  return t.state!==5&&t.demand===0&&t.handle>=-.02&&(t.state!==0||doorsStowed&&t.stowed);
 }
-export type RolloutState={speed?:number;decel:number;brake:number;reverse:number;spoiler:number;contact:number;groundSeconds:number;stopSeconds:number;weakSeconds:number;reverseBlocked:boolean;reversePending:number;stationaryUnverified:number;reversePhase:ReversePhase;reverseAcknowledged:boolean;noseSeen:boolean;urgent:boolean;reverseTarget?:number;reverseStowSeconds?:number};
+export type RolloutState={speed?:number;decel:number;brake:number;reverse:number;spoiler:number;contact:number;groundSeconds:number;stopSeconds:number;weakSeconds:number;reverseBlocked:boolean;reversePending:number;stationaryUnverified:number;reversePhase:ReversePhase;reverseAcknowledged:boolean;noseSeen:boolean;urgent:boolean;reverseTarget?:number;reverseStowSeconds?:number;decelVariation?:number;measuredSeconds?:number;stopLatched?:boolean};
 export const newRolloutState=():RolloutState=>({decel:0,brake:0,reverse:0,spoiler:0,contact:0,groundSeconds:0,stopSeconds:0,weakSeconds:0,reverseBlocked:false,reversePending:0,stationaryUnverified:0,reversePhase:'waiting',reverseAcknowledged:false,noseSeen:false,urgent:false});
 export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean;nose:boolean;speed:number;remaining:number;dt:number;forward:number|null;reverseReady:boolean;reverseStowed:boolean;reverseState?:number;reverseDemand?:number|null;reverseLeft?:number|null;reverseRight?:number|null;reverseHandle?:number|null;strictReverse?:boolean;brakesVerified:boolean;spoilerVerified:boolean;normal:boolean}){
  const {speed,remaining,dt}=t;
@@ -277,8 +279,7 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
   return {decelMps2:0,targetDecelMps2:0,stopMarginM:remaining,reverse:0,brake:0,spoiler:0,stopped:false,reversePhase:s.reversePhase,forwardReadback:null};
  }
  const c=(v:number,a:number,b:number)=>Math.max(a,Math.min(b,v));
- if(dt>0&&s.speed!==undefined)s.decel+=dt/(.65+dt)*(c((s.speed-speed)/dt,-3,9)-s.decel);
- if(dt>0)s.speed=speed;s.contact=t.main?s.contact+dt:0;s.groundSeconds+=dt;s.noseSeen ||= t.nose;
+ observeStop(s,speed,dt);s.contact=t.main?s.contact+dt:0;s.groundSeconds+=dt;s.noseSeen ||= t.nose;
  const feedbackValid=!t.strictReverse||nativeReverseFeedbackValid({state:t.reverseState,demand:t.reverseDemand,handle:t.reverseHandle,left:t.reverseLeft,right:t.reverseRight,stowed:t.reverseStowed});
  const forward=feedbackValid?forwardThrottleObservation(t.forward,t.reverseState,t.reverseDemand,t.strictReverse?t.reverseHandle??null:undefined):null;
  const acknowledged=(t.reverseState===1||t.reverseState===2)&&forward===0;
@@ -287,9 +288,9 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  if(active){s.reversePending=verified?0:s.reversePending+dt;s.reverseAcknowledged ||= acknowledged;}
  if(t.reverseState===5||s.reversePending>4)s.reverseBlocked=true;
  // Measured deceleration only; never credit unobserved reverse or friction.
- const effective=c(s.decel,.25,3.5),reserve=Math.max(0,remaining-180-speed*.8);
+ const reserve=Math.max(0,remaining-180-speed*.8);
  const needed=speed*speed/(2*Math.max(1,reserve));
- const margin=speed<.35?reserve:s.groundSeconds>=.6&&s.decel>.4?reserve-speed*speed/(2*effective):null;
+ const margin=stoppingMargin(s,speed,remaining);
  const goal=c(needed+.35,1.8,4.5);
  const needsUrgent=needed>=3.8||s.groundSeconds>=1.5&&(margin===null||margin<0);
  // Preserve the immediate emergency gate; require a positive release margin.
@@ -324,7 +325,8 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  s.spoiler=t.main&&s.contact>=.15?slew(s.spoiler,speed>5?1:0,gentle?.8:2):0;
  const feed=goal/5+(goal-s.decel)*.17;
  const brake=c(feed-(verified&&t.spoilerVerified?.15:0),0,gentle?.25:1);
- s.brake=speed<.35||urgent?1:slew(s.brake,brake,brake>s.brake?.7:.55);
+ s.stopLatched ||= speed<.35;
+ s.brake=s.stopLatched||urgent?1:slew(s.brake,brake,brake>s.brake?.7:.55);
  if(s.brake>.9&&speed>5&&s.decel<.4&&s.groundSeconds>3)s.weakSeconds+=dt;else s.weakSeconds=0;
  if(s.weakSeconds>5)throw Error('Simulator rollout braking response insufficient');
  const held=feedbackValid&&speed<.35&&t.main&&t.nose&&t.reverseStowed&&s.reverse===0&&s.brake>=.95&&t.brakesVerified&&forward!==null&&forward<=.025;

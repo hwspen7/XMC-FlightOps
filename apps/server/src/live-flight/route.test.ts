@@ -1250,3 +1250,15 @@ it('LD-R44/45 rejects independent source and ACK regressions during deterministi
  const t={...telemetry(),nativeSampleSequence:seq+1,nativeSampleTimeUs:source+500000,routeReverseAttempt:0,routeReverseDemand:.4};
  expect(reverseFrameIssue(t,seq,source,{reverse:.4,attempt:0})).toMatch(/clock discontinuity/);
 });
+
+
+it('LD-R50 seeds arrival taxi with preceding commands and holds parking against drift',()=>{
+ const leg={nodes:[station(runway,0),station(runway,80)],heading:90,gate:'Test',via:[]};
+ const d=new SurfaceDriver(leg,false,{...initialInputs(),yaw:.4,pitch:.2,roll:-.2,brakes:.4});
+ const actual={...path[0],...leg.nodes[0],ground:true,speedMps:3,heading:90};
+ d.step(telemetry(),actual,.1);expect(Math.abs(d.input.yaw-.4)).toBeLessThanOrEqual(.07+1e-9);expect(d.input.pitch).toBeCloseTo(.15);expect(d.input.roll).toBeCloseTo(-.15);expect(d.input.throttle).toBe(0);
+ const parked={...actual,...leg.nodes[1],speedMps:0};
+ for(let i=0;i<28;i++)d.step({...telemetry(),routeChecks:13},parked,.1);
+ expect(d.done).toBe(true);expect(d.input.throttle).toBe(0);expect(d.input.brakes).toBe(1);
+ expect(()=>d.step(telemetry(),{...parked,speedMps:.4},.1)).toThrow(/moved after docking/);
+});

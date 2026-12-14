@@ -1,4 +1,5 @@
 import { exitControl, nativeReverseFeedbackValid } from './guidance-shaping';
+import { gearContact } from './gear-evidence';
 import type {
   FlightTelemetry,
   LivePoint,
@@ -74,6 +75,7 @@ export class RouteExecution {
   private exitTime = 0;
   private exitControlState:{speed?:number;decel:number;brake:number;throttle:number}={decel:0,brake:0,throttle:0};
   private exitUnavailable = false;
+  private exitTaxiAuthority=false;
   private hadAP = false;
   private inbound = false;
   private propulsion = false;
@@ -184,6 +186,7 @@ export class RouteExecution {
       o.tow = o.moment = 0;
       if (this.driver?.done) {
         if (this.inbound) throw Error('Surface run already complete.');
+        Object.assign(f.inputs,this.driver.input,{throttle:0,brakes:1,reverse:0});
         this.driver = undefined;
       }
       const d = this.driver;
@@ -300,7 +303,7 @@ export class RouteExecution {
                   ? 'Requesting native AP'
                   : 'Feedback control';
     }
-    if (p.stage==='Landing bounce') {this.exitControlState={decel:0,brake:0,throttle:0};this.finished=false;return target;}
+    if (p.stage==='Landing bounce') {this.exitControlState={decel:0,brake:0,throttle:0};this.exitTaxiAuthority=false;this.finished=false;return target;}
     if (this.surface?.inbound && p.stage === 'Rollout' && (p.propulsion??'Normal')==='Normal') {
       const a = f.plan.arrival,
         speed = p.actual.speedMps;
@@ -309,11 +312,13 @@ export class RouteExecution {
       this.chosenExit ??= this.surface.inbound;
       let gap = distanceTo(this.chosenExit);
       // Reserve wheel braking distance and a turn-in margin before committing.
-      const braking = Math.max(0, (speed * speed - 16) / 8) + (speed > 8 ? 20 : 0);
+      const measured=p.rolloutControl?.decelMps2;
+      const effective=measured!=null&&Number.isFinite(measured)&&measured>.4?clip(measured*.8,.5,4):4;
+      const braking = Math.max(0, (speed * speed - 16) / (2*effective)) + (speed > 8 ? 20 : 0);
       if ((gap < -10 || (speed > 8 && gap < braking)) && this.surface.alternatives) {
-        const later = this.surface.alternatives.find(
+        const later = this.surface.alternatives.filter(
           (leg) => distanceTo(leg) > Math.max(gap + 20, braking + 30),
-        );
+        ).sort((a,b)=>distanceTo(a)-distanceTo(b))[0];
         if (later) {
           this.chosenExit = later;
           gap = distanceTo(later);
@@ -339,23 +344,31 @@ export class RouteExecution {
       // until the native deployment readback confirms both doors stowed.
       const native=t.routeActive===1||t.routeReverseHandle!==undefined;
       const reverseStowed=native?t.routeReverseReady===1&&t.routeReverseStowed===1&&t.routeReverseDemand===0&&nativeReverseFeedbackValid({state:t.routeReverseState,demand:t.routeReverseDemand,handle:t.routeReverseHandle,left:t.routeReverseLeft,right:t.routeReverseRight,stowed:true}):t.routeReverseReady!==1||t.routeReverseStowed===1;
-      if(p.rolloutControl){
-        if(speed>7){ // preserve reverse, with an independent exit-distance braking floor
+      const wheels=native?gearContact(t):undefined;
+      const fullSupport=!native||!!wheels?.nose&&!!wheels.left&&!!wheels.right;
+      if(p.rolloutControl||native){
+        if(speed>7||!fullSupport){ // preserve reverse, with an independent exit-distance braking floor
           const exit=exitControl(this.exitControlState,speed,gap,a.length-station,dt,true);
           this.inputs.brakes=Math.max(this.inputs.brakes,exit.brake);this.inputs.throttle=0;
+          this.exitTaxiAuthority=false;
           this.progress.inputs={...this.inputs};this.progress.stage='Rollout · taxi exit';return target;
         }
         this.inputs.reverse=0;this.inputs.throttle=0;
-        if(!reverseStowed){this.progress.inputs={...this.inputs};return target;}
+        if(!reverseStowed){this.inputs.brakes=Math.max(this.inputs.brakes,this.exitControlState.brake);this.exitTaxiAuthority=false;this.progress.inputs={...this.inputs};return target;}
+      }
+      if(!this.exitTaxiAuthority){
+        this.exitControlState.brake=this.inputs.brakes;this.exitControlState.throttle=0;this.exitControlState.speed=speed;this.exitTaxiAuthority=true;
       }
       const command=exitControl(this.exitControlState,speed,gap,a.length-station,dt,p.actual.ground);
       this.inputs.brakes=command.brake;this.inputs.throttle=command.throttle;this.inputs.spoiler=command.spoiler;
+      if(native&&(!(t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio<=.05&&t.rightBrakeRatio<=.05)||!reverseStowed))this.inputs.throttle=0;
+      if(this.inputs.brakes>1e-6)this.inputs.throttle=0;
       this.progress.inputs = { ...this.inputs };
       this.progress.stage = 'Rollout · taxi exit';
       if (gap >= -5 && gap < 8 && speed <= 5 && reverseStowed) {
         this.inbound = true;
         this.propulsion = false;
-        this.driver = new SurfaceDriver(this.chosenExit, false);
+        this.driver = new SurfaceDriver(this.chosenExit, false,this.inputs);
       }
     } else this.finished = f.finished;
     return target;

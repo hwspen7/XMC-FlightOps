@@ -959,7 +959,10 @@ export class RoutePilot {
           ),
       this.adaptiveLanding&&(this.flare||this.touchdown)?0.85:0.6,
     );
-    input.yaw = slew(input.yaw, clamp(rudder*faultControl.yawGain,-.72,.72), 1.6);
+    // Reduce low-speed ground steering sensitivity without changing the
+    // existing airborne/yaw envelope or runway-boundary rejection.
+    if(this.touchdown&&p.ground){const limit=clamp(.22+gs*.012,.22,.72);rudder=clamp(rudder,-limit,limit);}
+    input.yaw = slew(input.yaw, clamp(rudder*faultControl.yawGain,-.72,.72), this.touchdown&&p.ground?.65:1.6);
     input.throttle = glide ? 0 : slew(input.throttle, throttle, this.touchdown?1:this.flare?.45:missed&&this.circuit===1?.55:.25);
     input.brakes = !this.rolling
       ? 1
