@@ -273,9 +273,14 @@ describe('Historical replay', () => {
     });
     sim.lastHeartbeatAgeMs = 10;
     expect(session.fly({}, request)).toMatch(/Select/);
-    expect(session.fly(owner, request)).toBe('');
+    for(const flags of [{ground:true},{departureTaxi:true},{arrivalTaxi:true},{ground:true,departureTaxi:false,arrivalTaxi:false}]) {
+      expect(session.fly(owner,{...request,...flags})).toMatch(/Only runway-to-runway/);
+      expect(session.active).toBe(false);
+      expect(liveFrame).not.toHaveBeenCalled();
+    }
+    expect(session.fly(owner,{...request,ground:false,departureTaxi:false,arrivalTaxi:false})).toBe('');
     const start = Date.now();
-    expect(liveFrame.mock.calls[0][3]).toMatchObject({initialize:true});
+    expect(liveFrame.mock.calls[0][3]).toMatchObject({initialize:true,ops:{tow:0,moment:0}});
     Object.assign(sim.livePlugin!, { session: start, state: 'tracking' });
     Object.assign(sim.telemetry, { routeActive: 1, routeChecks:9, nativePathIssuedMs: start });
     tick(50);

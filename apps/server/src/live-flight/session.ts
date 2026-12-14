@@ -13,9 +13,9 @@ import { captureLandingTerminal, qualifyLandingReport } from './landing-rollout-
 import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, controllerClockStep, nativeFrameIdentityIssue, reverseFrameIssue, stationaryLease } from './feedback';
 import { playerProfile, type FlightEvidence } from '@xplane/shared';
 import { onlineSearch, onlineTrack, type ProviderResult } from './flight-provider';
-import { RoutePilot, onRunway, initialInputs, measured, FlightRoute, delta } from './route';
+import { RoutePilot, onRunway, initialInputs, measured, FlightRoute } from './route';
 import { buildFms, RouteExecution } from './execution';
-import { addSurface } from './surface';
+import { addRunwaySceneryCoverage } from './surface';
 import type { RouteCommand } from '@xplane/shared';
 import { Catalog } from './catalog';
 import { estimate } from './systems';
@@ -30,7 +30,7 @@ import type {
   PhysicsFeedbackDiagnostics,
 } from '@xplane/shared';
 import { AdsbSource, ConnectionError, FRESH_MS, POLL_MS } from './source';
-import { DELAY_MS, reconstruct, separationM, shortest, Trajectory } from './trajectory';
+import { DELAY_MS, reconstruct, separationM, Trajectory } from './trajectory';
 
 interface Bridge {
   status(): SimulatorStatus;
@@ -133,7 +133,7 @@ export class LiveSession {
       for (const { info, points } of legs) {
         if (!info.plan) continue;
         info.fms = buildFms(new FlightRoute(points, info.plan, false, !info.scenarioId));
-        await addSurface(info, points);
+        await addRunwaySceneryCoverage(info, points);
       }
       this.archives.set(client, legs);
       return legs.map((l) => l.info);
@@ -224,6 +224,8 @@ export class LiveSession {
       )
     )
       return 'Invalid route options.';
+    if(request.ground===true||request.departureTaxi===true||request.arrivalTaxi===true)
+      return 'Only runway-to-runway physics flights are supported.';
     const leg = this.archives.get(client)?.find((l) => l.info.id === request.id);
     if (!leg || !this.isPaired(client) || leg.info.route?.aircraft !== 'B738')
       return 'Select a B738 flight first.';
@@ -242,19 +244,15 @@ export class LiveSession {
     const initialize = request.initialize === true;
     if (initialize && t.routeCapability !== 2)
       return 'Runway initialization unavailable. Line up at ' + plan.departure.name + '.';
-    const ground = request.departureTaxi === true || (request.departureTaxi === undefined && request.ground === true),
-      arrivalTaxi = request.arrivalTaxi === true || (request.arrivalTaxi === undefined && request.ground === true), native = request.native === true,
+    const native = request.native === true,
       fms = request.fms === true || (request.fms !== false && !!leg.info.fms?.length),
       features = t.routeFeatures ?? 0;
     const cockpitSync = t.routeMcpReady === 1;
     if (!cockpitSync) return 'Install the matching protocol 7 MCP interface for the Laminar 737-800.';
-    const surface = leg.info.surfaceOptions ?? leg.info.surface;
-    if (ground && (!(features & 4) || !surface?.outbound)) return 'Departure taxi unavailable: ' + (leg.info.surfaceOptions?.departureError ?? 'No compatible route or pushback support.');
-    if (arrivalTaxi && !surface?.inbound) return 'Arrival taxi unavailable: ' + (leg.info.surfaceOptions?.arrivalError ?? 'No compatible arrival route.');
     if (native && (!fms || !(features & 2)))
       return 'Native guidance requires permission to load the FMS and available servos.';
     if (fms && (!(features & 1) || !leg.info.fms?.length)) return 'Flight plan unavailable.';
-    if (!ground && !initialize && !onRunway(plan.departure, t))
+    if (!initialize && !onRunway(plan.departure, t))
       return 'Line up stationary at ' + plan.departure.name + ' or select automatic runway setup.';
     if (t.rollOverrideState || t.pitchOverrideState || t.rudderOverrideState)
       return 'Another controller owns the flight controls.';
@@ -274,7 +272,7 @@ export class LiveSession {
       return 'Load the matching historical scenario for this synthetic route.';
     if(request.incident!==undefined){
       if(request.armedFailures!==true)return 'Explicitly arm simulator failures before starting.';
-      if(native || arrivalTaxi)return 'Incident flights require feedback guidance and a runway stop.';
+      if(native)return 'Incident flights require feedback guidance and a runway stop.';
       try {scenario=new IncidentRun(request.incident,t,leg.info.route.origin+' → '+leg.info.route.destination);}
       catch(e){return (e as Error).message;}
       if(leg.info.scenarioId && scenario.report.reference?.id!==leg.info.scenarioId)return 'Selected case does not match the synthetic route.';
@@ -293,21 +291,12 @@ export class LiveSession {
     const execution = new RouteExecution(
       pilot,
       fms ? buildFms(pilot.path) : [],
-      ground || arrivalTaxi ? { outbound: ground ? surface?.outbound : undefined, inbound: arrivalTaxi ? surface?.inbound : undefined, alternatives: arrivalTaxi ? surface?.alternatives : undefined } : undefined,
+      undefined,
       cockpitSync,
       leg.info.missionAlternate?.distanceM??null,
       leg.info.missionAlternate?.phaseDistances,
     );
     const { start, ops } = execution;
-    if (
-      ground &&
-      !initialize &&
-      (delta(start, { lat: t.latitudeDegrees!, lon: t.longitudeDegrees! }).distance > 6 ||
-        Math.abs(shortest(t.headingDegrees! - start.course)) > 10 ||
-        t.onGround !== 1 ||
-        t.groundSpeedKnots! > 1)
-    )
-      return 'Start stationary at the selected departure gate or enable automatic setup.';
     run.route = {
       pilot: execution,
       audit: new FlightAudit(execution, callsign, run.started),
@@ -690,9 +679,7 @@ export class LiveSession {
           }
           command.inputs = { ...pilot.inputs };
           if (pilot.finished)
-            return this.stop(pilot.surface?.inbound && pilot.progress?.stage==='Parked'
-              ? 'Route complete. Parked at ' + pilot.gate + '. Reload before resuming.'
-              : 'Route complete. Aircraft stopped on runway. Reload before resuming.');
+            return this.stop('Route complete. Aircraft stopped on runway. Reload before resuming.');
         }
       }
       playback.at = target.at;

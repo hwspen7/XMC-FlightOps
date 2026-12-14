@@ -16,19 +16,14 @@ export function PhysicsPanel({
   sim: SimulatorStatus;
   ready: boolean;
   record:IncidentCase;weatherEnabled?:boolean;
-  launch: (options: { armedFailures?:boolean; incident?:IncidentPlan; initialize: boolean; ground: boolean; departureTaxi: boolean; arrivalTaxi: boolean; historicalTime: boolean; native: boolean; fms: boolean }) => void;
+  launch: (options: { armedFailures?:boolean; incident?:IncidentPlan; initialize: boolean; historicalTime: boolean; native: boolean; fms: boolean }) => void;
 }) {
   const [incident,setIncident]=useState<IncidentPlan|undefined>(leg.scenarioId?{mode:'historical',caseId:leg.scenarioId}:undefined),[armed,arm]=useState(false);
   const [setup, setSetup] = useState(false);
-  const [ground, setGround] = useState(false),
-    [arrivalTaxi, setArrivalTaxi] = useState(false),
-    [historicalTime,setHistoricalTime] = useState(false),
+  const [historicalTime,setHistoricalTime] = useState(false),
     [native, setNative] = useState(false),
     [fms, setFms] = useState(true);
   const caps = sim.telemetry.routeFeatures ?? 0;
-  const taxi = leg.surfaceOptions ?? leg.surface;
-  const canTaxi = !!taxi?.outbound && !!(caps & 4);
-  const canArrival = !!taxi?.inbound && !!sim.telemetry.routeCapability;
   const autoDiversion=incident?.mode==='scheduled' && incident.automaticDiversion;
   const canLoad = !autoDiversion && !!(caps & 1) && !!leg.fms?.length;
   const t = sim.telemetry,
@@ -44,13 +39,12 @@ export function PhysicsPanel({
           : t.autopilotServosOn !== 0 || t.autothrottleOn !== 0
             ? 'Check telemetry. Turn off autopilot and autothrottle.'
             : !initialize && (t.onGround !== 1 || (t.groundSpeedKnots ?? 4) >= 4)
-              ? ground
-                ? 'Stop at the departure gate.'
-                : 'Stop on the departure runway.'
+              ? 'Stop on the departure runway.'
               : '');
   return (
     <div className="xlf-physics">
       <h2>Physics flight</h2>
+      <p>Runway-to-runway · automatic takeoff to full stop on the arrival runway.</p>
       {!plan ? (
         <p>{leg.planError ?? 'No matching runway pair.'}</p>
       ) : (
@@ -111,61 +105,18 @@ export function PhysicsPanel({
                 </ol>
               </details>
             )}
-            <label>
-              <input
-                type="checkbox"
-                disabled={!canTaxi}
-                checked={ground}
-                onChange={(e) => {
-                  setGround(e.target.checked);
-                  setSetup(false);
-                }}
-              />
-              Departure taxi (gate to runway)
-            </label>
-            <label>
-              <input type="checkbox" disabled={!!incident || !canArrival} checked={arrivalTaxi && canArrival} onChange={e=>setArrivalTaxi(e.target.checked)} />
-              Arrival taxi (runway to gate)
-            </label>
             <label><input type="checkbox" disabled={!!leg.plannedMission||t.routeEnvironmentReady!==1} checked={historicalTime&&!leg.plannedMission} onChange={e=>setHistoricalTime(e.target.checked)} /> Historical departure date / UTC daylight</label>
-            <p>{ground ? 'Gate' : 'Runway'} to {arrivalTaxi ? 'gate' : 'runway'}</p>
-            {leg.surfaceOptions?.departureError && <footer>Departure: {leg.surfaceOptions.departureError}</footer>}
-            {leg.surfaceOptions?.arrivalError && <footer>Arrival: {leg.surfaceOptions.arrivalError}</footer>}
             {leg.sceneryCoverage && <footer>Default scenery tiles: {leg.sceneryCoverage.checked-leg.sceneryCoverage.missing.length}/{leg.sceneryCoverage.checked} present. {leg.sceneryCoverage.scope} {leg.sceneryCoverage.missing.slice(0,12).join(' ')}</footer>}
-            {taxi?.outbound || taxi?.inbound ? (
-              <div className="xlf-taxi">
-                {[taxi.outbound, taxi.inbound].map((l, i) => l && (
-                  <div key={i}>
-                    <small>
-                      {i ? 'PARK' : 'PUSHBACK'} · {l.gate}
-                    </small>
-                    <span>{l.via.join(' → ') || 'Unnamed taxiways'}</span>
-                  </div>
-                ))}
-                <footer>
-                  {taxi.alternatives?.length
-                    ? taxi.alternatives.length + ' later exit options. '
-                    : 'No alternate exit found. '}
-                  Estimated gates from local scenery. Check taxi paths and clear traffic before starting.
-                </footer>
-              </div>
-            ) : (
-              <footer>{leg.surfaceError ?? 'No connected taxi route.'}</footer>
-            )}
           </div>
-          <p>
-            {ground
-              ? 'Start at ' + taxi?.outbound?.gate + ' or load the gate below.'
-              : 'Line up at the departure threshold or use automatic setup if available.'}
-          </p>
+          <p>Line up at the departure threshold or use automatic runway setup if available.</p>
           {t.routeCapability === 2 && (
             <label>
               <input type="checkbox" checked={setup} onChange={(e) => setSetup(e.target.checked)} />
-              {ground ? 'Load departure gate' : 'Load departure runway'}
+              Load departure runway
             </label>
           )}
           <IncidentEditor record={record} leg={leg} t={t} plan={incident} armed={armed} arm={arm} change={next=>{
-            setIncident(next);arm(false);if(next){setNative(false);setArrivalTaxi(false);}
+            setIncident(next);arm(false);if(next)setNative(false);
           }}/>
           {autoDiversion&&<p role="alert">Automatic rerouting uses simulator weather and leaves the FMS unchanged. Disable historical weather to start.</p>}
           {initialize && <p role="alert">Starting replaces your current simulator flight.</p>}
@@ -173,10 +124,10 @@ export function PhysicsPanel({
           <button
             className="xlf-start"
             disabled={
-              !ready || !!issue || (ground && !canTaxi) || (arrivalTaxi && !canArrival) || (native && !(caps & 2))
+              !ready || !!issue || (native && !(caps & 2))
             }
             onClick={() => {
-              arm(false);launch({ incident,armedFailures:armed,initialize, ground: false, departureTaxi: ground, arrivalTaxi, historicalTime, native: native && canLoad, fms: fms && canLoad });
+              arm(false);launch({ incident,armedFailures:armed,initialize, historicalTime, native: native && canLoad, fms: fms && canLoad });
               setSetup(false);
             }}
           >
@@ -212,11 +163,6 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
       <div className="xlf-authority">
         <b>{p.guidance}</b>
         {t.routeSceneryStatus!=null && <span>Terrain probe · {['No hit','Land','Water'][t.routeSceneryStatus] ?? 'Unknown'} · Historical clock {t.routeEnvironmentSet===1?'applied':'off'}</span>}
-        {p.gate && (
-          <span>
-            {p.gate} · {n(p.surfaceRemaining)} m remaining
-          </span>
-        )}
         {!!p.fmsCount && (
           <span>
             FMS · {t.routeLoaded ?? 0}/{p.fmsCount} fixes · Active leg {t.routeLeg || '—'}
@@ -227,14 +173,7 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
         {t.routeMcpReady === 1 && <span>MCP · IAS {n(t.routeMcpSpeed)} kt · ALT {n(t.routeMcpAltitude)} ft · HDG {n(t.routeMcpHeading)}°M · V/S {n(t.routeMcpVertical)} fpm · {t.routeMcpStatus === 15 ? 'Verified' : 'Awaiting readback'}</span>}
         {p.approachChecks && <span role="alert">Approach · {p.approachChecks.join(' · ')}</span>}
         {p.releaseReason && <span>AP release · {p.releaseReason}</span>}
-        {p.exitChange && <span>{p.exitChange}</span>}
-        {p.nextTaxi && (
-          <span>
-            {p.nextTaxi} · Target {n(p.targetGroundKt, 1)} kt
-          </span>
-        )}
         {p.rolloutControl&&<span>Rollout · deceleration {n(p.rolloutControl.decelMps2,2)} / {n(p.rolloutControl.targetDecelMps2,2)} m/s² · predicted stop margin {n(p.rolloutControl.stopMarginM)} m · brake {n(p.inputs.brakes*100)}% · spoiler {n(p.inputs.spoiler*100)}% · reverse {n((p.inputs.reverse??0)*100)}% · {t.routeReverseReady===0?'Unavailable':['Stowed','Deploying','Deployed','Inhibited','Stowing','Readback fault'][t.routeReverseState??0]??'Unknown'} · left/right doors {n(t.routeReverseLeft==null?null:t.routeReverseLeft*100)}/{n(t.routeReverseRight==null?null:t.routeReverseRight*100)}%</span>}
-        {p.brakingMargin != null && <span>Exit braking margin · {n(p.brakingMargin)} m</span>}
         {p.recovery && <span role="alert">Approach retry · {p.recovery}</span>}
       </div>
       <progress aria-label="Route progress" max={p.distanceM + p.remainingM} value={p.distanceM} />
@@ -327,7 +266,7 @@ export function PhysicsReadout({ progress: p, sim }: { progress: RouteProgress; 
       ))}
       <footer>
         Clearance samples the next 12 seconds along the current velocity vector. Terrain samples can be
-        unavailable and exclude traffic. Negative target ground speed indicates pushback. Positive cross track
+        unavailable and exclude traffic. Positive cross track
         is right of course. Positive vertical error means below guidance. The profile and landing review
         describe the archive.
       </footer>
@@ -378,8 +317,7 @@ export function FlightResult({ report: r }: { report: FlightEvidence }) {
         </p>
         {r.fmsExpected>0 && fmsAudit?.routeFmsVerticalBlocked!=null && <p role={fmsAudit.routeFmsVerticalBlocked===1?'alert':undefined}>FMS vertical profile · {fmsAudit.routeFmsVerticalBlocked===1?'Diverged · native VNAV inhibited':'No observed divergence'} · {n(fmsAudit.routeFmsAltitudeEvents)} changes{(fmsAudit.routeFmsAltitudeIndex??-1)>=0 && ` · Fix ${(fmsAudit.routeFmsAltitudeIndex??-1)+1}: ${n(fmsAudit.routeFmsAltitudeExpected)} → ${n(fmsAudit.routeFmsAltitudeActual)} ft (${n(fmsAudit.routeFmsAltitudeDelta)} ft delta)`}</p>}
         <p>
-          {r.approachCount} final approaches{' '}
-          {r.ground && (r.parking ? ' · Parking verified' : ' · Parking unconfirmed')}
+          {r.approachCount} final approaches
         </p>
         {r.flightQuality && <div>
           <p>Flight quality · {Object.keys(r.flightQuality.phases).length} phases · {r.flightQuality.derotationSource??'Derotation unverified'} {n(r.flightQuality.derotationSeconds,2)} s</p>

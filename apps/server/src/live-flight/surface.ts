@@ -174,6 +174,13 @@ export async function addSurface(info: FlightLeg, points: LivePoint[]) {
   } catch (e) {
     info.surfaceError = options.departureError = options.arrivalError = message(e);
   }
+  await addRunwaySceneryCoverage(info,points);
+}
+
+/** Active runway-only missions do not resolve stands or taxi graphs. */
+export async function addRunwaySceneryCoverage(info:FlightLeg,points:LivePoint[]) {
+  const root=process.env.XMC_SIM_ROOT;
+  if(!info.plan||!root)return;
   const inventory = routeSceneryTiles(points);
   const signed = (x: number, width: number) => (x < 0 ? '-' : '+') + String(Math.abs(x)).padStart(width, '0');
   const missing: string[] = [];
