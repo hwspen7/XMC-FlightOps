@@ -15,7 +15,7 @@ function review(r,qualifyLanding=defaultQualifier()){
  if(!Number.isFinite(r?.session)||r.session<=0)missing.push('Distinct session identity unavailable');
  requireTrue(r?.completed,'Flight completion');
  requireTrue(r?.stopConfirmed,'Verified simulator stop');
- if(r?.surfaceMode==='runway-to-exit')requireTrue(r.pilotHandoverConfirmed,'Verified unpaused pilot handover');
+ if(['runway-to-exit','runway-to-pilot'].includes(r?.surfaceMode))requireTrue(r.pilotHandoverConfirmed,'Verified unpaused pilot handover');
  if(!Array.isArray(r?.gaps))missing.push('Route evidence gaps unavailable');else if(r.gaps.length)failures.push(...r.gaps.map(x=>'Route evidence: '+x));
  if(!Number.isFinite(r?.terrainSamples)||r.terrainSamples<=0)missing.push('Airborne scenery probes');
  if(['gate-to-gate','runway-to-gate'].includes(r?.surfaceMode))requireTrue(r.parking,'Arrival parking');

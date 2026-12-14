@@ -17,6 +17,7 @@ import { FuelPlanner } from './performance-model';
 import { remainingFuelDistances } from './fuel-mission';
 import { SurfaceDriver, runwayExitClearance } from './surface';
 import { shortest } from './trajectory';
+import {manualHandoverReady} from './manual-handover';
 import {chooseRunwayExit,exitApproachTarget,newExitTravel,travelToExit,type ExitTravel} from './exit-guidance';
 
 // Split the most poorly represented segment first. Include vertical error so
@@ -83,6 +84,11 @@ export class RouteExecution {
   private exitBestGap=Infinity;
   private exitNoProgress=0;
   private lastExitBrake=0;
+  private handoverCoast=false;
+  private handoverDwell=0;
+  private handoverSpoiler=1;
+  private handoverBrake=0;
+  private handoverSeconds=0;
   private hadAP = false;
   private inbound = false;
   private propulsion = false;
@@ -102,7 +108,9 @@ export class RouteExecution {
     alternatePhaseDistances?:FuelPhaseDistances,
     readonly exitOnly=false,
     readonly exitPlan?:RunwayExitPlan,
+    readonly manualHandover=false,
   ) {
+    flight.manualHandover=manualHandover;
     this.fuelPlanner=new FuelPlanner(alternateDistanceM,surface?.outbound?10:0,surface?.inbound?8:0,alternatePhaseDistances);
     const r = flight.plan.departure;
     this.start = surface?.outbound
@@ -314,7 +322,32 @@ export class RouteExecution {
                   ? 'Requesting native AP'
                   : 'Feedback control';
     }
-    if (p.stage==='Landing bounce') {this.exitTravel=undefined;f.rolloutExitTravel=false;this.exitBestGap=Infinity;this.exitNoProgress=0;this.exitControlState={decel:0,brake:0,throttle:0};this.exitTaxiAuthority=false;this.finished=false;return target;}
+    if (p.stage==='Landing bounce') {this.handoverCoast=false;this.handoverDwell=0;this.exitTravel=undefined;f.rolloutExitTravel=false;this.exitBestGap=Infinity;this.exitNoProgress=0;this.exitControlState={decel:0,brake:0,throttle:0};this.exitTaxiAuthority=false;this.finished=false;return target;}
+    if(this.manualHandover&&p.stage==='Rollout'&&(p.propulsion??'Normal')==='Normal'){
+      const a=f.plan.arrival,loc=offset(a,p.actual,a.course),speed=p.actual.speedMps,q=p.rolloutControl;
+      const w=gearContact(t),stable=!!w?.nose&&w.left&&w.right&&q?.noseStable===true&&Math.abs(t.pitchRateDegreesPerSecond??Infinity)<2&&Math.abs(t.yawRateDegreesPerSecond??Infinity)<3;
+      const remaining=a.length-loc.along;
+      const stowed=t.routeReverseReady===1&&t.routeReverseStowed===1&&t.routeReverseDemand===0&&nativeReverseFeedbackValid({state:t.routeReverseState,demand:t.routeReverseDemand,handle:t.routeReverseHandle,left:t.routeReverseLeft,right:t.routeReverseRight,stowed:true});
+      const reserve=remaining>Math.max(180,speed*speed/4+180)&&Math.abs(loc.lateral)<a.width*.35;
+      this.handoverSeconds+=dt;if(this.handoverSeconds>150)throw Error('Manual runway exit handover timed out.');
+      if(!stable||!stowed||!reserve||q?.urgent||(!this.handoverCoast&&speed>12)){
+        this.handoverCoast=false;this.handoverDwell=0;f.rolloutExitTravel=false;
+        if(f.finished)throw Error('Aircraft stopped before verified low-speed pilot handover.');
+        return target;
+      }
+      if(!this.handoverCoast){this.handoverBrake=this.inputs.brakes;this.handoverSpoiler=this.inputs.spoiler;this.handoverCoast=true;}
+      f.rolloutExitTravel=true;
+      this.handoverSpoiler=Math.max(0,this.handoverSpoiler-1.2*dt);
+      const goal=clip((speed-6.3)*.10,0,.35);
+      this.handoverBrake=clip(goal,this.handoverBrake-.55*dt,this.handoverBrake+.55*dt);
+      this.inputs.throttle=0;this.inputs.reverse=0;this.inputs.spoiler=this.handoverSpoiler;this.inputs.brakes=this.handoverBrake;
+      this.progress.stage='Rollout · pilot handover';this.progress.targetGroundKt=12.25;
+      const ready=stable&&speed<=15/1.94384449&&this.inputs.brakes<=.12&&this.inputs.spoiler<=.05&&manualHandoverReady(a,t);
+      this.handoverDwell=ready?this.handoverDwell+dt:0;
+      this.progress.handoverDwellSeconds=this.handoverDwell;
+      this.finished=this.handoverDwell>=.5;
+      return target;
+    }
     if(this.exitOnly&&this.surface?.inbound&&p.stage==='Rollout'&&(p.propulsion??'Normal')==='Normal'){
       const a=f.plan.arrival,speed=p.actual.speedMps,at=offset(a,p.actual,a.course),remaining=a.length-at.along,q=p.rolloutControl;
       const candidates=this.surface.alternatives??[this.surface.inbound];

@@ -4,6 +4,7 @@ import {qualifyLanding} from './landing-qualification';
 import {qualifyGroundMotion} from './ground-motion-evidence';
 import {runwayExitClearance} from './surface';
 import {delta} from './route';
+import {onHandoverRunway} from './manual-handover';
 import {forwardThrottleObservation,nativeReverseFeedbackValid} from './guidance-shaping';
 
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
@@ -31,7 +32,7 @@ export function recordLandingRollout(q:FlightQuality,t:FlightTelemetry,p:RoutePr
  if(a.samples.length>=CAP){a.overflow=true;return;}
  const observation=gearObservation(t);
  a.samples.push({
-  exitGuidance:p.exitGuidance,latitude:n(t.latitudeDegrees),longitude:n(t.longitudeDegrees),clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),stage:p.stage,ground:n(t.onGround),active:n(t.routeActive),hold:n(t.routeHold),checks:n(t.routeChecks),wheels:observation.contact,wheelObservation:{reason:observation.reason,source:observation.source,raw:observation.raw},
+  exitGuidance:p.exitGuidance,handoverDwellSeconds:p.handoverDwellSeconds,latitude:n(t.latitudeDegrees),longitude:n(t.longitudeDegrees),clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),stage:p.stage,ground:n(t.onGround),active:n(t.routeActive),hold:n(t.routeHold),checks:n(t.routeChecks),wheels:observation.contact,wheelObservation:{reason:observation.reason,source:observation.source,raw:observation.raw},
   speedKt:n(t.groundSpeedKnots),sinkFpm:n(t.verticalSpeedFpm),pitchDeg:n(t.pitchDegrees),bankDeg:n(t.rollDegrees),pitchRate:n(t.pitchRateDegreesPerSecond),normalG:n(t.normalLoadG),
   wheelForceN:wheelForceObservation(t),
   flareContext:{aglFt:n(t.aglFeet),iasKt:n(t.indicatedAirspeedKnots),massKg:n(t.grossWeightKg),cgMac:n(t.cgPercentMac),flapRatio:n(t.flapDeployRatio),density:n(t.airDensity),aoaDeg:n(t.angleOfAttackDegrees),targetIasKt:n(p.targetKt),referenceKt:n(p.flareReferenceKt)},
@@ -307,7 +308,11 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  if(!stowAfterReverse)miss('Post-deployment reverser stow not observed');
  if(!brakesObserved||!spoilerObserved)miss('Independent brake and spoiler readbacks required');
  if(!finite(initialSpeed)||!finite(lastRoll?.speedKt)||initialSpeed-lastRoll.speedKt<10)miss('Measured rollout speed reduction unavailable');
+ const manual=r.surfaceMode==='runway-to-pilot';
  const exitOnly=r.surfaceMode==='runway-to-exit';
+ if(manual){const m=r.manualHandover,last=a.samples.at(-1),z=a.terminal;
+  if(!m?.handoverRequested||!r.pilotHandoverConfirmed||!m.position||!m.terminalPosition||!onHandoverRunway(m.runway,m.position)||!onHandoverRunway(m.runway,m.terminalPosition)||!last||last.stage!=='Rollout · pilot handover'||!between(last.speedKt,0,15)||!between(last.handoverDwellSeconds,.5,150)||!allWheels(last.wheels)||!stowed(last)||!between(last.brakeLeft,0,.12)||!between(last.brakeRight,0,.12)||!between(last.spoilerReadback,0,.05)||!between(last.throttleReadback,0,.025)||!finite(last.latitude)||!finite(last.longitude)||!onHandoverRunway(m.runway,{lat:last.latitude,lon:last.longitude})||!finite(z?.latitude)||!finite(z?.longitude)||!onHandoverRunway(m.runway,{lat:z.latitude,lon:z.longitude}))miss('Independent low-speed manual pilot handover evidence unavailable');
+ }
  const inbound=exitOnly||r.surfaceMode==='gate-to-gate'||r.surfaceMode==='runway-to-gate';
  if(exitOnly){const e=r.runwayExit,last=a.samples.at(-1),z=a.terminal;
   if(e?.guidanceRevision==='exit-profile-1'){
@@ -319,9 +324,9 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  if(inbound){if(!taxiObserved||r.parking!==true||!lastRoll||!between(lastRoll.speedKt,0,5*1.94384449)||!stowed(lastRoll))miss('Low-speed runway exit and arrival parking evidence incomplete');
   if(!parkedObserved||parkingDuration<.5-1e-6)miss('Continuous measured parking brake dwell unavailable');}
  else if(taxiObserved)fail('Arrival taxi recorded for runway-only arrival');
- if(!inbound&&(!lastRoll||!stowed(lastRoll)||stopDuration<1.8))miss('Continuous stationary wheel/brake/stow dwell unavailable');
+ if(!inbound&&!manual&&(!lastRoll||!stowed(lastRoll)||stopDuration<1.8))miss('Continuous stationary wheel/brake/stow dwell unavailable');
  const z=a.terminal;
- if(!z||z.session!==r.session||z.fresh!==true||z.paused!==!exitOnly||z.state!=='stopped'||z.active!==0||!mask(z.checks)||(z.checks&25)!==17||z.ap!==0||z.autothrottle!==0||z.fault!==0||z.ground!==1||!between(z.speedKt,0,2)||!allWheels(z.wheels)||!stowed(z))miss('Independent same-session terminal stop, wheel and reverse stow evidence incomplete');
+ if(!z||z.session!==r.session||z.fresh!==true||z.paused!==!(exitOnly||manual)||z.state!=='stopped'||z.active!==0||!mask(z.checks)||(z.checks&25)!==17||z.ap!==0||z.autothrottle!==0||z.fault!==0||z.ground!==1||!between(z.speedKt,0,manual?15:2)||!allWheels(z.wheels)||!stowed(z))miss('Independent same-session terminal stop, wheel and reverse stow evidence incomplete');
  if(strictReverse&&(!z||!between(z.reverseHandle,-.02,.025)))miss('Terminal signed reverse handle idle unavailable');
  if(z&&layout(z.wheels)&&wheelLayout!==[z.wheels!.layout.nose,z.wheels!.layout.left,z.wheels!.layout.right].join('/'))miss('Terminal wheel layout differs from landing observations');
  return result();

@@ -660,6 +660,7 @@ export interface RuntimeFileIdentity {sourceCommit:string;manifestSha256:string;
 // requests and native sensor readbacks are deliberately separate.
 export interface LandingRolloutSample {
  exitGuidance?:ExitGuidanceEvidence;
+ handoverDwellSeconds?:number;
  clock:number|null;sequence:number|null;stage:string;ground:number|null;active:number|null;hold:number|null;checks:number|null;
  wheels:{layout:{nose:number;left:number;right:number};nose:boolean;left:boolean;right:boolean}|null;
  wheelObservation?:{reason:string;source:string|null;raw:{radius:(number|null)[];tireX:(number|null)[];attachX:(number|null)[];deploy:(number|null)[];ground:(number|null)[]}};
@@ -774,7 +775,8 @@ export interface FlightEvidence {
   maxAckMs:number;
   ground:boolean;
   parking:boolean;
-  surfaceMode?: 'runway-to-runway' | 'runway-to-gate' | 'gate-to-runway' | 'gate-to-gate' | 'runway-to-exit';
+  surfaceMode?: 'runway-to-runway' | 'runway-to-gate' | 'gate-to-runway' | 'gate-to-gate' | 'runway-to-exit' | 'runway-to-pilot';
+  manualHandover?:{runway:RouteRunway;position?:SurfacePoint;speedKt?:number;handoverRequested?:boolean;handoverAttempts?:number;handoverLastIssuedMs?:number;handoverDispatchErrors?:number;terminalPosition?:SurfacePoint};
   runwayExit?:{guidanceRevision?:'exit-profile-1';runways:RouteRunway[];position?:SurfacePoint;path?:SurfacePoint[];exit?:string;handoverRequested?:boolean;handoverAttempts?:number;handoverLastIssuedMs?:number;handoverDispatchErrors?:number;terminalPosition?:SurfacePoint};
   pilotHandoverConfirmed?:boolean;
   arrivalGate?: string;
@@ -950,6 +952,7 @@ export interface RouteProgress {
   nextTaxi?:string;
   brakingMargin?:number;
   targetGroundKt?:number;
+  handoverDwellSeconds?:number;
   exitChange?:string;
   circuitLeg?:number;
   guidance?:string;

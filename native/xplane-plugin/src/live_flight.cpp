@@ -151,7 +151,7 @@ void LiveFlight::enter_hold() {
 void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock::time_point now) {
     const auto& f = cmd.live;
     if (cmd.operation == Operation::LiveRelease) {
-        if(active()&&f.session==frame_.session&&frame_.physics&&owned_&&player()==player_&&!XPLMGetDatai(paused_)&&route_.handover_ready())stop(false,true);
+        if(active()&&f.session==frame_.session&&frame_.physics&&owned_&&player()==player_&&!XPLMGetDatai(paused_)&&(route_.handover_ready()||!frame_.ops.ground&&route_.moving_handover_ready()))stop(false,true);
         return;
     }
     if (cmd.operation == Operation::LiveStop) {

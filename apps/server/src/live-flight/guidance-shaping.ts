@@ -304,8 +304,8 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  const established=settled&&s.groundSeconds>=3&&s.contact>=2;
  const deficit=margin!==null&&margin<0||margin===null&&needed>=2.3;
  s.negativeMarginSeconds=t.manualHandover&&established&&deficit?(s.negativeMarginSeconds??0)+dt:0;
- const needsUrgent=t.manualHandover?hard||needed>=2.3&&!settled&&s.groundSeconds>=2.5||established&&((s.negativeMarginSeconds??0)>=1||s.groundSeconds>=5&&margin===null&&!t.exitTravel):hard||s.groundSeconds>=1.5&&(margin!==null&&margin<0||margin===null&&needed>=2.3)||!t.exitTravel&&s.groundSeconds>=2.5&&margin===null;
- s.urgent=needsUrgent||(s.urgent&&speed>5&&(margin===null&&!t.exitTravel||margin!==null&&margin<100||needed>3.3));
+ const needsUrgent=t.manualHandover?hard||needed>=2.3&&!settled&&s.groundSeconds>=2.5||established&&((s.negativeMarginSeconds??0)>=1||speed>15&&s.groundSeconds>=5&&margin===null&&!t.exitTravel):hard||s.groundSeconds>=1.5&&(margin!==null&&margin<0||margin===null&&needed>=2.3)||!t.exitTravel&&s.groundSeconds>=2.5&&margin===null;
+ s.urgent=needsUrgent||(s.urgent&&speed>5&&(margin===null&&!t.exitTravel&&(!t.manualHandover||speed>15)||margin!==null&&margin<100||needed>3.3));
  const urgent=s.urgent;
  const slew=(old:number,next:number,rate:number)=>c(next,old-rate*dt,old+rate*dt);
  const eligible=feedbackValid&&t.reverseReady&&t.main&&s.contact>=.35&&t.normal&&t.spoilerVerified;

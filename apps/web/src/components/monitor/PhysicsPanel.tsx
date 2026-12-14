@@ -29,7 +29,7 @@ export function PhysicsPanel({
   const t = sim.telemetry,
     plan = leg.plan;
   const initialize = t.routeCapability === 2 && setup;
-  const issue = (!incident&&leg.plannedMission&&!leg.runwayExit?.exits.length?(leg.runwayExitError??'No verified local runway exit. Regenerate the mission.'): '') || (autoDiversion&&weatherEnabled?"Switch to simulator weather before starting.":"") || (leg.scenarioId&&leg.scenarioId!==record.id?'Load the new case route or reselect its record.':'') || incidentIssue(incident,t) || (incident&&!armed?"Arm the selected scenario before starting.":"") || (
+  const issue = (autoDiversion&&weatherEnabled?"Switch to simulator weather before starting.":"") || (leg.scenarioId&&leg.scenarioId!==record.id?'Load the new case route or reselect its record.':'') || incidentIssue(incident,t) || (incident&&!armed?"Arm the selected scenario before starting.":"") || (
     t.routeChecks == null
       ? 'Update the simulator plugin to enable flight verification.'
       : (t.routeChecks & 25) !== 17
@@ -44,7 +44,7 @@ export function PhysicsPanel({
   return (
     <div className="xlf-physics">
       <h2>Physics flight</h2>
-      <p>Runway-to-exit · automatic landing, runway clearance and pilot handover.</p>
+      <p>Automatic landing · low-speed pilot handover · manual runway exit.</p>
       {!plan ? (
         <p>{leg.planError ?? 'No matching runway pair.'}</p>
       ) : (
@@ -60,7 +60,7 @@ export function PhysicsPanel({
               </div>
             ))}
           </div>
-          <p>{leg.runwayExit?.exits.length?leg.runwayExit.exits.length+' local runway exits available':leg.runwayExitError??'Runway exit not verified.'}</p>
+          <p>Remain ready to take control after landing. Normal handover occurs before the runway exit.</p>
           <p>Autonomous · 1× · View only. MCP targets follow XMC guidance. Engines running, AP and A/T off at launch.</p>
           <div className="xlf-options">
             <label>
@@ -305,7 +305,7 @@ export function FlightResult({ report: r }: { report: FlightEvidence }) {
       {!!landing?.missing.length&&<p>{landing.missing.join(' · ')}</p>}
       <p>LD-12 rollout evidence · {r.flightQuality?.landingRolloutQualification?.status.toUpperCase()??'UNVERIFIED'} · {r.flightQuality?.landingRolloutEvidence?.samples.length??0} recorded observations · terminal snapshot {r.flightQuality?.landingRolloutEvidence?.terminal?'present':'pending or unavailable'}</p>
       {r.incident&&<IncidentStatus report={r.incident}/>}
-      <b>{r.pilotHandoverConfirmed ? 'Runway vacated · Pilot control restored' : r.stopConfirmed ? 'Terminal stop confirmed' : r.pauseReleaseConfirmed ? 'Pause and control release verified · terminal stop incomplete' : 'Pause or release unconfirmed'}</b>
+      <b>{r.pilotHandoverConfirmed ? (r.surfaceMode==='runway-to-pilot'?'Pilot control restored · Manual runway exit':'Runway vacated · Pilot control restored') : r.stopConfirmed ? 'Terminal stop confirmed' : r.pauseReleaseConfirmed ? 'Pause and control release verified · terminal stop incomplete' : 'Pause or release unconfirmed'}</b>
       {r.runwayExit&&<p>Selected runway exit · {r.runwayExit.exit??'unverified'} · Pilot handover {r.pilotHandoverConfirmed?'verified':'unconfirmed'}</p>}
       {r.reverseStowConfirmed!=null&&<p>Independent reverser stow · {r.reverseStowConfirmed?'verified':'unconfirmed'}</p>}
       <details>

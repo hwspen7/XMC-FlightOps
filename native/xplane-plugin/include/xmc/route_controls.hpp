@@ -337,6 +337,13 @@ public:
     bool handover_ready() const {
         return stationary_hold_ready()&&main_contact(true)&&reverse_ready_&&reverse_stowed()&&XPLMGetDataf(speed_)<.35f&&XPLMGetDataf(inputs_[6].ref)>=.95f&&XPLMGetDataf(inputs_[8].ref)<=.05f;
     }
+    bool moving_handover_ready() const {
+        if(!ownsAll()||!clear()||!XPLMGetDatai(ground_)||!main_contact(true)||!reverse_ready_||reverse_owned_||!reverse_stowed())return false;
+        const auto in=[&](unsigned i,float lo,float hi){const float x=XPLMGetDataf(inputs_[i].ref);return std::isfinite(x)&&x>=lo&&x<=hi;};
+        const float speed=XPLMGetDataf(speed_);
+        const float rate=trim_sensors_[3]?XPLMGetDataf(trim_sensors_[3]):NAN;
+        return std::isfinite(speed)&&speed>=0&&speed<=15.f/1.94384449f&&std::isfinite(rate)&&std::abs(rate)<=2&&in(3,0,.025f)&&in(4,0,.12f)&&in(5,0,.12f)&&in(6,0,.05f)&&in(8,0,.05f);
+    }
     bool hold_stationary() {
         if (!stationary_hold_ready()) return false;
         for(unsigned i=0;i<4;i++) XPLMSetDataf(inputs_[i].ref,0);
