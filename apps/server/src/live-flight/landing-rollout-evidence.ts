@@ -52,22 +52,33 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  let previous:LandingRolloutSample|undefined,contact:LandingRolloutSample|undefined,preContact:LandingRolloutSample|undefined,lastRoll:LandingRolloutSample|undefined;
  let reverseObserved=false,brakesObserved=false,spoilerObserved=false,stowAfterReverse=false,stoppedSince:number|undefined,stopDuration=0,initialSpeed:number|undefined;
  let approach=0,flare=0,rollout=0,taxiObserved=false;
+ let approachSeconds=0,flareSeconds=0,rolloutSeconds=0;
+ let wheelLayout:string|undefined,mainClock:number|undefined,bothClock:number|undefined,noseClock:number|undefined;
  let maxLoad=0,maxPitchRate=0;
  for(const s of a.samples.slice(0,CAP)){
   if(!s||typeof s.stage!=='string'||(!landing(s.stage)&&!taxi(s.stage))){miss('Malformed landing observation');continue;}
   if(!finite(s.clock)||s.clock<0||!finite(s.sequence)||!Number.isInteger(s.sequence)||s.sequence<0||s.active!==1||s.hold!==0||!binary(s.ground)){miss('Invalid or inactive landing observation');}
   const dt=finite(s.clock)&&finite(previous?.clock)?s.clock-previous.clock:null;
   if(previous&&(dt===null||dt<=0||dt>.3||!finite(s.sequence)||!finite(previous.sequence)||s.sequence<=previous.sequence)){miss('Landing/rollout observation continuity break');stoppedSince=undefined;}
-  if(!between(s.speedKt,0,600)||!finite(s.sinkFpm)||!finite(s.pitchDeg)||!finite(s.bankDeg)||!finite(s.pitchRate)||!finite(s.normalG)||!between(s.pitchReadback,-1,1)||!finite(s.throttleReadback)||!finite(s.targetSinkFpm)||!finite(s.targetPitch))miss('Measured attitude, motion or control evidence unavailable');
-  if(!layout(s.wheels))miss('Independent wheel contact observations unavailable');
+  if(!between(s.speedKt,0,600)||!finite(s.sinkFpm)||!finite(s.pitchDeg)||!finite(s.bankDeg)||!finite(s.pitchRate)||!finite(s.normalG)||!between(s.pitchReadback,-1,1)||!finite(s.throttleReadback)||(landing(s.stage)&&(!finite(s.targetSinkFpm)||!finite(s.targetPitch))))miss('Measured attitude, motion or control evidence unavailable');
+  if(s.stage!=='Final approach'&&!layout(s.wheels))miss('Independent wheel contact observations unavailable');
+  if(layout(s.wheels)&&s.wheels&&finite(s.clock)){
+   const w=s.wheels,key=[w.layout.nose,w.layout.left,w.layout.right].join('/');
+   wheelLayout??=key;if(wheelLayout!==key)miss('Independent wheel layout changed during landing');
+   if(w.left||w.right)mainClock??=s.clock;
+   if(w.left&&w.right)bothClock??=s.clock;
+   if(w.nose){noseClock??=s.clock;if(mainClock===undefined||bothClock===undefined||noseClock<=mainClock)fail('Recorded nose-first or simultaneous contact');}
+   if(mainClock!==undefined&&!w.left&&!w.right)fail('Recorded main-wheel contact lost after touchdown');
+  }
   if(!mask(s.expected)||!mask(s.matched)||!mask(s.mismatch)||(s.matched&s.mismatch)!==0||((s.matched|s.mismatch)&~s.expected)!==0)miss('Invalid actuator readback masks');
   if(s.ground===0&&finite(s.reverseDemand)&&s.reverseDemand>0)fail('Native reverse demand observed airborne');
   if(s.ground===1&&finite(s.reverseDemand)&&s.reverseDemand>0&&layout(s.wheels)&&(!s.wheels!.left||!s.wheels!.right))fail('Native reverse demand without both main wheels in contact');
-  if(s.stage==='Final approach')approach++;
-  if(s.stage==='Flare')flare++;
+  if(s.stage==='Final approach'){approach++;if(previous?.stage===s.stage&&dt!==null&&dt>0&&dt<=.3)approachSeconds+=dt;}
+  if(s.stage==='Flare'){flare++;if(previous?.stage===s.stage&&dt!==null&&dt>0&&dt<=.3)flareSeconds+=dt;}
   if(s.stage==='Landing bounce')fail('Airborne interval after touchdown observed');
   if(s.stage.startsWith('Rollout')){
    rollout++;lastRoll=s;
+   if(previous?.stage.startsWith('Rollout')&&dt!==null&&dt>0&&dt<=.3)rolloutSeconds+=dt;
    if(s.ground!==1)fail('Rollout without observed ground contact');
    if(!contact&&previous?.ground===0&&s.ground===1&&dt!==null&&dt>0&&dt<=.3){contact=s;preContact=previous;initialSpeed=s.speedKt??undefined;}
    if(!between(s.brakeLeft,0,1)||!between(s.brakeRight,0,1)||!between(s.spoilerReadback,0,1)||!between(s.brakeRequest,0,1)||!between(s.spoilerRequest,0,1))miss('Rollout brake/spoiler observation unavailable');
@@ -90,16 +101,22 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
   }
   previous=s;
  }
- if(approach<5||flare<5||rollout<5)miss('Final approach, flare and full rollout observations required');
+ if(approach<5||flare<5||rollout<5||approachSeconds<5-1e-6||flareSeconds<.5-1e-6||rolloutSeconds<1)miss('Final approach, flare and full rollout observations required');
  if(!contact||!preContact)miss('Continuous airborne-to-ground touchdown observation unavailable');
  else{
   const td=r.flightQuality?.touchdown;
   if(!td||!finite(preContact.sinkFpm)||!finite(contact.normalG))miss('Touchdown summary cannot be corroborated');
   else{
-   if(Math.abs(td.sinkFpm-preContact.sinkFpm)>1||!finite(td.normalG)||Math.abs(td.normalG-contact.normalG)>.02)fail('Touchdown summary contradicts recorded observations');
+   if(!finite(td.sinkFpm)||Math.abs(td.sinkFpm-preContact.sinkFpm)>1||!finite(td.normalG)||Math.abs(td.normalG-contact.normalG)>.02||!finite(contact.pitchDeg)||!finite(td.pitchDeg)||Math.abs(td.pitchDeg-contact.pitchDeg)>.1||!finite(contact.bankDeg)||!finite(td.bankDeg)||Math.abs(td.bankDeg-contact.bankDeg)>.1)fail('Touchdown summary contradicts recorded observations');
    if(preContact.sinkFpm< -360||preContact.sinkFpm>0)fail('Recorded touchdown sink outside project target');
    if(contact.normalG>1.5||contact.normalG<=0)fail('Recorded touchdown load outside project target');
   }
+ }
+ if(!finite(mainClock)||!finite(bothClock)||!finite(noseClock))miss('Raw main and nose wheel contact sequence incomplete');
+ else{
+  const g=r.flightQuality?.gearEvidence;
+  if(!g||!finite(g.mainContactSeconds)||!finite(g.bothMainContactSeconds)||!finite(g.noseContactSeconds))miss('Wheel contact summary cannot be corroborated');
+  else if(Math.abs(g.mainContactSeconds-mainClock)>.3||Math.abs(g.bothMainContactSeconds-bothClock)>.3||Math.abs(g.noseContactSeconds-noseClock)>.3||Math.abs((r.flightQuality?.derotationSeconds??Infinity)-(noseClock-mainClock))>.3)fail('Wheel contact summary contradicts recorded observations');
  }
  if(maxLoad>1.5)fail('Recorded rollout normal load exceeds project target');
  if(maxPitchRate>5)fail('Recorded rollout pitch rate exceeds project target');

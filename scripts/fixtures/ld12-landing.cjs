@@ -1,0 +1,23 @@
+// Explicit synthetic observations: exercises the reviewer, not X-Plane dynamics.
+function ld12Fixture(session=1){
+ const samples=[];const layout={nose:0,left:1,right:2};
+ function row(clock,stage,ground,speedKt,overrides={}){
+  const nose=ground===1&&clock>=13,main=ground===1;
+  samples.push({clock,sequence:samples.length+1,stage,ground,active:1,hold:0,wheels:{layout,nose,left:main,right:main},
+   speedKt,sinkFpm:ground?0:-180,pitchDeg:4,bankDeg:1,pitchRate:0,normalG:ground?1.2:1.05,
+   pitchRequest:0,pitchReadback:0,throttleRequest:0,throttleReadback:0,brakeRequest:ground?1:0,brakeLeft:ground?1:0,brakeRight:ground?1:0,
+   spoilerRequest:ground?1:0,spoilerReadback:ground?1:0,expected:32767,matched:32767,mismatch:0,
+   reverseRequest:0,reverseDemand:0,reverseReady:1,reverseState:0,reverseStowed:1,reverseLeft:0,reverseRight:0,
+   targetSinkFpm:-180,targetPitch:4,decelEstimateMps2:ground?2.5:null,targetDecelMps2:ground?2.5:null,predictedStopMarginM:ground?400:null,runwayRemainingM:ground?1800:null,...overrides});
+ }
+ for(let i=0;i<60;i++)row(4+i*.09,'Final approach',0,125);
+ for(let i=0;i<7;i++)row(9.37+i*.09,'Flare',0,120);
+ for(let i=0;i<=280;i++){
+  const time=10+i*.1,speed=Math.max(0,120-i*.5);
+  const reverse=i>=5&&i<180;
+  row(time,'Rollout',1,speed,{wheels:{layout,nose:time>=13,left:true,right:time>=10.1},reverseRequest:reverse?.6:0,reverseDemand:reverse?.6:0,reverseState:reverse?2:0,reverseStowed:reverse?0:1,reverseLeft:reverse?1:0,reverseRight:reverse?1:0});
+ }
+ const terminal={session,fresh:true,state:'stopped',paused:true,active:0,checks:17,fault:0,ground:1,speedKt:0,ap:0,autothrottle:0,reverseReady:1,reverseStowed:1,reverseLeft:0,reverseRight:0,wheels:{layout,nose:true,left:true,right:true}};
+ return {revision:'ld12-1',samples,overflow:false,terminal};
+}
+module.exports={ld12Fixture};

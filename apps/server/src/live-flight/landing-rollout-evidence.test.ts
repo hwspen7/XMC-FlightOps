@@ -1,0 +1,76 @@
+import {describe,it,expect} from 'vitest';
+import type {FlightQuality,FlightEvidence,FlightTelemetry,RouteProgress,SimulatorStatus,LandingRolloutEvidence} from '@xplane/shared';
+import {recordLandingRollout,captureLandingTerminal,qualifyLandingReport,qualifyRollout} from './landing-rollout-evidence';
+
+// SDK-free fixture, shared with the built-runtime reviewer tests.
+const {ld12Fixture}=require('../../../../scripts/fixtures/ld12-landing.cjs') as {ld12Fixture:(session?:number)=>LandingRolloutEvidence};
+const fixture=()=>{
+ const phase={samples:100,seconds:10,continuityBreaks:0,maxPitchRate:2,maxNormalG:1.2};
+ const q={touchdown:{sinkFpm:-180,pitchDeg:4,bankDeg:1,headingErrorDeg:1,normalG:1.2},phases:{'Final approach':{...phase},Flare:{...phase},Rollout:{...phase}},derotationSource:'wheel contact',derotationSeconds:3,gearEvidence:{layout:{nose:0,left:1,right:2},bounces:0,continuityBreaks:0,noseFirst:false,mainContactSeconds:10,bothMainContactSeconds:10.1,noseContactSeconds:13},warnings:[],landingRolloutEvidence:ld12Fixture()} as FlightQuality;
+ return {session:1,completed:true,stopConfirmed:true,surfaceMode:'runway-to-runway',flightQuality:q} as FlightEvidence;
+};
+describe('LD-12 independent landing/rollout reviewer',()=>{
+ it('accepts the complete synthetic observation sequence, without relying on cached summaries',()=>{
+  const r=fixture();expect(qualifyLandingReport(r)).toMatchObject({status:'pass',failures:[],missing:[]});
+  expect(r.flightQuality!.landingRolloutQualification?.status).toBe('pass');
+ });
+ it('rejects legacy evidence and an asserted PASS without observations',()=>{
+  const r=fixture();delete r.flightQuality!.landingRolloutEvidence;
+  r.flightQuality!.landingQualification={status:'pass',failures:[],missing:[],scope:'fake'};
+  expect(qualifyLandingReport(r).status).toBe('unverified');
+ });
+ it('detects truncation, discontinuous clock and duplicate native sequence',()=>{
+  const r=fixture(),a=r.flightQuality!.landingRolloutEvidence!;
+  a.overflow=true;expect(qualifyRollout(r).status).toBe('unverified');
+  a.overflow=false;a.samples[5].clock=a.samples[4].clock;
+  a.samples[7].sequence=a.samples[6].sequence;
+  expect(qualifyRollout(r).missing).toContain('Landing/rollout observation continuity break');
+ });
+ it('rejects positive reverse demand in the air and on one main wheel',()=>{
+  const r=fixture(),a=r.flightQuality!.landingRolloutEvidence!;
+  a.samples.find(s=>s.stage==='Flare')!.reverseDemand=.5;
+  a.samples.find(s=>s.stage==='Rollout')!.reverseDemand=.5;
+  expect(qualifyRollout(r).failures).toEqual(expect.arrayContaining(['Native reverse demand observed airborne','Native reverse demand without both main wheels in contact']));
+ });
+ it('requires actual bilateral deployment and stow, not demand or a software stopped flag',()=>{
+  const r=fixture(),a=r.flightQuality!.landingRolloutEvidence!;
+  for(const s of a.samples){s.reverseLeft=0;s.reverseRight=0;}
+  expect(qualifyRollout(r).missing).toContain('Both reversers not observed deployed under native demand');
+  const x=fixture();x.flightQuality!.landingRolloutEvidence!.terminal!.reverseLeft=.5;
+  expect(qualifyRollout(x).status).toBe('unverified');
+ });
+ it('rejects contradictory stow, reverse failure and runway overrun',()=>{
+  const r=fixture(),s=r.flightQuality!.landingRolloutEvidence!.samples.find(s=>s.stage==='Rollout')!;
+  Object.assign(s,{reverseState:5,reverseStowed:1,reverseLeft:1,runwayRemainingM:-1});
+  expect(qualifyRollout(r).failures).toEqual(expect.arrayContaining(['Native reverse actuator fault observed','Reverse stow contradicts deployment readback','Observed rollout exceeded runway endpoint']));
+ });
+ it('requires independent brake/spoiler matched masks and continuous measured stop dwell',()=>{
+  const r=fixture(),a=r.flightQuality!.landingRolloutEvidence!;
+  for(const s of a.samples)s.matched=32767&~304;
+  expect(qualifyRollout(r).missing).toContain('Independent brake and spoiler readbacks required');
+  const x=fixture();x.flightQuality!.landingRolloutEvidence!.samples.splice(-90);
+  expect(qualifyRollout(x).missing).toContain('Continuous stationary wheel/brake/stow dwell unavailable');
+ });
+ it('requires fresh same-session release; never promotes incomplete operator stop',()=>{
+  const r=fixture();r.completed=false;r.stopConfirmed=false;
+  expect(qualifyRollout(r).status).toBe('unverified');
+  const x=fixture();x.flightQuality!.landingRolloutEvidence!.terminal!.session=2;
+  expect(qualifyRollout(x).status).toBe('unverified');
+ });
+ it('cross-checks summary against observed load, contact order and pitch rate',()=>{
+  const r=fixture(),a=r.flightQuality!.landingRolloutEvidence!;
+  const s=a.samples.find(s=>s.stage==='Rollout')!;s.normalG=1.629844;s.pitchRate=7.427186;
+  r.flightQuality!.gearEvidence!.noseContactSeconds=14;
+  expect(qualifyLandingReport(r).failures).toEqual(expect.arrayContaining(['Touchdown summary contradicts recorded observations','Recorded rollout normal load exceeds project target','Recorded rollout pitch rate exceeds project target','Wheel contact summary contradicts recorded observations']));
+ });
+ it('stores native observations separately from requests and captures terminal session identity',()=>{
+  const r=fixture(),q=r.flightQuality!;delete q.landingRolloutEvidence;
+  const t={routeSimTimeSec:22,nativeSampleSequence:7,onGround:1,routeActive:1,routeHold:0,groundSpeedKnots:60,routeReverseDemand:.2,routeReverseLeft:.9,routeReverseRight:.1,leftBrakeRatio:.3,rightBrakeRatio:.4,speedbrakeRatio:.5} as FlightTelemetry;
+  const p={stage:'Rollout',inputs:{pitch:.2,throttle:0,reverse:.6,brakes:.8,spoiler:1}} as RouteProgress;
+  recordLandingRollout(q,t,p,300);
+  expect(q.landingRolloutEvidence?.samples[0]).toMatchObject({reverseRequest:.6,reverseDemand:.2,reverseLeft:.9,reverseRight:.1,brakeRequest:.8,brakeLeft:.3,brakeRight:.4,wheels:null,runwayRemainingM:300});
+  captureLandingTerminal(r,{telemetry:t,livePlugin:{session:2,state:'stopped'},telemetryFresh:true,simPaused:true} as SimulatorStatus);
+  expect(q.landingRolloutEvidence?.terminal).toMatchObject({session:2,paused:true});
+  expect(qualifyRollout(r).status).not.toBe('pass');
+ });
+});
