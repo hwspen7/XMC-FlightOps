@@ -97,6 +97,7 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   routeReverseReady?:number|null;
   routeReverseState?:number|null;
   routeReverseDemand?:number|null;
+  routeReverseHandle?:number|null;
   routeReverseStowed?:number|null;
   routeReverseLeft?:number|null;
   routeReverseRight?:number|null;

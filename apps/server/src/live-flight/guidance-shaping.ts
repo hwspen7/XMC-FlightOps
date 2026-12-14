@@ -242,17 +242,31 @@ export function derotationTarget(contactPitch:number,elapsed:number,nose:boolean
 // X-Plane rollout controller: no virtual forces or aircraft position writes.
 // Uses observed ground speed; never credits a requested but unconfirmed reverse.
 export type ReversePhase='waiting'|'deploying'|'deployed'|'stowing'|'stowed'|'blocked';
-export function forwardThrottleObservation(raw:number|null|undefined,state:number|undefined|null,demand:number|undefined|null):number|null{
+export function forwardThrottleObservation(raw:number|null|undefined,state:number|undefined|null,demand:number|undefined|null,handle?:number|null):number|null{
  if(raw==null||!Number.isFinite(raw)||Math.abs(raw)>1)return null;
  // Native state 1/2 requires a verified signed negative handle readback.
  // The generic throttle channel reports its magnitude in these states.
+ if(handle!==undefined){
+  if(handle===null||!Number.isFinite(handle)||Math.abs(handle)>1.02)return null;
+  if(state===1||state===2)return demand!=null&&Number.isFinite(demand)&&demand>0&&demand<=1&&Math.abs(handle+demand)<=.025&&(Math.abs(raw)<=.025||Math.abs(Math.abs(raw)-demand)<=.025)?0:null;
+  if(handle<-.02)return null;
+ }
  if(state===1||state===2)return demand!=null&&Number.isFinite(demand)&&demand>0&&demand<=1&&Math.abs(Math.abs(raw)-demand)<=.025?0:null;
  if(raw<0||state===5||(demand!=null&&(!Number.isFinite(demand)||demand!==0)))return null;
  return raw;
 }
+// Strict native observations are separate from legacy synthetic plants.
+export function nativeReverseFeedbackValid(t:{state?:number|null;demand?:number|null;handle?:number|null;left?:number|null;right?:number|null;stowed:boolean}){
+ const ratio=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=1;
+ if(!ratio(t.demand)||!ratio(t.left)||!ratio(t.right)||t.handle==null||!Number.isFinite(t.handle)||Math.abs(t.handle)>1.02||t.state==null||!Number.isInteger(t.state)||t.state<0||t.state>5)return false;
+ const doorsStowed=t.left<=.02&&t.right<=.02;
+ if(t.stowed&&(!doorsStowed||t.handle<-.02))return false;
+ if(t.state===1||t.state===2)return t.demand>0&&Math.abs(t.handle+t.demand)<=.025&&!t.stowed&&(t.state!==2||t.left>=.9&&t.right>=.9);
+ return t.state!==5&&t.demand===0&&t.handle>=-.02&&(t.state!==0||doorsStowed&&t.stowed);
+}
 export type RolloutState={speed?:number;decel:number;brake:number;reverse:number;spoiler:number;contact:number;groundSeconds:number;stopSeconds:number;weakSeconds:number;reverseBlocked:boolean;reversePending:number;stationaryUnverified:number;reversePhase:ReversePhase;reverseAcknowledged:boolean;noseSeen:boolean;urgent:boolean};
 export const newRolloutState=():RolloutState=>({decel:0,brake:0,reverse:0,spoiler:0,contact:0,groundSeconds:0,stopSeconds:0,weakSeconds:0,reverseBlocked:false,reversePending:0,stationaryUnverified:0,reversePhase:'waiting',reverseAcknowledged:false,noseSeen:false,urgent:false});
-export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean;nose:boolean;speed:number;remaining:number;dt:number;forward:number|null;reverseReady:boolean;reverseStowed:boolean;reverseState?:number;reverseDemand?:number|null;reverseLeft?:number|null;reverseRight?:number|null;brakesVerified:boolean;spoilerVerified:boolean;normal:boolean}){
+export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean;nose:boolean;speed:number;remaining:number;dt:number;forward:number|null;reverseReady:boolean;reverseStowed:boolean;reverseState?:number;reverseDemand?:number|null;reverseLeft?:number|null;reverseRight?:number|null;reverseHandle?:number|null;strictReverse?:boolean;brakesVerified:boolean;spoilerVerified:boolean;normal:boolean}){
  const {speed,remaining,dt}=t;
  if(![speed,remaining,dt].every(Number.isFinite)||speed<0||dt<0||dt>.2)throw Error('Invalid simulator rollout observation');
  if(!t.ground){
@@ -264,10 +278,11 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  }
  const c=(v:number,a:number,b:number)=>Math.max(a,Math.min(b,v));
  if(dt>0&&s.speed!==undefined)s.decel+=dt/(.65+dt)*(c((s.speed-speed)/dt,-3,9)-s.decel);
- s.speed=speed;s.contact=t.main?s.contact+dt:0;s.groundSeconds+=dt;s.noseSeen ||= t.nose;
- const forward=forwardThrottleObservation(t.forward,t.reverseState,t.reverseDemand);
+ if(dt>0)s.speed=speed;s.contact=t.main?s.contact+dt:0;s.groundSeconds+=dt;s.noseSeen ||= t.nose;
+ const feedbackValid=!t.strictReverse||nativeReverseFeedbackValid({state:t.reverseState,demand:t.reverseDemand,handle:t.reverseHandle,left:t.reverseLeft,right:t.reverseRight,stowed:t.reverseStowed});
+ const forward=feedbackValid?forwardThrottleObservation(t.forward,t.reverseState,t.reverseDemand,t.strictReverse?t.reverseHandle??null:undefined):null;
  const acknowledged=(t.reverseState===1||t.reverseState===2)&&forward===0;
- const verified=acknowledged&&t.reverseLeft!=null&&t.reverseRight!=null&&t.reverseLeft>=.9&&t.reverseRight>=.9;
+ const verified=acknowledged&&(!t.strictReverse||t.reverseState===2)&&t.reverseLeft!=null&&t.reverseRight!=null&&t.reverseLeft>=.9&&t.reverseRight>=.9;
  const active=s.reversePhase==='deploying'||s.reversePhase==='deployed';
  if(active){s.reversePending=verified?0:s.reversePending+dt;s.reverseAcknowledged ||= acknowledged;}
  if(t.reverseState===5||s.reversePending>4)s.reverseBlocked=true;
@@ -281,15 +296,15 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  s.urgent=needsUrgent||(s.urgent&&speed>5&&(margin===null||margin<100||needed>3.3));
  const urgent=s.urgent;
  const slew=(old:number,next:number,rate:number)=>c(next,old-rate*dt,old+rate*dt);
- const eligible=t.reverseReady&&t.main&&s.contact>=.35&&t.normal&&t.spoilerVerified;
+ const eligible=feedbackValid&&t.reverseReady&&t.main&&s.contact>=.35&&t.normal&&t.spoilerVerified;
  const demand=c((speed-14)/18,0,1)*.65;
  // One deployment cycle per continuous simulator rollout.
  if(s.reversePhase==='waiting'&&s.reverseBlocked)s.reversePhase='blocked';
- if(s.reversePhase==='waiting'&&eligible&&forward!==null&&forward<=.025&&t.reverseStowed&&demand>0&&(s.noseSeen||urgent)){
+ if(s.reversePhase==='waiting'&&dt>0&&eligible&&forward!==null&&forward<=.025&&t.reverseStowed&&demand>0&&(s.noseSeen||urgent)){
   s.reversePhase='deploying';s.reversePending=0;
  }
  if(s.reversePhase==='deploying'||s.reversePhase==='deployed'){
-  const conflict=!eligible||forward===null||forward>.025||t.reverseState===3||t.reverseState===4||(s.reverseAcknowledged&&!acknowledged);
+  const conflict=!eligible||forward===null||forward>.025||t.reverseState===3||t.reverseState===4||(s.reverseAcknowledged&&!acknowledged)||(s.reversePhase==='deployed'&&!verified);
   if(s.reverseBlocked||conflict){s.reverseBlocked=true;s.reversePhase='stowing';s.reverse=0;}
   else if(demand<=0){s.reversePhase='stowing';s.reverse=0;}
   else{if(verified)s.reversePhase='deployed';s.reverse=slew(s.reverse,demand,.6);}
@@ -306,7 +321,7 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  s.brake=speed<.35||urgent?1:slew(s.brake,brake,brake>s.brake?.7:.55);
  if(s.brake>.9&&speed>5&&s.decel<.4&&s.groundSeconds>3)s.weakSeconds+=dt;else s.weakSeconds=0;
  if(s.weakSeconds>5)throw Error('Simulator rollout braking response insufficient');
- const held=speed<.35&&t.main&&t.nose&&t.reverseStowed&&s.reverse===0&&s.brake>=.95&&t.brakesVerified&&forward!==null&&forward<=.025;
+ const held=feedbackValid&&speed<.35&&t.main&&t.nose&&t.reverseStowed&&s.reverse===0&&s.brake>=.95&&t.brakesVerified&&forward!==null&&forward<=.025;
  s.stopSeconds=held?s.stopSeconds+dt:0;
  s.stationaryUnverified=speed<.35&&!held?s.stationaryUnverified+dt:0;
  if(s.stationaryUnverified>8)throw Error('Simulator stopped, but wheel/brake or reverser stow evidence unavailable');

@@ -1100,6 +1100,8 @@ it('LD-06–11 drives the actual RoutePilot and encoder from independent wheel a
  expect(pilot.progress?.stage).toBe('Rollout');expect(pilot.inputs.reverse).toBeGreaterThan(0);
  expect(encodeRoute('A_ValidPrivateToken123',100,100,{start:plan.departure,initialize:false,inputs:pilot.inputs}).toString()).toContain('|REV|');
  expect(pilot.inputs.throttle).toBe(0);
+ // Missing native reverse readiness after a positive request cannot leave it latched.
+ pilot.update({...t,routeReverseReady:null},.1);expect(pilot.inputs.reverse).toBe(0);expect(pilot.progress?.rolloutControl).toBeDefined();
  Object.assign(t,{groundSpeedKnots:0,indicatedAirspeedKnots:0,routeReverseStowed:0,routeReverseLeft:1,routeReverseRight:1});
  for(let i=0;i<25;i++)pilot.update(t,.1);
  expect(pilot.finished).toBe(false);

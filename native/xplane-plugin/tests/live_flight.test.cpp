@@ -713,15 +713,39 @@ int main(int argc,char** argv){
         assert(std::abs(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]-.4)<.001);
         values["sim/flightmodel/failures/onground_any"]=1;position("groundspeed")=50;
         a.pilot.throttle=0;assert(rc.apply(a,now+23400ms));
-        a.pilot.reverse=.5;ignore_reverse_write=true;assert(rc.apply(a,now+23450ms)&&handle==0);
+        // A stale/repeated positive request cannot start a second deployment.
+        a.pilot.reverse=.5;for(int i=0;i<1000;i++)assert(rc.apply(a,now+23450ms+i*50ms)&&handle==0);
+        rc.release(true);position("groundspeed")=0;a.pilot.reverse=0;a.pilot.spoiler=0;a.pilot.brakes=1;
+        assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+80s));
+        position("groundspeed")=50;a.pilot.reverse=.5;ignore_reverse_write=true;assert(rc.apply(a,now+80050ms)&&handle==0);
         assert(rc.telemetry(true).find("|routeReverseState=5|")!=std::string::npos);
-        ignore_reverse_write=false;assert(rc.apply(a,now+23500ms)&&handle==0);
+        ignore_reverse_write=false;assert(rc.apply(a,now+80100ms)&&handle==0);
         assert(rc.telemetry(true).find("|routeReverseState=5|")!=std::string::npos);
         // Foreign reverse request must fail closed, without stealing ownership.
         a.pilot.reverse=0;a.pilot.throttle=.4;handle=-.2;
-        assert(!rc.apply(a,now+23550ms)&&handle==-.2);
+        assert(!rc.apply(a,now+80150ms)&&handle==-.2);
         assert(rc.telemetry(true).find("|routeControlFault=10|")!=std::string::npos);
         handle=0;rc.release(true);assert(handle==0&&!rc.ownsAll());
+        // Fresh simulator route: a single deployed engine is not a success.
+        position("groundspeed")=0;a.pilot.throttle=0;a.pilot.reverse=0;a.pilot.brakes=1;
+        assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+90s));
+        position("groundspeed")=50;a.pilot.reverse=.5;
+        assert(rc.apply(a,now+90050ms)&&handle==-.5);reverse_doors={1,0};
+        assert(rc.apply(a,now+90100ms));assert(rc.telemetry(true).find("|routeReverseState=1|")!=std::string::npos);
+        assert(rc.apply(a,now+94100ms)&&handle==0);assert(rc.telemetry(true).find("|routeReverseState=5|")!=std::string::npos);
+        reverse_doors={0,0};assert(rc.apply(a,now+94150ms)&&handle==0);
+        rc.release(true);position("groundspeed")=0;a.pilot.reverse=0;
+        assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+100s));
+        position("groundspeed")=50;a.pilot.reverse=.5;
+        assert(rc.apply(a,now+100050ms)&&handle==-.5);reverse_doors={1,1};
+        assert(rc.apply(a,now+100100ms));assert(rc.telemetry(true).find("|routeReverseState=2|")!=std::string::npos);
+        assert(rc.telemetry(true).find("|routeReverseHandle=-0.500000|")!=std::string::npos);
+        reverse_doors={1,.4f};assert(rc.apply(a,now+100150ms)&&handle==0);
+        assert(rc.telemetry(true).find("|routeReverseState=5|")!=std::string::npos);
+        reverse_doors={0,0};assert(rc.apply(a,now+100200ms));rc.release(true);
+        position("groundspeed")=0;a.pilot.reverse=0;assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+110s));
+        position("groundspeed")=50;a.pilot.reverse=.5;assert(rc.apply(a,now+110050ms)&&handle==-.5);
+        handle=-.2;assert(!rc.apply(a,now+110100ms)&&handle==-.2);rc.release(true);assert(handle==-.2);handle=0;
     }
     std::cout<<"Live Flight lifecycle passed\n";
 }

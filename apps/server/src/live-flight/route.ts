@@ -972,12 +972,14 @@ export class RoutePilot {
     if (managed && t.throttleRatio != null) input.throttle = clamp(t.throttleRatio, 0, 1);
     input.lights = agl < 3050 ? 15 : 7;
     let rolloutControl:RouteProgress['rolloutControl'];
-    if(this.touchdown&&t.routeReverseReady!=null){
+    // Once native landing feedback is selected, a missing reverse field must
+    // not reopen the legacy rollout path or retain a previous reverse request.
+    if(this.touchdown&&(nativeContact||t.routeActive===1)){
       const wheels=gearContact(t),mask=t.routeControlMatched??0;
       const forward=t.throttleRatio;
       rolloutControl=coordinatedRollout(this.coordinatedState,{ground:p.ground===true,main:!!wheels?.left&&!!wheels?.right,nose:!!wheels?.nose,speed:gs,remaining:arrival.length-arr.along,dt,
         forward:forward!=null&&Number.isFinite(forward)?forward:null,reverseDemand:t.routeReverseDemand,reverseReady:t.routeReverseReady===1,reverseStowed:t.routeReverseStowed===1&&t.routeReverseLeft!=null&&t.routeReverseRight!=null&&t.routeReverseLeft<=.02&&t.routeReverseRight<=.02,
-        reverseState:t.routeReverseState??undefined,reverseLeft:t.routeReverseLeft,reverseRight:t.routeReverseRight,brakesVerified:(mask&48)===48&&t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio>=.95&&t.rightBrakeRatio>=.95,
+        reverseState:t.routeReverseState??undefined,reverseLeft:t.routeReverseLeft,reverseRight:t.routeReverseRight,reverseHandle:t.routeReverseHandle,strictReverse:t.routeActive===1||t.routeReverseHandle!==undefined,brakesVerified:(mask&48)===48&&t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio>=.95&&t.rightBrakeRatio>=.95,
         spoilerVerified:(mask&256)!==0&&t.speedbrakeRatio!=null&&t.speedbrakeRatio>=.95,normal:!degraded});
       input.throttle=0;input.reverse=rolloutControl.reverse;input.brakes=rolloutControl.brake;input.spoiler=rolloutControl.spoiler;
       this.stopped=rolloutControl.stopped?2:0;

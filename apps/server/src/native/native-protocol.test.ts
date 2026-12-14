@@ -139,3 +139,10 @@ it('SYS-R01 rejects reverse during setup and accepts it only after setup retirem
   expect(()=>encodeRoute(TOKEN,1,4,{...command,inputs:{...command.inputs,...invalid}})).toThrow('Invalid simulator reverse request');
  }
 });
+
+
+it('LD-R43/44 decodes signed reverser handle without conflating it with forward throttle',()=>{
+ const p=(s:string)=>parseNativeTelemetry(Buffer.from('XMT1|'+TOKEN+'|armed=0|'+s),TOKEN);
+ expect(p('routeReverseHandle=-0.5|routeReverseDemand=0.5|routeReverseLeft=1|routeReverseRight=0.3')?.values).toMatchObject({routeReverseHandle:-.5,routeReverseDemand:.5,routeReverseLeft:1,routeReverseRight:.3});
+ for(const x of ['NaN','2','-2','Infinity'])expect(p('routeReverseHandle='+x)).toBeNull();
+});

@@ -55,7 +55,8 @@ class RouteControls {
     // X-Plane request register and independent physical reverser deployment.
     Input reverse_{"sim/cockpit2/engine/actuators/throttle_jet_rev_ratio_all"};
     XPLMDataRef reverse_deploy_{},wheel_ground_{},wheel_x_{},wheel_attach_x_{},wheel_radius_{},wheel_deploy_{};
-    bool reverse_ready_{},reverse_owned_{},reverse_inhibited_{};
+    bool reverse_ready_{},reverse_owned_{},reverse_inhibited_{},reverse_cycle_used_{},reverse_stowing_{},reverse_deployed_{};
+    std::chrono::steady_clock::time_point reverse_started_{};
     int reverse_state_{};
     double reverse_demand_{};
     bool deployment(float (&v)[2]) const {
@@ -100,23 +101,27 @@ class RouteControls {
         const auto ids=a[0]>=0?a:b;
         return ids[0]>=0&&g[ids[1]]==1&&g[ids[2]]==1;
     }
-    bool reverse_step(const LiveFrame& f,bool ground,float speed){
+    bool reverse_step(const LiveFrame& f,bool ground,float speed,std::chrono::steady_clock::time_point now){
         const auto& p=f.pilot;float actual[2]{};
         const bool sensed=reverse_ready_&&deployment(actual);
-        const bool eligible=sensed&&!reverse_inhibited_&&ground&&std::isfinite(speed)&&speed>5&&p.gear==1&&main_contact()&&
+        const bool bilateral=sensed&&actual[0]>=.9f&&actual[1]>=.9f;
+        if(reverse_owned_&&!reverse_stowing_&&(!sensed||(reverse_deployed_&&!bilateral)||(!bilateral&&now-reverse_started_>=std::chrono::seconds(4))))reverse_inhibited_=true;
+        const bool eligible=sensed&&!reverse_inhibited_&&!reverse_stowing_&&(!reverse_cycle_used_||reverse_owned_)&&ground&&std::isfinite(speed)&&speed>5&&p.gear==1&&main_contact()&&
             !flight_.coupled()&&ownsAll()&&!f.initialize&&!f.ops.engage&&!f.ops.park&&!f.ops.tow&&!f.ops.moment&&p.throttle==0;
         reverse_demand_=0;
         if(p.reverse>0&&eligible){
             const float forward=XPLMGetDataf(inputs_[3].ref);
             if(reverse_owned_||(std::isfinite(forward)&&forward<=.025f)){
+                if(!reverse_owned_){reverse_started_=now;reverse_cycle_used_=true;}
                 reverse_owned_=true;reverse_demand_=p.reverse;
                 XPLMSetDataf(reverse_.ref,-float(p.reverse));
                 const float handle=XPLMGetDataf(reverse_.ref);
-                if(std::isfinite(handle)&&std::abs(handle+p.reverse)<=.025){reverse_state_=actual[0]>=.9f&&actual[1]>=.9f?2:1;return true;}
+                if(std::isfinite(handle)&&std::abs(handle+p.reverse)<=.025){reverse_deployed_=reverse_deployed_||bilateral;reverse_state_=bilateral?2:1;return true;}
                 reverse_inhibited_=true;reverse_state_=5;
             }else reverse_state_=3;
         }else if(p.reverse>0&&!reverse_inhibited_)reverse_state_=3;
         if(reverse_owned_){
+            reverse_stowing_=true;
             XPLMSetDataf(reverse_.ref,0);
             reverse_demand_=0;
             if(reverse_stowed()){reverse_owned_=false;if(!reverse_inhibited_)reverse_state_=p.reverse>0?3:0;}
@@ -239,6 +244,7 @@ public:
     }
     std::string telemetry(bool active) const {
         float v[2]{};const bool seen=deployment(v);
+        const float handle=reverse_.ref?XPLMGetDataf(reverse_.ref):NAN;
         return flight_.telemetry(active,autothrottle_ && XPLMGetDatai(autothrottle_))+
           systems_.telemetry(active)+
           "|routeTrimReady="+std::to_string(trim_ready_?1:0)+
@@ -252,6 +258,7 @@ public:
           "|routeReverseReady="+std::to_string(reverse_ready_?1:0)+
           "|routeReverseState="+std::to_string(reverse_state_)+
           "|routeReverseDemand="+std::to_string(reverse_demand_)+
+          (std::isfinite(handle)&&std::abs(handle)<=1.02f?"|routeReverseHandle="+std::to_string(handle):"")+
           (seen?"|routeReverseStowed="+std::to_string(reverse_stowed()?1:0)+"|routeReverseLeft="+std::to_string(v[0])+"|routeReverseRight="+std::to_string(v[1]):"");
     }
     int capability() const { return ready_ ? (init_?2:1) : 0; }
@@ -264,7 +271,7 @@ public:
     }
     bool initialize(const LiveFrame& f,const std::string& aircraft) {
         trim_.reset();
-        reverse_owned_=reverse_inhibited_=false;reverse_state_=0;reverse_demand_=0;
+        reverse_owned_=reverse_inhibited_=reverse_cycle_used_=reverse_stowing_=reverse_deployed_=false;reverse_started_={};reverse_state_=0;reverse_demand_=0;
         if(reverse_ready_&&!reverse_stowed())return false;
         systems_.reset(f.initialize);
         requested_=matched_=mismatched_=0;
@@ -375,7 +382,16 @@ public:
                 reverse_state_=5;return reject_apply(10);
             }
         }
-        const bool inhibit_forward=reverse_step(f,ground,speed);
+        // A handle changed outside this exclusive route writer is a conflict,
+        // not a reason to fight another writer by repeatedly reasserting it.
+        if(reverse_owned_&&reverse_.ref){
+            const float handle=XPLMGetDataf(reverse_.ref);
+            const double expected=reverse_stowing_?0.:-reverse_demand_;
+            if(!std::isfinite(handle)||std::abs(handle-expected)>.025){
+                reverse_owned_=false;reverse_inhibited_=true;reverse_state_=5;reverse_demand_=0;return reject_apply(10);
+            }
+        }
+        const bool inhibit_forward=reverse_step(f,ground,speed,now);
         requested_=matched_=mismatched_=0;
         for (unsigned i=flight_.coupled()?7:0;i<std::size(values);i++) {
             if(i==3&&inhibit_forward)continue;
@@ -404,7 +420,7 @@ public:
         if (same_aircraft && owned_==overrides_.size() && clear()) {
             // Request pause before release. Never transfer the last power or
             // steering demand to a later session.
-            for (unsigned i=0;i<6;i++) XPLMSetDataf(inputs_[i].ref,0);
+            for (unsigned i=0;i<6;i++) if(i!=3||apply_fault_!=10)XPLMSetDataf(inputs_[i].ref,0);
             if (XPLMGetDatai(ground_) && XPLMGetDataf(speed_)<2) XPLMSetDataf(inputs_[6].ref,1);
         }
         handoff_active_=false;

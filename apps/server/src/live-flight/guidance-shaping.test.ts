@@ -285,3 +285,33 @@ it('LD-R37 does not reopen a previously used reverse cycle after a transient air
  for(let i=0;i<30;i++)expect(coordinatedRollout(s,t).reverse).toBe(0);
  expect(s.reversePhase).toBe('blocked');
 });
+
+
+import {nativeReverseFeedbackValid} from './guidance-shaping';
+describe('LD-R41–45 strict native reverse lifecycle',()=>{
+ const base={ground:true,main:true,nose:true,speed:70,remaining:3000,dt:.05,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseDemand:0,reverseLeft:0,reverseRight:0,reverseHandle:0,strictReverse:true,brakesVerified:false,spoilerVerified:true,normal:true};
+ it('requires signed handle evidence and independent bilateral deployment',()=>{
+  const v={state:2,demand:.5,handle:-.5,left:1,right:1,stowed:false};
+  expect(nativeReverseFeedbackValid(v)).toBe(true);expect(forwardThrottleObservation(.5,2,.5,-.5)).toBe(0);expect(forwardThrottleObservation(0,2,.5,-.5)).toBe(0);
+  for(const bad of [{handle:null},{handle:0},{right:.3},{stowed:true},{demand:0},{left:NaN}])expect(nativeReverseFeedbackValid({...v,...bad})).toBe(false);
+  expect(forwardThrottleObservation(.5,2,.5,0)).toBeNull();
+ });
+ it('withdraws on contradictory or missing feedback and never starts again in a long rollout',()=>{
+  for(const bad of [{reverseHandle:null},{reverseReady:false},{reverseRight:.4},{reverseState:0},{reverseDemand:0}]){
+   const s=newRolloutState();for(let i=0;i<10;i++)coordinatedRollout(s,base);
+   const live={...base,reverseStowed:false,reverseState:2,reverseDemand:s.reverse,reverseHandle:-s.reverse,forward:s.reverse,reverseLeft:1,reverseRight:1};
+   expect(coordinatedRollout(s,live).reversePhase).toBe('deployed');
+   expect(coordinatedRollout(s,{...live,...bad}).reverse).toBe(0);
+   for(let i=0;i<2400;i++)expect(coordinatedRollout(s,{...base,speed:40-i*.01}).reverse).toBe(0);
+  }
+ });
+ it('never credits a single side or renews the deployment timeout',()=>{
+  const s=newRolloutState();for(let i=0;i<10;i++)coordinatedRollout(s,base);
+  for(let i=0;i<100;i++){
+   const rev=s.reverse;
+   const out=coordinatedRollout(s,rev>0?{...base,reverseState:1,reverseDemand:rev,reverseHandle:-rev,forward:rev,reverseStowed:false,reverseLeft:1,reverseRight:0}:base);
+   expect(out.reversePhase).not.toBe('deployed');
+  }
+  expect(s.reverse).toBe(0);expect(s.reverseBlocked).toBe(true);
+ });
+});
