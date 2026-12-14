@@ -48,3 +48,11 @@ it('screens a complete generated primary and alternate route, with exact continu
  expect(e.alternateTerrain!.segments.at(-1)!.toM).toBeCloseTo(e.alternateRouteDistanceM!,3);
  expect(e.digest).toBe(missionDigest(m.points,p));
 });
+
+it('binds alternate route, phase geometry and terrain evidence to the primary mission identity',async()=>{
+ const alt={...arr,name:'CCCC 09',lon:3.4};
+ const m=await prepareIndependentMission({...request,alternate:'CCCC',alternateRunway:'09'},code=>code==='AAAA'?dep:code==='BBBB'?arr:alt,undefined,undefined,1000);
+ const p=m.info.plan!,e=p.missionEvidence!;
+ expect(e.alternateDigest).toHaveLength(64);expect(Object.values(e.alternatePhaseDistances!).reduce((a,b)=>a+b,0)).toBeCloseTo(e.alternateRouteDistanceM!,3);
+ const hash=e.digest;e.alternatePhaseDistances!.climb+=100;expect(missionDigest(m.points,p)).not.toBe(hash);
+});

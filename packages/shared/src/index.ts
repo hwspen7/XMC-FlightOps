@@ -411,7 +411,7 @@ export interface HistoricalWeather {
 }
 export interface FlightLeg {
   plannedMission?:boolean;
-  missionAlternate?:{runway:string;distanceM:number};
+  missionAlternate?:{runway:string;distanceM:number;phaseDistances?:FuelPhaseDistances};
   recorder?:{samples:number;maxGapSec:number;columns:string[]};
   scenarioId?:string;
   surface?:SurfacePlan;
@@ -550,6 +550,7 @@ export interface PerformanceTrace {
  version:1; samples:PerformanceObservation[]; rejected:number; gaps:number; truncated:boolean;
 }
 export type FuelPhase='taxi'|'climb'|'cruise'|'descent'|'approach';
+export type FuelPhaseDistances=Record<Exclude<FuelPhase,'taxi'>,number>;
 export interface FuelMissionEvidence {
  initial:FuelPlan; final:FuelPlan; initialTankKg:number|null; finalTankKg:number|null;
  flowBurnKg:number; tankBurnKg:number|null; phaseBurnKg:Record<FuelPhase,number>;
@@ -559,7 +560,8 @@ export interface FuelMissionEvidence {
 export interface FuelPlan {
  scope:string; status:'unverified'|'adequate'|'below-plan';
  taxiKg:number; tripKg:number; contingencyKg:number; alternateKg:number|null; reserveKg:number; requiredKg:number|null;
- phaseKg?:Record<FuelPhase,number>; modelCoverage?:FuelPhase[];
+ phaseKg?:Record<FuelPhase,number>; alternatePhaseKg?:Record<Exclude<FuelPhase,'taxi'>,number>; modelCoverage?:FuelPhase[];
+ inputCoverage?:{mass:boolean;wind:boolean};
  availableKg:number|null; estimatedArrivalKg:number|null; model:'experimental-default'|'observed-phase';
 }
 export interface RunwayMeasurement {
@@ -762,6 +764,7 @@ export interface TerrainRoutePlan {
 export interface MissionPlanEvidence {
  version:'independent-mission-1'; digest:string; routeDistanceM:number; fixCount:number; source:'local-scenery'; navigation:'geometry'|'airway'; alternateRouteDistanceM:number|null;
  terrain?:TerrainRoutePlan; alternateTerrain?:TerrainRoutePlan;
+ alternateDigest?:string; alternateRunway?:string; alternatePhaseDistances?:FuelPhaseDistances;
 }
 export interface RoutePlan {
  terrain?:TerrainRoutePlan;

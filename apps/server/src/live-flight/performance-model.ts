@@ -37,7 +37,8 @@ type Rates=Record<Phase,number>;
 const initialRates:Rates={taxi:.25,climb:1.6,cruise:.8,descent:.45,approach:.7};
 export interface FuelRequest {
  distanceM:number;availableKg:number|null;departureTaxiMin:number;arrivalTaxiMin:number;alternateDistanceM:number|null;
- phaseDistances?:Record<Exclude<Phase,'taxi'>,number>; observedPhases?:Phase[];
+ phaseDistances?:Record<Exclude<Phase,'taxi'>,number>; alternatePhaseDistances?:Record<Exclude<Phase,'taxi'>,number>; observedPhases?:Phase[];
+ inputCoverage?:{mass:boolean;wind:boolean};
  massKg:number;headwindKt:number;rates?:Rates;
 }
 // Experimental simulator budget; default rates are explicitly assumptions.
@@ -53,14 +54,18 @@ export function planFuel(q:FuelRequest):FuelPlan{
  if(Object.values(distances).some(v=>!valid(v,0,1e7))||Math.abs(Object.values(distances).reduce((a,b)=>a+b,0)-q.distanceM)>Math.max(1,q.distanceM*.001))throw Error('Incomplete fuel route phase distances');
  const phaseKg={taxi:(q.departureTaxiMin+q.arrivalTaxiMin)*60*rates.taxi,climb:scale*distances.climb/Math.min(groundSpeed,110)*rates.climb,cruise:scale*distances.cruise/groundSpeed*rates.cruise,descent:scale*distances.descent/Math.min(groundSpeed,125)*rates.descent,approach:scale*distances.approach/Math.min(groundSpeed,80)*rates.approach};
  const trip=phaseKg.climb+phaseKg.cruise+phaseKg.descent+phaseKg.approach;
- const taxi=(q.departureTaxiMin+q.arrivalTaxiMin)*60*rates.taxi,contingency=trip*.05,reserve=30*60*rates.cruise*scale,alternate=q.alternateDistanceM===null?null:scale*(q.alternateDistanceM/groundSpeed*rates.cruise+300*rates.approach);
+ const taxi=phaseKg.taxi,contingency=trip*.05,reserve=30*60*rates.cruise*scale;
+ const ad=q.alternatePhaseDistances;
+ if(ad&&(q.alternateDistanceM===null||Object.values(ad).some(v=>!valid(v,0,1e7))||Math.abs(Object.values(ad).reduce((a,b)=>a+b,0)-q.alternateDistanceM)>Math.max(1,q.alternateDistanceM*.001)))throw Error('Incomplete alternate fuel phase distances');
+ const alternatePhaseKg=ad?{climb:scale*ad.climb/Math.min(groundSpeed,110)*rates.climb,cruise:scale*ad.cruise/groundSpeed*rates.cruise,descent:scale*ad.descent/Math.min(groundSpeed,125)*rates.descent,approach:scale*ad.approach/Math.min(groundSpeed,80)*rates.approach}:undefined;
+ const alternate=alternatePhaseKg?Object.values(alternatePhaseKg).reduce((a,b)=>a+b,0):q.alternateDistanceM===null?null:scale*(q.alternateDistanceM/groundSpeed*rates.cruise+300*rates.approach);
  const available=value(q.availableKg,0,30000),required=alternate===null?null:taxi+trip+contingency+reserve+alternate;
- return {phaseKg,modelCoverage:q.observedPhases??[],scope:'Simulator planning estimate; not aircraft dispatch or certified data',status:available===null||required===null?'unverified':available>=required?'adequate':'below-plan',taxiKg:taxi,tripKg:trip,contingencyKg:contingency,alternateKg:alternate,reserveKg:reserve,requiredKg:required,availableKg:available,estimatedArrivalKg:available===null?null:available-trip-taxi,model:q.rates?'observed-phase':'experimental-default'};
+ return {phaseKg,alternatePhaseKg,inputCoverage:q.inputCoverage??{mass:true,wind:true},modelCoverage:q.observedPhases??[],scope:'Simulator planning estimate; not aircraft dispatch or certified data',status:available===null||required===null||q.inputCoverage?.mass===false||q.inputCoverage?.wind===false?'unverified':available>=required?'adequate':'below-plan',taxiKg:taxi,tripKg:trip,contingencyKg:contingency,alternateKg:alternate,reserveKg:reserve,requiredKg:required,availableKg:available,estimatedArrivalKg:available===null?null:available-trip-taxi,model:q.rates?'observed-phase':'experimental-default'};
 }
 export class FuelPlanner{
  private stats=Object.fromEntries(phases.map(k=>[k,{seconds:0,integral:0}])) as Record<Phase,{seconds:number;integral:number}>;
  private previous?:{phase:Phase;flow:number};
- constructor(private readonly alternateDistanceM:number|null=null,private readonly departureTaxiMin=10,private readonly arrivalTaxiMin=8){}
+ constructor(private readonly alternateDistanceM:number|null=null,private readonly departureTaxiMin=10,private readonly arrivalTaxiMin=8,private readonly alternatePhaseDistances?:FuelRequest['alternatePhaseDistances']){}
  update(t:FlightTelemetry,p:RouteProgress,dt:number,totalM:number,phaseDistances?:FuelRequest['phaseDistances']):FuelPlan{
   const phase=fuelPhase(p.stage),rawFlow=sum(t.fuelFlowLeftKgS,t.fuelFlowRightKgS,5);
   const observedMass=value(t.grossWeightKg,42000,82000);
@@ -73,7 +78,9 @@ export class FuelPlanner{
   for(const k of phases){const s=this.stats[k];if(s.seconds>=30&&valid(s.integral/s.seconds,.01,10)){rates[k]=s.integral/s.seconds;measured=true;observedPhases.push(k);}}
   const mass=p.aircraftHealth?.performance.massKg??value(t.grossWeightKg,42000,82000)??65000;
   const remaining=phaseDistances?Object.values(phaseDistances).reduce((a,b)=>a+b,0):value(p.remainingM,0,1e7)??totalM;
-  const wind=valid(t.windSpeedKnots,0,100)&&valid(t.windFromTrueDegrees,0,360)&&valid(p.targetCourseTrue,0,360)?t.windSpeedKnots*Math.cos((t.windFromTrueDegrees-p.targetCourseTrue)*Math.PI/180):0;
-  return planFuel({distanceM:remaining,availableKg:value(t.fuelWeightKg,0,30000),departureTaxiMin:p.actual.ground&&p.distanceM<100?this.departureTaxiMin:0,arrivalTaxiMin:p.stage==='Parked'?0:this.arrivalTaxiMin,alternateDistanceM:this.alternateDistanceM,massKg:mass,headwindKt:wind,phaseDistances,observedPhases,...(measured?{rates}:{})});
+  const direction=valid(p.targetCourseTrue,0,360)?p.targetCourseTrue:p.actual.track;
+  const windMeasured=valid(t.windSpeedKnots,0,100)&&valid(t.windFromTrueDegrees,0,360)&&valid(direction,0,360);
+  const wind=windMeasured?t.windSpeedKnots!*Math.cos((t.windFromTrueDegrees!-direction)*Math.PI/180):0;
+  return planFuel({distanceM:remaining,availableKg:value(t.fuelWeightKg,0,30000),departureTaxiMin:p.actual.ground&&p.distanceM<100?this.departureTaxiMin:0,arrivalTaxiMin:p.stage==='Parked'?0:this.arrivalTaxiMin,alternateDistanceM:this.alternateDistanceM,massKg:mass,headwindKt:wind,phaseDistances,alternatePhaseDistances:this.alternatePhaseDistances,inputCoverage:{mass:observedMass!==null&&p.aircraftHealth?.performance.massSource!=='last-valid',wind:windMeasured},observedPhases,...(measured?{rates}:{})});
  }
 }

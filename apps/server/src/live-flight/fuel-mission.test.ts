@@ -24,3 +24,11 @@ describe('PERF-04 full mission fuel continuity and independent prediction',()=>{
  it('validates a whole-mission prediction on independent held-out reports',()=>{const m=calibrateMissionFuel([report(1),report(2),report(3)],[report(4),report(5)]);expect(m.status).toBe('validated');expect(m.results?.every(r=>r.pass)).toBe(true);});
  it('rejects poor holdout predictions, duplicate reports and cross-build data',()=>{expect(calibrateMissionFuel([report(1),report(2),report(3)],[report(4,true),report(5,true)]).status).toBe('rejected');expect(()=>calibrateMissionFuel([report(1)],[report(1)])).toThrow(/distinct/);expect(()=>calibrateMissionFuel([report(1)],[{...report(2),sourceCommit:'b'.repeat(40)}])).toThrow(/same-build/);});
 });
+
+it('uses the full independently planned alternate phase profile, and refuses to claim adequate fuel with missing wind or mass',()=>{
+ const q={distanceM:200000,availableKg:9000,departureTaxiMin:2,arrivalTaxiMin:2,alternateDistanceM:80000,massKg:65000,headwindKt:0};
+ const a=planFuel({...q,alternatePhaseDistances:{climb:25000,cruise:20000,descent:20000,approach:15000}});
+ expect(a.alternateKg).toBeCloseTo(Object.values(a.alternatePhaseKg!).reduce((x,y)=>x+y,0));
+ expect(()=>planFuel({...q,alternatePhaseDistances:{climb:1,cruise:1,descent:1,approach:1}})).toThrow(/Incomplete alternate/);
+ expect(planFuel({...q,inputCoverage:{mass:true,wind:false}}).status).toBe('unverified');
+});

@@ -284,6 +284,7 @@ export class LiveSession {
       ground || arrivalTaxi ? { outbound: ground ? surface?.outbound : undefined, inbound: arrivalTaxi ? surface?.inbound : undefined, alternatives: arrivalTaxi ? surface?.alternatives : undefined } : undefined,
       cockpitSync,
       leg.info.missionAlternate?.distanceM??null,
+      leg.info.missionAlternate?.phaseDistances,
     );
     const { start, ops } = execution;
     if (

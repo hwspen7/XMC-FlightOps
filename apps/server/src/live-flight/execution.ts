@@ -7,6 +7,7 @@ import type {
   SurfacePlan,
   RouteProgress,
   RouteRunway,
+  FuelPhaseDistances,
 } from '@xplane/shared';
 import { FlightRoute, RoutePilot, measured, delta, offset, station, initialInputs } from './route';
 import { FuelPlanner } from './performance-model';
@@ -89,8 +90,9 @@ export class RouteExecution {
     readonly surface?: Partial<SurfacePlan>,
     readonly cockpitSync = false,
     alternateDistanceM:number|null=null,
+    alternatePhaseDistances?:FuelPhaseDistances,
   ) {
-    this.fuelPlanner=new FuelPlanner(alternateDistanceM,surface?.outbound?10:0,surface?.inbound?8:0);
+    this.fuelPlanner=new FuelPlanner(alternateDistanceM,surface?.outbound?10:0,surface?.inbound?8:0,alternatePhaseDistances);
     const r = flight.plan.departure;
     this.start = surface?.outbound
       ? { ...r, ...surface.outbound.nodes[0], course: surface.outbound.heading }

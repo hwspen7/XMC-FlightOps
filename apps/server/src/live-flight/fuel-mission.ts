@@ -42,7 +42,8 @@ export class FuelMissionAudit{
   const missing:string[]=[],failures:string[]=[];
   const tank=this.firstTank===null||this.finalTank===null?null:this.firstTank-this.finalTank;
   if(!completed||this.samples<20||this.invalid||this.gaps||tank===null)missing.push('Complete continuous fuel-flow and tank evidence required');
-  if(!this.initial.phaseKg||this.initial.requiredKg===null||this.initial.availableKg===null)missing.push('Initial full mission budget or alternate unavailable');
+  if(!this.initial.phaseKg||this.initial.requiredKg===null||this.initial.availableKg===null||this.initial.inputCoverage?.mass===false||this.initial.inputCoverage?.wind===false)missing.push('Initial full mission budget or alternate unavailable');
+  if(this.firstTank!==null&&this.initial.availableKg!==null&&Math.abs(this.firstTank-this.initial.availableKg)>2)missing.push('Initial budget and first measured tank are not aligned');
   if(this.refuel||tank!==null&&tank<0)failures.push('Unplanned fuel mass increase');
   if(tank!==null&&Math.abs(tank-this.burn)>Math.max(15,.05*Math.abs(tank)))failures.push('Integrated fuel flow disagrees with measured tank depletion');
   if(this.initial.status==='below-plan')failures.push('Initial fuel below simulator budget');
