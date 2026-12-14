@@ -423,6 +423,14 @@ int main(int argc,char** argv){
     assert(!f.active() && paused && !values["sim/operation/override/override_joystick_roll"]);
     assert(path_sets==prior && writes==prior_writes && prior_loads==loads && !path);
     paused=0;
+    // A manually acquired session cannot re-enter automatic initialization.
+    launch.live.lon-=.01;launch.live.session=launch.live.issued=103100;
+    f.accept(launch,false,103100,now+3100ms);f.tick(now+3100ms);
+    assert(f.applied_at()==103100);
+    launch.live.initialize=true;launch.live.issued+=50;
+    f.accept(launch,false,103150,now+3150ms);
+    assert(!f.active() && paused && f.operations().find("|routeFault=12")!=std::string::npos);
+    assert(initializations==1);launch.live.initialize=false;paused=0;
     // Real reported stalls: no new packet for 563 ms and 1430 ms while
     // stationary. Maintain the brakes without acknowledging a phantom frame.
     {
