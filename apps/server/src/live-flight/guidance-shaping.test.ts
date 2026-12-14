@@ -449,3 +449,31 @@ it('relieves the measured arrested descent without weakening late sink response 
  expect(recoveryPitchDemand(.30,.489,8,4.8,-.409,.05)).toBeGreaterThan(.489);
  expect(recoveryPitchDemand(.30,.489,8,4.8,-.409,.05)).toBeLessThanOrEqual(.8);
 });
+
+import {landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink} from './landing-planning';
+it('replays both measured KCMH-KDAY rejected touchdown projections without manufacturing positive reserve',()=>{
+ const cases=[
+  {height:12.039435408,sink:-2.552043664,speed:84.89583443992477,along:137.4030914072307,length:2220.595596633765,expected:-1.786584779573559},
+  {height:11.64102828,sink:-2.39501934,speed:84.43571532823594,along:149.9693106508491,length:2220.595596633765,expected:-8.903647286731257}
+ ];
+ for(const t of cases){
+  const plan=landingPlan(t.length,76201.5,t.speed,0,0),trend=newContactTrend();
+  const flat=dynamicContact({height:t.height,sink:t.sink,speed:t.speed,along:t.along,length:t.length},trend,plan);
+  expect(flat.reserveM).toBeCloseTo(t.expected,5);expect(flat.status).toBe('outside-window');
+  for(let i=0;i<15;i++)updateContactTrend(trend,t.sink-1.5+i*.1,t.speed,.1);
+  const projected=dynamicContact({height:t.height,sink:t.sink,speed:t.speed,along:t.along,length:t.length},trend,plan);
+  expect(projected.trendReserveM!).toBeLessThan(flat.reserveM!);expect(projected.status).toBe('outside-window');
+  const retry=landingPlan(t.length,76201.5,t.speed,0,1);
+  expect(approachAdaptation(retry,158,6000,0).targetKt).toBeLessThan(approachAdaptation(plan,158,6000,0).targetKt);
+  expect(approachAdaptation(retry,158,18000,0).gearDistanceM).toBeGreaterThan(approachAdaptation(plan,158,18000,0).gearDistanceM);
+ }
+});
+it('retains conservative stopping performance and the original final sink floor on a constrained simulated runway',()=>{
+ const dry=landingPlan(2220,76000,84,0,0),wet=landingPlan(2220,76000,84,3,0),heavy=landingPlan(2220,81000,84,0,0);
+ expect(dry.decel).toBe(2.7);expect(wet.decel).toBeLessThan(dry.decel);expect(heavy.decel).toBeLessThan(dry.decel);
+ expect(plannedReserve(350,2220,84,wet)).toBeLessThan(plannedReserve(350,2220,84,dry));
+ expect(approachAdaptation(landingPlan(2220,76000,84,0,4),158,0,0).targetKt).toBeGreaterThanOrEqual(158);
+ expect(plannedFlareSink(-.75,-4.8,0,26,.35)).toBe(-.75);
+ expect(plannedFlareSink(-1.5,-4.8,13,26,.35)).toBeLessThan(-1.5);
+ const trend=newContactTrend();updateContactTrend(trend,-1,84,0);expect(trend.observed).toBe(0);
+});

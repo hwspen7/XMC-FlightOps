@@ -1,5 +1,6 @@
 import { requireControlDt } from './feedback';
 import {assessApproach,newApproachGuard} from './approach-guard';
+import {landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink} from './landing-planning';
 import { boundedBias } from './guidance-shaping';
 import { AircraftMonitor } from './aircraft-health';
 import { AirDataVoter } from './air-data';
@@ -329,6 +330,8 @@ export class RoutePilot {
   private flareElapsed = 0;
   private adaptiveLanding = false;
   private flareResponse=newFlareResponse();
+  private contactTrend=newContactTrend();
+  private approachFailureLevel=0;
   private contactCommand=0;
   private recoveryContactStart?:number;
   private recoveryGroundSeconds=0;
@@ -367,6 +370,8 @@ export class RoutePilot {
       if(this.retryFuelKg===null||this.retryFlowKgS===null||this.retryFuelKg<Math.max(2,this.retryFlowKgS)*2400)throw Error('Measured fuel insufficient or unavailable for another simulator recovery. '+reason);
     }
     this.attemptCount++;this.circuitTime=0;
+    if(this.manualHandover&&/touchdown|stopping reserve|Flare watchdog|Speed|Sink rate|Vertical path/i.test(reason))this.approachFailureLevel=Math.min(4,this.approachFailureLevel+1);
+    this.contactTrend=newContactTrend();
     this.recoveryContactStart=this.final&&this.flare&&this.adaptiveLanding?this.elapsed:undefined;
     this.recoveryGroundSeconds=0;this.recoveryGroundSeen=false;this.recoverySingleSeconds=0;this.recoveryClimbSeconds=0;this.recoveryClimbPrevious=false;
     this.recoveryEntryCommand=this.inputs.pitch;this.recoveryWheelLayout=this.landingWheelLayout;
@@ -512,9 +517,14 @@ export class RoutePilot {
     const degraded=this.loss!==0, glide=this.loss===3;
     const direction=this.loss===1?1:this.loss===2?-1:0;
     if (!this.airborne && !p.ground && this.rolling && agl > 1) this.airborne = true;
-    const window=flareContactWindow({height:agl,sink:p.climbMps,speed:gs,along:arr.along,length:arrival.length});
+    const landingGeometry={height:agl,sink:p.climbMps,speed:gs,along:arr.along,length:arrival.length};
+    const performance=landingPlan(arrival.length,mass,Math.max(0,gs),t.regionRunwayFrictionCode,this.approachFailureLevel);
+    if(this.manualHandover&&this.final&&!this.touchdown)updateContactTrend(this.contactTrend,p.climbMps,gs,dt);
+    const dynamic=this.manualHandover?dynamicContact(landingGeometry,this.contactTrend,performance):undefined;
+    // Keep the original constant projection as a diagnostic and independent guard.
+    const window=dynamic??flareContactWindow(landingGeometry);
     const observeLandingDecision=(outcome:LandingTransitionDecision['outcome'],reasons:string[],approachGuard?:LandingTransitionDecision['approachGuard'])=>{
-      this.latestLandingDecision={clock:this.latestFaultClock??null,alongM:arr.along,lateralM:arr.lateral,runwayLengthM:arrival.length,aglM:agl,sinkMps:p.climbMps,speedMps:gs,flareSeconds:this.flareElapsed,projectedContactM:window.stationM,projectedReserveM:window.reserveM,contactSeconds:window.seconds,window:window.status,outcome,reasons:[...reasons],approachGuard};
+      this.latestLandingDecision={clock:this.latestFaultClock??null,alongM:arr.along,lateralM:arr.lateral,runwayLengthM:arrival.length,aglM:agl,sinkMps:p.climbMps,speedMps:gs,flareSeconds:this.flareElapsed,projectedContactM:window.stationM,projectedReserveM:window.reserveM,contactSeconds:window.seconds,window:window.status,outcome,reasons:[...reasons],approachGuard,attempt:this.attemptCount,performance:this.manualHandover?{...performance,trendContactM:dynamic?.trendStationM??null,trendReserveM:dynamic?.trendReserveM??null,trendSeconds:dynamic?.trendSeconds??null,sinkAcceleration:dynamic?.accel??null}:undefined};
     };
     // Native measured landing: never promote an absent or contradictory wheel
     // observation into ground authority. Legacy SDK-free plants retain their
@@ -696,8 +706,9 @@ export class RoutePilot {
       if(loss)checks.push('Observed rapid wind / airspeed loss');
       if(verticalLoss)checks.push('Observed abnormal approach descent');
       if(arr.along>0&&this.flare){
-        if(landingReserve(arr.along,arrival.length,gs)<0)checks.push('Landing stopping reserve exhausted');
+        if((this.manualHandover?plannedReserve(arr.along,arrival.length,gs,performance):landingReserve(arr.along,arrival.length,gs))<0)checks.push('Landing stopping reserve exhausted');
         else if(this.adaptiveLanding&&window.status==='outside-window'&&window.seconds!=null&&window.seconds<=8)checks.push('Projected touchdown outside landing window');
+        else if(this.manualHandover&&this.adaptiveLanding&&dynamic?.trendSeconds===null&&this.contactTrend.observed>=.35&&agl<8&&this.flareElapsed>8)checks.push('Measured descent arrest; contact projection unverified');
         else if(this.adaptiveLanding?(this.manualHandover?normalFlareTimeExceeded(this.flareElapsed,window,agl,p.climbMps):flareTimeExceeded(this.flareElapsed,window)):this.flareElapsed>12)checks.push('Flare watchdog: imminent valid contact unverified');
       }
       if(this.flare && (ias<reference-24 || ias>reference+40 || p.climbMps < -10))checks.push('Flare energy / sink margin');
@@ -910,7 +921,8 @@ export class RoutePilot {
     const desired = (ahead.speedMps * kt + headwind) * ratio;
     let targetKt = this.independentProfile ? independentSpeedTarget(p.mslM,mass) : clamp(desired, 205, p.mslM < 3050 ? 250 : 315);
     if ((t.machNumber ?? 0) > 0.01) targetKt = Math.min(targetKt, (ias * 0.79) / t.machNumber!);
-    if (approach) targetKt = clamp(reference + 5 + (remaining - 6000) * 0.0035, reference + 5, 220);
+    const approachSchedule=approachAdaptation(performance,reference,remaining,headwind);
+    if (approach) targetKt = this.manualHandover&&!degraded?approachSchedule.targetKt:clamp(reference + 5 + (remaining - 6000) * 0.0035, reference + 5, 220);
     if (departureRoll || initial) targetKt = rotation + 18 + clamp((agl - 120) / 4, 0, 48);
     if (missed) targetKt = this.circuit === 1 ? reference + 30 : 205;
     if (this.final) targetKt += clamp((headwind - 10) * 0.35, 0, 10);
@@ -978,7 +990,8 @@ export class RoutePilot {
     let flareFeedback:ReturnType<typeof measuredFlare>|undefined;
     if(this.flare && !this.touchdown){
       // Shape the sink target once; do not attenuate the corrective pitch a second time.
-      const sink=this.adaptiveLanding?adaptiveFlareSink(agl,this.flareHeight,this.flareEntrySink):flareSinkTarget(agl,this.flareHeight,this.flareEntrySink,p.climbMps);
+      const nominalSink=this.adaptiveLanding?adaptiveFlareSink(agl,this.flareHeight,this.flareEntrySink):flareSinkTarget(agl,this.flareHeight,this.flareEntrySink,p.climbMps);
+      const sink=this.manualHandover&&this.adaptiveLanding?plannedFlareSink(nominalSink,this.flareEntrySink,agl,this.flareHeight,approachSchedule.flareSinkBlend):nominalSink;
       vs=sink; // Keep the controller state and reported target identical.
       this.verticalDemand={value:sink,rate:0};
       const gamma=Math.atan2(p.climbMps,Math.max(50,gs))/rad;
@@ -1053,7 +1066,7 @@ export class RoutePilot {
       departureRoll ||
       (missed && (agl < 45 || (p.climbMps < 0.5 && this.circuit === 1))) ||
       (initial && agl < 40) ||
-      (approach && remaining < 15000 && ias < 245) ||
+      (approach && remaining < (this.manualHandover?approachSchedule.gearDistanceM:15000) && ias < 245) ||
       this.touchdown;
     const flap =
       departureRoll || (initial && ias < 190) || (missed && ias < 190)
@@ -1173,7 +1186,7 @@ export class RoutePilot {
       rolloutControl,
       speedCeilingKt:envelope.ceiling,
       energyPriority:departureRoll||this.touchdown?'normal':energy.low>0?'low':envelope.high>0?'high':'normal',
-      landingReserveM:this.final?landingReserve(arr.along,arrival.length,gs):undefined,
+      landingReserveM:this.final?(this.manualHandover?plannedReserve(arr.along,arrival.length,gs,performance):landingReserve(arr.along,arrival.length,gs)):undefined,
       targetCourseTrue: ((course % 360) + 360) % 360,
       targetAltitudeFt: aimAltitude / 0.3048,
       targetVerticalFpm: vs * 60 / 0.3048,

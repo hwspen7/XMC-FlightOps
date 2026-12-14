@@ -393,7 +393,10 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
  // erase it while the measured deficit persists. Unwind after sink arrest.
  // Anticipate developing downward acceleration instead of waiting for sink error.
  const projectedDeficit=Math.max(0,err,err-.65*Math.min(0,s.accel));
- const desired=c(s.entryCommand+.13*(s.pitch-t.pitch)-.12*t.rate+.12*projectedDeficit-.035*s.accel+s.sinkBias-.08*floatRelief,-.45,.8);
+ // Measured normal-mode response adds a bounded lead on a still-developing sink,
+ // then reduces it as positive vertical acceleration becomes established.
+ const responseLead=t.normalLanding?c(.025*Math.max(0,err)*Math.max(0,1-Math.max(0,s.accel)),0,.08):0;
+ const desired=c(s.entryCommand+.13*(s.pitch-t.pitch)-.12*t.rate+.12*projectedDeficit-.035*s.accel+s.sinkBias-.08*floatRelief+responseLead,-.45,.8);
  s.command=c(desired,s.command-.45*dt,s.command+.9*dt);
  // Do not cut the captured energy solely on elapsed flare time. The
  // height-based taper retains modest support while downward acceleration

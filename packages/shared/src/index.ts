@@ -690,6 +690,8 @@ export interface LandingTransitionDecision {
  clock:number|null;alongM:number;lateralM:number;runwayLengthM:number;aglM:number;sinkMps:number;speedMps:number;flareSeconds:number;
  projectedContactM:number|null;projectedReserveM:number|null;contactSeconds:number|null;window:'within-window'|'outside-window'|'unverified';
  outcome:'continue'|'go-around'|'recovering'|'recovery-contact'|'recovery-airborne'|'touchdown'|'rejected-contact';reasons:string[];
+ attempt?:number;
+ performance?:{decel:number;touchdownBudgetM:number;speedBudgetMps:number;short:boolean;degradedSurface:boolean;retryLevel:number;trendContactM:number|null;trendReserveM:number|null;trendSeconds:number|null;sinkAcceleration:number|null};
  approachGuard?:{revision:'approach-observation-1';mode:'stable'|'correcting'|'settling'|'go-around';seconds:number;limitSeconds:number;reasons:string[]};
 }
 export interface LandingTransitionFrame {
