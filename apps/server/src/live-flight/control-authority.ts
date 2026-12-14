@@ -62,6 +62,7 @@ export class AuthorityIdentifier{
  private bins=new Map<string,Bin>();
  private latched=new Map<AuthorityAxis,AxisAuthority>();
  private previous?:Sample;
+
  private accepted=0;private rejected=0;private gaps=0;
  private current:ControlAuthority={axes:{pitch:unknown(null,'No measured excitation'),roll:unknown(null,'No measured excitation'),yaw:unknown(null,'No measured excitation')},acceptedSamples:0,rejectedSamples:0,gaps:0};
  // A failure selector is not a measurement. It may only block learning of a
@@ -70,10 +71,15 @@ export class AuthorityIdentifier{
   const s=sample(t,healthy),p=this.previous;
   if(!s){this.rejected++;this.previous=undefined;for(const b of this.bins.values()){b.rows=[];b.degraded=b.recovery=0;}return this.unavailable('No valid direct-control surface/body samples');}
   if(p&&s.clock===p.clock)return this.current;
+  // Sub-25 ms simulator updates are valid; accumulate to the minimum
+  // identification interval rather than clearing a whole observation window.
+  if(p&&s.clock>p.clock&&s.clock-p.clock<.025){
+   if(s.regime===p.regime&&s.eligible.every((v,i)=>v===p.eligible[i])&&s.healthy===p.healthy&&Math.abs(s.trim-p.trim)<=.002)return this.current;
+  }
   this.previous=s;
   if(!p)return this.unavailable('Awaiting continuous measured response');
   const dt=s.clock-p.clock;
-  if(dt<.025||dt>.2+1e-8||s.regime!==p.regime||Math.abs(s.trim-p.trim)>.002||Math.abs(s.ias-p.ias)>2||Math.abs(s.mass-p.mass)>50){
+  if(dt<.025||dt>.2+1e-8||s.regime!==p.regime||Math.abs(s.ias-p.ias)>2||Math.abs(s.mass-p.mass)>50){
    if(dt<.025||dt>.2+1e-8)this.gaps++;
    for(const b of this.bins.values()){b.rows=[];b.degraded=b.recovery=0;}
    return this.unavailable('Response segment interrupted');
@@ -83,7 +89,7 @@ export class AuthorityIdentifier{
    const axis=axes[i],key=s.regime+'/'+axis;
    let b=this.bins.get(key);
    if(!b){if(this.bins.size>=192)continue;b={rows:[],state:unknown(s.regime,'Insufficient local excitation'),lastFit:-Infinity,degraded:0,recovery:0};this.bins.set(key,b);}
-   if(!s.eligible[i]||!p.eligible[i]){
+   if(!s.eligible[i]||!p.eligible[i]||(i===0&&Math.abs(s.trim-p.trim)>.002)){
     b.rows=[];b.degraded=b.recovery=0;b.state={...unknown(s.regime,i===0&&t.routeTrimState===2?'Active pitch trim; pitch fit deferred':'Axis-specific observation unavailable'),baselineSamples:b.base?.count??0};
     const old=this.latched.get(axis);if(old)this.latched.set(axis,{...old,confidence:'unverified',reason:b.state.reason});continue;
    }

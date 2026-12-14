@@ -102,3 +102,9 @@ it('validates optional native source clock and sequence',()=>{
  expect(p('nativeSampleTimeUs=123456789|nativeSampleSequence=42')?.values).toMatchObject({nativeSampleTimeUs:123456789,nativeSampleSequence:42});
  expect(p('nativeSampleSequence=-1')).toBeNull();expect(p('nativeSampleTimeUs=1.5')).toBeNull();
 });
+
+it('decodes retained FMS and ownership subcauses and rejects out-of-range fields',()=>{
+ const packet=(s:string)=>parseNativeTelemetry(Buffer.from('XMT1|'+TOKEN+'|armed=0|'+s),TOKEN);
+ expect(packet('routeFault=9|routeControlFault=2|routeFmsFaultDetail=2|routeFmsFaultIndex=4|routeFmsFaultCount=10|routeFmsFaultDestination=4|routeFmsFaultFields=1|routeOwnershipFault=0')?.values).toMatchObject({routeFmsFaultDetail:2,routeFmsFaultIndex:4,routeFmsFaultFields:1,routeOwnershipFault:0});
+ for(const s of ['routeFmsFaultDetail=10','routeFmsFaultIndex=-2','routeFmsFaultFields=8','routeOwnershipFault=512'])expect(packet(s)).toBeNull();
+});

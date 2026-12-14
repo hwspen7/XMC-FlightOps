@@ -72,6 +72,9 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   routeFmsFaultDestination?:number|null;
   routeFmsFaultFields?:number|null;
   routeOwnershipFault?:number|null;
+  routeTerrainAttempts?:number|null;
+  routeTerrainMisses?:number|null;
+  routeTerrainMissingMask?:number|null;
   routeClockReady?: number | null;
   routeClockCorrections?: number | null;
   routeBlockedCommands?: number | null;

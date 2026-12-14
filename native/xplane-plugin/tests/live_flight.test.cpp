@@ -514,6 +514,10 @@ int main(int argc,char** argv){
         fixes[1][2]+=1000;c.live.issued+=50;
         m.accept(c,false,c.live.issued,now+16550ms);m.tick(now+16550ms);
         assert(!m.active() && paused && (m.operations().find("|routeControlFault=3|")!=std::string::npos || m.operations().find("|routeControlFault=2|")!=std::string::npos));
+        assert(m.operations().find("|routeFmsFaultIndex=1|")!=std::string::npos);
+        assert(m.operations().find("|routeFmsFaultFields=1|")!=std::string::npos);
+        assert(m.operations().find("|routeFmsFaultCount=3|")!=std::string::npos);
+        assert(m.operations().find("|routeOwnershipFault=0|")!=std::string::npos);
         assert(values["sim/time/use_system_time"]==1);paused=0;
         values["sim/flightmodel/failures/onground_any"]=1;
         position("y_agl")=position("indicated_airspeed")=position("theta")=0;

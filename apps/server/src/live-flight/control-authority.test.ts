@@ -46,3 +46,22 @@ it('keeps valid roll and yaw observations when pitch surface is missing or trim 
   expect(q.axes.yaw.status).toBe('nominal');
  }
 });
+
+it('does not discard independent roll/yaw fits because pitch trim moves between samples',()=>{
+ const a=new AuthorityIdentifier();
+ let q;
+ for(let i=0;i<1500;i++){
+  const clock=i*.1,u=.25*Math.sin(clock*1.2)+.1*Math.sin(clock*2.7);
+  // Isolate the clock/trim acquisition path; the other measurements
+  // are deliberately insufficient for a qualified response fit.
+  q=a.observe({...t,routeSimTimeSec:clock,elevatorTrimRatio:i%2?.05:0,simJoystickRollRatio:u,rudderRatio:u,rollRateDegreesPerSecond:0,yawRateDegreesPerSecond:0,rollDegrees:0,sideslipDegrees:0,aileronLeftDeg:u*18,aileronRightDeg:-u*18,rudderDeflectionDeg:u*22},true);
+ }
+ expect(q!.acceptedSamples).toBeGreaterThan(1400);
+ expect(q!.axes.roll.samples).toBeGreaterThanOrEqual(180);
+ expect(q!.axes.roll.status).toBe('unknown');
+});
+it('accumulates high-rate snapshots to a usable interval instead of reporting clock gaps',()=>{
+ const a=new AuthorityIdentifier();let q;
+ for(let i=0;i<1000;i++)q=a.observe({...t,routeSimTimeSec:i*.01,simJoystickRollRatio:0,rollRateDegreesPerSecond:0,rollDegrees:0,aileronLeftDeg:0,aileronRightDeg:0},true);
+ expect(q!.gaps).toBe(0);expect(q!.acceptedSamples).toBeGreaterThan(300);expect(q!.axes.roll.status).toBe('unknown');
+});

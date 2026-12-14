@@ -191,6 +191,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     route_tick_=now;
     clock_corrections_=blocked_commands_=0;
     environment_set_=false; scenery_status_=0; ground_probe_at_={}; sampled_={}; clearance_=-9999;
+    terrain_misses_=terrain_attempts_=0;terrain_missing_mask_=0;
     failed_ = true;
     player_=player();
     if (player_.path.empty()) return;
@@ -228,15 +229,19 @@ std::string LiveFlight::operations() const {
          "|routeGroundRateSet="+std::to_string(XPLMGetDatai(ground_speed_)) : "")+
         (clock_ready_ && std::isfinite(XPLMGetDataf(sim_clock_)) && XPLMGetDataf(sim_clock_)>=0?
          "|routeSimTimeSec="+std::to_string(XPLMGetDataf(sim_clock_)) : "")+
+        "|routeTerrainAttempts="+std::to_string(terrain_attempts_)+
+        "|routeTerrainMisses="+std::to_string(terrain_misses_)+
+        "|routeTerrainMissingMask="+std::to_string(terrain_missing_mask_)+
         (active && clearance_!=-9999?"|routeClearance="+std::to_string(clearance_):"");
 }
 
 // Sparse scenery probes along the current velocity vector. Never write the
 // position. A missing sample invalidates the entire look-ahead interval.
 void LiveFlight::sample_terrain(Clock::time_point now) {
-    if(now-sampled_<std::chrono::milliseconds(200))return;
+    if(now-sampled_<std::chrono::milliseconds(terrain_missing_mask_?50:200))return;
     sampled_=now;
-    clearance_=-9999;
+    clearance_=-9999;terrain_missing_mask_=63;
+    if(terrain_attempts_<1000000000)++terrain_attempts_;
     const double vx=XPLMGetDataf(refs_[3]),vy=XPLMGetDataf(refs_[4]),vz=XPLMGetDataf(refs_[5]);
     if(!std::isfinite(vx+vy+vz))return;
     if(!probe_)probe_=XPLMCreateProbe(xplm_ProbeY);
@@ -244,11 +249,13 @@ void LiveFlight::sample_terrain(Clock::time_point now) {
     const double x=XPLMGetDatad(refs_[0]),y=XPLMGetDatad(refs_[1]),z=XPLMGetDatad(refs_[2]);
     if(!std::isfinite(x+y+z))return;
     double lowest=30000;
+    terrain_missing_mask_=0;
     for(int seconds=2;seconds<=12;seconds+=2){
         XPLMProbeInfo_t info{};
-        if(!terrain_hit(x+seconds*vx,y,z+seconds*vz,info))return;
+        if(!terrain_hit(x+seconds*vx,y,z+seconds*vz,info)){terrain_missing_mask_|=1<<(seconds/2-1);continue;}
         lowest=std::min(lowest,y+seconds*vy-info.locationY);
     }
+    if(terrain_missing_mask_){if(terrain_misses_<1000000000)++terrain_misses_;return;}
     clearance_=int(std::floor(std::clamp(lowest,-9000.,30000.)));
 }
 
