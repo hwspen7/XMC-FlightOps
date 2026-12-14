@@ -230,3 +230,38 @@ export function derotationTarget(contactPitch:number,elapsed:number,nose:boolean
  const x=Math.max(0,Math.min(1,(elapsed-.35)/3.5));
  return nose?0:Math.max(0,Math.min(8,contactPitch))*(1-x*x*(3-2*x));
 }
+
+
+// X-Plane rollout controller: no virtual forces or aircraft position writes.
+// Uses observed ground speed; never credits a requested but unconfirmed reverse.
+export type RolloutState={speed?:number;decel:number;brake:number;reverse:number;spoiler:number;contact:number;stopSeconds:number;weakSeconds:number;reverseBlocked:boolean;reversePending:number};
+export const newRolloutState=():RolloutState=>({decel:0,brake:0,reverse:0,spoiler:0,contact:0,stopSeconds:0,weakSeconds:0,reverseBlocked:false,reversePending:0});
+export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean;speed:number;remaining:number;dt:number;forward:number;reverseReady:boolean;reverseStowed:boolean;reverseState?:number;reverseLeft?:number|null;reverseRight?:number|null;brakesVerified:boolean;spoilerVerified:boolean;normal:boolean}){
+ const {speed,remaining,dt}=t;
+ if(![speed,remaining,dt,t.forward].every(Number.isFinite)||speed<0||dt<0||dt>.2)throw Error('Invalid simulator rollout observation');
+ if(!t.ground){Object.assign(s,newRolloutState());return {decelMps2:0,targetDecelMps2:0,stopMarginM:remaining,reverse:0,brake:0,spoiler:0,stopped:false};}
+ const c=(v:number,a:number,b:number)=>Math.max(a,Math.min(b,v));
+ if(dt>0&&s.speed!==undefined)s.decel+=dt/(.65+dt)*(c((s.speed-speed)/dt,-3,9)-s.decel);
+ s.speed=speed;s.contact=t.main?s.contact+dt:0;
+ const verified=t.reverseLeft!=null&&t.reverseRight!=null&&t.reverseLeft>=.9&&t.reverseRight>=.9;
+ if(s.reverse>.05&&!verified)s.reversePending+=dt;else s.reversePending=0;
+ if(t.reverseState===5||s.reversePending>4)s.reverseBlocked=true;
+ const usable=t.reverseReady&&t.main&&s.contact>=.35&&t.normal&&!s.reverseBlocked&&t.forward<=.025;
+ // A measured deceleration estimate is capped conservatively; never assume
+ // reverse or wheel friction from a requested actuator value.
+ const effective=c(s.decel,1,3.5),reserve=Math.max(0,remaining-180-speed*.8);
+ const needed=speed*speed/(2*Math.max(1,reserve)),margin=reserve-speed*speed/(2*effective);
+ const goal=c(needed+.35,1.8,4.5),urgent=needed>=3.8||margin<0&&s.contact>=1.5;
+ const slew=(old:number,next:number,rate:number)=>c(next,old-rate*dt,old+rate*dt);
+ const demand=usable?c((speed-14)/18,0,1)*.65:0;
+ s.reverse=!t.main||!usable?0:slew(s.reverse,demand,.6);
+ s.spoiler=t.main?slew(s.spoiler,speed>5?1:0,2):0;
+ const feed=goal/5+(goal-s.decel)*.17;
+ const brake=c(feed-(verified?.15:0),0,1);
+ s.brake=speed<.35||urgent?1:slew(s.brake,brake,brake>s.brake?.7:.55);
+ if(s.brake>.9&&speed>5&&s.decel<.4&&s.contact>3)s.weakSeconds+=dt;else s.weakSeconds=0;
+ if(s.weakSeconds>5)throw Error('Simulator rollout braking response insufficient');
+ const held=speed<.35&&t.main&&t.reverseStowed&&s.reverse===0&&s.brake>=.95&&t.brakesVerified&&t.forward<=.025;
+ s.stopSeconds=held?s.stopSeconds+dt:0;
+ return {decelMps2:s.decel,targetDecelMps2:goal,stopMarginM:margin,reverse:s.reverse,brake:s.brake,spoiler:s.spoiler,stopped:s.stopSeconds>=2};
+}

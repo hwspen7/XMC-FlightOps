@@ -329,16 +329,24 @@ export class RouteExecution {
         this.inputs.throttle=0;
         this.inputs.brakes=1;
         this.inputs.spoiler=1;
+        this.inputs.reverse=0;
         this.progress.inputs={...this.inputs};
         this.progress.stage='Rollout · stopping (no verified exit)';
         if (speed<0.35) throw Error('No reachable verified runway exit. Aircraft stopped; arrival taxi incomplete.');
         return target;
       }
+      // The taxi driver must never inherit a reverse request. Hold idle
+      // until the native deployment readback confirms both doors stowed.
+      const reverseStowed=t.routeReverseReady!==1||t.routeReverseStowed===1;
+      if(p.rolloutControl){
+        this.inputs.reverse=0;this.inputs.throttle=0;
+        if(!reverseStowed){this.progress.inputs={...this.inputs};return target;}
+      }
       const command=exitControl(this.exitControlState,speed,gap,a.length-station,dt,p.actual.ground);
       this.inputs.brakes=command.brake;this.inputs.throttle=command.throttle;this.inputs.spoiler=command.spoiler;
       this.progress.inputs = { ...this.inputs };
       this.progress.stage = 'Rollout · taxi exit';
-      if (gap >= -5 && gap < 8 && speed <= 5) {
+      if (gap >= -5 && gap < 8 && speed <= 5 && reverseStowed) {
         this.inbound = true;
         this.propulsion = false;
         this.driver = new SurfaceDriver(this.chosenExit, false);

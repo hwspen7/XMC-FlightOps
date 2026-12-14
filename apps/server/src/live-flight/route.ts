@@ -4,7 +4,7 @@ import { AuthorityIdentifier } from './control-authority';
 import { FaultController } from './fault-control';
 import { GainTrial } from './gain-trial';
 import { gearContact } from './gear-evidence';
-import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage, adaptiveFlareEntry, adaptiveFlareSink, adaptiveFlarePitch, adaptiveFlarePower, landingPitchCommand, derotationTarget } from './guidance-shaping';
+import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage, coordinatedRollout, newRolloutState, adaptiveFlareEntry, adaptiveFlareSink, adaptiveFlarePitch, adaptiveFlarePower, landingPitchCommand, derotationTarget } from './guidance-shaping';
 export { smoothTarget, controlGains, flareBlend, scheduledFlap } from './guidance-shaping';
 import type {
   FlightTelemetry,
@@ -295,6 +295,7 @@ export class RoutePilot {
   private verticalDisturbance:{filtered?:number;seconds:number}={seconds:0};
   private windGuard:{ias?:number;wind?:number;iasRate:number;windRate:number;seconds:number}={iasRate:0,windRate:0,seconds:0};
   private rolloutState:{speed?:number;decel:number}={decel:0};
+  private coordinatedState=newRolloutState();
   private bankDemand = {value:0,rate:0};
   private pitchDemand = {value:0,rate:0};
   private speedDemand = {value:0,rate:0};
@@ -502,7 +503,7 @@ export class RoutePilot {
       const canRecover=!!wheels&&!wheels.nose&&!wheels.left&&!wheels.right&&bounceRecoverable(ias,reference,agl,p.climbMps,arrival.length-arr.along,gs,p.roll!,p.pitch!,t.speedbrakeRatio??NaN,this.noseContactLatched,this.circuit,gearDown,shortest(arrival.course-p.heading!),arr.lateral,arrival.width);
       if(!canRecover)throw Error('Sustained bounce after touchdown: recovery conditions unverified.');
       this.touchdown=false;this.contactElapsed=this.bounceTime=this.stopped=0;
-      this.rolloutState={decel:0};this.retry('Sustained bounce · conditional recovery',p);
+      this.rolloutState={decel:0};this.coordinatedState=newRolloutState();this.retry('Sustained bounce · conditional recovery',p);
     }
     if (this.airborne && !this.touchdown && ias < reference * 0.72)
       throw Error('Airspeed outside the flight envelope.');
@@ -871,7 +872,18 @@ export class RoutePilot {
     input.spoiler = this.touchdown && p.ground ? 1 : !degraded && !this.touchdown && !missed && !this.final && energy.low===0 && vs < -5 && ias > targetKt + 12 ? 0.32 : 0;
     if (managed && t.throttleRatio != null) input.throttle = clamp(t.throttleRatio, 0, 1);
     input.lights = agl < 3050 ? 15 : 7;
-    if (this.touchdown) this.stopped = p.ground && gs < 1 ? this.stopped + dt : 0;
+    let rolloutControl:RouteProgress['rolloutControl'];
+    if(this.touchdown&&t.routeReverseReady!=null){
+      const wheels=gearContact(t),mask=t.routeControlMatched??0;
+      const forward=t.throttleRatio;
+      rolloutControl=coordinatedRollout(this.coordinatedState,{ground:p.ground===true,main:!!wheels?.left&&!!wheels?.right,speed:gs,remaining:arrival.length-arr.along,dt,
+        forward:forward!=null&&Number.isFinite(forward)?Math.max(0,forward):1,reverseReady:t.routeReverseReady===1,reverseStowed:t.routeReverseStowed===1||t.routeReverseReady===0&&t.routeReverseState===0,
+        reverseState:t.routeReverseState??undefined,reverseLeft:t.routeReverseLeft,reverseRight:t.routeReverseRight,brakesVerified:(mask&48)===48,
+        spoilerVerified:(mask&256)!==0,normal:!degraded});
+      input.throttle=0;input.reverse=rolloutControl.reverse;input.brakes=rolloutControl.brake;input.spoiler=rolloutControl.spoiler;
+      this.stopped=rolloutControl.stopped?2:0;
+    }else if(this.touchdown){this.stopped=p.ground&&gs<1?this.stopped+dt:0;}
+    if(!this.touchdown||!p.ground){delete input.reverse;this.coordinatedState=newRolloutState();}
     const stage = missed
       ? ['', 'Go-around', 'Crosswind', 'Downwind', 'Base', 'Final intercept'][this.circuit]
       : this.rejoin > 0
@@ -915,6 +927,7 @@ export class RoutePilot {
       lateralM: lateral,
       verticalM: vertical,
       targetKt,
+      rolloutControl,
       speedCeilingKt:envelope.ceiling,
       energyPriority:departureRoll||this.touchdown?'normal':energy.low>0?'low':envelope.high>0?'high':'normal',
       landingReserveM:this.final?landingReserve(arr.along,arrival.length,gs):undefined,

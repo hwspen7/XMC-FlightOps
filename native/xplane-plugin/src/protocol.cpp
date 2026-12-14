@@ -43,7 +43,7 @@ bool valid_token(std::string_view token) {
 }
 std::optional<Command> parse_command(std::string_view packet, std::string_view token) {
     if (packet.size() > 768 || !valid_token(token)) return std::nullopt;
-    std::array<std::string_view, 50> parts{};
+    std::array<std::string_view, 54> parts{};
     std::size_t count = 0, offset = 0;
     while (offset <= packet.size() && count < parts.size()) {
         const auto end = packet.find('|', offset);
@@ -79,12 +79,18 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
         }
         count-=3;
     }
+    float reverse=0;bool reverse_field=false;
+    if(count>=5&&parts[count-2]=="REV"){
+        reverse_field=true;
+        if(!parse_float(parts[count-1],reverse)||reverse<0||reverse>1)return std::nullopt;
+        count-=2;
+    }
     const bool pose=(count==16 || count==28 || count==27 || count==39) && parts[2]=="PATH";
     const bool env=(count==34 || count==46) && parts[2]=="ENV";
     const bool mcp=env || ((count==32 || count==44) && parts[2]=="MCP");
     const bool ops=mcp || ((count==30 || count==42) && parts[2]=="OPS");
     const bool physics=ops || ((count==18 || count==30) && parts[2]=="FLY");
-    if (allowed && !physics) return std::nullopt;
+    if ((allowed || reverse_field) && !physics) return std::nullopt;
     if (physics || pose || (count == 11 && parts[2] == "LIVE") || (count == 4 && parts[2] == "LSTOP")) {
         Command cmd{count == 4 ? Operation::LiveStop : Operation::Live};
         auto& f = cmd.live;
@@ -133,6 +139,8 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
             }
             f.physics=true;
             f.initialize=parts[8]=="1";
+            p.reverse=reverse;
+            if(reverse>0&&(f.initialize||p.throttle!=0||!p.gear||f.ops.engage||f.ops.park||f.ops.tow||f.ops.moment))return std::nullopt;
         } else if (!read(5,f.lat,-85,85) || !read(6,f.lon,-180,180) || !read(7,f.msl,pose?-500:0,15500) ||
             !read(8,f.speed,pose?0:40,390) || !read(9,f.climb,-61,61) || !read(10,f.track,0,360)) return std::nullopt;
         f.pose=pose;

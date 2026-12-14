@@ -36,5 +36,11 @@ int main() {
     assert(!parse_command("XMC1|A_ValidPrivateToken123|RUDDER|1.01", token));
     assert(!parse_command("XMC1|A_ValidPrivateToken123|BRAKES|-0.1", token));
     assert(!parse_command("XMC1|A_ValidPrivateToken123|REVERSE|nan", token));
+    const std::string fly="XMC1|A_ValidPrivateToken123|FLY|100|100|0|10|90|0|0|0|0|0|0.4|1|0.875|1|15";
+    assert(parse_command(fly+"|REV|0.5",token)->live.pilot.reverse==.5);
+    assert(parse_command(fly,token)->live.pilot.reverse==0);
+    assert(!parse_command(fly+"|REV|1.1",token));
+    assert(!parse_command(fly+"|REV|nan",token));
+    assert(!parse_command("XMC1|A_ValidPrivateToken123|ARM|REV|0.5",token));
     std::cout << "Protocol tests passed\n";
 }

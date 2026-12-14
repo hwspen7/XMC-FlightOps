@@ -15,7 +15,7 @@ constexpr auto command_freshness = std::chrono::milliseconds(450);
 bool safe_preparation(const LiveFrame& f) {
     const auto& p=f.pilot;
     return f.physics && p.throttle==0 && p.brakes==1 && p.gear==1 &&
-        p.spoiler==0 && !f.ops.engage && !f.ops.park &&
+        p.spoiler==0 && p.reverse==0 && !f.ops.engage && !f.ops.park &&
         f.ops.tow==0 && f.ops.moment==0;
 }
 std::uint32_t gap_ms(std::chrono::steady_clock::duration d) {

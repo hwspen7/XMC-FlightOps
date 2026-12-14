@@ -94,6 +94,12 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   routeTrimWrites?: number | null;
   routeControlExpected?: number | null;
   routeControlMatched?: number | null;
+  routeReverseReady?:number|null;
+  routeReverseState?:number|null;
+  routeReverseDemand?:number|null;
+  routeReverseStowed?:number|null;
+  routeReverseLeft?:number|null;
+  routeReverseRight?:number|null;
   routeControlMismatch?: number | null;
   routeSystemsExpected?:number|null;
   routeSystemsMatched?:number|null;
@@ -819,6 +825,8 @@ export interface PilotInputs {
   flap: number;
   spoiler: number;
   lights: number;
+  /** Simulator-only reverse request; zero/absent means no reverse. */
+  reverse?: number;
 }
 export interface SurfacePoint { lat:number; lon:number }
 export interface SurfaceLeg { gate:string; heading:number; nodes:SurfacePoint[]; via:string[] }
@@ -894,6 +902,7 @@ export interface RouteProgress {
   inputs: PilotInputs;
   elapsed: number;
   fuelUsed?: number;
+  rolloutControl?: {decelMps2:number;targetDecelMps2:number;stopMarginM:number;reverse:number;brake:number;spoiler:number;stopped:boolean};
 }
 import type { IncidentReport } from './incidents';
 export * from './incidents';

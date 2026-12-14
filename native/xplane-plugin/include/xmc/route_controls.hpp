@@ -52,6 +52,61 @@ class RouteControls {
         {"sim/cockpit2/switches/taxi_light_on",xplmType_Int}
     }};
     XPLMDataRef servos_{},autothrottle_{},global_{},power_{},ground_{},speed_{},heading_{};
+    // X-Plane request register and independent physical reverser deployment.
+    Input reverse_{"sim/cockpit2/engine/actuators/throttle_jet_rev_ratio_all"};
+    XPLMDataRef reverse_deploy_{},wheel_ground_{},wheel_x_{},wheel_radius_{},wheel_deploy_{};
+    bool reverse_ready_{},reverse_owned_{},reverse_inhibited_{};
+    int reverse_state_{};
+    double reverse_demand_{};
+    bool deployment(float (&v)[2]) const {
+        return reverse_deploy_&&(XPLMGetDataRefTypes(reverse_deploy_)&xplmType_FloatArray)&&XPLMGetDatavf(reverse_deploy_,v,0,2)==2&&
+            std::all_of(v,v+2,[](float x){return std::isfinite(x)&&x>=0&&x<=1;});
+    }
+    bool reverse_stowed() const {
+        float v[2]{};
+        if(!reverse_.ref||!deployment(v))return false;
+        const float handle=XPLMGetDataf(reverse_.ref);
+        return std::isfinite(handle)&&handle>=-.02f&&v[0]<=.02f&&v[1]<=.02f;
+    }
+    bool main_contact() const {
+        if(!wheel_ground_||!wheel_x_||!wheel_radius_||!wheel_deploy_)return false;
+        int g[10]{};float x[10]{},r[10]{},d[10]{};
+        if(!(XPLMGetDataRefTypes(wheel_ground_)&xplmType_IntArray)||
+           !(XPLMGetDataRefTypes(wheel_x_)&xplmType_FloatArray)||!(XPLMGetDataRefTypes(wheel_radius_)&xplmType_FloatArray)||!(XPLMGetDataRefTypes(wheel_deploy_)&xplmType_FloatArray)||
+           XPLMGetDatavi(wheel_ground_,g,0,10)!=10||XPLMGetDatavf(wheel_x_,x,0,10)!=10||XPLMGetDatavf(wheel_radius_,r,0,10)!=10||XPLMGetDatavf(wheel_deploy_,d,0,10)!=10)return false;
+        int left=-1,right=-1,nose=-1,count=0;
+        for(int i=0;i<10;++i){if(!std::isfinite(r[i]))return false;if(r[i]<=.05f)continue;
+            if(!std::isfinite(x[i])||!std::isfinite(d[i])||d[i]<.95f||(g[i]!=0&&g[i]!=1))return false;
+            ++count;if(x[i]<-1)left=i;else if(x[i]>1)right=i;else if(std::abs(x[i])<.3f)nose=i;
+        }
+        return count==3&&left>=0&&right>=0&&nose>=0&&std::abs(x[left]+x[right])<=.2f*std::max(std::abs(x[left]),std::abs(x[right]))&&g[left]&&g[right];
+    }
+    bool reverse_step(const LiveFrame& f,bool ground,float speed){
+        const auto& p=f.pilot;float actual[2]{};
+        const bool sensed=reverse_ready_&&deployment(actual);
+        const bool eligible=sensed&&!reverse_inhibited_&&ground&&std::isfinite(speed)&&speed>0&&p.gear==1&&main_contact()&&
+            !flight_.coupled()&&ownsAll()&&!f.initialize&&!f.ops.engage&&!f.ops.park&&!f.ops.tow&&!f.ops.moment&&p.throttle==0;
+        reverse_demand_=0;
+        if(p.reverse>0&&eligible){
+            const float forward=XPLMGetDataf(inputs_[3].ref);
+            if(reverse_owned_||(std::isfinite(forward)&&forward<=.025f)){
+                reverse_owned_=true;reverse_demand_=p.reverse;
+                XPLMSetDataf(reverse_.ref,-float(p.reverse));
+                const float handle=XPLMGetDataf(reverse_.ref);
+                if(std::isfinite(handle)&&std::abs(handle+p.reverse)<=.025){reverse_state_=actual[0]>=.9f&&actual[1]>=.9f?2:1;return true;}
+                reverse_inhibited_=true;reverse_state_=5;
+            }else reverse_state_=3;
+        }else if(p.reverse>0)reverse_state_=3;
+        if(reverse_owned_){
+            XPLMSetDataf(reverse_.ref,0);
+            reverse_demand_=0;
+            if(reverse_stowed()){reverse_owned_=false;if(!reverse_inhibited_)reverse_state_=p.reverse>0?3:0;}
+            else if(!reverse_inhibited_)reverse_state_=4;
+            return true; // inhibit forward until a later frame confirms stow
+        }
+        if(p.reverse<=0&&!reverse_inhibited_)reverse_state_=0;
+        return p.reverse>0;
+    }
     FlightManagement flight_;
     TrimController trim_;
     SubsystemManager systems_;
@@ -122,6 +177,11 @@ public:
     void resolve() {
         flight_.resolve();
         systems_.resolve();
+        reverse_ready_=reverse_.resolve();
+        reverse_deploy_=XPLMFindDataRef("sim/flightmodel2/engines/thrust_reverser_deploy_ratio");
+        wheel_ground_=XPLMFindDataRef("sim/flightmodel2/gear/on_ground");wheel_x_=XPLMFindDataRef("sim/aircraft/parts/acf_gear_latE");
+        wheel_radius_=XPLMFindDataRef("sim/flightmodel2/gear/tire_radius_mtrs");wheel_deploy_=XPLMFindDataRef("sim/flightmodel2/gear/deploy_ratio");
+        reverse_ready_=reverse_ready_&&reverse_deploy_&&(XPLMGetDataRefTypes(reverse_deploy_)&xplmType_FloatArray);
         init_=reinterpret_cast<Init>(XPLMFindSymbol("XPLMInitFlight"));
         servos_=XPLMFindDataRef("sim/cockpit2/autopilot/servos_on");
         autothrottle_=XPLMFindDataRef("sim/cockpit2/autopilot/autothrottle_on");
@@ -159,6 +219,7 @@ public:
             (ownsAll()?8:0) | ((!owned_ && clear())?16:0);
     }
     std::string telemetry(bool active) const {
+        float v[2]{};const bool seen=deployment(v);
         return flight_.telemetry(active,autothrottle_ && XPLMGetDatai(autothrottle_))+
           systems_.telemetry(active)+
           "|routeTrimReady="+std::to_string(trim_ready_?1:0)+
@@ -168,7 +229,11 @@ public:
           "|routeOwnershipFault="+std::to_string(ownership_fault_)+
           "|routeControlExpected="+std::to_string(active?requested_:0)+
           "|routeControlMatched="+std::to_string(active?matched_:0)+
-          "|routeControlMismatch="+std::to_string(active?mismatched_:0);
+          "|routeControlMismatch="+std::to_string(active?mismatched_:0)+
+          "|routeReverseReady="+std::to_string(reverse_ready_?1:0)+
+          "|routeReverseState="+std::to_string(reverse_state_)+
+          "|routeReverseDemand="+std::to_string(reverse_demand_)+
+          (seen?"|routeReverseStowed="+std::to_string(reverse_stowed()?1:0)+"|routeReverseLeft="+std::to_string(v[0])+"|routeReverseRight="+std::to_string(v[1]):"");
     }
     int capability() const { return ready_ ? (init_?2:1) : 0; }
     bool clear() const {
@@ -180,6 +245,8 @@ public:
     }
     bool initialize(const LiveFrame& f,const std::string& aircraft) {
         trim_.reset();
+        reverse_owned_=reverse_inhibited_=false;reverse_state_=0;reverse_demand_=0;
+        if(reverse_ready_&&!reverse_stowed())return false;
         systems_.reset(f.initialize);
         requested_=matched_=mismatched_=0;
         apply_fault_=ownership_fault_=0;
@@ -187,7 +254,7 @@ public:
         if(!flight_.begin(f.ops))return false;
         const auto& p=f.pilot;
         if (!clear() || !p.gear || p.throttle!=0 || p.brakes!=1 || p.roll!=0 ||
-            p.pitch!=0 || p.yaw!=0 || p.spoiler!=0) return false;
+            p.pitch!=0 || p.yaw!=0 || p.spoiler!=0 || p.reverse!=0) return false;
         if (!f.initialize) return true;
         if (!init_) return false;
         std::ostringstream json;
@@ -208,7 +275,7 @@ public:
         if (!ownsAll() || !clear() || XPLMGetDatai(servos_) || XPLMGetDatai(autothrottle_) ||
             !XPLMGetDatai(ground_)) return false;
         const float speed=XPLMGetDataf(speed_), thrust=XPLMGetDataf(inputs_[3].ref);
-        return std::isfinite(speed) && speed>=0 && speed<2.1f &&
+        return !reverse_owned_ && (!reverse_ready_||reverse_stowed()) && std::isfinite(speed) && speed>=0 && speed<2.1f &&
             std::isfinite(thrust) && thrust>=-0.01f && thrust<=0.02f &&
             XPLMGetDataf(inputs_[4].ref)>=0.95f && XPLMGetDataf(inputs_[5].ref)>=0.95f;
     }
@@ -281,8 +348,10 @@ public:
             }
             handoff_active_=!complete;
         }
+        const bool inhibit_forward=reverse_step(f,ground,speed);
         requested_=matched_=mismatched_=0;
         for (unsigned i=flight_.coupled()?7:0;i<std::size(values);i++) {
+            if(i==3&&inhibit_forward)continue;
             XPLMSetDataf(inputs_[i].ref,float(values[i]));
             verify_request(i,inputs_[i],values[i]);
         }
@@ -298,6 +367,10 @@ public:
         return true;
     }
     void release(bool same_aircraft) {
+        if(same_aircraft&&reverse_owned_&&reverse_.ref&&XPLMCanWriteDataRef(reverse_.ref)){
+            XPLMSetDataf(reverse_.ref,0);reverse_demand_=0;reverse_state_=reverse_stowed()?0:4;
+        }
+        reverse_owned_=false;
         systems_.release();
         if(same_aircraft)flight_.disconnect(false);
         else flight_.forget();
