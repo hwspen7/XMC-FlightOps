@@ -6,6 +6,8 @@ exports.saveEvidence = saveEvidence;
 const gain_screening_1 = require("./gain-screening");
 const control_readback_1 = require("./control-readback");
 const handling_audit_1 = require("./handling-audit");
+const weather_audit_1 = require("./weather-audit");
+const subsystem_audit_1 = require("./subsystem-audit");
 const performance_model_1 = require("./performance-model");
 const runway_audit_1 = require("./runway-audit");
 const coupled_identification_1 = require("./coupled-identification");
@@ -25,6 +27,8 @@ class FlightAudit {
     responseIdentifier = new response_identification_1.ResponseIdentifier();
     controlReadback = new control_readback_1.ControlReadbackAudit();
     handling = new handling_audit_1.HandlingAudit();
+    weatherAudit = new weather_audit_1.WeatherAudit();
+    subsystemAudit = new subsystem_audit_1.SubsystemAudit();
     performance = new performance_model_1.PerformanceRecorder();
     runwayAudit = new runway_audit_1.RunwayAudit();
     coupledIdentifier = new coupled_identification_1.CoupledIdentifier();
@@ -47,7 +51,7 @@ class FlightAudit {
             ground: !!pilot.surface,
             surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
             parking: false,
-            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-2' },
+            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-3' },
             fmsExpected: pilot.fms.length,
             verified: false,
             nativeRequested: pilot.flight.managed,
@@ -77,6 +81,9 @@ class FlightAudit {
         this.coupledIdentifier.observe(t);
         const quality = r.flightQuality;
         this.handling.observe(t, p);
+        this.weatherAudit.observe(t, p, this.pilot.flight.plan.arrival.course);
+        this.subsystemAudit.observe(t);
+        quality.subsystemManagement = this.subsystemAudit.report;
         this.performance.observe(t, p);
         this.runwayAudit.observe(t, p, this.pilot.flight.plan.departure, this.pilot.flight.plan.arrival);
         if (p.fuelPlan) {
@@ -343,6 +350,8 @@ class FlightAudit {
         r.message = message;
         r.ended = now;
         r.completed = this.pilot.finished;
+        if (this.pilot.flight.gainTrial)
+            r.gainTrial = this.pilot.flight.gainTrial.report;
         r.nativeSeconds = Math.round(r.nativeSeconds * 100) / 100;
         if (!r.completed)
             this.flag('Flight interrupted');
@@ -367,6 +376,7 @@ class FlightAudit {
             quality.responseIdentification.gainScreening = (0, gain_screening_1.screenResponse)(quality.responseIdentification);
             quality.performanceTrace = this.performance.report;
             quality.runwayPerformance = this.runwayAudit.report;
+            quality.weatherQuality = this.weatherAudit.finish(r.completed);
             quality.handling = this.handling.finish(r.completed);
             quality.landingQualification = (0, landing_qualification_1.qualifyLanding)(quality, r.completed);
             if (!quality.touchdown)

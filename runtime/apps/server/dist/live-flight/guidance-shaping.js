@@ -18,6 +18,9 @@ exports.boundTarget = boundTarget;
 exports.flapExtensionAllowed = flapExtensionAllowed;
 exports.exitControl = exitControl;
 exports.verticalDisturbanceStep = verticalDisturbanceStep;
+exports.flareEntryHeight = flareEntryHeight;
+exports.flareSinkTarget = flareSinkTarget;
+exports.flarePower = flarePower;
 function smoothTarget(state, demand, dt, rate, accel, lag) {
     if (!Number.isFinite(dt) || dt <= 0 || dt > .3 || !Number.isFinite(demand))
         return state.value;
@@ -226,5 +229,31 @@ function verticalDisturbanceStep(s, dt, climb, expected, active) {
     const abnormal = s.filtered < Math.min(-8, expected - 4);
     s.seconds = abnormal ? s.seconds + dt : Math.max(0, s.seconds - 2 * dt);
     return s.seconds >= 1;
+}
+// X-Plane-only flare shaping. Maintain the same nominal descent profile while
+// adapting to a faster measured entry sink; never use archived vertical speed.
+function flareEntryHeight(sinkMps, aglM) {
+    if (!Number.isFinite(sinkMps) || !Number.isFinite(aglM) || aglM < 0)
+        return null;
+    return Math.max(12, Math.min(28, 12 + Math.max(0, -sinkMps) * 1.4));
+}
+function flareSinkTarget(height, entryHeight, entrySink, measuredSink) {
+    if (![height, entryHeight, entrySink, measuredSink].every(Number.isFinite) || entryHeight <= 0)
+        throw Error('Flare measurement unavailable.');
+    const f = Math.max(0, Math.min(1, height / entryHeight));
+    const nominal = -.85 + (Math.max(-7, Math.min(-1.2, entrySink)) + .85) * f ** 3;
+    // Extra sink feedback only outside nominal tracking tolerance. The
+    // correction is continuous at the threshold and vanishes at flare entry.
+    const correction = Math.max(0, Math.min(.45, (nominal - measuredSink - 1.2) * .18)) * (1 - f);
+    return Math.min(-.4, nominal + correction);
+}
+function flarePower(entry, elapsed, targetSink, actualSink, ias, reference) {
+    if (![entry, elapsed, targetSink, actualSink, ias, reference].every(Number.isFinite))
+        throw Error('Flare energy measurement unavailable.');
+    const taper = Math.max(0, Math.min(1, entry)) * (1 - Math.max(0, Math.min(1, elapsed / 3)));
+    // Bounded energy assistance, not a replayed throttle or a force injection.
+    const sinkSupport = Math.max(0, Math.min(.15, (targetSink - actualSink - 1.2) * .035));
+    const speedSupport = Math.max(0, Math.min(.15, (reference - ias - 4) * .012));
+    return Math.max(taper, Math.min(.35, sinkSupport + speedSupport));
 }
 //# sourceMappingURL=guidance-shaping.js.map

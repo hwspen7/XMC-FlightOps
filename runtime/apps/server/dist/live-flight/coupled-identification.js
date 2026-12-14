@@ -5,11 +5,15 @@ const O = 6;
 const predictors = ['bias', 'u/50', 'v/10', 'w/10', 'p/10', 'q/10', 'r/10', 'elevator', 'aileron', 'rudder', 'throttle', 'pitch/10', 'bank/10'];
 const nonlinearPredictors = [...predictors, 'aileron*rudder', 'elevator*throttle'];
 const outputs = ['u_dot', 'v_dot', 'w_dot', 'p_dot', 'q_dot', 'r_dot'];
-const stats = (N = 13) => ({ n: 0, seconds: 0, gram: Array.from({ length: N }, () => Array(N).fill(0)), rhs: Array.from({ length: O }, () => Array(N).fill(0)), yy: Array(O).fill(0) });
+const stats = (N = 13) => ({ n: 0, seconds: 0, gram: Array.from({ length: N }, () => Array(N).fill(0)), rhs: Array.from({ length: O }, () => Array(N).fill(0)), yy: Array(O).fill(0), min: Array(N).fill(Infinity), max: Array(N).fill(-Infinity) });
 function add(s, x, y, dt) {
     const N = x.length;
     s.n++;
     s.seconds += dt;
+    for (let i = 0; i < N; i++) {
+        s.min[i] = Math.min(s.min[i], x[i]);
+        s.max[i] = Math.max(s.max[i], x[i]);
+    }
     for (let i = 0; i < N; i++)
         for (let j = 0; j < N; j++)
             s.gram[i][j] += dt * x[i] * x[j];
@@ -93,6 +97,9 @@ function fit(pair) {
     }
     result.status = 'observed-fit';
     result.coefficients = matrix;
+    result.reference = a.gram[0].map(x => x / a.seconds);
+    result.predictorMin = [...a.min];
+    result.predictorMax = [...a.max];
     return result;
 }
 class CoupledIdentifier {

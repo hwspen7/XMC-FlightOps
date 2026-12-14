@@ -233,6 +233,7 @@ class RoutePilot {
     plan;
     managed;
     independentProfile;
+    gainTrial;
     path;
     redirected = false;
     inputs = (0, exports.initialInputs)();
@@ -319,10 +320,11 @@ class RoutePilot {
         this.verticalDisturbance = { seconds: 0 };
         this.pitchBias = this.speedBias = this.noProgress = 0;
     }
-    constructor(path, plan, managed = false, independentProfile = false) {
+    constructor(path, plan, managed = false, independentProfile = false, gainTrial) {
         this.plan = plan;
         this.managed = managed;
         this.independentProfile = independentProfile;
+        this.gainTrial = gainTrial;
         this.path = new FlightRoute(path, plan, false, independentProfile);
     }
     redirect(arrival, points) {
@@ -394,7 +396,7 @@ class RoutePilot {
                 throw Error('Aircraft is not aligned with the departure runway.');
             if (this.elapsed > 70)
                 throw Error('Runway preparation timed out. Check engines, flaps and gear.');
-            const ready = engines && !aircraftHealth.flags.length && gearDown && Math.abs(t.flapDeployRatio - 3 / 8) < 0.075;
+            const ready = engines && !aircraftHealth.flags.length && (t.routeSystemsMismatch ?? 0) === 0 && gearDown && Math.abs(t.flapDeployRatio - 3 / 8) < 0.075;
             this.readyTime = ready ? this.readyTime + dt : 0;
             this.rolling = this.readyTime >= 2;
         }
@@ -509,7 +511,7 @@ class RoutePilot {
         const wind = t.windSpeedKnots, windFrom = t.windFromTrueDegrees;
         const observedHeadwind = wind != null && windFrom != null && Number.isFinite(wind + windFrom) ? wind * Math.cos((windFrom - arrival.course) * rad) : NaN;
         const loss = (0, guidance_shaping_1.disturbanceStep)(this.windGuard, dt, ias, observedHeadwind, reference, p.climbMps, this.final && !this.touchdown && agl < 300);
-        const verticalLoss = (0, guidance_shaping_1.verticalDisturbanceStep)(this.verticalDisturbance, dt, p.climbMps, -gs * Math.tan(3 * rad), this.final && !this.touchdown && !this.flare && agl < 300 && agl > 25);
+        const verticalLoss = (0, guidance_shaping_1.verticalDisturbanceStep)(this.verticalDisturbance, dt, p.climbMps, -gs * Math.tan(3 * rad), this.final && !this.touchdown && agl < 300 && agl > 25);
         // The projected path is intentionally allowed to meet the arrival
         // runway. Treat early contact projections separately from that flare.
         const projected = t.routeClearance;
@@ -596,8 +598,8 @@ class RoutePilot {
         const missed = this.circuit > 0 && this.circuit < 6;
         if (this.touchdown && (arr.along > arrival.length || Math.abs(arr.lateral) > arrival.width * 0.5))
             throw Error('Rollout left runway limits.');
-        const flareEntry = clamp(12 + Math.max(0, -p.climbMps) * 1.4, 12, 28);
-        if (this.final && !this.touchdown && !this.flare && agl < flareEntry && dist < 350) {
+        const flareEntry = (0, guidance_shaping_1.flareEntryHeight)(p.climbMps, agl);
+        if (this.final && !this.touchdown && !this.flare && flareEntry !== null && agl < flareEntry && dist < 350) {
             this.flare = true;
             this.flareHeight = Math.max(agl, 1);
             this.flareThrust = this.inputs.throttle;
@@ -683,7 +685,7 @@ class RoutePilot {
         const approach = !missed && (this.final || remaining < 33000);
         // Estimate the IAS demanded by the recorded ground speed using the current
         // wind and simulator TAS/IAS ratio. Never copy archived throttle or N1.
-        const headwind = (t.windSpeedKnots ?? 0) * Math.cos(((t.windFromTrueDegrees ?? course) - course) * rad);
+        const headwind = t.windSpeedKnots != null && Number.isFinite(t.windSpeedKnots) && t.windSpeedKnots >= 0 && t.windFromTrueDegrees != null && Number.isFinite(t.windFromTrueDegrees) ? t.windSpeedKnots * Math.cos((t.windFromTrueDegrees - course) * rad) : 0;
         const ratio = t.trueAirspeedKnots && t.trueAirspeedKnots > 70 ? clamp(ias / t.trueAirspeedKnots, 0.35, 1.15) : 1;
         const desired = (ahead.speedMps * kt + headwind) * ratio;
         let targetKt = this.independentProfile ? (p.mslM < 3050 ? 230 : 280) * clamp(Math.sqrt(mass / 65000), .94, 1.06) : clamp(desired, 205, p.mslM < 3050 ? 250 : 315);
@@ -727,7 +729,12 @@ class RoutePilot {
             bank = (0, guidance_shaping_1.boundTarget)(this.bankDemand, -bankLimit, bankLimit);
         }
         const gains = (0, guidance_shaping_1.controlGains)(ias, mass, clamp(t.flapDeployRatio ?? 0, 0, 1));
-        const roll = clamp(.033 * gains.p * (bank - p.roll) - .042 * gains.d * t.rollRateDegreesPerSecond, -.78, .78);
+        const trial = this.gainTrial?.step(t, {
+            allowed: !this.managed && this.airborne && !this.touchdown && !this.final && !approach && !initial && !missed && !degraded && !aircraftHealth.flags.length && aircraftHealth.performance.massSource === 'measured' && (!airData.armed || airData.state === 'consistent') && agl >= 1500,
+            hazard: energy.low > 0 || envelope.high > 0 || !!aircraftHealth.flags.length || degraded || Math.abs(p.roll) > 30 || Math.abs(p.pitch) > 18,
+            massKg: mass, pitchError: this.pitchDemand.value - p.pitch, bankError: bank - p.roll, iasError: speedError
+        }, dt) ?? { pitchP: 1, pitchD: 1, rollP: 1, rollD: 1 };
+        const roll = clamp(.033 * gains.p * trial.rollP * (bank - p.roll) - .042 * gains.d * trial.rollD * t.rollRateDegreesPerSecond, -.78, .78);
         let vs = missed
             ? clamp(vertical / 20, -8, 14)
             : clamp(slope * gs + vertical / (this.final ? 9 : 26), -17, 18);
@@ -765,7 +772,7 @@ class RoutePilot {
             pitch = ias >= rotation ? 10 : 0;
         if (this.flare && !this.touchdown) {
             // Shape the sink target once; do not attenuate the corrective pitch a second time.
-            const sink = -.85 + (this.flareEntrySink + .85) * Math.pow(clamp(agl / this.flareHeight, 0, 1), 3);
+            const sink = (0, guidance_shaping_1.flareSinkTarget)(agl, this.flareHeight, this.flareEntrySink, p.climbMps);
             vs = sink; // Report the actual blended flare vertical demand.
             const gamma = Math.atan2(p.climbMps, Math.max(50, gs)) / rad;
             const aoa = clamp(t.angleOfAttackDegrees ?? p.pitch - gamma, 1, 8);
@@ -789,7 +796,7 @@ class RoutePilot {
             (vs * 0.025 + speedError * 0.022) / Math.sqrt(this.response) -
             0.065 * this.acceleration +
             this.speedBias, 0.01, 1);
-        let throttle = !this.rolling || this.touchdown ? 0 : this.flare ? this.flareThrust * (1 - clamp(this.flareElapsed / 3, 0, 1)) : departureRoll || initial || (missed && agl < 300) ? clamp(.96 / Math.sqrt(this.response), .88, 1) : (0, guidance_shaping_1.energyAllocation)(energy.low, envelope.high, vs, power, !this.final).throttle;
+        let throttle = !this.rolling || this.touchdown ? 0 : this.flare ? (0, guidance_shaping_1.flarePower)(this.flareThrust, this.flareElapsed, vs, p.climbMps, ias, reference) : departureRoll || initial || (missed && agl < 300) ? clamp(.96 / Math.sqrt(this.response), .88, 1) : (0, guidance_shaping_1.energyAllocation)(energy.low, envelope.high, vs, power, !this.final).throttle;
         if (glide)
             throttle = 0;
         else if (degraded && !this.flare && !this.touchdown)
@@ -851,7 +858,7 @@ class RoutePilot {
         input.roll = slew(input.roll, roll, this.final ? .85 : 1.2);
         input.pitch = slew(input.pitch, departureRoll && ias < rotation
             ? 0
-            : clamp(.065 * gains.p * pitchError - .08 * gains.d * t.pitchRateDegreesPerSecond + (this.touchdown ? 0 : this.pitchBias), -0.75, 0.8), 0.6);
+            : clamp(.065 * gains.p * trial.pitchP * pitchError - .08 * gains.d * trial.pitchD * t.pitchRateDegreesPerSecond + (this.touchdown ? 0 : this.pitchBias), -0.75, 0.8), 0.6);
         input.yaw = slew(input.yaw, rudder, 1.6);
         input.throttle = glide ? 0 : slew(input.throttle, throttle, this.touchdown ? 1 : this.flare ? .45 : missed && this.circuit === 1 ? .55 : .25);
         input.brakes = !this.rolling
@@ -899,6 +906,7 @@ class RoutePilot {
             stage,
             missionProfile: this.independentProfile ? 'geometry-based' : 'historical-reference',
             aircraftHealth,
+            gainTrial: this.gainTrial?.report,
             airData,
             propulsion: glide ? 'Unpowered glide' : direction > 0 ? 'Left engine out' : direction < 0 ? 'Right engine out' : 'Normal',
             attempts: this.circuit ? 1 : 0,

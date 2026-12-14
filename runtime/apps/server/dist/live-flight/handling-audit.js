@@ -27,15 +27,22 @@ class HandlingAudit {
             this.previous = undefined;
             return;
         }
-        const s = { clock: clock, stage, angles: angles, rates: rates, axes, g: g, owned: t.routeDirector !== 1 && t.routeDirector !== 2, ground: p.actual.ground === true };
+        const owned = t.routeActive === 1 && ((t.routeChecks ?? 0) & 8) !== 0 && t.autopilotServosOn === 0 && t.autothrottleOn === 0 && (t.routeDirector === 0 || t.routeDirector === 3);
+        const measured = [t.simJoystickPitchRatio, t.simJoystickRollRatio, t.rudderRatio, t.throttleRatio];
+        const actual = owned && measured.every((v, i) => finite(v) && v >= (i === 3 ? 0 : -1) && v <= 1) ? measured : null;
+        const s = { clock: clock, stage, angles: angles, rates: rates, axes, g: g, owned, measured: actual, ground: p.actual.ground === true };
         const prev = this.previous;
         if (prev && s.clock === prev.clock)
             return;
-        const m = r.phases[stage] ??= { samples: 0, seconds: 0, maxRate: 0, maxAcceleration: 0, maxAttitudeStep: 0, maxCommandSlew: 0, maxJerk: 0, transitions: 0, violations: [] };
+        const m = r.phases[stage] ??= { samples: 0, seconds: 0, maxRate: 0, maxAcceleration: 0, maxAttitudeStep: 0, maxCommandSlew: 0, maxJerk: 0, transitions: 0, measuredSamples: 0, missingReadback: 0, maxMeasuredSlew: 0, ownershipTransitions: 0, violations: [] };
         const fail = (reason) => { if (!m.violations.includes(reason))
             m.violations.push(reason); };
         m.samples++;
         r.samples++;
+        if (s.measured)
+            m.measuredSamples++;
+        else if (s.owned)
+            m.missingReadback++;
         m.maxRate = Math.max(m.maxRate, ...s.rates.map(Math.abs));
         if (!s.ground && m.maxRate > limits.rate)
             fail('Body rate exceeds project limit');
@@ -51,6 +58,8 @@ class HandlingAudit {
         m.seconds += dt;
         if (prev.stage !== s.stage)
             m.transitions++;
+        if (prev.owned !== s.owned)
+            m.ownershipTransitions++;
         const d = Math.max(...s.angles.map((v, i) => Math.abs(wrap(v - prev.angles[i]))));
         m.maxAttitudeStep = Math.max(m.maxAttitudeStep, d);
         if (d / dt > limits.attitudeRate)
@@ -69,6 +78,12 @@ class HandlingAudit {
                 m.maxCommandSlew = Math.max(m.maxCommandSlew, slew);
                 if (slew > limits.commandSlew + 1e-6)
                     fail('Command slew exceeds project limit');
+                if (s.measured && prev.measured) {
+                    const actualSlew = Math.max(...s.measured.map((v, i) => Math.abs(v - prev.measured[i]) / dt));
+                    m.maxMeasuredSlew = Math.max(m.maxMeasuredSlew, actualSlew);
+                    if (actualSlew > limits.commandSlew + 1e-6)
+                        fail('Measured input slew exceeds project limit');
+                }
             }
         }
     }
@@ -82,6 +97,8 @@ class HandlingAudit {
             const p = r.phases[stage];
             if (!p || p.seconds < seconds || p.samples < 2)
                 missing.push(stage + ' handling coverage insufficient');
+            else if (['Rotation', 'Flare', 'Rollout'].includes(stage) && (p.measuredSamples < 2 || p.missingReadback > 0))
+                missing.push(stage + ' owned-input readback insufficient');
         }
         r.verdict = { status: failures.length ? 'fail' : missing.length ? 'unverified' : 'pass', failures, missing, scope: 'Simulator handling continuity and project thresholds; not aircraft certification' };
         return r;

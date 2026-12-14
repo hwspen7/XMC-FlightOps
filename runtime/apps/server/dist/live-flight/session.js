@@ -2,6 +2,8 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.LiveSession = void 0;
 const mission_1 = require("./mission");
+const gain_trial_1 = require("./gain-trial");
+const settings_1 = require("../configuration/settings");
 const nav_data_1 = require("./nav-data");
 const recovery_1 = require("./recovery");
 const case_route_1 = require("./case-route");
@@ -267,7 +269,16 @@ class LiveSession {
             if (scenario.report.automaticDiversion && (fms || weather))
                 return 'Automatic diversion requires simulator weather and an unloaded route FMS option.';
         }
-        const pilot = new route_1.RoutePilot(leg.points, plan, native, scenario?.report.mode !== 'historical');
+        let trial;
+        try {
+            trial = (0, gain_trial_1.loadGainTrial)(settings_1.settings.projectRoot, process.env);
+        }
+        catch (e) {
+            return e.message;
+        }
+        if (trial && (native || scenario || request.weather || request.historicalTime || !leg.info.plannedMission))
+            return 'Gain trial requires a normal archive-free simulation mission, simulator weather/time, and direct feedback guidance.';
+        const pilot = new route_1.RoutePilot(leg.points, plan, native, scenario?.report.mode !== 'historical', trial);
         if (pilot.path.points.length < 4)
             return 'Too few consistent airborne fixes for physics flight.';
         const selected = { ...pilot.path.sample(0), callsign, registration, hex };
@@ -297,6 +308,7 @@ class LiveSession {
         run.route.audit.report.weatherSource = weather ? 'historical' : 'simulator';
         run.route.audit.report.historicalClock = historicalClock;
         run.route.audit.report.playerModel = (0, shared_1.playerProfile)(sim).name;
+        run.route.audit.report.sourceCommit = (0, gain_trial_1.runtimeSource)(settings_1.settings.projectRoot) ?? undefined;
         this.message = '';
         this.run = run;
         this.tick();
