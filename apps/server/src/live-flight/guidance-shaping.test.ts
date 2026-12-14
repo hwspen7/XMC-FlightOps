@@ -477,3 +477,48 @@ it('retains conservative stopping performance and the original final sink floor 
  expect(plannedFlareSink(-1.5,-4.8,13,26,.35)).toBeLessThan(-1.5);
  const trend=newContactTrend();updateContactTrend(trend,-1,84,0);expect(trend.observed).toBe(0);
 });
+
+it('uses the observed ground acceleration conservatively and never credits projected slowing',()=>{
+ const t={height:10,sink:-2,speed:82,along:100,length:2500},p=landingPlan(t.length,76000,t.speed,0,0);
+ const stable=dynamicContact(t,{...newContactTrend(),observed:1,accel:0,speedRate:0},p);
+ const accelerating=dynamicContact(t,{...newContactTrend(),observed:1,accel:0,speedRate:.8},p);
+ const slowing=dynamicContact(t,{...newContactTrend(),observed:1,accel:0,speedRate:-.8},p);
+ expect(accelerating.trendStationM!).toBeGreaterThan(stable.trendStationM!);
+ expect(accelerating.trendReserveM!).toBeLessThan(stable.trendReserveM!);
+ expect(slowing.trendReserveM).toBe(stable.trendReserveM);
+ expect(accelerating.trendSpeedMps).toBeGreaterThan(t.speed);
+ expect(stable.watchdogSeconds).toBe(5);
+ const arrest=dynamicContact({...t,sink:-1},{...newContactTrend(),observed:1,accel:1.5},p);
+ expect(arrest.watchdogSeconds).toBeNull();
+ expect(landingPlan(2500,76000,82,null,0).surfaceObserved).toBe(false);
+ expect(p.surfaceObserved).toBe(true);
+});
+it('limits optional approach speed with the measured IAS/TAS conversion without eroding reference or wind additive',()=>{
+ const p={...landingPlan(2300,76000,82,0,0),speedBudgetMps:82};
+ const a=approachAdaptation(p,158,3000,0,1);
+ expect(a.targetKt).toBeLessThan(approachAdaptation(p,158,3000,0).targetKt);
+ expect(a.targetKt).toBeGreaterThanOrEqual(159);
+ const impossible=approachAdaptation({...p,speedBudgetMps:60},158,3000,25,1);
+ expect(impossible.budgetFeasible).toBe(false);
+ expect(impossible.targetKt).toBe(159);
+ expect(impossible.windAddition).toBeGreaterThan(0);
+ expect(approachAdaptation(p,158,3000,0,NaN).budgetIasKt).toBeNull();
+});
+it('replays consecutive measured KDAY frames from both failed flare windows, retaining the actual reserve violation',()=>{
+ const rows=[
+ [[920.917786,13.06210951,-3.75298513,85.31556966,75.45772435],[921.002808,12.89389649,-3.62681723,85.27184188,82.70882202],[921.062073,12.79804298,-3.5378964,85.241181,87.64608635],[921.093018,12.74448353,-3.48863768,85.22420433,90.32663499],[921.152405,12.64640194,-3.39412224,85.19164,95.38253868],[921.209167,12.55558068,-3.30230785,85.15995022,100.19646739],[921.297729,12.41196502,-3.15498531,85.10896877,107.74842736],[921.327698,12.37195697,-3.10497626,85.091632,110.27260218],[921.38678,12.29490048,-3.00466658,85.05670122,115.28668389],[921.447449,12.23145331,-2.9001146,85.02002133,120.45337321],[921.532288,12.13926046,-2.75188731,84.96759944,127.70768102],[921.561768,12.11176445,-2.70200628,84.94979966,130.13422841],[921.646973,12.03943541,-2.55204366,84.89583444,137.40309141]],
+ [[1636.644531,12.52738058,-3.58207361,84.836056,90.13598148],[1636.703003,12.42209657,-3.49172174,84.80632111,95.12497885],[1636.762451,12.32212217,-3.39932721,84.77591744,100.10109174],[1636.853149,12.16437598,-3.25255687,84.72750822,107.78841983],[1636.912231,12.0734328,-3.15501579,84.69520111,112.77961284],[1636.942383,12.03794189,-3.10579719,84.67884177,115.26818164],[1637.02771,11.9421463,-2.97119142,84.63387933,121.98781074],[1637.087158,11.86750078,-2.85700927,84.59550177,127.60036783],[1637.116089,11.83753284,-2.80771651,84.57878233,130.01112361],[1637.178833,11.77426855,-2.6993408,84.54179377,135.27793796],[1637.238159,11.72708856,-2.59527751,84.50593699,140.31135474],[1637.323364,11.65970642,-2.44568116,84.45361799,147.52725931],[1637.354004,11.64102828,-2.39501934,84.43571533,149.96931065]]
+ ];
+ for(const [index,frames] of rows.entries()){
+  const trend=newContactTrend();let previous=frames[0][0];let result!:ReturnType<typeof dynamicContact>;
+  for(const [clock,height,sink,speed,along] of frames){
+   updateContactTrend(trend,sink,speed,clock-previous);previous=clock;
+   const length=2220.595596633765;
+   result=dynamicContact({height,sink,speed,along,length},trend,landingPlan(length,index?76201.5:76816.71,speed,0,index));
+  }
+  expect(result.reserveM).toBeCloseTo(index?-8.903647286731257:-1.786584779573559,4);
+  expect(result.status).toBe('outside-window');
+  expect(result.trendReserveM!).toBeLessThan(result.reserveM!);
+  expect(trend.observed).toBeGreaterThan(.35);
+ }
+});

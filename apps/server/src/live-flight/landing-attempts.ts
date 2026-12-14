@@ -4,17 +4,21 @@ const integer=(v:unknown):v is number=>finite(v)&&Number.isSafeInteger(v)&&v>=0;
 const rank=(s:LandingRolloutSample)=>s.stage==='Final approach'?1:s.stage==='Flare'?2:s.stage==='Landing bounce'||s.stage.startsWith('Rollout')?3:4;
 export function partitionLandingAttempts(samples:LandingRolloutSample[],transition:LandingTransitionEvidence|undefined,declared?:number){
  const failures=new Set<string>(),missing=new Set<string>(),segments:LandingRolloutSample[][]=[[]];
- const boundaries=(transition?.samples??[]).filter(s=>s?.stage==='Go-around'&&s.decision?.outcome==='go-around'&&finite(s.clock)&&integer(s.sequence));
+ const frames=Array.isArray(transition?.samples)?transition!.samples:[];
+ const boundaries=frames.filter(s=>s?.stage==='Go-around'&&s.decision?.outcome==='go-around'&&finite(s.clock)&&integer(s.sequence));
+ if(transition&&!Array.isArray(transition.samples))missing.add('Malformed recovery transition archive');
+ for(let i=1;i<boundaries.length;i++)if(boundaries[i].clock!<=boundaries[i-1].clock!||boundaries[i].sequence!<=boundaries[i-1].sequence!)failures.add('Recovery boundaries regressed or repeated');
  let index=0,previous:LandingRolloutSample|undefined;
  const explicit=samples.some(s=>s.attempt!==undefined);
  for(const s of samples){
-  if(!s){missing.add('Malformed landing observation');continue;}
+  if(!s||typeof s.stage!=='string'||!s.stage){missing.add('Malformed landing observation');continue;}
+  if(explicit&&s.reverseSource&&integer(s.reverseSource.attempt)&&integer(s.attempt)&&s.reverseSource.attempt!==s.attempt)failures.add('Native reverse epoch differs from recorded landing attempt');
   if(explicit&&(!integer(s.attempt)||s.attempt>4)){missing.add('Landing attempt identity unavailable');continue;}
   if(previous){
    const advancing=explicit?s.attempt!==previous.attempt:rank(s)<rank(previous);
    if(advancing){
     const boundary=boundaries[index];
-    const valid=!!boundary&&finite(previous.clock)&&finite(s.clock)&&boundary.clock!>previous.clock&&boundary.clock!<s.clock&&integer(previous.sequence)&&integer(s.sequence)&&boundary.sequence!>previous.sequence&&boundary.sequence!<s.sequence&&(!explicit||s.attempt===previous.attempt!+1);
+    const valid=!!boundary&&finite(previous.clock)&&finite(s.clock)&&boundary.clock!>previous.clock&&boundary.clock!<s.clock&&integer(previous.sequence)&&integer(s.sequence)&&boundary.sequence!>previous.sequence&&boundary.sequence!<s.sequence&&(!explicit||s.attempt===previous.attempt!+1)&&(!explicit||boundary.decision?.attempt===undefined||boundary.decision.attempt===previous.attempt);
     if(!valid){failures.add('Landing attempt transition not independently observed');}
     else {index++;segments.push([]);}
    }
@@ -26,6 +30,7 @@ export function partitionLandingAttempts(samples:LandingRolloutSample[],transiti
    if(a&&b){
     if(integer(a.sourceUs)&&integer(b.sourceUs)&&b.sourceUs<=a.sourceUs||integer(a.issuedMs)&&integer(b.issuedMs)&&b.issuedMs<a.issuedMs)failures.add('Native identity regressed across landing observations');
     if(integer(a.attempt)&&integer(b.attempt)&&(b.attempt<a.attempt||b.attempt>a.attempt+1))failures.add('Native reverse attempt identity regressed or skipped');
+    if(!advancing&&integer(a.attempt)&&integer(b.attempt)&&a.attempt!==b.attempt)failures.add('Native reverse attempt changed within landing attempt');
    }
   }
   if(explicit&&!previous&&s.attempt!==0)missing.add('Initial landing attempt not recorded');

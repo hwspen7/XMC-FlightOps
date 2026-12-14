@@ -278,3 +278,18 @@ it('separates the measured 510-second KDAY recovery gap without waiving within-a
  const badContact=[{...samples[0],reverseDemand:.5},...samples.slice(1)];
  expect(partitionLandingAttempts(badContact,e,1).failures).toContain('Reverse active during abandoned airborne attempt');
 });
+
+it('does not let a forged attempt boundary conceal native epoch errors or malformed abandoned observations',()=>{
+ const r=fixture(),base=r.flightQuality!.landingRolloutEvidence!.samples[0];
+ const frame=(clock:number,sequence:number,stage:string,attempt:number)=>({...base,clock,sequence,stage,attempt,ground:0,wheels:null,reverseDemand:0,reverseRequest:0,reverseLeft:0,reverseRight:0,reverseSource:{sourceUs:clock*1000000,issuedMs:clock*1000,attempt,ackAttempt:attempt,ackRequest:0}});
+ const samples=[frame(1,1,'Final approach',0),frame(1.1,2,'Flare',0),frame(20,100,'Final approach',1)];
+ const boundary={clock:2,sequence:3,stage:'Go-around',decision:{outcome:'go-around',attempt:0}};
+ const e={revision:'ld-r12-18-1',overflow:false,samples:[boundary]} as unknown as import('@xplane/shared').LandingTransitionEvidence;
+ const changed=[samples[0],{...samples[1],reverseSource:{...samples[1].reverseSource,attempt:1,ackAttempt:1}},samples[2]];
+ expect(partitionLandingAttempts(changed,e,1).failures).toContain('Native reverse epoch differs from recorded landing attempt');
+ expect(partitionLandingAttempts(changed,e,1).failures).toContain('Native reverse attempt changed within landing attempt');
+ const wrong={...e,samples:[{...e.samples[0],decision:{...e.samples[0].decision!,attempt:1}}]};
+ expect(partitionLandingAttempts(samples,wrong,1).failures).toContain('Landing attempt transition not independently observed');
+ expect(partitionLandingAttempts(samples,{...e,samples:[...e.samples,...e.samples]},2).failures).toContain('Recovery boundaries regressed or repeated');
+ expect(partitionLandingAttempts([{...samples[0],stage:null as unknown as string},...samples.slice(1)],e,1).missing).toContain('Malformed landing observation');
+});
