@@ -1,6 +1,7 @@
 import { AircraftMonitor } from './aircraft-health';
 import { AirDataVoter } from './air-data';
 import { AuthorityIdentifier } from './control-authority';
+import { FaultController } from './fault-control';
 import { GainTrial } from './gain-trial';
 import { gearContact } from './gear-evidence';
 import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower } from './guidance-shaping';
@@ -271,6 +272,9 @@ export class RoutePilot {
   private readonly aircraftMonitor=new AircraftMonitor();
   private readonly airDataVoter=new AirDataVoter();
   private readonly authorityIdentifier=new AuthorityIdentifier();
+  readonly faultController=new FaultController();
+  latestAirData?:import('@xplane/shared').AirDataState;
+  latestAuthority?:import('@xplane/shared').ControlAuthority;
   private noProgress = 0;
   private lastDistance = 0;
   private final = false;
@@ -357,8 +361,9 @@ export class RoutePilot {
     const route = this.path;
     dt = Number.isFinite(dt)?clamp(dt, 0, 0.2):0;
     const airData=this.airDataVoter.observe(t,dt);
+    this.latestAirData=airData;
     if(airData.armed && t.onGround===0){
-      if(airData.selectedKt===null)throw Error('Simulator instrument airspeed consensus lost.');
+      if(airData.selectedKt===null){this.faultController.stop('Simulator instrument airspeed consensus lost');throw Error('Simulator instrument airspeed consensus lost.');}
       t={...t,indicatedAirspeedKnots:airData.selectedKt};
     }
     const p = measured(t, 0, this.managed);
@@ -388,6 +393,10 @@ export class RoutePilot {
       throw Error('Attitude outside the route envelope.');
     const aircraftHealth=this.aircraftMonitor.observe(t,dt,this.inputs);
     const controlAuthority=this.authorityIdentifier.observe(t,aircraftHealth.flags.length===0&&(!airData.armed||airData.state==='consistent'));
+    this.latestAuthority=controlAuthority;
+    const faultControl=this.faultController.update(airData,controlAuthority,aircraftHealth,dt,p.ground===true);
+    if(faultControl.mode==='stop-required')throw Error('Simulator fault-control stop: '+faultControl.reasons.join('; '));
+    if(faultControl.freezeIntegrators){this.pitchBias*=Math.max(0,1-dt);this.speedBias*=Math.max(0,1-dt);}
     const mass=aircraftHealth.performance.massKg;
     // Simulator airframe speeds are reference values. Scale for the
     // current mass and learn net propulsion response from both engines.
@@ -688,7 +697,7 @@ export class RoutePilot {
     const a = (ias - (this.lastSpeed ?? ias)) / Math.max(0.02, dt);
     if(dt>0){this.lastSpeed = ias;this.acceleration += (dt / (1.8 + dt)) * (clamp(a, -12, 12) - this.acceleration);}
     const courseError = clamp(shortest(course - p.track), -85, 85);
-    const bankLimit = this.final ? clamp(agl * 0.16, 3, 20) : initial || (missed && agl < 150) ? 15 : degraded ? 17 : 27;
+    const bankLimit = (this.final ? clamp(agl * 0.16, 3, 20) : initial || (missed && agl < 150) ? 15 : degraded ? 17 : 27)*faultControl.bankScale;
     // Lead the turn by the measured bank while the wings level. This
     // damps overshoot when a curved approach joins a short final.
     const turnLead = this.final ? Math.atan2(2 * 9.81 * Math.tan(p.roll! * rad), Math.max(50, gs)) / rad : 0;
@@ -706,11 +715,11 @@ export class RoutePilot {
     else {smoothTarget(this.bankDemand,bank,dt,this.final?7:12,24,.5);bank=boundTarget(this.bankDemand,-bankLimit,bankLimit);}
     const gains=controlGains(ias,mass,clamp(t.flapDeployRatio??0,0,1));
     const trial=this.gainTrial?.step(t,{
-      allowed:!this.managed&&this.airborne&&!this.touchdown&&!this.final&&!approach&&!initial&&!missed&&!degraded&&!aircraftHealth.flags.length&&aircraftHealth.performance.massSource==='measured'&&(!airData.armed||airData.state==='consistent')&&agl>=1500,
-      hazard:energy.low>0||envelope.high>0||!!aircraftHealth.flags.length||degraded||Math.abs(p.roll!)>30||Math.abs(p.pitch!)>18,
+      allowed:faultControl.mode==='normal'&&!this.managed&&this.airborne&&!this.touchdown&&!this.final&&!approach&&!initial&&!missed&&!degraded&&!aircraftHealth.flags.length&&aircraftHealth.performance.massSource==='measured'&&(!airData.armed||airData.state==='consistent')&&agl>=1500,
+      hazard:faultControl.mode!=='normal'||energy.low>0||envelope.high>0||!!aircraftHealth.flags.length||degraded||Math.abs(p.roll!)>30||Math.abs(p.pitch!)>18,
       massKg:mass,pitchError:this.pitchDemand.value-p.pitch!,bankError:bank-p.roll!,iasError:speedError
     },dt)??{pitchP:1,pitchD:1,rollP:1,rollD:1};
-    const roll=clamp(.033*gains.p*trial.rollP*(bank-p.roll!)-.042*gains.d*trial.rollD*t.rollRateDegreesPerSecond!,-.78,.78);
+    const roll=clamp(faultControl.rollGain*(.033*gains.p*trial.rollP*(bank-p.roll!)-.042*gains.d*trial.rollD*t.rollRateDegreesPerSecond!),-.78,.78);
     let vs = missed
       ? clamp(vertical / 20, -8, 14)
       : clamp(slope * gs + vertical / (this.final ? 9 : 26), -17, 18);
@@ -728,7 +737,8 @@ export class RoutePilot {
       vs=Math.min(vs,cap);
       if(this.verticalDemand.value>cap)boundTarget(this.verticalDemand,-17,cap);
     }
-    const managed = !degraded && !aircraftHealth.flags.length && !(airData.armed&&airData.state!=='consistent') && this.managed && (t.routeDirector === 1 || t.routeDirector === 2);
+    if(!departureRoll&&!this.touchdown&&!this.flare&&faultControl.climbScale<1){vs=Math.min(vs,18*faultControl.climbScale);if(this.verticalDemand.value>vs)boundTarget(this.verticalDemand,-17,vs);}
+    const managed = !faultControl.releaseAP && !degraded && !aircraftHealth.flags.length && !(airData.armed&&airData.state!=='consistent') && this.managed && (t.routeDirector === 1 || t.routeDirector === 2);
     const pitchBase = Math.atan2(vs, Math.max(gs, 55)) / rad + clamp(t.angleOfAttackDegrees ?? 3, 0, 7);
     let pitch = clamp(pitchBase + (vs - p.climbMps) * 0.38, -6, 15);
     if (initial) {
@@ -753,9 +763,9 @@ export class RoutePilot {
     if(departureRoll && ias<rotation)this.pitchDemand={value:0,rate:0};
     else pitch=smoothTarget(this.pitchDemand,pitch,dt,this.touchdown?2.5:this.flare?5:7,20,.25);
     const pitchError = pitch - p.pitch!;
-    if (!managed && this.airborne && !this.touchdown && !this.flare && envelope.high===0 && energy.low===0)
+    if (!faultControl.freezeIntegrators && !managed && this.airborne && !this.touchdown && !this.flare && envelope.high===0 && energy.low===0)
       this.pitchBias = clamp(this.pitchBias + (Math.abs(this.inputs.pitch)<.70?pitchError:0)*dt*.007, -0.38, 0.38);
-    if (!managed && this.airborne && !initial && !this.flare && !this.touchdown && envelope.high===0 && energy.low===0)
+    if (!faultControl.freezeIntegrators && !managed && this.airborne && !initial && !this.flare && !this.touchdown && envelope.high===0 && energy.low===0)
       this.speedBias = clamp(this.speedBias + (this.inputs.throttle>.025 && this.inputs.throttle<.975?clamp(speedError,-12,12):0)*dt*.0012, -0.28, 0.28);
     const power = clamp(
       0.52 +
@@ -825,13 +835,13 @@ export class RoutePilot {
       departureRoll && ias < rotation
         ? 0
         : clamp(
-            .065*gains.p*trial.pitchP*pitchError-.08*gains.d*trial.pitchD*t.pitchRateDegreesPerSecond!+(this.touchdown?0:this.pitchBias),
+            faultControl.pitchGain*(.065*gains.p*trial.pitchP*pitchError-.08*gains.d*trial.pitchD*t.pitchRateDegreesPerSecond!)+(this.touchdown?0:this.pitchBias),
             -0.75,
             0.8,
           ),
       0.6,
     );
-    input.yaw = slew(input.yaw, rudder, 1.6);
+    input.yaw = slew(input.yaw, clamp(rudder*faultControl.yawGain,-.72,.72), 1.6);
     input.throttle = glide ? 0 : slew(input.throttle, throttle, this.touchdown?1:this.flare?.45:missed&&this.circuit===1?.55:.25);
     input.brakes = !this.rolling
       ? 1
@@ -875,6 +885,7 @@ export class RoutePilot {
       missionProfile:this.independentProfile?'geometry-based':'historical-reference',
       aircraftHealth,
       controlAuthority,
+      faultControl,
       gainTrial:this.gainTrial?.report,
       airData,
       propulsion:glide?'Unpowered glide':direction>0?'Left engine out':direction<0?'Right engine out':'Normal',

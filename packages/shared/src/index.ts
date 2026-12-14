@@ -593,7 +593,16 @@ export interface AxisAuthority {
 export interface ControlAuthority {
  axes:Record<AuthorityAxis,AxisAuthority>; acceptedSamples:number; rejectedSamples:number; gaps:number;
 }
+export interface FaultControlState {
+ mode:'normal'|'sensor-degraded'|'limited-control'|'stop-required';
+ reasons:string[]; bankScale:number; climbScale:number; pitchGain:number; rollGain:number; yawGain:number;
+ freezeIntegrators:boolean; releaseAP:boolean; transitions:number;
+}
+export interface FaultControlEvidence {
+ latest:FaultControlState; samples:number; modeSeconds:Record<string,number>; events:{clock:number;mode:FaultControlState['mode'];reasons:string[]}[];
+}
 export interface FlightQuality {
+ faultControl?:FaultControlEvidence;
  controlAuthority?:{latest:ControlAuthority;samples:number;events:{clock:number;axis:AuthorityAxis;status:AxisAuthority['status'];ratio:number|null}[]};
  subsystemManagement?:SubsystemEvidence;
  weatherQuality?:WeatherQuality;
@@ -775,6 +784,7 @@ export interface AircraftHealth {
 }
 export interface RouteProgress {
  controlAuthority?:ControlAuthority;
+ faultControl?:FaultControlState;
  gainTrial?:GainTrialEvidence;
  fuelPlan?:FuelPlan;
  airData?:AirDataState;

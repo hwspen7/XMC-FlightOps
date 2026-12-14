@@ -50,6 +50,7 @@ function sample(t:FlightTelemetry):Sample|null{
 }
 export class AuthorityIdentifier{
  private bins=new Map<string,Bin>();
+ private latched=new Map<AuthorityAxis,AxisAuthority>();
  private previous?:Sample;
  private accepted=0;private rejected=0;private gaps=0;
  private current:ControlAuthority={axes:{pitch:unknown(null,'No measured excitation'),roll:unknown(null,'No measured excitation'),yaw:unknown(null,'No measured excitation')},acceptedSamples:0,rejectedSamples:0,gaps:0};
@@ -57,7 +58,7 @@ export class AuthorityIdentifier{
  // new nominal reference; observed surface/body response determines the result.
  observe(t:FlightTelemetry,healthy:boolean):ControlAuthority{
   const s=sample(t),p=this.previous;
-  if(!s){this.rejected++;this.previous=undefined;return this.unavailable('No valid direct-control surface/body samples');}
+  if(!s){this.rejected++;this.previous=undefined;for(const b of this.bins.values()){b.rows=[];b.degraded=b.recovery=0;}return this.unavailable('No valid direct-control surface/body samples');}
   if(p&&s.clock===p.clock)return this.current;
   this.previous=s;
   if(!p)return this.unavailable('Awaiting continuous measured response');
@@ -98,17 +99,17 @@ export class AuthorityIdentifier{
       if(status==='nominal'){b.recovery++;b.degraded=0;}
       else{b.degraded++;b.recovery=0;}
       const accepted=status==='nominal'?b.recovery>=2||b.state.status==='unknown':b.degraded>=2;
-      if(accepted)b.state={status,regime:s.regime,ratio,surfaceRatio,angularRatio,baselineSamples:a.count,samples:f.count,confidence:'observed',reason:'Independent surface and angular holdout fits'};
+      if(accepted){b.state={status,regime:s.regime,ratio,surfaceRatio,angularRatio,baselineSamples:a.count,samples:f.count,confidence:'observed',reason:'Independent surface and angular holdout fits'};if(status!=='nominal')this.latched.set(axis,b.state);else if(b.recovery>=2&&this.latched.get(axis)?.regime===s.regime)this.latched.delete(axis);}
      }
     }
    }
   }
-  this.current={axes:Object.fromEntries(axes.map(axis=>{const b=this.bins.get(s.regime+'/'+axis);return [axis,b?.state??unknown(s.regime,'No baseline')];})) as ControlAuthority['axes'],acceptedSamples:this.accepted,rejectedSamples:this.rejected,gaps:this.gaps};
+  this.current={axes:Object.fromEntries(axes.map(axis=>{const b=this.bins.get(s.regime+'/'+axis);const fault=this.latched.get(axis);return [axis,fault?(b?.state===fault?fault:{...fault,confidence:'unverified',reason:'Confirmed loss retained; current regime response unverified'}):b?.state??unknown(s.regime,'No baseline')];})) as ControlAuthority['axes'],acceptedSamples:this.accepted,rejectedSamples:this.rejected,gaps:this.gaps};
   return this.current;
  }
  private unavailable(reason:string):ControlAuthority{
   // Preserve confirmed reduced/lost states across missing data; mark the
   // measurement unavailable rather than clearing a confirmed degradation.
-  this.current={axes:Object.fromEntries(axes.map(axis=>{const a=this.current.axes[axis];return [axis,a.status==='lost'||a.status==='reduced'?{...a,confidence:'unverified',reason}:unknown(null,reason)];})) as ControlAuthority['axes'],acceptedSamples:this.accepted,rejectedSamples:this.rejected,gaps:this.gaps};return this.current;
+  this.current={axes:Object.fromEntries(axes.map(axis=>{const a=this.latched.get(axis)??this.current.axes[axis];return [axis,a.status==='lost'||a.status==='reduced'?{...a,confidence:'unverified',reason}:unknown(null,reason)];})) as ControlAuthority['axes'],acceptedSamples:this.accepted,rejectedSamples:this.rejected,gaps:this.gaps};return this.current;
  }
 }

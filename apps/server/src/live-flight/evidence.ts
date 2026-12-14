@@ -103,6 +103,13 @@ export class FlightAudit {
         if(trace.length>2400)trace.splice(0,trace.length-2400);
       }
     }
+    if(clock!=null&&Number.isFinite(clock)&&p.faultControl){
+      const v=p.faultControl,m=quality.faultControl??={latest:v,samples:0,modeSeconds:{},events:[]};
+      if(!m.samples||m.latest.mode!==v.mode||m.latest.reasons.join('|')!==v.reasons.join('|')){
+       if(m.events.length<300)m.events.push({clock,mode:v.mode,reasons:v.reasons});
+      }
+      m.latest=v;m.samples++;m.modeSeconds={...this.pilot.flight.faultController.modeSeconds};
+    }
     if(clock!=null&&Number.isFinite(clock)&&p.controlAuthority){
       const value=p.controlAuthority,m=quality.controlAuthority??={latest:value,samples:0,events:[]};
       for(const axis of ['pitch','roll','yaw'] as const)if((!m.samples||m.latest.axes[axis].status!==value.axes[axis].status)&&m.events.length<300)m.events.push({clock,axis,status:value.axes[axis].status,ratio:value.axes[axis].ratio});
@@ -265,6 +272,8 @@ export class FlightAudit {
     r.ended = now;
     r.completed = this.pilot.finished;
     if(this.pilot.flight.gainTrial)r.gainTrial=this.pilot.flight.gainTrial.report;
+    const finalFault=this.pilot.flight.faultController.latest;
+    if(finalFault&&r.flightQuality){const q=r.flightQuality;const f=q.faultControl??={latest:finalFault,samples:0,modeSeconds:{},events:[]};f.latest=finalFault;f.modeSeconds={...this.pilot.flight.faultController.modeSeconds};if(q.airData&&this.pilot.flight.latestAirData)q.airData.latest=this.pilot.flight.latestAirData;if(q.controlAuthority&&this.pilot.flight.latestAuthority)q.controlAuthority.latest=this.pilot.flight.latestAuthority;}
     r.nativeSeconds = Math.round(r.nativeSeconds * 100) / 100;
     if (!r.completed) this.flag('Flight interrupted');
     if (!r.touchdown) this.flag('Touchdown bracket unavailable');
