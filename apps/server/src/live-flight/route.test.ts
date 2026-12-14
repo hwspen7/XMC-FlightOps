@@ -1320,7 +1320,7 @@ it('LD-R46/50 continuously retracts the exit spoiler and does not request propul
  expect(s.spoiler).toBe(0);expect(s.throttle).toBeGreaterThan(0);
 });
 
-import {pauseAndReleaseObserved,reverseStowObserved,stopped as terminalStopped} from './evidence';
+import {pauseAndReleaseObserved,reverseStowObserved,handoverRetryAllowed,stopped as terminalStopped} from './evidence';
 it('separates high-speed pause/release from a verified completed runway stop',()=>{
  const r={session:7,completed:false,flightQuality:{landingControlRevision:'flare-response-11'}} as import('@xplane/shared').FlightEvidence;
  const t={...telemetry(),routeActive:0,routeChecks:17,autopilotServosOn:0,autothrottleOn:0,onGround:1,groundSpeedKnots:145.1,routeReverseReady:1,routeReverseStowed:0,routeReverseHandle:0,routeReverseLeft:.809,routeReverseRight:.809};
@@ -1412,4 +1412,15 @@ it('keeps early landing commands intact before stable nose support, then reaches
  }
  expect(e.finished).toBe(true);expect(stage).toBe('Runway vacated');for(const phase of ['approach','turn-in','surface','hold','vacated'])expect(phases.has(phase)).toBe(true);
  expect(runwayExitClearance([a],{lat,lon})).toBeGreaterThan(0);expect(speed).toBeLessThan(.35);
+});
+
+it('permits a bounded handover retry only while the same aircraft remains in the verified exit hold',()=>{
+ const r={session:9,completed:false,surfaceMode:'runway-to-exit',runwayExit:{runways:[runway],position:{lat:.002,lon:.01},handoverRequested:true}} as import('@xplane/shared').FlightEvidence;
+ const t={...telemetry(),routeActive:1,routeChecks:13,routeFault:0,groundSpeedKnots:0,latitudeDegrees:.002,longitudeDegrees:.01,routeReverseReady:1,routeReverseStowed:1,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,leftBrakeRatio:1,rightBrakeRatio:1,throttleRatio:0,speedbrakeRatio:0};
+ for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.4:i<3?.6:0,['wheelX'+i]:i===1?-3:i===2?3:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:1,['wheelGround'+i]:i<3?1:0});
+ const sim={telemetryFresh:true,simPaused:false,livePlugin:{session:9,state:'tracking'},telemetry:t} as unknown as import('@xplane/shared').SimulatorStatus;
+ expect(handoverRetryAllowed(r,sim)).toBe(true);expect(terminalStopped(r,sim)).toBe(false);
+ for(const patch of [{groundSpeedKnots:1},{routeReverseDemand:.1},{leftBrakeRatio:0},{throttleRatio:.1},{routeChecks:9},{latitudeDegrees:0},{wheelGround0:0}])expect(handoverRetryAllowed(r,{...sim,telemetry:{...t,...patch}})).toBe(false);
+ expect(handoverRetryAllowed(r,{...sim,simPaused:true})).toBe(false);expect(handoverRetryAllowed(r,{...sim,telemetryFresh:false})).toBe(false);
+ Object.assign(sim.livePlugin!,{session:10});expect(handoverRetryAllowed(r,sim)).toBe(false);
 });

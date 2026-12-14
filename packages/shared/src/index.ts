@@ -775,7 +775,7 @@ export interface FlightEvidence {
   ground:boolean;
   parking:boolean;
   surfaceMode?: 'runway-to-runway' | 'runway-to-gate' | 'gate-to-runway' | 'gate-to-gate' | 'runway-to-exit';
-  runwayExit?:{guidanceRevision?:'exit-profile-1';runways:RouteRunway[];position?:SurfacePoint;path?:SurfacePoint[];exit?:string;handoverRequested?:boolean;terminalPosition?:SurfacePoint};
+  runwayExit?:{guidanceRevision?:'exit-profile-1';runways:RouteRunway[];position?:SurfacePoint;path?:SurfacePoint[];exit?:string;handoverRequested?:boolean;handoverAttempts?:number;handoverLastIssuedMs?:number;handoverDispatchErrors?:number;terminalPosition?:SurfacePoint};
   pilotHandoverConfirmed?:boolean;
   arrivalGate?: string;
   taxiSamples?: number;

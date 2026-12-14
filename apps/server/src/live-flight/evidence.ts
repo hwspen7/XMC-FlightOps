@@ -364,11 +364,17 @@ export function reverseStowObserved(sim:SimulatorStatus):boolean|undefined{
   if(t.routeReverseReady!==1)return undefined;
   return sim.telemetryFresh&&t.routeReverseStowed===1&&t.routeReverseLeft!=null&&t.routeReverseRight!=null&&t.routeReverseLeft>=0&&t.routeReverseRight>=0&&t.routeReverseLeft<=.02&&t.routeReverseRight<=.02&&t.routeReverseHandle!=null&&Math.abs(t.routeReverseHandle)<=.025;
 }
+// Retry only a release of an already stationary, independently verified
+// same-session runway-exit hold. Never re-arm, resume or drive the aircraft.
+export function handoverRetryAllowed(r:FlightEvidence,sim:SimulatorStatus){
+ const q=r.runwayExit,t=sim.telemetry,w=gearContact(t);
+ return r.surfaceMode==='runway-to-exit'&&!!q?.handoverRequested&&!!q.position&&sim.telemetryFresh&&sim.livePlugin?.session===r.session&&sim.livePlugin.state==='tracking'&&sim.simPaused===false&&t.routeActive===1&&((t.routeChecks??0)&29)===13&&t.routeFault===0&&t.autopilotServosOn===0&&t.autothrottleOn===0&&t.onGround===1&&!!w?.nose&&w.left&&w.right&&reverseStowObserved(sim)===true&&t.routeReverseDemand===0&&Number.isFinite(t.groundSpeedKnots)&&t.groundSpeedKnots!>=0&&t.groundSpeedKnots!<.35*1.94384449&&Number.isFinite(t.leftBrakeRatio)&&t.leftBrakeRatio!>=.95&&Number.isFinite(t.rightBrakeRatio)&&t.rightBrakeRatio!>=.95&&Number.isFinite(t.throttleRatio)&&t.throttleRatio!>=0&&t.throttleRatio!<=.025&&Number.isFinite(t.speedbrakeRatio)&&t.speedbrakeRatio!>=0&&t.speedbrakeRatio!<=.05&&runwayExitClearance(q.runways,q.position)>=0&&runwayExitClearance(q.runways,{lat:t.latitudeDegrees??NaN,lon:t.longitudeDegrees??NaN})>=0;
+}
 export function stopped(r: FlightEvidence, sim: SimulatorStatus) {
   const t=sim.telemetry;
   if(r.surfaceMode==='runway-to-exit'&&r.runwayExit?.handoverRequested){
     const w=gearContact(t),q=r.runwayExit;
-    return sim.telemetryFresh&&sim.livePlugin?.session===r.session&&sim.livePlugin.state==='stopped'&&sim.simPaused===false&&t.routeActive===0&&((t.routeChecks??0)&29)===21&&t.autopilotServosOn===0&&t.autothrottleOn===0&&t.routeFault===0&&t.onGround===1&&Number.isFinite(t.groundSpeedKnots)&&t.groundSpeedKnots!>=0&&t.groundSpeedKnots!<2&&!!w?.nose&&w.left&&w.right&&reverseStowObserved(sim)===true&&!!q.position&&runwayExitClearance(q.runways,q.position)>=0&&runwayExitClearance(q.runways,{lat:t.latitudeDegrees??NaN,lon:t.longitudeDegrees??NaN})>=0;
+    return sim.telemetryFresh&&sim.livePlugin?.session===r.session&&sim.livePlugin.state==='stopped'&&sim.simPaused===false&&t.routeActive===0&&((t.routeChecks??0)&29)===21&&t.autopilotServosOn===0&&t.autothrottleOn===0&&t.routeFault===0&&t.onGround===1&&Number.isFinite(t.groundSpeedKnots)&&t.groundSpeedKnots!>=0&&t.groundSpeedKnots!<.35*1.94384449&&!!w?.nose&&w.left&&w.right&&reverseStowObserved(sim)===true&&!!q.position&&runwayExitClearance(q.runways,q.position)>=0&&runwayExitClearance(q.runways,{lat:t.latitudeDegrees??NaN,lon:t.longitudeDegrees??NaN})>=0;
   }
   if(!pauseAndReleaseObserved(r,sim)||(t.routeReverseReady===1&&t.routeReverseStowed!==1))return false;
   if(!r.completed)return true;

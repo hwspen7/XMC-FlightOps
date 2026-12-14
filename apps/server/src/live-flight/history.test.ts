@@ -434,3 +434,18 @@ describe('Historical replay', () => {
     expect(session.status(owner).message).toMatch(/complete/);
   });
 });
+
+it('retries only the native release packet after loss, never a flight or pause command',()=>{
+ vi.useFakeTimers();try{
+  vi.setSystemTime(1750000000000);const now=Date.now(),sessionId=now-10000;
+  const t={...emptyTelemetry(),routeActive:1,routeChecks:13,routeFault:0,autopilotServosOn:0,autothrottleOn:0,onGround:1,groundSpeedKnots:0,latitudeDegrees:.002,longitudeDegrees:.01,routeReverseReady:1,routeReverseStowed:1,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,leftBrakeRatio:1,rightBrakeRatio:1,throttleRatio:0,speedbrakeRatio:0};
+  for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.4:i<3?.6:0,['wheelX'+i]:i===1?-3:i===2?3:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:1,['wheelGround'+i]:i<3?1:0});
+  const sim={telemetryFresh:true,simPaused:false,livePlugin:{session:sessionId,state:'tracking'},telemetry:t} as unknown as SimulatorStatus;
+  const liveFrame=vi.fn(),session=new LiveSession({status:()=>sim,liveFrame});
+  const r={session:sessionId,completed:false,ended:now,surfaceMode:'runway-to-exit',gaps:[],runwayExit:{runways:[{lat:0,lon:0,course:90,length:3500,width:45,elevation:0,name:'A'}],position:{lat:.002,lon:.01},handoverRequested:true,handoverAttempts:2,handoverLastIssuedMs:now}};
+  Object.assign(session,{pendingStop:r});session.tick();expect(liveFrame).not.toHaveBeenCalled();
+  for(let i=0;i<4;i++){vi.setSystemTime(now+(i+1)*200);session.tick();expect(liveFrame.mock.calls[i]).toEqual([sessionId,now+(i+1)*200,null,undefined,true]);}
+  expect(r.runwayExit.handoverAttempts).toBe(6);vi.setSystemTime(now+1000);session.tick();expect(liveFrame).toHaveBeenCalledTimes(4);expect(r.completed).toBe(false);
+  r.runwayExit.handoverAttempts=2;sim.telemetry.groundSpeedKnots=3;vi.setSystemTime(now+1200);session.tick();expect(liveFrame).toHaveBeenCalledTimes(4);
+ }finally{vi.useRealTimers();}
+});
