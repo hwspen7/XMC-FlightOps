@@ -274,9 +274,13 @@ test('arrival exit closed-loop brake and thrust exclusion',()=>{
 
 test('actual flight evidence matrix does not equate route completion with qualification',()=>{
  const {review,suite}=require('./qualify-actual-flight.cjs');
- const q={...landingFixture(),landingRolloutEvidence:require('./fixtures/ld12-landing.cjs').ld40DeepFixture()};
+ const currentFixture=(session=1)=>({...require('./fixtures/ld12-landing.cjs').ld40DeepFixture(session),revision:'ld12-2'});
+ const q={...landingFixture(),landingRolloutEvidence:currentFixture()};
  const r={sourceCommit:'a'.repeat(40),session:1,playerModel:'Test simulator model',completed:true,stopConfirmed:true,gaps:[],terrainSamples:100,feedbackDiagnostics:{finalSimRateSet:1,finalGroundRateSet:1,finalNativeFault:'none'},flightQuality:{...q,observedEnvironment:{finalSamples:200,minCrosswindKt:0,maxCrosswindKt:0,minHeadwindKt:0,maxHeadwindKt:0}}};
  assert.equal(review(r).status,'PASS');assert.equal(suite([r]).status,'UNVERIFIED');
+ assert.equal(review({...r,flightQuality:{...r.flightQuality,landingRolloutEvidence:{...q.landingRolloutEvidence,revision:'ld12-1'}}}).status,'UNVERIFIED');
+ const missingIdentity=structuredClone(r);delete missingIdentity.flightQuality.landingRolloutEvidence.samples[0].reverseSource;
+ assert.equal(review(missingIdentity).status,'UNVERIFIED');
  assert.equal(review({...r,flightQuality:{...r.flightQuality,landingControlRevision:undefined}}).status,'UNVERIFIED');
  assert.equal(review({...r,flightQuality:{...r.flightQuality,landingControlRevision:'flare-response-4'}}).status,'UNVERIFIED');
  assert.equal(review({...r,flightQuality:{...r.flightQuality,landingControlRevision:'flare-response-5'}}).status,'UNVERIFIED');
@@ -292,7 +296,7 @@ test('actual flight evidence matrix does not equate route completion with qualif
  assert.equal(review({...r,feedbackDiagnostics:{}}).status,'UNVERIFIED');
  assert.equal(review({...r,flightQuality:{...q,observedEnvironment:undefined}}).status,'UNVERIFIED');
  const winds=[[9,11,0,1],[-11,-9,0,1],[0,1,9,11],[0,1,-5,-4]];
- const other=winds.map((w,i)=>({...r,session:i+2,flightQuality:{...r.flightQuality,landingRolloutEvidence:require('./fixtures/ld12-landing.cjs').ld40DeepFixture(i+2),observedEnvironment:{finalSamples:200,minCrosswindKt:w[0],maxCrosswindKt:w[1],minHeadwindKt:w[2],maxHeadwindKt:w[3]}}}));
+ const other=winds.map((w,i)=>({...r,session:i+2,flightQuality:{...r.flightQuality,landingRolloutEvidence:currentFixture(i+2),observedEnvironment:{finalSamples:200,minCrosswindKt:w[0],maxCrosswindKt:w[1],minHeadwindKt:w[2],maxHeadwindKt:w[3]}}}));
  assert.equal(suite([r,...other]).status,'PASS');
  assert.equal(suite([r,...other.map(x=>({...x,session:1}))]).status,'UNVERIFIED');
 });

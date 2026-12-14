@@ -383,12 +383,13 @@ public:
         // Blend only after exclusive input ownership is reacquired.
         const double clock=trim_sensors_[0] ? XPLMGetDataf(trim_sensors_[0]) : NAN;
         if(ground || flight_.coupled())handoff_active_=false;
-        else if(was_coupled && ownsAll() && std::isfinite(clock) &&
-                std::all_of(before.begin(),before.end(),[](double x){return std::isfinite(x);})){
+        else if(was_coupled){
+            if(!ownsAll()||!std::isfinite(clock)||clock<0||
+                !std::all_of(before.begin(),before.end(),[](double x){return std::isfinite(x);}))return reject_apply(9);
             handoff_=before;handoff_clock_=clock;handoff_active_=true;
         }
         if(handoff_active_){
-            if(!ownsAll() || !std::isfinite(clock) || clock<handoff_clock_)return reject_apply(9);
+            if(!ownsAll() || !std::isfinite(clock) || clock<handoff_clock_ || clock-handoff_clock_>0.2005)return reject_apply(9);
             const double dt=std::clamp(clock-handoff_clock_,0.,0.2);
             handoff_clock_=clock;
             const double rate[]={1.2,0.8,1.6,0.4};

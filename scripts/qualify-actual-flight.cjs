@@ -10,6 +10,7 @@ function review(r,qualifyLanding=defaultQualifier()){
  const requireTrue=(v,label)=>{if(v===false)failures.push(label);else if(v!==true)missing.push(label);};
  const q=r?.flightQuality,d=r?.feedbackDiagnostics;
  if(q?.landingControlRevision!=='flare-response-10')missing.push('Current landing-control revision unavailable');
+ if(q?.landingRolloutEvidence?.revision!=='ld12-2')missing.push('Current full native capture continuity evidence unavailable');
  if(!Number.isFinite(r?.session)||r.session<=0)missing.push('Distinct session identity unavailable');
  requireTrue(r?.completed,'Flight completion');
  requireTrue(r?.stopConfirmed,'Verified simulator stop');

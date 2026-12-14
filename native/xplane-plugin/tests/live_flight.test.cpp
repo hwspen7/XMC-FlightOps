@@ -225,6 +225,29 @@ int main(int argc,char** argv){
         assert(trim.state()==4);
         clock+=.1;assert(!trim.step(clock,true,true,actual,.25));
     }
+    // Irregular time, authority loss and invalid readbacks.
+    {
+        TrimController trim;
+        double clock=100,actual=.1;
+        const double gaps[]={.025,.05,.075,.125,.19};
+        for(unsigned i=0;i<12000;++i){
+            clock+=gaps[i%5];
+            if(auto next=trim.step(clock,true,true,actual,.22)){
+                assert(std::isfinite(*next)&&*next>=actual&&*next-actual<=.003*gaps[i%5]+1e-8);
+                actual=*next;trim.acknowledge(*next,actual);
+            }
+        }
+        assert(actual<=.22+1e-8&&trim.writes()>0);
+        const auto count=trim.writes();
+        assert(!trim.step(NAN,false,true,actual,.22));
+        clock+=3;assert(!trim.step(clock,true,true,actual,-.22));
+        for(int i=0;i<40;++i){clock+=.1;assert(!trim.step(clock,true,true,actual,-.22));}
+        assert(trim.writes()==count);
+        clock+=.4;assert(!trim.step(clock,true,true,actual,-.22));
+        for(int i=0;i<40;++i){clock+=.1;assert(!trim.step(clock,true,true,actual,-.22));}
+        trim.acknowledge(NAN,actual);assert(trim.state()==4);
+        trim.reset();assert(!trim.step(NAN,true,true,actual,.22));assert(trim.state()==4);
+    }
     const std::string token="A_ValidPrivateToken123";
     auto parse=[&](std::string s){return parse_command("XMC1|"+token+"|"+s,token);};
     const auto packet="LIVE|10000|10000|0|0|9000|230|5|90";

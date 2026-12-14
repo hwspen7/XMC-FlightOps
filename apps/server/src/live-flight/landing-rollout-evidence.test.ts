@@ -242,3 +242,19 @@ it('LD-R30/39 deep reviewer requires a stable measured reference and contact-win
  const j=a.findIndex(s=>s.stage==='Rollout'&&s.wheels?.nose);a.splice(j+2,1);
  expect(qualifyRollout(r).missing).toContain('Incomplete wheel impact sampling window: nose');
 });
+
+it('recomputes full landing native source continuity and never substitutes request success for observations',()=>{
+ const {ld40DeepFixture}=require('../../../../scripts/fixtures/ld12-landing.cjs') as {ld40DeepFixture:()=>LandingRolloutEvidence};
+ const r=fixture();r.flightQuality!.landingControlRevision='flare-response-10';
+ const e=ld40DeepFixture();e.revision='ld12-2';r.flightQuality!.landingRolloutEvidence=e;
+ expect(qualifyRollout(r).status).toBe('pass');
+ const i=e.samples.findIndex(s=>s.stage==='Final approach')+2,s=e.samples[i],original={...s.reverseSource!};
+ s.reverseSource!.sourceUs=null;
+ expect(qualifyRollout(r).missing).toContain('Independent native capture identity unavailable');
+ s.reverseSource={...original,sourceUs:e.samples[i-1].reverseSource!.sourceUs};
+ expect(qualifyRollout(r).failures).toContain('Native landing observation source or acknowledgement continuity contradicted');
+ s.reverseSource={...original,issuedMs:e.samples[i-1].reverseSource!.issuedMs!-1};
+ expect(qualifyRollout(r).failures).toContain('Native landing observation source or acknowledgement continuity contradicted');
+ s.reverseSource=original;
+ expect(qualifyRollout(r).status).toBe('pass');
+});

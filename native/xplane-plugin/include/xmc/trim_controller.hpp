@@ -15,19 +15,20 @@ public:
     unsigned writes() const {return writes_;}
     void reject(){fault_=true;state_=4;}
     void acknowledge(double requested,double actual){
-        if(!std::isfinite(actual)||std::abs(actual-requested)>0.00015){reject();return;}
+        if(!std::isfinite(requested)||!std::isfinite(actual)||std::abs(requested)>1||std::abs(actual)>1||std::abs(actual-requested)>0.00015){reject();return;}
         expected_=actual;
         if(writes_<1000000000u)++writes_;
         state_=2;
     }
     std::optional<double> step(double clock,bool owns,bool eligible,double trim,double elevator){
         if(fault_)return {};
-        const double dt=clock-clock_;
-        clock_=clock;
-        if(!owns){anchored_=false;stable_=filtered_=0;state_=0;return {};}
-        if(!std::isfinite(trim)||std::abs(trim)>1||!std::isfinite(elevator)||!std::isfinite(clock)){
+        // Loss of authority invalidates the time origin and dwell.
+        if(!owns){clock_=-1;anchored_=false;stable_=filtered_=0;state_=0;return {};}
+        if(!std::isfinite(trim)||std::abs(trim)>1||!std::isfinite(elevator)||!std::isfinite(clock)||clock<0){
             reject();return {};
         }
+        const double dt=clock_>=0?clock-clock_:0;
+        clock_=clock;
         if(anchored_ && std::abs(trim-expected_)>0.015){reject();return {};}
         if(!eligible||dt<=0||dt>0.2||std::abs(elevator)>0.45){
             stable_=filtered_=0;state_=0;return {};
