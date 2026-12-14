@@ -383,3 +383,8 @@ it('clears optional rollout integrators and requires a new bracket after rebound
  for(let i=0;i<20;i++)expect(coordinatedRollout(s,{...base,speed:0}).stopped).toBe(false);
  expect(coordinatedRollout(s,{...base,speed:0}).stopped).toBe(true);
 });
+
+it('moderates early derotation on a long runway without losing emergency braking authority',()=>{
+ const s=newRolloutState(),e=newRolloutState(),base={ground:true,main:true,nose:false,noseStable:false,pitchRate:-4,speed:78,remaining:3100,dt:.1,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseLeft:0,reverseRight:0,brakesVerified:true,spoilerVerified:false,normal:true};
+ for(let i=0;i<12;i++){const a=coordinatedRollout(s,{...base,speed:78-i*.2});expect(a.brake).toBeLessThanOrEqual(.10+1e-9);expect(a.spoiler).toBeLessThanOrEqual(.18+1e-9);expect(a.reverse).toBe(0);const b=coordinatedRollout(e,{...base,remaining:200});expect(b.brake).toBe(1);}
+});

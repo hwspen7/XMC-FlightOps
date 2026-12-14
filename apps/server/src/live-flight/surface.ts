@@ -520,9 +520,9 @@ export function routeSceneryTiles(points:readonly {lat:number;lon:number}[]){
 // Simulator-only conservative geometric buffer; not an ATC clearance or
 // surveyed runway holding-position boundary.
 export function runwayExitClearance(runways:readonly RouteRunway[],p:SurfacePoint){
- if(!runways.length||!valid(p))return -Infinity;
+ if(!Array.isArray(runways)||!runways.length||!valid(p))return -Infinity;
  return Math.min(...runways.map(r=>{
-  if(!valid(r)||![r.course,r.length,r.width].every(Number.isFinite)||r.length<=0||r.width<=0)return -Infinity;
+  if(!r||!valid(r)||![r.course,r.length,r.width].every(Number.isFinite)||r.length<=0||r.width<=0)return -Infinity;
   const q=offset(r,p,r.course);
   return Math.hypot(Math.max(0,-q.along,q.along-r.length),Math.max(0,Math.abs(q.lateral)-r.width/2))-100;
  }));

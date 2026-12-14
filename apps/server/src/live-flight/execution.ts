@@ -318,7 +318,7 @@ export class RouteExecution {
       let gap = distanceTo(this.chosenExit);
       // Reserve wheel braking distance and a turn-in margin before committing.
       const measured=p.rolloutControl?.decelMps2;
-      const effective=measured!=null&&Number.isFinite(measured)&&measured>.4?clip(measured*.8,.5,4):2.0;
+      const effective=measured!=null&&Number.isFinite(measured)&&measured>.4?clip(measured*.8,.5,4):(this.exitOnly?2:4);
       const braking = Math.max(0, (speed * speed - 16) / (2*effective)) + (speed > 8 ? 20 : 0);
       if ((gap < -10 || (speed > 8 && gap < braking)) && this.surface.alternatives) {
         const later = this.surface.alternatives.filter(
@@ -342,7 +342,7 @@ export class RouteExecution {
         this.inputs.reverse=0;
         this.progress.inputs={...this.inputs};
         this.progress.stage='Rollout · stopping (no verified exit)';
-        if (speed<0.35) throw Error('No reachable verified runway exit. Aircraft stopped on runway; pilot handover incomplete.');
+        if (speed<0.35) throw Error(this.exitOnly?'No reachable verified runway exit. Aircraft stopped on runway; pilot handover incomplete.':'No reachable verified runway exit. Aircraft stopped; arrival taxi incomplete.');
         return target;
       }
       // The taxi driver must never inherit a reverse request. Hold idle
@@ -383,6 +383,7 @@ export class RouteExecution {
     return target;
   }
   get selectedRunwayExit(){return this.chosenExit?.via[0]||this.chosenExit?.gate;}
+  get selectedExitPath(){return this.chosenExit?.nodes;}
   get gate() {
     return this.chosenExit?.gate ?? this.surface?.inbound?.gate;
   }

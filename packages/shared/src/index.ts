@@ -663,6 +663,7 @@ export interface LandingRolloutSample {
  wheels:{layout:{nose:number;left:number;right:number};nose:boolean;left:boolean;right:boolean}|null;
  wheelObservation?:{reason:string;source:string|null;raw:{radius:(number|null)[];tireX:(number|null)[];attachX:(number|null)[];deploy:(number|null)[];ground:(number|null)[]}};
  speedKt:number|null;sinkFpm:number|null;pitchDeg:number|null;bankDeg:number|null;pitchRate:number|null;normalG:number|null;
+ latitude?:number|null;longitude?:number|null;
  pitchRequest:number|null;pitchReadback:number|null;throttleRequest:number|null;throttleReadback:number|null;
  // Optional for historical reports. Raw measured configuration, never inferred.
  wheelForceN?:(number|null)[];
@@ -687,6 +688,7 @@ export interface LandingTransitionFrame {
 export interface LandingTransitionEvidence {revision:'ld-r12-18-1';samples:LandingTransitionFrame[];overflow:boolean;rejected?:LandingTransitionFrame;}
 export interface LandingRolloutTerminal {
  session:number|null;fresh:boolean;state:string|null;paused:boolean;active:number|null;checks:number|null;fault:number|null;ground:number|null;speedKt:number|null;
+ latitude?:number|null;longitude?:number|null;
  reverseHandle?:number|null;
  ap:number|null;autothrottle:number|null;reverseReady:number|null;reverseStowed:number|null;reverseLeft:number|null;reverseRight:number|null;
  wheels:LandingRolloutSample['wheels'];
@@ -772,7 +774,7 @@ export interface FlightEvidence {
   ground:boolean;
   parking:boolean;
   surfaceMode?: 'runway-to-runway' | 'runway-to-gate' | 'gate-to-runway' | 'gate-to-gate' | 'runway-to-exit';
-  runwayExit?:{runways:RouteRunway[];position?:SurfacePoint;exit?:string;handoverRequested?:boolean;terminalPosition?:SurfacePoint};
+  runwayExit?:{runways:RouteRunway[];position?:SurfacePoint;path?:SurfacePoint[];exit?:string;handoverRequested?:boolean;terminalPosition?:SurfacePoint};
   pilotHandoverConfirmed?:boolean;
   arrivalGate?: string;
   taxiSamples?: number;

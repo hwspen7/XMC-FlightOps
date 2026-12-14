@@ -1345,3 +1345,12 @@ it('plans a directed runway exit without any gate and requires whole-aircraft bu
  expect(runwayExitClearance(p.runways,p.exits[0].nodes.at(-1)!)).toBeGreaterThan(0);
  expect(()=>planRunwayExits(apt.replace('A C oneway','C A oneway'),r)).toThrow(/No locally/);
 });
+
+it('only recognizes an unpaused same-session handover with independently measured clearance',()=>{
+ const r={session:8,completed:true,surfaceMode:'runway-to-exit',runwayExit:{runways:[{name:'TEST 09',lat:0,lon:0,width:45,course:90,length:3335,elevation:0}],position:{lat:.002,lon:.01},handoverRequested:true}} as import('@xplane/shared').FlightEvidence;
+ const t={...telemetry(),routeActive:0,routeChecks:21,routeFault:0,autopilotServosOn:0,autothrottleOn:0,onGround:1,groundSpeedKnots:0,latitudeDegrees:.002,longitudeDegrees:.01,routeReverseReady:1,routeReverseStowed:1,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0};
+ for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.347472:i<3?.56388:0,['wheelX'+i]:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:1,['wheelGround'+i]:i<3?1:0});
+ const sim={telemetryFresh:true,simPaused:false,livePlugin:{session:8,state:'stopped'},telemetry:t} as unknown as import('@xplane/shared').SimulatorStatus;
+ expect(terminalStopped(r,sim)).toBe(true);expect(terminalStopped(r,{...sim,simPaused:true})).toBe(false);expect(terminalStopped(r,{...sim,telemetryFresh:false})).toBe(false);
+ Object.assign(t,{latitudeDegrees:0});expect(terminalStopped(r,sim)).toBe(false);Object.assign(t,{latitudeDegrees:.002,routeChecks:17});expect(terminalStopped(r,sim)).toBe(false);
+});

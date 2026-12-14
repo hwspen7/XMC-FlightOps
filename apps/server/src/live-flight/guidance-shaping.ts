@@ -298,7 +298,7 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  const needed=speed*speed/(2*Math.max(1,reserve));
  const margin=stoppingMargin(s,speed,remaining);
  const goal=c(needed+.35,1.8,4.5);
- const needsUrgent=needed>=3.8||s.groundSeconds>=2.5&&(margin===null||margin<0);
+ const needsUrgent=needed>=3.8||s.groundSeconds>=1.5&&(margin!==null&&margin<0||margin===null&&needed>=2.3)||s.groundSeconds>=2.5&&margin===null;
  // Preserve the immediate emergency gate; require a positive release margin.
  s.urgent=needsUrgent||(s.urgent&&speed>5&&(margin===null||margin<100||needed>3.3));
  const urgent=s.urgent;
@@ -330,10 +330,10 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  const gentle=(!settled||rapidDerotation)&&!urgent&&needed<2.3;
  // Moderate lift dumping during derotation; never retract already deployed
  // spoilers solely because the nose unloads with bilateral mains verified.
- const spoilerGoal=speed<=5?0:gentle?Math.max(s.spoiler,.35):1;
+ const spoilerGoal=speed<=5?0:gentle?Math.max(s.spoiler,.18):1;
  s.spoiler=t.main&&s.contact>=.15?slew(s.spoiler,spoilerGoal,gentle?.45:2):0;
  const feed=goal/5+(goal-s.decel)*.17;
- const brake=c(feed-(verified&&t.spoilerVerified?.15:0),0,gentle?.25:1);
+ const brake=c(feed-(verified&&t.spoilerVerified?.15:0),0,gentle?.10:1);
  s.stopLatched ||= speed<.35;
  s.brake=!t.main?0:s.stopLatched||urgent?1:slew(s.brake,brake,brake>s.brake?.7:.55);
  if(s.brake>.9&&speed>5&&s.decel<.4&&s.groundSeconds>3)s.weakSeconds+=dt;else s.weakSeconds=0;

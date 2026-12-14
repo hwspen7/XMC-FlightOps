@@ -367,7 +367,7 @@ export function stopped(r: FlightEvidence, sim: SimulatorStatus) {
   const t=sim.telemetry;
   if(r.surfaceMode==='runway-to-exit'&&r.runwayExit?.handoverRequested){
     const w=gearContact(t),q=r.runwayExit;
-    return sim.telemetryFresh&&sim.livePlugin?.session===r.session&&sim.livePlugin.state==='stopped'&&sim.simPaused===false&&t.routeActive===0&&((t.routeChecks??0)&25)===17&&t.autopilotServosOn===0&&t.autothrottleOn===0&&t.routeFault===0&&t.onGround===1&&Number.isFinite(t.groundSpeedKnots)&&t.groundSpeedKnots!>=0&&t.groundSpeedKnots!<2&&!!w?.nose&&w.left&&w.right&&reverseStowObserved(sim)===true&&!!q.position&&runwayExitClearance(q.runways,q.position)>=0&&runwayExitClearance(q.runways,{lat:t.latitudeDegrees??NaN,lon:t.longitudeDegrees??NaN})>=0;
+    return sim.telemetryFresh&&sim.livePlugin?.session===r.session&&sim.livePlugin.state==='stopped'&&sim.simPaused===false&&t.routeActive===0&&((t.routeChecks??0)&29)===21&&t.autopilotServosOn===0&&t.autothrottleOn===0&&t.routeFault===0&&t.onGround===1&&Number.isFinite(t.groundSpeedKnots)&&t.groundSpeedKnots!>=0&&t.groundSpeedKnots!<2&&!!w?.nose&&w.left&&w.right&&reverseStowObserved(sim)===true&&!!q.position&&runwayExitClearance(q.runways,q.position)>=0&&runwayExitClearance(q.runways,{lat:t.latitudeDegrees??NaN,lon:t.longitudeDegrees??NaN})>=0;
   }
   if(!pauseAndReleaseObserved(r,sim)||(t.routeReverseReady===1&&t.routeReverseStowed!==1))return false;
   if(!r.completed)return true;

@@ -62,7 +62,7 @@ export class LiveSession {
     r.pauseReleaseConfirmed=pauseAndReleaseObserved(r,sim);
     r.reverseStowConfirmed=sim.livePlugin?.session===r.session?reverseStowObserved(sim):undefined;
     if (stopped(r, sim)) {
-      if(r.surfaceMode==='runway-to-exit'&&r.runwayExit?.handoverRequested){r.pilotHandoverConfirmed=true;r.message='Runway vacated · Pilot control restored (simulator running).';}
+      if(r.surfaceMode==='runway-to-exit'&&r.runwayExit?.handoverRequested){r.completed=true;r.pilotHandoverConfirmed=true;r.message='Runway vacated · Pilot control restored (simulator running).';}
       r.stopConfirmed = true;
       if (r.feedbackDiagnostics) {
         r.feedbackDiagnostics.nativeLinkEnd = sim.nativeLinkDiagnostics;
@@ -468,6 +468,7 @@ export class LiveSession {
         console.error('Flight report finalization failed',e);
       }
       if(emergency){report.completed=false;if(!report.gaps.includes('Flight interrupted'))report.gaps.push('Flight interrupted');}
+      if(handover)report.completed=false; // actual native acknowledgement is the completion gate
       report.message=message;
       report.session=run.session||run.started;
       if(stopError){report.gaps.push('Native stop dispatch error: '+stopError);emergency=true;}
@@ -692,7 +693,7 @@ export class LiveSession {
              if(pilot.exitOnly){
                const r=run.route.audit.report;
                if(!r.runwayExit||!pilot.progress||!pilot.exitPlan||runwayExitClearance(pilot.exitPlan.runways,pilot.progress.actual)<0){pilot.finished=false;return this.stop('Runway clearance not verified.');}
-               r.runwayExit.position={lat:pilot.progress.actual.lat,lon:pilot.progress.actual.lon};r.runwayExit.exit=pilot.selectedRunwayExit;r.runwayExit.handoverRequested=true;
+               r.runwayExit.position={lat:pilot.progress.actual.lat,lon:pilot.progress.actual.lon};r.runwayExit.exit=pilot.selectedRunwayExit;r.runwayExit.path=pilot.selectedExitPath;r.runwayExit.handoverRequested=true;
                return this.stop('Runway vacated. Pilot handover requested.',false,true);
              }
              return this.stop('Route complete. Aircraft stopped on runway. Reload before resuming.');

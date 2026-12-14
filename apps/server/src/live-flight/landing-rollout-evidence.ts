@@ -30,7 +30,7 @@ export function recordLandingRollout(q:FlightQuality,t:FlightTelemetry,p:RoutePr
  if(a.samples.length>=CAP){a.overflow=true;return;}
  const observation=gearObservation(t);
  a.samples.push({
-  clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),stage:p.stage,ground:n(t.onGround),active:n(t.routeActive),hold:n(t.routeHold),checks:n(t.routeChecks),wheels:observation.contact,wheelObservation:{reason:observation.reason,source:observation.source,raw:observation.raw},
+  latitude:n(t.latitudeDegrees),longitude:n(t.longitudeDegrees),clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),stage:p.stage,ground:n(t.onGround),active:n(t.routeActive),hold:n(t.routeHold),checks:n(t.routeChecks),wheels:observation.contact,wheelObservation:{reason:observation.reason,source:observation.source,raw:observation.raw},
   speedKt:n(t.groundSpeedKnots),sinkFpm:n(t.verticalSpeedFpm),pitchDeg:n(t.pitchDegrees),bankDeg:n(t.rollDegrees),pitchRate:n(t.pitchRateDegreesPerSecond),normalG:n(t.normalLoadG),
   wheelForceN:wheelForceObservation(t),
   flareContext:{aglFt:n(t.aglFeet),iasKt:n(t.indicatedAirspeedKnots),massKg:n(t.grossWeightKg),cgMac:n(t.cgPercentMac),flapRatio:n(t.flapDeployRatio),density:n(t.airDensity),aoaDeg:n(t.angleOfAttackDegrees),targetIasKt:n(p.targetKt),referenceKt:n(p.flareReferenceKt)},
@@ -48,7 +48,7 @@ export function recordLandingRollout(q:FlightQuality,t:FlightTelemetry,p:RoutePr
 export function captureLandingTerminal(r:FlightEvidence,sim:SimulatorStatus){
  const a=r.flightQuality?.landingRolloutEvidence;if(!a)return;
  const t=sim.telemetry;
- const terminal:LandingRolloutTerminal={session:n(sim.livePlugin?.session),fresh:sim.telemetryFresh===true,state:sim.livePlugin?.state??null,paused:sim.simPaused===true,
+ const terminal:LandingRolloutTerminal={latitude:n(t.latitudeDegrees),longitude:n(t.longitudeDegrees),session:n(sim.livePlugin?.session),fresh:sim.telemetryFresh===true,state:sim.livePlugin?.state??null,paused:sim.simPaused===true,
   active:n(t.routeActive),checks:n(t.routeChecks),fault:n(t.routeFault),ground:n(t.onGround),speedKt:n(t.groundSpeedKnots),ap:n(t.autopilotServosOn),autothrottle:n(t.autothrottleOn),
   reverseHandle:n(t.routeReverseHandle),reverseReady:n(t.routeReverseReady),reverseStowed:n(t.routeReverseStowed),reverseLeft:n(t.routeReverseLeft),reverseRight:n(t.routeReverseRight),wheels:gearContact(t)??null};
  a.terminal=terminal;
@@ -304,7 +304,9 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  if(!finite(initialSpeed)||!finite(lastRoll?.speedKt)||initialSpeed-lastRoll.speedKt<10)miss('Measured rollout speed reduction unavailable');
  const exitOnly=r.surfaceMode==='runway-to-exit';
  const inbound=exitOnly||r.surfaceMode==='gate-to-gate'||r.surfaceMode==='runway-to-gate';
- if(exitOnly){const e=r.runwayExit;if(!e?.position||!e.terminalPosition||!e.handoverRequested||!r.pilotHandoverConfirmed||runwayExitClearance(e.runways,e.position)<0||runwayExitClearance(e.runways,e.terminalPosition)<0)miss('Measured runway footprint clearance and unpaused pilot handover unavailable');}
+ if(exitOnly){const e=r.runwayExit,last=a.samples.at(-1),z=a.terminal;
+  if(!e?.position||!e.terminalPosition||!e.handoverRequested||!r.pilotHandoverConfirmed||!Array.isArray(e.path)||e.path.length<2||!finite(last?.latitude)||!finite(last?.longitude)||last.stage!=='Runway vacated'||!finite(z?.latitude)||!finite(z?.longitude)||runwayExitClearance(e.runways,{lat:last.latitude,lon:last.longitude})<0||runwayExitClearance(e.runways,{lat:z.latitude,lon:z.longitude})<0||runwayExitClearance(e.runways,e.position)<0||runwayExitClearance(e.runways,e.terminalPosition)<0)miss('Measured runway footprint clearance and unpaused pilot handover unavailable');
+ }
  if(inbound){if(!taxiObserved||r.parking!==true||!lastRoll||!between(lastRoll.speedKt,0,5*1.94384449)||!stowed(lastRoll))miss('Low-speed runway exit and arrival parking evidence incomplete');
   if(!parkedObserved||parkingDuration<.5-1e-6)miss('Continuous measured parking brake dwell unavailable');}
  else if(taxiObserved)fail('Arrival taxi recorded for runway-only arrival');

@@ -82,7 +82,7 @@ class RouteControls {
     }
     // Actual tire coordinates relative to CG, not the obsolete extended-gear
     // configuration values (all zero in the recorded B738 field session).
-    bool main_contact() const {
+    bool main_contact(bool require_nose=false) const {
         int g[10]{};float r[10]{},d[10]{};
         const auto read=[](XPLMDataRef ref,float* out){return ref&&(XPLMGetDataRefTypes(ref)&xplmType_FloatArray)&&XPLMGetDatavf(ref,out,0,10)==10;};
         if(!wheel_ground_||!(XPLMGetDataRefTypes(wheel_ground_)&xplmType_IntArray)||
@@ -110,7 +110,7 @@ class RouteControls {
         const auto a=layout(wheel_x_),b=layout(wheel_attach_x_);
         if(a[0]>=0&&b[0]>=0&&a!=b)return false;
         const auto ids=a[0]>=0?a:b;
-        return ids[0]>=0&&g[ids[1]]==1&&g[ids[2]]==1;
+        return ids[0]>=0&&g[ids[1]]==1&&g[ids[2]]==1&&(!require_nose||g[ids[0]]==1);
     }
     bool reverse_step(const LiveFrame& f,bool ground,float speed,std::chrono::steady_clock::time_point now){
         const auto& p=f.pilot;float actual[2]{};
@@ -330,6 +330,9 @@ public:
         return !reverse_owned_ && (!reverse_ready_||reverse_stowed()) && std::isfinite(speed) && speed>=0 && speed<2.1f &&
             std::isfinite(thrust) && thrust>=-0.01f && thrust<=0.02f &&
             XPLMGetDataf(inputs_[4].ref)>=0.95f && XPLMGetDataf(inputs_[5].ref)>=0.95f;
+    }
+    bool handover_ready() const {
+        return stationary_hold_ready()&&main_contact(true)&&reverse_ready_&&reverse_stowed()&&XPLMGetDataf(speed_)<.35f&&XPLMGetDataf(inputs_[6].ref)>=.95f&&XPLMGetDataf(inputs_[8].ref)<=.05f;
     }
     bool hold_stationary() {
         if (!stationary_hold_ready()) return false;
