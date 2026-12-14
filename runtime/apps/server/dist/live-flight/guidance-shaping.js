@@ -402,7 +402,7 @@ function nativeReverseFeedbackValid(t) {
         return t.demand > 0 && t.handle < 0 && Math.abs(t.handle + t.demand) <= .025 && !t.stowed && (t.state !== 2 || t.left >= .9 && t.right >= .9);
     return t.state !== 5 && t.demand === 0 && t.handle >= -.02 && (t.state !== 0 || doorsStowed && t.stowed);
 }
-const newRolloutState = () => ({ decel: 0, brake: 0, reverse: 0, spoiler: 0, contact: 0, groundSeconds: 0, stopSeconds: 0, weakSeconds: 0, reverseBlocked: false, reversePending: 0, stationaryUnverified: 0, reversePhase: 'waiting', reverseAcknowledged: false, noseSeen: false, urgent: false });
+const newRolloutState = () => ({ speed: undefined, reverseTarget: undefined, reverseStowSeconds: undefined, decelVariation: undefined, measuredSeconds: undefined, stopLatched: undefined, heldPrevious: undefined, decel: 0, brake: 0, reverse: 0, spoiler: 0, contact: 0, groundSeconds: 0, stopSeconds: 0, weakSeconds: 0, reverseBlocked: false, reversePending: 0, stationaryUnverified: 0, reversePhase: 'waiting', reverseAcknowledged: false, noseSeen: false, urgent: false });
 exports.newRolloutState = newRolloutState;
 function coordinatedRollout(s, t) {
     const { speed, remaining, dt } = t;
@@ -416,14 +416,13 @@ function coordinatedRollout(s, t) {
             s.reverseBlocked = true;
             s.reversePhase = 'blocked';
         }
-        return { decelMps2: 0, targetDecelMps2: 0, stopMarginM: remaining, reverse: 0, brake: 0, spoiler: 0, stopped: false, reversePhase: s.reversePhase, forwardReadback: null };
+        return { decelMps2: 0, targetDecelMps2: 0, stopMarginM: null, reverse: 0, brake: 0, spoiler: 0, stopped: false, reversePhase: s.reversePhase, forwardReadback: null };
     }
     const c = (v, a, b) => Math.max(a, Math.min(b, v));
     (0, ground_motion_1.observeStop)(s, speed, dt);
     s.contact = t.main ? s.contact + dt : 0;
     s.groundSeconds += dt;
     s.noseSeen ||= t.nose;
-    s.noseStableSeconds = t.main && t.nose ? (s.noseStableSeconds ?? 0) + dt : 0;
     const settled = t.noseStable ?? s.noseSeen;
     const rapidDerotation = t.pitchRate != null && Number.isFinite(t.pitchRate) && t.pitchRate < -2;
     const stableForNewReverse = settled && !rapidDerotation;
@@ -503,7 +502,7 @@ function coordinatedRollout(s, t) {
     const feed = goal / 5 + (goal - s.decel) * .17;
     const brake = c(feed - (verified && t.spoilerVerified ? .15 : 0), 0, gentle ? .25 : 1);
     s.stopLatched ||= speed < .35;
-    s.brake = s.stopLatched || urgent ? 1 : slew(s.brake, brake, brake > s.brake ? .7 : .55);
+    s.brake = !t.main ? 0 : s.stopLatched || urgent ? 1 : slew(s.brake, brake, brake > s.brake ? .7 : .55);
     if (s.brake > .9 && speed > 5 && s.decel < .4 && s.groundSeconds > 3)
         s.weakSeconds += dt;
     else
@@ -511,13 +510,15 @@ function coordinatedRollout(s, t) {
     if (s.weakSeconds > 5)
         throw Error('Simulator rollout braking response insufficient');
     const held = feedbackValid && speed < .35 && t.main && t.nose && settled && t.reverseStowed && s.reverse === 0 && s.brake >= .95 && t.brakesVerified && forward !== null && forward <= .025;
-    s.stopSeconds = held ? s.stopSeconds + dt : 0;
+    s.stopSeconds = held ? (s.heldPrevious ? s.stopSeconds + dt : 0) : 0;
+    if (dt > 0 || !held)
+        s.heldPrevious = held;
     s.stationaryUnverified = speed < .35 && !held ? s.stationaryUnverified + dt : 0;
     if (s.stationaryUnverified > 8)
         throw Error('Simulator stopped, but wheel/brake or reverser stow evidence unavailable');
     return { decelMps2: s.decel, targetDecelMps2: goal, stopMarginM: margin, reverse: s.reverse, brake: s.brake, spoiler: s.spoiler, stopped: s.stopSeconds >= 2, reversePhase: s.reversePhase, forwardReadback: forward };
 }
-const newFlareResponse = () => ({ entryPitch: 0, entryPower: 0, entryCommand: 0, pitch: 0, power: 0, command: 0, lastSink: 0, accel: 0, sinkBias: 0, filteredError: 0, initialized: false });
+const newFlareResponse = () => ({ entryPitch: 0, entryPower: 0, entryCommand: 0, pitch: 0, power: 0, command: 0, lastSink: 0, lastIas: 0, iasRate: 0, accel: 0, sinkBias: 0, filteredError: 0, initialized: false });
 exports.newFlareResponse = newFlareResponse;
 function measuredFlare(s, t) {
     if (!Object.values(t).every(Number.isFinite) || t.dt < 0 || t.dt > .2 || t.start <= 0 || t.height < 0 || t.ias < 0 || t.reference <= 0 || t.power < 0 || t.power > 1 || Math.abs(t.command) > 1)
@@ -527,12 +528,14 @@ function measuredFlare(s, t) {
     if (t.dt === 0)
         return { pitch: s.initialized ? s.pitch : t.pitch, command: s.initialized ? s.command : t.command, power: c(s.initialized ? s.power : t.power, 0, .55), accel: s.accel, sinkBias: s.sinkBias };
     if (!s.initialized) {
-        Object.assign(s, { entryPitch: t.pitch, entryPower: t.power, entryCommand: t.command, pitch: t.pitch, power: t.power, command: t.command, lastSink: t.sink, accel: 0, sinkBias: 0, filteredError: t.target - t.sink, initialized: true });
+        Object.assign(s, { entryPitch: t.pitch, entryPower: t.power, entryCommand: t.command, pitch: t.pitch, power: t.power, command: t.command, lastSink: t.sink, lastIas: t.ias, iasRate: 0, accel: 0, sinkBias: 0, filteredError: t.target - t.sink, initialized: true });
     }
     const dt = t.dt, blend = c(1 - t.height / t.start, 0, 1), err = t.target - t.sink;
     if (dt > 0)
         s.accel += dt / (.45 + dt) * (c((t.sink - s.lastSink) / dt, -5, 5) - s.accel);
     s.lastSink = t.sink;
+    s.iasRate += dt / (.7 + dt) * (c((t.ias - s.lastIas) / dt, -10, 10) - s.iasRate);
+    s.lastIas = t.ias;
     s.filteredError += dt / (.45 + dt) * (err - s.filteredError);
     // A fixed entry-referenced floor prevents the observed AoA/sink positive
     // feedback loop from removing pitch demand after a transient arrest.
@@ -553,13 +556,20 @@ function measuredFlare(s, t) {
         s.sinkBias = c(s.sinkBias + dt * .055 * (err - .1), 0, .12);
     // At saturation hold the bounded correction; do not keep integrating or
     // erase it while the measured deficit persists. Unwind after sink arrest.
-    const desired = c(s.entryCommand + .13 * (s.pitch - t.pitch) - .12 * t.rate + .12 * Math.max(0, err) - .035 * s.accel + s.sinkBias, -.45, .8);
+    // Anticipate developing downward acceleration instead of waiting for sink error.
+    const projectedDeficit = Math.max(0, err, err - .65 * Math.min(0, s.accel));
+    const desired = c(s.entryCommand + .13 * (s.pitch - t.pitch) - .12 * t.rate + .12 * projectedDeficit - .035 * s.accel + s.sinkBias, -.45, .8);
     s.command = c(desired, s.command - .45 * dt, s.command + .9 * dt);
     // Do not cut the captured energy solely on elapsed flare time. The
     // height-based taper retains modest support while downward acceleration
     // or underspeed is observed, with a bounded low-height idle transition.
     const taper = c(t.height / Math.max(1, s.entryPower > 0 ? t.start * .55 : t.start), 0, 1);
-    const support = c(.075 * Math.max(0, err - .2, s.filteredError - .2) + .05 * Math.max(0, -s.accel) + .012 * Math.max(0, t.reference - t.ias) + (err > .1 ? .35 * s.sinkBias : 0), 0, .28);
+    // Retain bounded energy support through a developing secondary sink and IAS decay.
+    // The existing measured contact window and flare watchdog remain authoritative.
+    const developingSink = err > -.65 || s.accel < -.15;
+    const projectedIas = t.ias + 1.5 * Math.min(0, s.iasRate);
+    const speedDeficit = developingSink ? Math.max(0, t.reference + 1 - projectedIas) : Math.max(0, t.reference - t.ias);
+    const support = c(.075 * Math.max(0, projectedDeficit - .2, s.filteredError - .2) + .05 * Math.max(0, -s.accel) + .014 * speedDeficit + (err > .1 ? .35 * s.sinkBias : 0), 0, .28);
     const nominal = c(s.entryPower, 0, .55) * taper;
     const pGoal = Math.max(nominal, support);
     s.power = c(pGoal, s.power - .12 * dt, s.power + .35 * dt);

@@ -1,6 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.FlightAudit = void 0;
+exports.pauseAndReleaseObserved = pauseAndReleaseObserved;
+exports.reverseStowObserved = reverseStowObserved;
 exports.stopped = stopped;
 exports.saveEvidence = saveEvidence;
 exports.saveInterruptedEvidence = saveInterruptedEvidence;
@@ -61,7 +63,7 @@ class FlightAudit {
             ground: !!pilot.surface,
             surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
             parking: false,
-            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-10', ftcRevision: 'observed-ftc-1' },
+            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-11', ftcRevision: 'observed-ftc-1' },
             fmsExpected: pilot.fms.length,
             verified: false,
             nativeRequested: pilot.flight.managed,
@@ -494,7 +496,7 @@ class FlightAudit {
     }
 }
 exports.FlightAudit = FlightAudit;
-function stopped(r, sim) {
+function pauseAndReleaseObserved(r, sim) {
     const t = sim.telemetry;
     return (sim.telemetryFresh &&
         sim.livePlugin?.session === r.session &&
@@ -503,9 +505,26 @@ function stopped(r, sim) {
         t.routeActive === 0 &&
         ((t.routeChecks ?? 0) & 25) === 17 &&
         t.autopilotServosOn === 0 &&
-        t.autothrottleOn === 0 &&
-        (t.routeReverseReady !== 1 || t.routeReverseStowed === 1) &&
-        (!r.completed || (t.onGround === 1 && (t.groundSpeedKnots ?? Infinity) < 2)));
+        t.autothrottleOn === 0);
+}
+function reverseStowObserved(sim) {
+    const t = sim.telemetry;
+    if (t.routeReverseReady !== 1)
+        return undefined;
+    return sim.telemetryFresh && t.routeReverseStowed === 1 && t.routeReverseLeft != null && t.routeReverseRight != null && t.routeReverseLeft >= 0 && t.routeReverseRight >= 0 && t.routeReverseLeft <= .02 && t.routeReverseRight <= .02 && t.routeReverseHandle != null && Math.abs(t.routeReverseHandle) <= .025;
+}
+function stopped(r, sim) {
+    const t = sim.telemetry;
+    if (!pauseAndReleaseObserved(r, sim) || (t.routeReverseReady === 1 && t.routeReverseStowed !== 1))
+        return false;
+    if (!r.completed)
+        return true;
+    if (r.flightQuality?.landingControlRevision === 'flare-response-11' && t.routeReverseReady === 1) {
+        const w = (0, gear_evidence_1.gearContact)(t);
+        if (reverseStowObserved(sim) !== true || !w?.nose || !w.left || !w.right || sim.livePlugin?.state !== 'stopped')
+            return false;
+    }
+    return t.onGround === 1 && (t.groundSpeedKnots ?? Infinity) < 2;
 }
 async function saveEvidence(r) {
     const dir = (0, node_path_1.resolve)(settings_1.settings.projectRoot, process.env.XMC_FLIGHT_ARCHIVE_DIR || 'flight-archives', 'route-reports');
