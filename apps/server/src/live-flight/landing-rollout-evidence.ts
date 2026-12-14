@@ -1,6 +1,7 @@
 import type {FlightEvidence,FlightQuality,FlightTelemetry,LandingQualification,LandingRolloutSample,LandingRolloutTerminal,RouteProgress,SimulatorStatus,IndexedSignal,LandingTransitionDecision,LandingTransitionFrame} from '@xplane/shared';
 import {gearContact,gearObservation} from './gear-evidence';
 import {qualifyLanding} from './landing-qualification';
+import {forwardThrottleObservation} from './guidance-shaping';
 
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 const n=(v:unknown):number|null=>finite(v)?v:null;
@@ -133,7 +134,11 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
     if(s.reverseDemand>0){if(reverseWithdrawn)fail('Native reverse demand reactivated after withdrawal');reverseStarted=true;}
     else if(reverseStarted)reverseWithdrawn=true;
    }
-   if(s.reversePhase!==undefined&&s.reverseDemand!=null&&s.reverseDemand>0&&s.forwardThrottleReadback!==0)miss('Forward throttle idle not independently resolved during reverse');
+   if(r.flightQuality?.landingControlRevision==='flare-response-4'||s.reversePhase!==undefined){
+    if(!['waiting','deploying','deployed','stowing','stowed','blocked'].includes(s.reversePhase??'')||s.forwardThrottleReadback===undefined)miss('Revised reverse lifecycle evidence unavailable');
+    else if(s.forwardThrottleReadback!==forwardThrottleObservation(s.throttleReadback,s.reverseState,s.reverseDemand))fail('Resolved forward throttle contradicts native demand and raw throttle observation');
+    if(s.reverseDemand!=null&&s.reverseDemand>0&&s.forwardThrottleReadback!==0)miss('Forward throttle idle not independently resolved during reverse');
+   }
    if(s.reverseDemand!=null&&s.reverseDemand>0&&s.reverseReady===1&&between(s.reverseLeft,.9,1)&&between(s.reverseRight,.9,1))reverseObserved=true;
    if(reverseObserved&&stowed(s))stowAfterReverse=true;
    if(matched(s,48)&&between(s.brakeLeft,.05,1)&&between(s.brakeRight,.05,1))brakesObserved=true;

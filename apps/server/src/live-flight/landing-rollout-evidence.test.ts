@@ -128,3 +128,15 @@ it('LD-R21 independently rejects a second native reverse deployment after withdr
  a[i+2].reverseDemand=0;a[i+2].reverseState=4;
  expect(qualifyRollout(r).failures).toContain('Native reverse demand reactivated after withdrawal');
 });
+
+it('LD-R19 and LD-R22 recompute resolved forward idle from native demand and raw throttle instead of trusting summary',()=>{
+ const r=fixture();r.flightQuality!.landingControlRevision='flare-response-4';
+ const a=r.flightQuality!.landingRolloutEvidence!.samples;
+ expect(qualifyRollout(r).missing).toContain('Revised reverse lifecycle evidence unavailable');
+ for(const s of a.filter(x=>x.stage==='Rollout')){
+  s.throttleReadback=s.reverseDemand;s.forwardThrottleReadback=0;s.reversePhase=s.reverseDemand!>0?'deployed':'stowed';
+ }
+ expect(qualifyRollout(r).status).toBe('pass');
+ const s=a.find(x=>x.stage==='Rollout'&&x.reverseDemand===.6)!;s.throttleReadback=.2;
+ expect(qualifyRollout(r).failures).toContain('Resolved forward throttle contradicts native demand and raw throttle observation');
+});

@@ -73,3 +73,11 @@ test('loads actual built source reviewers and refuses synthetic labels without m
 });
 
 test('CLI rejects an absent campaign with structured UNVERIFIED result and exit 2',()=>{const {spawnSync}=require('node:child_process');const p=spawnSync(process.execPath,[path.resolve(__dirname,'qualify-integrated.cjs'),'missing-campaign.json','missing-sim'],{encoding:'utf8'});assert.equal(p.status,2);assert.equal(JSON.parse(p.stdout).status,'UNVERIFIED');});
+
+test('current flight reviewer requires the new landing controller revision, not a historical label',()=>{
+ const {review}=require('./qualify-actual-flight.cjs'),r=report(1);
+ r.flightQuality.landingControlRevision='flare-response-3';
+ assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
+ r.flightQuality.landingControlRevision='flare-response-4';
+ assert.ok(!review(r,ok).missing.includes('Current landing-control revision unavailable'));
+});

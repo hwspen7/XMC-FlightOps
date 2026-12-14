@@ -19,3 +19,5 @@ Source 0d127ac6, session 1797225158921, ZGSZ 15 → ZGSD 23. Completed and stop 
 The simulator response changes require new X-Plane observations; replaying measured inputs cannot establish counterfactual landing quality. Existing project acceptance thresholds unchanged. CI and Windows release not yet verified at this source revision.
 
 Raw-observation cross-check: 184 native positive-demand episodes and 368 server request zero/nonzero transitions (including initial application and final withdrawal). Maximum absolute difference between generic throttle magnitude and positive native demand in states 1/2: 3e-8. The nose recontact occurred at 771.796753 s. The regression uses eight actual flare observations with explicitly synthetic dwell; it is not a new physical simulation.
+
+Offline reviewer now requires flare-response-4 and recomputes the forward-idle evidence directly from raw magnitude and acknowledged native demand. Historical reports remain readable but are not evidence of the current controller. Stow transition requires zero native demand as well as closed doors.

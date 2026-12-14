@@ -282,7 +282,7 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
   else{if(verified)s.reversePhase='deployed';s.reverse=slew(s.reverse,demand,.6);}
  }
  if(s.reversePhase==='stowing'){
-  s.reverse=0;if(t.reverseStowed&&t.reverseLeft!=null&&t.reverseRight!=null&&t.reverseLeft<=.02&&t.reverseRight<=.02&&forward!==null&&forward<=.025)s.reversePhase=s.reverseBlocked?'blocked':'stowed';
+  s.reverse=0;if(t.reverseStowed&&(t.reverseDemand??0)===0&&!acknowledged&&t.reverseLeft!=null&&t.reverseRight!=null&&t.reverseLeft<=.02&&t.reverseRight<=.02&&forward!==null&&forward<=.025)s.reversePhase=s.reverseBlocked?'blocked':'stowed';
  }
  if(s.reversePhase==='waiting'||s.reversePhase==='stowed'||s.reversePhase==='blocked')s.reverse=0;
  // Shape initial contact only with adequate stopping reserve.
