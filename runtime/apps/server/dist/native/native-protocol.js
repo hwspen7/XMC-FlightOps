@@ -334,7 +334,7 @@ function encodeRoute(token, session, at, command, weather) {
     if (weather)
         fields.push(...[weather.qnh, weather.seaC, weather.cloud, weather.rain, ...weather.winds.flatMap(w => [w.speed, w.direction])].map(v => v.toFixed(5)));
     if (p.reverse !== undefined) {
-        if (!Number.isFinite(p.reverse) || p.reverse < 0 || p.reverse > 1 || (p.reverse > 0 && (p.throttle > 0 || initialize || o?.engage || o?.park || o?.tow || o?.moment)))
+        if (!Number.isFinite(p.reverse) || p.reverse < 0 || p.reverse > 1 || (p.reverse > 0 && (p.throttle !== 0 || p.gear !== 1 || initialize || o?.engage || o?.park || o?.tow || o?.moment)))
             throw Error('Invalid simulator reverse request');
         fields.push('REV', p.reverse.toFixed(6));
     }

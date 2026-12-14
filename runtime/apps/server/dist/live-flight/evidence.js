@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.FlightAudit = void 0;
 exports.stopped = stopped;
 exports.saveEvidence = saveEvidence;
+exports.saveInterruptedEvidence = saveInterruptedEvidence;
 const health_continuity_1 = require("./health-continuity");
 const gain_screening_1 = require("./gain-screening");
 const control_readback_1 = require("./control-readback");
@@ -18,6 +19,7 @@ const landing_rollout_evidence_1 = require("./landing-rollout-evidence");
 const response_identification_1 = require("./response-identification");
 const gear_evidence_1 = require("./gear-evidence");
 const promises_1 = require("node:fs/promises");
+const node_fs_1 = require("node:fs");
 const settings_1 = require("../configuration/settings");
 const node_path_1 = require("node:path");
 const route_1 = require("./route");
@@ -506,5 +508,15 @@ async function saveEvidence(r) {
     await (0, promises_1.writeFile)((0, node_path_1.resolve)(dir, 'flight-' + r.session + '.json'), JSON.stringify(r, null, 2) + '\n', {
         flag: 'wx',
     });
+}
+// Preserve an interrupted flight immediately, before waiting for native
+// release acknowledgement. This is explicitly not a finalized report.
+function saveInterruptedEvidence(r) {
+    const dir = (0, node_path_1.resolve)(settings_1.settings.projectRoot, process.env.XMC_FLIGHT_ARCHIVE_DIR || 'flight-archives', 'route-reports');
+    (0, node_fs_1.mkdirSync)(dir, { recursive: true });
+    const path = (0, node_path_1.resolve)(dir, 'flight-' + r.session + '.interrupted.json');
+    const pending = path + '.writing';
+    (0, node_fs_1.writeFileSync)(pending, JSON.stringify({ ...r, completed: false, stopConfirmed: false }, null, 2) + '\n', { flag: 'w' });
+    (0, node_fs_1.renameSync)(pending, path);
 }
 //# sourceMappingURL=evidence.js.map
