@@ -1103,3 +1103,10 @@ it('LD-06–11 drives the actual RoutePilot and encoder from independent wheel a
  for(let i=0;i<25;i++)pilot.update(t,.1);
  expect(pilot.finished).toBe(true);expect(pilot.inputs.reverse).toBe(0);expect(pilot.inputs.brakes).toBe(1);
 });
+
+it('LD-R09 labels the initial stop margin unobserved without suppressing emergency braking or verified stationary reserve',()=>{
+ const s=newRolloutState(),input={ground:true,main:true,nose:true,speed:79.34,remaining:3277.77,dt:.06,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseLeft:0,reverseRight:0,brakesVerified:true,spoilerVerified:false,normal:true};
+ expect(coordinatedRollout(s,input).stopMarginM).toBeNull();
+ expect(coordinatedRollout(s,{...input,remaining:100}).brake).toBe(1);
+ expect(coordinatedRollout(s,{...input,speed:0,remaining:2000}).stopMarginM).toBe(1820);
+});

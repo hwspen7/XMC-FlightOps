@@ -65,6 +65,11 @@ describe('LD-12 independent landing/rollout reviewer',()=>{
   expect(v.failures).toEqual(expect.arrayContaining(['Recorded landing phases out of order','Ground contact recorded during airborne approach or flare']));
   expect(v.missing).toContain('Terminal wheel layout differs from landing observations');
  });
+ it('rejects an asserted wheel layout that contradicts the raw simulator geometry',()=>{
+  const r=fixture(),s=r.flightQuality!.landingRolloutEvidence!.samples.find(x=>x.stage==='Rollout')!;
+  s.wheelObservation={reason:'verified',source:'tire',raw:{radius:[.35,.56,.56,0,0,0,0,0,0,0],tireX:Array(10).fill(0),attachX:Array(10).fill(0),deploy:Array(10).fill(1),ground:[0,1,0,0,0,0,0,0,0,0]}};
+  expect(qualifyRollout(r).failures).toContain('Wheel contact summary contradicts raw wheel observations');
+ });
  it('requires actual bilateral deployment and stow, not demand or a software stopped flag',()=>{
   const r=fixture(),a=r.flightQuality!.landingRolloutEvidence!;
   for(const s of a.samples){s.reverseLeft=0;s.reverseRight=0;}

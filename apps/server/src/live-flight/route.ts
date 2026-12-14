@@ -767,7 +767,7 @@ export class RoutePilot {
       pitch = Math.min(pitch, clamp(9 + (ias - targetKt) * 0.2, 0, 9));
     if (missed && this.circuit === 1 && agl < 350) pitch = clamp(10 + (ias - reference - 10) * 0.1, 6, 14);
     if (departureRoll) pitch = ias >= rotation ? 10 : 0;
-    let measured:ReturnType<typeof measuredFlare>|undefined;
+    let flareFeedback:ReturnType<typeof measuredFlare>|undefined;
     if(this.flare && !this.touchdown){
       // Shape the sink target once; do not attenuate the corrective pitch a second time.
       const sink=this.adaptiveLanding?adaptiveFlareSink(agl,this.flareHeight,this.flareEntrySink):flareSinkTarget(agl,this.flareHeight,this.flareEntrySink,p.climbMps);
@@ -776,9 +776,9 @@ export class RoutePilot {
       const aoa=clamp(t.angleOfAttackDegrees??p.pitch!-gamma,1,8);
       const flarePitch=clamp(aoa+Math.atan2(sink,Math.max(50,gs))/rad+1.4*(sink-p.climbMps),.5,8);
       if(this.adaptiveLanding&&t.normalLoadG!=null&&Number.isFinite(t.normalLoadG)){
-        measured=measuredFlare(this.flareResponse,{dt,height:agl,start:this.flareHeight,sink:p.climbMps,target:sink,pitch:p.pitch!,rate:t.pitchRateDegreesPerSecond!,g:t.normalLoadG,ias,reference,power:this.flareThrust,command:this.inputs.pitch});
+        flareFeedback=measuredFlare(this.flareResponse,{dt,height:agl,start:this.flareHeight,sink:p.climbMps,target:sink,pitch:p.pitch!,rate:t.pitchRateDegreesPerSecond!,g:t.normalLoadG,ias,reference,power:this.flareThrust,command:this.inputs.pitch});
       }
-      pitch=measured?.pitch??(this.adaptiveLanding?adaptiveFlarePitch(sink,p.climbMps,gs,aoa):flarePitch);
+      pitch=flareFeedback?.pitch??(this.adaptiveLanding?adaptiveFlarePitch(sink,p.climbMps,gs,aoa):flarePitch);
     }
     if(this.touchdown)pitch=!p.ground?this.contactPitch:this.adaptiveLanding?derotationTarget(this.contactPitch,this.contactElapsed,this.noseContactLatched):this.noseContactLatched?0:this.contactPitch*(1-flareBlend(Math.max(0,4-this.contactElapsed),4));
     if(degraded&&!departureRoll&&!this.touchdown&&!this.flare)pitch=Math.min(pitch,glide?pitchBase:clamp(7+(ias-targetKt)*.18,-4,11));
@@ -797,7 +797,7 @@ export class RoutePilot {
       0.01,
       1,
     );
-    let throttle=!this.rolling||this.touchdown?0:this.flare?(this.adaptiveLanding?(measured?.power??adaptiveFlarePower(this.flareThrust,this.flareElapsed,vs,p.climbMps,ias,reference)):flarePower(this.flareThrust,this.flareElapsed,vs,p.climbMps,ias,reference)):departureRoll||initial||(missed&&agl<300)?clamp(.96/Math.sqrt(this.response),.88,1):energyAllocation(energy.low,envelope.high,vs,power,!this.final).throttle;
+    let throttle=!this.rolling||this.touchdown?0:this.flare?(this.adaptiveLanding?(flareFeedback?.power??adaptiveFlarePower(this.flareThrust,this.flareElapsed,vs,p.climbMps,ias,reference)):flarePower(this.flareThrust,this.flareElapsed,vs,p.climbMps,ias,reference)):departureRoll||initial||(missed&&agl<300)?clamp(.96/Math.sqrt(this.response),.88,1):energyAllocation(energy.low,envelope.high,vs,power,!this.final).throttle;
     if(glide)throttle=0;
     else if(degraded&&!this.flare&&!this.touchdown)throttle=clamp(throttle*1.65,0,1);
     const yawReference=Math.sin(p.roll!*rad)*9.81/Math.max(50,(t.trueAirspeedKnots??gs*kt)/kt)/rad;
@@ -857,7 +857,7 @@ export class RoutePilot {
       departureRoll && ias < rotation
         ? 0
         : this.adaptiveLanding && (this.flare||this.touchdown)
-          ? clamp(faultControl.pitchGain*(this.touchdown?contactPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.contactCommand,this.contactElapsed,this.noseContactLatched):measured?.command??landingPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.pitchBias,this.flare,false)),-.75,.8)
+          ? clamp(faultControl.pitchGain*(this.touchdown?contactPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.contactCommand,this.contactElapsed,this.noseContactLatched):flareFeedback?.command??landingPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.pitchBias,this.flare,false)),-.75,.8)
           : clamp(
             faultControl.pitchGain*(.065*gains.p*trial.pitchP*pitchError-.08*gains.d*trial.pitchD*t.pitchRateDegreesPerSecond!)+(this.touchdown?0:this.pitchBias),
             -0.75,

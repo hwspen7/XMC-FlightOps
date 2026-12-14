@@ -251,7 +251,7 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  // reverse or wheel friction from a requested actuator value.
  const effective=c(s.decel,.25,3.5),reserve=Math.max(0,remaining-180-speed*.8);
  const needed=speed*speed/(2*Math.max(1,reserve));
- const margin=s.groundSeconds>=.6&&s.decel>.4?reserve-speed*speed/(2*effective):null;
+ const margin=speed<.35?reserve:s.groundSeconds>=.6&&s.decel>.4?reserve-speed*speed/(2*effective):null;
  const goal=c(needed+.35,1.8,4.5),urgent=needed>=3.8||s.groundSeconds>=1.5&&(margin===null||margin<0);
  const slew=(old:number,next:number,rate:number)=>c(next,old-rate*dt,old+rate*dt);
  const demand=usable?c((speed-14)/18,0,1)*.65:0;

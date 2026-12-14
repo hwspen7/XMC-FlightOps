@@ -1,4 +1,4 @@
-import type {FlightEvidence,FlightQuality,FlightTelemetry,LandingQualification,LandingRolloutSample,LandingRolloutTerminal,RouteProgress,SimulatorStatus} from '@xplane/shared';
+import type {FlightEvidence,FlightQuality,FlightTelemetry,LandingQualification,LandingRolloutSample,LandingRolloutTerminal,RouteProgress,SimulatorStatus,IndexedSignal} from '@xplane/shared';
 import {gearContact,gearObservation} from './gear-evidence';
 import {qualifyLanding} from './landing-qualification';
 
@@ -71,6 +71,17 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
   if(rank===4&&s.ground!==1)fail('Arrival taxi without observed ground contact');
   if(!between(s.speedKt,0,600)||!finite(s.sinkFpm)||!finite(s.pitchDeg)||!finite(s.bankDeg)||!finite(s.pitchRate)||!finite(s.normalG)||!between(s.pitchReadback,-1,1)||!finite(s.throttleReadback)||(landing(s.stage)&&(!finite(s.targetSinkFpm)||!finite(s.targetPitch))))miss('Measured attitude, motion or control evidence unavailable');
   if(s.stage!=='Final approach'&&!layout(s.wheels))miss('Independent wheel contact observations unavailable');
+  if(s.wheelObservation){
+   const raw=s.wheelObservation.raw;
+   if(!raw||![raw.radius,raw.tireX,raw.attachX,raw.deploy,raw.ground].every(v=>Array.isArray(v)&&v.length===10&&v.every(x=>x===null||finite(x))))miss('Malformed raw wheel observation');
+   else {
+    const t={} as FlightTelemetry;
+    for(const [k,vs] of [['wheelRadius',raw.radius],['wheelX',raw.tireX],['wheelAttachX',raw.attachX],['wheelDeploy',raw.deploy],['wheelGround',raw.ground]] as const)for(let i=0;i<10;i++)t[(k+i) as IndexedSignal]=vs[i];
+    const observed=gearObservation(t);
+    const w=s.wheels,c=observed.contact;
+    if(observed.reason!==s.wheelObservation.reason||observed.source!==s.wheelObservation.source||!!w!==!!c||(w&&c&&(!layout(w)||w.layout.nose!==c.layout.nose||w.layout.left!==c.layout.left||w.layout.right!==c.layout.right||w.nose!==c.nose||w.left!==c.left||w.right!==c.right)))fail('Wheel contact summary contradicts raw wheel observations');
+   }
+  }
   if(layout(s.wheels)&&s.wheels&&finite(s.clock)){
    const w=s.wheels,key=[w.layout.nose,w.layout.left,w.layout.right].join('/');
    wheelLayout??=key;if(wheelLayout!==key)miss('Independent wheel layout changed during landing');
