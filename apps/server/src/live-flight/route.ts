@@ -328,6 +328,8 @@ export class RoutePilot {
   private recoveryGroundSeconds=0;
   private recoveryGroundSeen=false;
   private recoverySingleSeconds=0;
+  private recoveryClimbSeconds=0;
+  private recoveryClimbPrevious=false;
   private recoveryEntryCommand=0;
   private recoveryWheelLayout?:string;
   latestLandingDecision?:LandingTransitionDecision;
@@ -351,7 +353,7 @@ export class RoutePilot {
     if (this.loss===3) throw Error('No powered recovery available during glide. '+reason);
     if (this.circuit || this.touchdown || p.ground) throw Error('Approach retry exhausted. ' + reason);
     this.recoveryContactStart=this.final&&this.flare&&this.adaptiveLanding?this.elapsed:undefined;
-    this.recoveryGroundSeconds=0;this.recoveryGroundSeen=false;this.recoverySingleSeconds=0;
+    this.recoveryGroundSeconds=0;this.recoveryGroundSeen=false;this.recoverySingleSeconds=0;this.recoveryClimbSeconds=0;this.recoveryClimbPrevious=false;
     this.recoveryEntryCommand=this.inputs.pitch;this.recoveryWheelLayout=this.landingWheelLayout;
     this.reason = reason;
     this.requested = false;
@@ -538,7 +540,7 @@ export class RoutePilot {
           observeLandingDecision('rejected-contact',['In-runway contact during recovery; measured transition conditions not satisfied',...reject,this.reason]);
           throw Error('Unexpected ground contact during '+(this.circuit?'go-around':'non-final flight')+'; recovery conditions unverified.');
         }
-        this.recoveryGroundSeconds+=dt;this.recoveryGroundSeen=true;
+        this.recoveryGroundSeconds+=dt;this.recoveryGroundSeen=true;this.recoveryClimbSeconds=0;this.recoveryClimbPrevious=false;
         if(single)this.recoverySingleSeconds+=dt;
         this.recoveryWheelLayout??=layout;
         observeLandingDecision('recovery-contact',[this.reason,...(single?['Transient unilateral main contact during recovery']:[])]);
@@ -574,7 +576,22 @@ export class RoutePilot {
       this.bounceTime += dt;
 
     } else if(!nativeContact||!this.touchdown) this.bounceTime = 0;
-    if(this.recoveryGroundSeen&&!p.ground){observeLandingDecision('recovery-airborne',[this.reason]);this.recoveryGroundSeen=false;this.recoveryContactStart=undefined;}
+    if(this.recoveryGroundSeen&&!p.ground){
+      // An unloaded wheel sample is not by itself an established climb.
+      // Keep the original bounded ground-contact budget across a brief bounce.
+      const observation=landingContactObservation(t);
+      const w=observation.wheels,key=w?[w.layout.nose,w.layout.left,w.layout.right].join('/'):undefined;
+      const rising=observation.status==='verified'&&!!w&&!w.nose&&!w.left&&!w.right&&key===this.recoveryWheelLayout&&p.climbMps>.5&&agl>=1.5;
+      if(this.manualHandover&&agl<25&&observation.status==='contradictory'){
+        observeLandingDecision('rejected-contact',['Recovery airborne flag contradicts wheel observation',this.reason]);
+        throw Error('Contradictory wheel observation during go-around recovery.');
+      }
+      if(rising&&this.recoveryClimbPrevious)this.recoveryClimbSeconds+=dt;else if(!rising)this.recoveryClimbSeconds=0;
+      this.recoveryClimbPrevious=rising;
+      if(!this.manualHandover||this.recoveryClimbSeconds>=.30-1e-9){
+        observeLandingDecision('recovery-airborne',[this.reason]);this.recoveryGroundSeen=false;this.recoveryContactStart=undefined;
+      }else observeLandingDecision('recovering',[this.reason,'Awaiting continuous measured recovery climb']);
+    }
     const departureRoll = !this.airborne;
     if (
       departureRoll &&

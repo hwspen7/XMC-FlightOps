@@ -7,7 +7,7 @@ import {loadNavData} from './nav-data';
 import {RecoveryMonitor} from './recovery';
 import {caseRoute} from './case-route';
 import {IncidentRun} from './incidents';
-import { FlightAudit, stopped, pauseAndReleaseObserved, reverseStowObserved, handoverRetryAllowed, saveEvidence, saveInterruptedEvidence } from './evidence';
+import { FlightAudit, stopped, pauseAndReleaseObserved, reverseStowObserved, handoverRetryAllowed, terminalMotionObserved, saveEvidence, saveInterruptedEvidence } from './evidence';
 import { landingCompletionMessage } from './landing-qualification';
 import { captureLandingTerminal, qualifyLandingReport } from './landing-rollout-evidence';
 import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, controllerClockStep, nativeFrameIdentityIssue, reverseFrameIssue, stationaryLease } from './feedback';
@@ -95,6 +95,7 @@ export class LiveSession {
     if(r.runtimeIdentity)r.runtimeIdentity.end=runtimeFileIdentity(settings.projectRoot,process.env.XMC_SIM_ROOT);
     if(r.runwayExit&&sim.telemetryFresh&&sim.livePlugin?.session===r.session&&Number.isFinite(sim.telemetry.latitudeDegrees)&&Number.isFinite(sim.telemetry.longitudeDegrees))r.runwayExit.terminalPosition={lat:sim.telemetry.latitudeDegrees!,lon:sim.telemetry.longitudeDegrees!};
     if(r.manualHandover&&sim.telemetryFresh&&sim.livePlugin?.session===r.session&&Number.isFinite(sim.telemetry.latitudeDegrees)&&Number.isFinite(sim.telemetry.longitudeDegrees))r.manualHandover.terminalPosition={lat:sim.telemetry.latitudeDegrees!,lon:sim.telemetry.longitudeDegrees!};
+    r.terminalMotion=terminalMotionObserved(r,sim);
     captureLandingTerminal(r,sim);
     if(r.flightQuality){
       r.flightQuality.landingQualification=qualifyLandingReport(r);

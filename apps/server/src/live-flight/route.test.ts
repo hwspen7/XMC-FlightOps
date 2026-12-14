@@ -1161,7 +1161,9 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   Object.assign(t,{onGround:1,aglFeet:1.63,wheelGround1:1,wheelGround2:0});
   pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-contact');expect(pilot.inputs).toMatchObject({brakes:0,spoiler:0,gear:1});
   Object.assign(t,{wheelGround2:1});pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Go-around');expect(pilot.finished).toBe(false);
-  Object.assign(t,{onGround:0,aglFeet:5,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:100});pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-airborne');
+  Object.assign(t,{onGround:0,aglFeet:5,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:100});pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovering');
+  Object.assign(t,{onGround:1,aglFeet:1.6,wheelGround1:1,wheelGround2:1,verticalSpeedFpm:-100});pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-contact');
+  Object.assign(t,{onGround:0,aglFeet:6,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:200});for(let i=0;i<7;i++)pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-airborne');
   const bad=nearContact();bad.pilot.manualHandover=true;bad.pilot.goAround();bad.pilot.update(bad.t,.05);
   Object.assign(bad.t,{onGround:1,aglFeet:1.63,wheelGround1:1,wheelGround2:0});
   for(let i=0;i<6;i++)bad.pilot.update(bad.t,.05);
@@ -1469,4 +1471,15 @@ it('requires measured low-speed runway handover, not automatic exit or a full st
  expect(handoverRetryAllowed(r,sim)).toBe(true);expect(terminalStopped(r,sim)).toBe(false);
  Object.assign(sim.livePlugin!,{state:'stopped'});Object.assign(t,{routeActive:0,routeChecks:17});
  expect(terminalStopped(r,sim)).toBe(true);expect(terminalStopped(r,{...sim,simPaused:true})).toBe(false);expect(terminalStopped(r,{...sim,telemetry:{...t,groundSpeedKnots:20}})).toBe(false);
+});
+
+import {terminalMotionObserved} from './evidence';
+it('distinguishes paused automatic interruption from actual stationary or moving aircraft',()=>{
+ const r={session:9,completed:false,stopConfirmed:true} as import('@xplane/shared').FlightEvidence;
+ const sim={telemetryFresh:true,simPaused:true,livePlugin:{session:9,state:'stopped'},telemetry:{onGround:1,groundSpeedKnots:157.2631}} as unknown as import('@xplane/shared').SimulatorStatus;
+ expect(terminalMotionObserved(r,sim)).toEqual({state:'moving-on-ground',groundSpeedKt:157.2631,paused:true});
+ expect(terminalMotionObserved(r,{...sim,telemetry:{...sim.telemetry,groundSpeedKnots:0}}).state).toBe('stationary-on-ground');
+ expect(terminalMotionObserved(r,{...sim,telemetry:{...sim.telemetry,onGround:0,groundSpeedKnots:0}}).state).toBe('airborne');
+ expect(terminalMotionObserved(r,{...sim,telemetryFresh:false})).toEqual({state:'unverified',groundSpeedKt:null,paused:null});
+ expect(terminalMotionObserved(r,{...sim,telemetry:{...sim.telemetry,groundSpeedKnots:-1}}).state).toBe('unverified');
 });

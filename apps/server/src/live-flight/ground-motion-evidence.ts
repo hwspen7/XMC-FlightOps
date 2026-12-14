@@ -20,7 +20,7 @@ export function recordGroundMotion(q:FlightQuality,t:FlightTelemetry,p:RouteProg
 export function qualifyGroundMotion(r:FlightEvidence):LandingQualification{
  const failures=new Set<string>(),missing=new Set<string>(),fail=(v:string)=>failures.add(v),miss=(v:string)=>missing.add(v);
  const result=():LandingQualification=>({status:failures.size?'fail':missing.size?'unverified':'pass',failures:[...failures],missing:[...missing],scope});
- if(!r.completed)miss('Gate-to-gate or surface route incomplete');
+ if(!r.completed)miss(r.surfaceMode==='runway-to-pilot'?'Landing and low-speed pilot handover incomplete':'Gate-to-gate or surface route incomplete');
  const q=r.flightQuality,a=q?.groundMotionEvidence;
  if(!a||!['ld-r46-50-1','ground-motion-2'].includes(a.revision)||!Array.isArray(a.samples)||a.samples.length===0||a.overflow!==false||a.samples.length>CAP){miss('Independent ground motion observations incomplete');return result();}
  const metrics:NonNullable<FlightQuality['groundMotionMetrics']>={};

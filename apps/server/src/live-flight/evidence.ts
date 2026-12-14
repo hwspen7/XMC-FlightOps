@@ -414,3 +414,12 @@ export function saveInterruptedEvidence(r:FlightEvidence){
  writeFileSync(pending,JSON.stringify({...r,completed:false,stopConfirmed:false},null,2)+'\n',{flag:'w'});
  renameSync(pending,path);
 }
+
+// Independent terminal motion: stopping XMC is not stopping the aircraft.
+export function terminalMotionObserved(r:FlightEvidence,sim:SimulatorStatus):NonNullable<FlightEvidence['terminalMotion']>{
+ const t=sim.telemetry;
+ const available=sim.telemetryFresh===true&&sim.livePlugin?.session===r.session;
+ const speed=available&&typeof t.groundSpeedKnots==='number'&&Number.isFinite(t.groundSpeedKnots)&&t.groundSpeedKnots>=0?t.groundSpeedKnots:null;
+ const state=!available?'unverified':t.onGround===0?'airborne':t.onGround!==1||speed===null?'unverified':speed<.35*1.94384449?'stationary-on-ground':'moving-on-ground';
+ return {state,groundSpeedKt:speed,paused:available&&typeof sim.simPaused==='boolean'?sim.simPaused:null};
+}

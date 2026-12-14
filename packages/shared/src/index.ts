@@ -800,7 +800,9 @@ export interface FlightEvidence {
   minProjectedM?:number;
   stages:{name:string; time:number}[];
   gaps:string[];
+  /** Composite controller termination/release acknowledgement; does not imply stationary aircraft. */
   stopConfirmed:boolean;
+  terminalMotion?:{state:'stationary-on-ground'|'moving-on-ground'|'airborne'|'unverified';groundSpeedKt:number|null;paused:boolean|null};
   /** Independent observations; the composite stop gate remains mandatory. */
   pauseReleaseConfirmed?:boolean;
   reverseStowConfirmed?:boolean;
