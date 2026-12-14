@@ -4,7 +4,7 @@ import { AuthorityIdentifier } from './control-authority';
 import { FaultController } from './fault-control';
 import { GainTrial } from './gain-trial';
 import { gearContact } from './gear-evidence';
-import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage, coordinatedRollout, newRolloutState, adaptiveFlareEntry, adaptiveFlareSink, adaptiveFlarePitch, adaptiveFlarePower, landingPitchCommand, derotationTarget, newFlareResponse, measuredFlare, contactPitchCommand, flareContactWindow, flareTimeExceeded } from './guidance-shaping';
+import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage, coordinatedRollout, newRolloutState, adaptiveFlareEntry, adaptiveFlareSink, adaptiveFlarePitch, adaptiveFlarePower, landingPitchCommand, derotationTarget, newFlareResponse, measuredFlare, contactPitchCommand, flareContactWindow, flareTimeExceeded, flareAttemptReference } from './guidance-shaping';
 export { smoothTarget, controlGains, flareBlend, scheduledFlap } from './guidance-shaping';
 import type {
   FlightTelemetry,
@@ -304,6 +304,7 @@ export class RoutePilot {
   private enroutePhase:{phase?:EnrouteStage;candidate?:EnrouteStage;seconds:number}={seconds:0};
   private flareHeight = 15;
   private flareEntrySink = -3.8;
+  private flareReference?:number;
   private noseContactLatched = false;
   private flareThrust = 0;
   private flareElapsed = 0;
@@ -340,7 +341,7 @@ export class RoutePilot {
     this.circuit = 1;
     this.missedFrom = p;
     this.terrainTime = 0;
-    this.final = this.flare = false;this.adaptiveLanding=false;this.flareResponse=newFlareResponse();
+    this.final = this.flare = false;this.adaptiveLanding=false;this.flareResponse=newFlareResponse();this.flareReference=undefined;
     this.bleedSeconds=0;this.flareElapsed=0;
     this.noseContactLatched=false;this.contactElapsed=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
     this.pitchBias = this.speedBias = this.noProgress = 0;
@@ -663,6 +664,7 @@ export class RoutePilot {
       this.adaptiveLanding=enhanced;
       this.flare=true;this.flareResponse=newFlareResponse();this.flareHeight=Math.max(agl,1);this.flareThrust=this.inputs.throttle;this.flareElapsed=0;
       this.flareEntrySink=clamp(this.adaptiveLanding?p.climbMps:this.verticalDemand.value,-7,-1.2);
+      this.flareReference=this.adaptiveLanding?flareAttemptReference(reference):undefined;
     }
     if(this.flare && !this.touchdown){this.flareElapsed+=dt;if(!this.latestLandingDecision)observeLandingDecision('continue',[]);}
     if(this.touchdown && p.ground){
@@ -828,7 +830,9 @@ export class RoutePilot {
         // memoryless law on a missing load observation. Reject this simulator
         // update explicitly; no new actuator command is produced by it.
         if(t.normalLoadG==null||!Number.isFinite(t.normalLoadG))throw Error('Measured simulator flare load feedback unavailable.');
-        flareFeedback=measuredFlare(this.flareResponse,{dt,height:agl,start:this.flareHeight,sink:p.climbMps,target:sink,pitch:p.pitch!,rate:t.pitchRateDegreesPerSecond!,g:t.normalLoadG,ias,reference,power:this.flareThrust,command:this.inputs.pitch});
+        const attemptReference=flareAttemptReference(reference,this.flareReference);
+        this.flareReference=attemptReference;
+        flareFeedback=measuredFlare(this.flareResponse,{dt,height:agl,start:this.flareHeight,sink:p.climbMps,target:sink,pitch:p.pitch!,rate:t.pitchRateDegreesPerSecond!,g:t.normalLoadG,ias,reference:attemptReference,power:this.flareThrust,command:this.inputs.pitch});
       }
       pitch=flareFeedback?.pitch??(this.adaptiveLanding?adaptiveFlarePitch(sink,p.climbMps,gs,aoa):flarePitch);
     }

@@ -196,6 +196,13 @@ export function flarePower(entry:number,elapsed:number,targetSink:number,actualS
 // Simulator-only adaptive landing envelope. The stopping-distance calculation
 // is a local prediction, not certified aircraft performance. Preserve the
 // independent route and do not synthesize any aircraft force or position.
+// Snapshot the mass-derived approach reference for one simulator flare. Do
+// not reschedule it from an isolated airborne mass/configuration sample.
+export function flareAttemptReference(reference:number,prior?:number){
+ const value=prior??reference;
+ if(!Number.isFinite(value)||value<=0)throw Error('Invalid simulator flare reference');
+ return value;
+}
 export function adaptiveFlareEntry(sink:number,gs:number,agl:number){
  if(![sink,gs,agl].every(Number.isFinite)||gs<=0||agl<0)return null;
  const down=Math.max(0,-sink);
@@ -307,7 +314,7 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
 export type FlareResponse={entryPitch:number;entryPower:number;entryCommand:number;pitch:number;power:number;command:number;lastSink:number;accel:number;sinkBias:number;filteredError:number;initialized:boolean};
 export const newFlareResponse=():FlareResponse=>({entryPitch:0,entryPower:0,entryCommand:0,pitch:0,power:0,command:0,lastSink:0,accel:0,sinkBias:0,filteredError:0,initialized:false});
 export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:number;sink:number;target:number;pitch:number;rate:number;g:number;ias:number;reference:number;power:number;command:number}){
- if(!Object.values(t).every(Number.isFinite)||t.dt<0||t.dt>.2||t.start<=0)throw Error('Invalid measured simulator flare feedback');
+ if(!Object.values(t).every(Number.isFinite)||t.dt<0||t.dt>.2||t.start<=0||t.height<0||t.ias<0||t.reference<=0||t.power<0||t.power>1||Math.abs(t.command)>1)throw Error('Invalid measured simulator flare feedback');
  const c=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
  if(!s.initialized){Object.assign(s,{entryPitch:t.pitch,entryPower:t.power,entryCommand:t.command,pitch:t.pitch,power:t.power,command:t.command,lastSink:t.sink,accel:0,sinkBias:0,filteredError:t.target-t.sink,initialized:true});}
  // Duplicate/zero-duration observations must not replace the derivative baseline.
@@ -319,7 +326,11 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
  // A fixed entry-referenced floor prevents the observed AoA/sink positive
  // feedback loop from removing pitch demand after a transient arrest.
  const base=c(s.entryPitch+3.8*Math.min(1,blend*2.5),.5,6.3);
- const target=c(base+1.15*(.65*err+.35*s.filteredError)-.38*s.accel+.8*(1-t.g),.5,8);
+ // Native X-Plane already calculates ground effect. Use only the measured
+ // load residual and vertical acceleration; never add a second lift model.
+ // Bound the contribution of a single load excursion to the feedback term.
+ const loadResidual=c(1-t.g,-1,1);
+ const target=c(base+1.15*(.65*err+.35*s.filteredError)-.38*s.accel+.8*loadResidual,.5,8);
  const pitchGoal=Math.max(base,target);
  const release=blend>.45&&(s.filteredError>.1||s.accel<-.15)?.55:1.1;
  s.pitch=c(pitchGoal,s.pitch-release*dt,s.pitch+4.0*dt);

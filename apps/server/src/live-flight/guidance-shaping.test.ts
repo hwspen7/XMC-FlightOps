@@ -252,3 +252,26 @@ describe('LD-R30–35 bounded simulator input coverage',()=>{
   }
  });
 });
+
+
+import {flareAttemptReference} from './guidance-shaping';
+describe('LD-R30/34 simulator configuration and measured ground response',()=>{
+ const base={dt:.05,height:5,start:25,sink:-2,target:-1,pitch:3,rate:.2,g:1,ias:150,reference:150,power:.25,command:.3};
+ it('captures a mass-scheduled reference once per attempt and rejects invalid initialization',()=>{
+  for(const ref of [127,143,158]){
+   const captured=flareAttemptReference(ref);
+   for(const next of [127,143,158,NaN])expect(flareAttemptReference(next,captured)).toBe(ref);
+  }
+  expect(()=>flareAttemptReference(NaN)).toThrow();expect(()=>flareAttemptReference(0)).toThrow();
+ });
+ it('uses native load feedback without an additional height-based lift model',()=>{
+  const a=newFlareResponse(),b=newFlareResponse();
+  for(let i=0;i<40;i++){
+   measuredFlare(a,{...base,g:.8});measuredFlare(b,{...base,g:1.2});
+  }
+  expect(a.pitch).toBeGreaterThanOrEqual(b.pitch);
+  const before={...a};
+  for(const bad of [{height:-1},{ias:-1},{reference:0},{power:2},{command:2}])expect(()=>measuredFlare(a,{...base,...bad})).toThrow();
+  expect(a).toEqual(before);
+ });
+});

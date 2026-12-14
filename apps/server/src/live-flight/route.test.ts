@@ -1138,6 +1138,9 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   expect(pilot.progress?.targetPitch).toBe(internal.flareResponse.pitch);
   expect(internal.pitchDemand.value).toBe(internal.flareResponse.pitch);
   expect(pilot.progress?.targetVerticalFpm).toBeCloseTo(internal.verticalDemand.value*60/.3048);
+  const refState=pilot as unknown as {flareReference?:number};
+  expect(refState.flareReference).toBeGreaterThan(0);const captured=refState.flareReference;
+  pilot.update({...t,grossWeightKg:77000},.05);expect(refState.flareReference).toBe(captured);
   Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});
   expect(()=>pilot.update(t,.05)).not.toThrow();expect(pilot.progress?.stage).toBe('Rollout');expect(pilot.finished).toBe(false);
  });
