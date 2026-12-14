@@ -115,6 +115,16 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   pilotIasKt?:number|null;
   copilotIasKt?:number|null;
   standbyIasKt?:number|null;
+  pilotAltitudeFt?:number|null;
+  pilotBaroInHg?:number|null;
+  copilotAltitudeFt?:number|null;
+  copilotBaroInHg?:number|null;
+  standbyAltitudeFt?:number|null;
+  standbyBaroInHg?:number|null;
+  pilotPitchInstrumentDeg?:number|null;
+  pilotRollInstrumentDeg?:number|null;
+  copilotPitchInstrumentDeg?:number|null;
+  copilotRollInstrumentDeg?:number|null;
   cgPercentMac?:number|null;
   regionRunwayFrictionCode?:number|null;
   speedVsoKnots: number | null;
@@ -513,6 +523,12 @@ export interface AirDataState {
   state:'unavailable'|'consistent'|'isolated'|'ambiguous';
   armed:boolean; selectedKt:number|null; isolated:string[]; unavailable:string[];
   readings:Record<string,number|null>; physicsReferenceKt:number|null;
+  confirmed?:string[]; commonMode?:boolean; fresh?:boolean; continuityBreaks?:number;
+  altitude?:InstrumentConsensus; attitude?:{state:'consistent'|'ambiguous'|'unavailable';pitchDifference:number|null;rollDifference:number|null};
+}
+export interface InstrumentConsensus {
+ state:'unavailable'|'consistent'|'isolated'|'ambiguous';
+ selected:number|null; isolated:string[]; unavailable:string[]; confirmed:string[]; commonMode:boolean;
 }
 export interface HandlingEvidence {
   samples:number; continuousSeconds:number; continuityBreaks:number; invalidSamples:number;

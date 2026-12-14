@@ -16,7 +16,7 @@ private:
         int array_index;
         XPLMDataRef reference = nullptr;
     };
-    static constexpr std::size_t field_count = 123;
+    static constexpr std::size_t field_count = 133;
     std::array<Field, 12> channels_{{
         {"engFlow", "sim/cockpit2/engine/indicators/fuel_flow_kg_sec", 1, -1},
         {"engEgt", "sim/flightmodel2/engines/EGT_deg_cel", 1, -1},
@@ -108,6 +108,16 @@ private:
         {"pilotIasKt", "sim/cockpit2/gauges/indicators/airspeed_kts_pilot", 1, -1},
         {"copilotIasKt", "sim/cockpit2/gauges/indicators/airspeed_kts_copilot", 1, -1},
         {"standbyIasKt", "sim/cockpit2/gauges/indicators/airspeed_kts_stby", 1, -1},
+        {"pilotAltitudeFt", "sim/cockpit2/gauges/indicators/altitude_ft_pilot", 1, -1},
+        {"pilotBaroInHg", "sim/cockpit2/gauges/actuators/barometer_setting_in_hg_pilot", 1, -1},
+        {"copilotAltitudeFt", "sim/cockpit2/gauges/indicators/altitude_ft_copilot", 1, -1},
+        {"copilotBaroInHg", "sim/cockpit2/gauges/actuators/barometer_setting_in_hg_copilot", 1, -1},
+        {"standbyAltitudeFt", "sim/cockpit2/gauges/indicators/altitude_ft_stby", 1, -1},
+        {"standbyBaroInHg", "sim/cockpit2/gauges/actuators/barometer_setting_in_hg_stby", 1, -1},
+        {"pilotPitchInstrumentDeg", "sim/cockpit2/gauges/indicators/pitch_electric_deg_pilot", 1, -1},
+        {"pilotRollInstrumentDeg", "sim/cockpit2/gauges/indicators/roll_electric_deg_pilot", 1, -1},
+        {"copilotPitchInstrumentDeg", "sim/cockpit2/gauges/indicators/pitch_electric_deg_copilot", 1, -1},
+        {"copilotRollInstrumentDeg", "sim/cockpit2/gauges/indicators/roll_electric_deg_copilot", 1, -1},
         {"cgPercentMac", "sim/flightmodel2/misc/cg_offset_z_mac", 1, -1},
         {"regionRunwayFrictionCode", "sim/weather/region/runway_friction", 1, -1},
         {"speedVsoKnots", "sim/aircraft/view/acf_Vso", 1, -1},
