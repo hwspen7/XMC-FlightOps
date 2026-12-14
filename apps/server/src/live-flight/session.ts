@@ -7,7 +7,7 @@ import {loadNavData} from './nav-data';
 import {RecoveryMonitor} from './recovery';
 import {caseRoute} from './case-route';
 import {IncidentRun} from './incidents';
-import { FlightAudit, stopped, saveEvidence } from './evidence';
+import { FlightAudit, stopped, saveEvidence, saveInterruptedEvidence } from './evidence';
 import { landingCompletionMessage } from './landing-qualification';
 import { captureLandingTerminal, qualifyLandingReport } from './landing-rollout-evidence';
 import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, flightClockStep } from './feedback';
@@ -443,28 +443,49 @@ export class LiveSession {
     };
   }
 
-  stop(message: string) {
+  stop(message: string, emergency=false) {
     const run = this.run;
     if (!run) return;
-    if (run.route) {
-      const report = run.route.audit.end(Date.now(), message);
-      message=landingCompletionMessage(message,report.completed,report.flightQuality?.landingQualification);
-      report.message=message;
-      run.route.scenario?.finish(report.gaps);
-      report.session = run.session || run.started;
-      const finalSim = this.bridge.status();
-      run.feedbackDiagnostics.nativeLinkEnd = finalSim.nativeLinkDiagnostics;
-      run.feedbackDiagnostics.finalNativeFault = nativeFaultName(finalSim.telemetry.routeFault);
-      run.feedbackDiagnostics.finalNativeControlFault=nativeControlFaultName(finalSim.telemetry.routeControlFault);
-      if (run.feedbackDiagnostics.events.length < 64) run.feedbackDiagnostics.events.push({ atMs: report.ended - run.started, state: 'ended', detail: message });
-      report.feedbackDiagnostics = run.feedbackDiagnostics;
-      this.last = this.pendingStop = report;
-    }
+    // Detach first and issue the independent native stop before report work.
+    // An audit or disk error must not leave the live command producer active.
     this.run = null;
     this.message = message;
+    let stopError:string|undefined;
     if (run.session) {
-      this.bridge.liveFrame(run.session, Date.now(), null);
-      this.bridge.liveFrame(run.session, Date.now(), null);
+      for(let i=0;i<2;i++){
+        try{this.bridge.liveFrame(run.session,Date.now(),null);}
+        catch(e){stopError=String(e);console.error('Native stop dispatch failed',e);}
+      }
+    }
+    if (run.route) {
+      let report=run.route.audit.report;
+      try {
+        report=run.route.audit.end(Date.now(),message);
+        message=landingCompletionMessage(message,report.completed,report.flightQuality?.landingQualification);
+        run.route.scenario?.finish(report.gaps);
+      } catch(e){
+        emergency=true;report.ended=Date.now();report.completed=false;
+        report.gaps.push('Report finalization failed: '+String(e));
+        console.error('Flight report finalization failed',e);
+      }
+      if(emergency){report.completed=false;if(!report.gaps.includes('Flight interrupted'))report.gaps.push('Flight interrupted');}
+      report.message=message;
+      report.session=run.session||run.started;
+      if(stopError){report.gaps.push('Native stop dispatch error: '+stopError);emergency=true;}
+      try{
+        const finalSim=this.bridge.status();
+        run.feedbackDiagnostics.nativeLinkEnd=finalSim.nativeLinkDiagnostics;
+        run.feedbackDiagnostics.finalNativeFault=nativeFaultName(finalSim.telemetry.routeFault);
+        run.feedbackDiagnostics.finalNativeControlFault=nativeControlFaultName(finalSim.telemetry.routeControlFault);
+      }catch(e){report.gaps.push('Terminal feedback unavailable: '+String(e));emergency=true;}
+      if(run.feedbackDiagnostics.events.length<64)run.feedbackDiagnostics.events.push({atMs:report.ended-run.started,state:'ended',detail:message});
+      report.feedbackDiagnostics=run.feedbackDiagnostics;
+      this.message=message;
+      this.last=this.pendingStop=report;
+      if(emergency){
+        try{saveInterruptedEvidence(report);}
+        catch(e){report.gaps.push('Emergency report save failed: '+String(e));console.error('Emergency report save failed',e);}
+      }
     }
   }
 
@@ -491,6 +512,24 @@ export class LiveSession {
   }
 
   tick() {
+    try { this.tickFrame(); }
+    catch (error) {
+      const run=this.run, reason='Live Flight runtime error: '+(error instanceof Error?error.message:String(error));
+      console.error(reason,error instanceof Error?error.stack:'');
+      if(run?.route){
+        const c=run.route.command;
+        run.feedbackDiagnostics.dispatchFailure={message:reason,stage:run.route.pilot.progress?.stage??null,initialize:c.initialize,inputs:{...c.inputs},ops:c.ops?{engage:c.ops.engage,park:c.ops.park,tow:c.ops.tow,moment:c.ops.moment}:null};
+        try{run.route.audit.recordRejectedUpdate(this.bridge.status().telemetry,reason);}catch(e){console.error('Rejected frame capture failed',e);}
+      }
+      if(run)this.stop(reason,true);
+      else if(this.pendingStop){
+        const report=this.pendingStop;report.gaps.push(reason);this.pendingStop=undefined;
+        try{saveInterruptedEvidence(report);}catch(e){console.error('Emergency report write failed',e);}
+      }
+    }
+  }
+
+  private tickFrame() {
     this.checkStop();
     const run = this.run;
     if (!run) return;
@@ -603,6 +642,10 @@ export class LiveSession {
               diag.fmsLegPendingSeconds=(diag.fmsLegPendingSeconds??0)+dt;
             }else diag.fmsLegPendingSeconds=0;
             diag.maxFmsLegPendingSeconds=Math.max(diag.maxFmsLegPendingSeconds??0,diag.fmsLegPendingSeconds??0);
+            // Setup is a one-way session phase. A fresh acknowledgement from
+            // the acquired native route ends the setup request permanently.
+            // The original start geometry and all other identity fields stay fixed.
+            if(command.initialize&&sim.telemetry.routeActive===1&&((sim.telemetry.routeChecks??0)&1)===1)command.initialize=false;
             target = pilot.update(sim.telemetry, dt);
             if(run.route.scenario){
               const {scenario,recovery,audit}=run.route;

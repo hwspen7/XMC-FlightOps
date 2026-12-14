@@ -13,6 +13,7 @@ import { recordLandingRollout, qualifyLandingReport, recordLandingTransition } f
 import { ResponseIdentifier } from './response-identification';
 import { gearContact } from './gear-evidence';
 import { mkdir, writeFile } from 'node:fs/promises';
+import {mkdirSync,writeFileSync,renameSync} from 'node:fs';
 import { settings } from '../configuration/settings';
 import { resolve } from 'node:path';
 import type { FlightEvidence, FlightTelemetry, RouteProgress, SimulatorStatus, FlightQualityPhase } from '@xplane/shared';
@@ -363,4 +364,16 @@ export async function saveEvidence(r: FlightEvidence) {
   await writeFile(resolve(dir, 'flight-' + r.session + '.json'), JSON.stringify(r, null, 2) + '\n', {
     flag: 'wx',
   });
+}
+
+
+// Preserve an interrupted flight immediately, before waiting for native
+// release acknowledgement. This is explicitly not a finalized report.
+export function saveInterruptedEvidence(r:FlightEvidence){
+ const dir=resolve(settings.projectRoot,process.env.XMC_FLIGHT_ARCHIVE_DIR||'flight-archives','route-reports');
+ mkdirSync(dir,{recursive:true});
+ const path=resolve(dir,'flight-'+r.session+'.interrupted.json');
+ const pending=path+'.writing';
+ writeFileSync(pending,JSON.stringify({...r,completed:false,stopConfirmed:false},null,2)+'\n',{flag:'w'});
+ renameSync(pending,path);
 }

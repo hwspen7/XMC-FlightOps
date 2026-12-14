@@ -127,3 +127,15 @@ it('encodes optional simulator reverse suffix without changing the legacy packet
  expect(encodeRoute(TOKEN,100,100,{...base,inputs:{...base.inputs,reverse:.5}}).toString()).toContain('|REV|0.500000');
  expect(()=>encodeRoute(TOKEN,100,100,{...base,inputs:{...base.inputs,throttle:.2,reverse:.5}})).toThrow();
 });
+
+
+it('SYS-R01 rejects reverse during setup and accepts it only after setup retirement without weakening conflicts',()=>{
+ const command={start:{lat:0,lon:0,course:90,name:'test',elevation:0,length:3000,width:45},initialize:true,
+  inputs:{roll:0,pitch:0,yaw:0,throttle:0,brakes:0,gear:1,flap:.875,spoiler:1,lights:15,reverse:.3}};
+ expect(()=>encodeRoute(TOKEN,1,2,command)).toThrow('Invalid simulator reverse request');
+ command.initialize=false;
+ expect(encodeRoute(TOKEN,1,3,command).toString()).toContain('|REV|0.300000');
+ for(const invalid of [{throttle:.01},{gear:0},{reverse:NaN},{reverse:1.1}]){
+  expect(()=>encodeRoute(TOKEN,1,4,{...command,inputs:{...command.inputs,...invalid}})).toThrow('Invalid simulator reverse request');
+ }
+});

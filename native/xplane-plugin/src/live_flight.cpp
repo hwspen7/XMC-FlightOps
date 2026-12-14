@@ -162,7 +162,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     }
     if (active()) {
         if (f.session != frame_.session || f.issued <= frame_.issued) return;
-        if (armed || f.slots!=frame_.slots || f.incident_allowed!=frame_.incident_allowed || (frame_.incident_mask & ~f.incident_mask) || f.physics!=frame_.physics || (f.physics && (f.initialize!=frame_.initialize ||
+        if (armed || f.slots!=frame_.slots || f.incident_allowed!=frame_.incident_allowed || (frame_.incident_mask & ~f.incident_mask) || f.physics!=frame_.physics || (f.physics && ((f.initialize!=frame_.initialize && !(frame_.initialize&&!f.initialize&&owned_&&!placing_&&applied_!=0)) ||
             f.ops.enabled!=frame_.ops.enabled || f.ops.mcp!=frame_.ops.mcp || f.historical_clock!=frame_.historical_clock || f.utc_day!=frame_.utc_day || f.utc_seconds!=frame_.utc_seconds || f.ops.count!=frame_.ops.count || f.ops.ground!=frame_.ops.ground ||
             f.lat!=frame_.lat || f.lon!=frame_.lon || f.track!=frame_.track)) || f.cockpit!=frame_.cockpit || f.weather!=frame_.weather || f.pose!=frame_.pose) return fail(12);
         if (frame_.physics) {

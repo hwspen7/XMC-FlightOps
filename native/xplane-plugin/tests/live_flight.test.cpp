@@ -364,6 +364,9 @@ int main(int argc,char** argv){
     assert(!block_flight_command("sim/engines/throttle_up",false,false));
     assert(!block_flight_command("sim/engines/throttle_up",true,true));
     assert(values["sim/operation/override/override_joystick_pitch"]==1 && !path);
+    // Setup is retired only after an applied/acquired initial frame.
+    // A session may never re-enter setup or change runway identity.
+    launch.live.initialize=false;
     launch.live.incident_mask=1;
     launch.live.issued+=50; launch.live.pilot.throttle=.9;launch.live.pilot.pitch=.25;
     f.accept(launch,false,100050,now+50ms);
@@ -392,6 +395,7 @@ int main(int argc,char** argv){
     assert(f.operations().find("|routeFault=7")!=std::string::npos && f.applied_at()==0);
     assert(path_sets==prior && writes==prior_writes && prior_loads==loads && !path);
     assert(left==0);launch.live.incident_mask=launch.live.incident_allowed=0;
+    launch.live.initialize=true;
     paused=0;launch.live.session=launch.live.issued=101000;launch.live.pilot.throttle=0;launch.live.pilot.pitch=0;
     values["sim/operation/override/override_toe_brakes"]=1;
     f.accept(launch,false,101000,now+1s);f.tick(now+1s);

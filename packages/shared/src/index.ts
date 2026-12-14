@@ -313,6 +313,7 @@ export interface NativeLinkDiagnostics {
   lastRejectAt: number | null;
 }
 export interface PhysicsFeedbackDiagnostics {
+  dispatchFailure?:{message:string;stage:string|null;initialize:boolean;inputs:PilotInputs;ops:{engage:boolean;park:boolean;tow:number;moment:number}|null};
   peakHeartbeatAgeMs: number;
   peakAckAgeMs: number;
   maxFeedbackGapMs: number;
