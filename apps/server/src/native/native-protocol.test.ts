@@ -108,3 +108,9 @@ it('decodes retained FMS and ownership subcauses and rejects out-of-range fields
  expect(packet('routeFault=9|routeControlFault=2|routeFmsFaultDetail=2|routeFmsFaultIndex=4|routeFmsFaultCount=10|routeFmsFaultDestination=4|routeFmsFaultFields=1|routeOwnershipFault=0')?.values).toMatchObject({routeFmsFaultDetail:2,routeFmsFaultIndex:4,routeFmsFaultFields:1,routeOwnershipFault:0});
  for(const s of ['routeFmsRequestedLeg=97','routeFmsFaultDetail=10','routeFmsFaultIndex=-2','routeFmsFaultFields=8','routeOwnershipFault=512'])expect(packet(s)).toBeNull();
 });
+
+it('parses observed FMS altitude divergence separately from a terminal control fault',()=>{
+ const p=(s:string)=>parseNativeTelemetry(Buffer.from('XMT1|'+TOKEN+'|armed=0|'+s),TOKEN);
+ expect(p('routeFault=0|routeFmsAltitudeEvents=1|routeFmsAltitudeMismatchCount=1|routeFmsVerticalBlocked=1|routeFmsAltitudeIndex=4|routeFmsAltitudeExpected=10500|routeFmsAltitudeActual=0|routeFmsAltitudeDelta=-10500')?.values).toMatchObject({routeFault:0,routeFmsAltitudeIndex:4,routeFmsAltitudeActual:0,routeFmsAltitudeDelta:-10500,routeFmsVerticalBlocked:1});
+ for(const s of ['routeFmsVerticalBlocked=2','routeFmsAltitudeIndex=96','routeFmsAltitudeEvents=-1','routeFmsAltitudeExpected=52000','routeFmsAltitudeDelta=1.5'])expect(p(s)).toBeNull();
+});

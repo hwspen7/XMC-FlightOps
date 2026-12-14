@@ -512,13 +512,26 @@ int main(int argc,char** argv){
         values["sim/time/total_flight_time_sec"]+=.05;
         m.accept(c,false,c.live.issued,now+16500ms);m.tick(now+16500ms);
         assert(values["sim/cockpit2/controls/elevator_trim"]==trimmed);
-        // An actual FMS entry change is still a hard failure and the
-        // terminal diagnostic must survive input release.
+        // Field regression: an FMC-only altitude update must not interrupt
+        // direct feedback or change the immutable uploaded altitude.
         fixes[1][2]+=1000;c.live.issued+=50;
         m.accept(c,false,c.live.issued,now+16550ms);m.tick(now+16550ms);
+        assert(m.active() && !paused && fixes[1][2]==11000);
+        assert(m.operations().find("|routeFmsAltitudeExpected=10000|")!=std::string::npos);
+        assert(m.operations().find("|routeFmsAltitudeActual=11000|")!=std::string::npos);
+        assert(m.operations().find("|routeFmsAltitudeDelta=1000|")!=std::string::npos);
+        assert(m.operations().find("|routeFmsVerticalBlocked=1|")!=std::string::npos);
+        assert(m.operations().find("|routeFmsAltitudeEvents=1|")!=std::string::npos);
+        c.live.issued+=50;m.accept(c,false,c.live.issued,now+16600ms);m.tick(now+16600ms);
+        assert(m.active() && m.operations().find("|routeFmsAltitudeEvents=1|")!=std::string::npos);
+        c.live.ops.engage=true;c.live.issued+=50;m.accept(c,false,c.live.issued,now+16650ms);m.tick(now+16650ms);
+        assert(m.active() && !values["sim/cockpit2/autopilot/servos_on"] && values["sim/operation/override/override_joystick_pitch"]==1);
+        assert(m.operations().find("|routeDirector=3|")!=std::string::npos);
+        c.live.ops.engage=false;fixes[1][1]+=.01f;c.live.issued+=50;
+        m.accept(c,false,c.live.issued,now+16700ms);m.tick(now+16700ms);
         assert(!m.active() && paused && (m.operations().find("|routeControlFault=3|")!=std::string::npos || m.operations().find("|routeControlFault=2|")!=std::string::npos));
         assert(m.operations().find("|routeFmsFaultIndex=1|")!=std::string::npos);
-        assert(m.operations().find("|routeFmsFaultFields=1|")!=std::string::npos);
+        assert(m.operations().find("|routeFmsFaultFields=4|")!=std::string::npos);
         assert(m.operations().find("|routeFmsFaultCount=3|")!=std::string::npos);
         assert(m.operations().find("|routeOwnershipFault=0|")!=std::string::npos);
         assert(values["sim/time/use_system_time"]==1);paused=0;

@@ -64,7 +64,7 @@ export class LiveSession {
         r.feedbackDiagnostics.nativeLinkEnd = sim.nativeLinkDiagnostics;
         r.feedbackDiagnostics.finalNativeFault = nativeFaultName(sim.telemetry.routeFault);
         r.feedbackDiagnostics.finalNativeControlFault=nativeControlFaultName(sim.telemetry.routeControlFault);
-        r.feedbackDiagnostics.terminalNativeDetail={routeFault:sim.telemetry.routeFault,routeControlFault:sim.telemetry.routeControlFault,routeFmsRequestedLeg:sim.telemetry.routeFmsRequestedLeg,routeFmsFaultDetail:sim.telemetry.routeFmsFaultDetail,routeFmsFaultIndex:sim.telemetry.routeFmsFaultIndex,routeFmsFaultCount:sim.telemetry.routeFmsFaultCount,routeFmsFaultDestination:sim.telemetry.routeFmsFaultDestination,routeFmsFaultFields:sim.telemetry.routeFmsFaultFields,routeOwnershipFault:sim.telemetry.routeOwnershipFault};
+        r.feedbackDiagnostics.terminalNativeDetail={routeFault:sim.telemetry.routeFault,routeControlFault:sim.telemetry.routeControlFault,routeFmsRequestedLeg:sim.telemetry.routeFmsRequestedLeg,routeFmsFaultDetail:sim.telemetry.routeFmsFaultDetail,routeFmsFaultIndex:sim.telemetry.routeFmsFaultIndex,routeFmsFaultCount:sim.telemetry.routeFmsFaultCount,routeFmsFaultDestination:sim.telemetry.routeFmsFaultDestination,routeFmsFaultFields:sim.telemetry.routeFmsFaultFields,routeOwnershipFault:sim.telemetry.routeOwnershipFault,routeFmsAltitudeEvents:sim.telemetry.routeFmsAltitudeEvents,routeFmsAltitudeMismatchCount:sim.telemetry.routeFmsAltitudeMismatchCount,routeFmsVerticalBlocked:sim.telemetry.routeFmsVerticalBlocked,routeFmsAltitudeIndex:sim.telemetry.routeFmsAltitudeIndex,routeFmsAltitudeExpected:sim.telemetry.routeFmsAltitudeExpected,routeFmsAltitudeActual:sim.telemetry.routeFmsAltitudeActual,routeFmsAltitudeDelta:sim.telemetry.routeFmsAltitudeDelta};
         r.feedbackDiagnostics.nativeHoldCount = Math.max(r.feedbackDiagnostics.nativeHoldCount ?? 0, sim.telemetry.routeHoldCount ?? 0);
         r.feedbackDiagnostics.nativeStaleCommands = Math.max(r.feedbackDiagnostics.nativeStaleCommands ?? 0, sim.telemetry.routeStaleCommands ?? 0);
         r.feedbackDiagnostics.clockCorrections = Math.max(r.feedbackDiagnostics.clockCorrections ?? 0, sim.telemetry.routeClockCorrections ?? 0);
@@ -522,6 +522,7 @@ export class LiveSession {
       if (plugin?.session === run.session && plugin.state === 'tracking') {
         const issued = sim.telemetry.nativePathIssuedMs;
         const diag = run.feedbackDiagnostics;
+        if(sim.telemetry.routeFmsAltitudeEvents!=null)diag.fmsAltitudeAudit={routeFmsAltitudeEvents:sim.telemetry.routeFmsAltitudeEvents,routeFmsAltitudeMismatchCount:sim.telemetry.routeFmsAltitudeMismatchCount,routeFmsVerticalBlocked:sim.telemetry.routeFmsVerticalBlocked,routeFmsAltitudeIndex:sim.telemetry.routeFmsAltitudeIndex,routeFmsAltitudeExpected:sim.telemetry.routeFmsAltitudeExpected,routeFmsAltitudeActual:sim.telemetry.routeFmsAltitudeActual,routeFmsAltitudeDelta:sim.telemetry.routeFmsAltitudeDelta};
         const age = sim.lastHeartbeatAgeMs;
         const clock = sim.telemetry.routeSimTimeSec;
         if (sim.telemetry.routeClockReady !== 1 || sim.telemetry.routeSimRateSet !== 1 || sim.telemetry.routeGroundRateSet !== 1)

@@ -23,6 +23,14 @@ class FlightManagement {
     int leg_request_=-1,commanded_leg_=-1;
     int detail_=0,detail_index_=-1,detail_count_=-1,detail_destination_=-1;
     int detail_fields_=0;
+    // The immutable uploaded profile is distinct from the simulator's mutable display.
+    // Native vertical navigation is never authorized on a diverged profile.
+    std::array<bool,96> altitude_diff_{};
+    std::array<int,96> observed_altitude_{};
+    unsigned altitude_events_=0;
+    int altitude_index_=-1,altitude_expected_=0,altitude_actual_=0;
+    bool altitude_block_=false;
+    void reset_altitudes(){altitude_diff_.fill(false);observed_altitude_.fill(0);altitude_events_=0;altitude_index_=-1;altitude_expected_=altitude_actual_=0;altitude_block_=false;}
     void reset_detail(){detail_=detail_fields_=0;detail_index_=detail_count_=detail_destination_=-1;}
     bool fault(int code,int index=-1,int fields=0){
         detail_=code;detail_index_=index;detail_fields_=fields;
@@ -37,14 +45,33 @@ class FlightManagement {
         auto ref=XPLMFindDataRef(name);
         return ref && (XPLMGetDataRefTypes(ref)&type) && XPLMCanWriteDataRef(ref)?ref:nullptr;
     }
-    int differences(int i) const {
+    int differences(int i,int* actual=nullptr) const {
         const auto& f=fixes_[i];
         int alt=-100000;
         float lat=1000,lon=1000;
         XPLMGetFMSEntryInfo(i,nullptr,nullptr,nullptr,&alt,&lat,&lon);
+        if(actual)*actual=alt;
         return (std::abs(double(alt)-f.feet)>1?1:0) | (!std::isfinite(lat)||std::abs(lat-f.lat)>=.0001f?2:0) | (!std::isfinite(lon)||std::abs(lon-f.lon)>=.0001f?4:0);
     }
     bool matches(int i) const {return differences(i)==0;}
+    int inspect(int i,bool strict){
+        int actual=0;const int diff=differences(i,&actual);
+        // Unknown/invalid SDK altitude is not an ordinary FMC recomputation.
+        if(actual< -2000 || actual>51000){if(diff&1){altitude_index_=i;altitude_expected_=fixes_[i].feet;altitude_actual_=actual;}return diff|1;}
+        const bool changed=(diff&1)!=0;
+        if(changed && (!altitude_diff_[i] || observed_altitude_[i]!=actual)){
+            if(altitude_events_<1000000000u)++altitude_events_;
+            altitude_index_=i;altitude_expected_=fixes_[i].feet;altitude_actual_=actual;
+        }
+        altitude_diff_[i]=changed;observed_altitude_[i]=actual;
+        if(changed)altitude_block_=true;
+        return strict?diff:(diff&6);
+    }
+    bool vertical_eligible(){
+        if(altitude_block_ || XPLMCountFMSEntries()!=loaded_)return false;
+        for(int i=0;i<loaded_;++i)if(inspect(i,true))return false;
+        return !altitude_block_;
+    }
 public:
     void resolve() {
         fd_=writable("sim/cockpit2/autopilot/flight_director_mode",xplmType_Int);
@@ -71,7 +98,7 @@ public:
         tug_=force_ && moment_ && attached_;
     }
     bool begin(const LiveFrame::Operations& o) {
-        reset_detail();loaded_=director_=reason_=audit_=0;
+        reset_detail();reset_altitudes();loaded_=director_=reason_=audit_=0;
         programmed_=false; mcp_status_=leg_sync_=0;leg_request_=commanded_leg_=-1;leg_write_={};
         return (!o.mcp || mcp_ready_) && !o.engage && !o.index && !o.tow && !o.moment && !o.park;
     }
@@ -82,7 +109,7 @@ public:
             if(XPLMCountFMSEntries()!=loaded_){
                 fault(1,audit_);disconnect(true);programmed_=false;director_=4;return false;
             }
-            if(const int mismatch=differences(audit_);mismatch){
+            if(const int mismatch=inspect(audit_,coupled());mismatch){
                 fault(2,audit_,mismatch);disconnect(true);programmed_=false;director_=4;return false;
             }
             audit_=(audit_+1)%loaded_;
@@ -106,7 +133,7 @@ public:
         }
         programmed_=XPLMCountFMSEntries()==loaded_;
         if(!programmed_){director_=4;return fault(1);}
-        for(int i=0;i<loaded_;++i)if(const int mismatch=differences(i);mismatch){programmed_=false;director_=4;return fault(2,i,mismatch);}
+        for(int i=0;i<loaded_;++i)if(const int mismatch=inspect(i,true);mismatch){programmed_=false;director_=4;return fault(2,i,mismatch);}
         XPLMSetDisplayedFMSEntry(1);
         XPLMSetDestinationFMSEntry(1);
         if(XPLMGetDestinationFMSEntry()!=1){programmed_=false;director_=4;return fault(6,1);}
@@ -133,7 +160,7 @@ public:
             (write(vsi_,float(o.vertical_fpm),50.f)?8:0);
         // Do not steal active-leg authority from the native autopilot.
         if(programmed_ && !coupled() && !o.engage && o.index>0 && o.index<loaded_) {
-            if(const int mismatch=differences(o.index);mismatch)return fault(9,o.index,mismatch);
+            if(const int mismatch=inspect(o.index,false);mismatch)return fault(9,o.index,mismatch);
             if(XPLMGetDestinationFMSEntry()!=o.index && (leg_request_!=o.index || now-leg_write_>=std::chrono::milliseconds(250))) {
                 leg_request_=o.index;leg_write_=now;
                 XPLMSetDestinationFMSEntry(o.index);
@@ -172,8 +199,12 @@ public:
         if(failed && !reason_)reason_=4;
         director_=failed?3:0;
     }
-    bool requestable(const LiveFrame::Operations& o,bool ground) const {
-        return ready_ && programmed_ && director_!=3 && o.engage && !ground && XPLMGetDataf(agl_)>350;
+    bool requestable(const LiveFrame::Operations& o,bool ground) {
+        if(!(ready_ && programmed_ && director_!=3 && o.engage && !ground && XPLMGetDataf(agl_)>350))return false;
+        // Check every entry before releasing the directly owned controls.
+        // Once vertical divergence has been observed, refuse AP for this session.
+        if(!coupled()&&!vertical_eligible()){reason_=3;director_=3;return false;}
+        return true;
     }
     // Roll, pitch and throttle are released before engaging the native modes.
     void guide(const LiveFrame::Operations& o,Clock::time_point now,bool servos,bool throttle) {
@@ -184,7 +215,7 @@ public:
             XPLMSetDisplayedFMSEntry(o.index);
         }
         const auto leg=XPLMGetDestinationFMSEntry();
-        if(leg<0 || leg>=loaded_ || (!coupled() && leg!=o.index) || XPLMCountFMSEntries()!=loaded_ || !matches(leg)){
+        if(leg<0 || leg>=loaded_ || (!coupled() && leg!=o.index) || XPLMCountFMSEntries()!=loaded_ || inspect(leg,true)){
             reason_=3;
             if(coupled())disconnect(true);
             director_=3;return;
@@ -233,6 +264,11 @@ public:
             "|routeFmsFaultCount="+std::to_string(detail_count_)+
             "|routeFmsFaultDestination="+std::to_string(detail_destination_)+
             "|routeFmsFaultFields="+std::to_string(detail_fields_)+
+            "|routeFmsAltitudeEvents="+std::to_string(altitude_events_)+
+            "|routeFmsAltitudeMismatchCount="+std::to_string(std::count(altitude_diff_.begin(),altitude_diff_.end(),true))+
+            "|routeFmsVerticalBlocked="+std::to_string(altitude_block_?1:0)+
+            "|routeFmsAltitudeIndex="+std::to_string(altitude_index_)+
+            (altitude_index_>=0?"|routeFmsAltitudeExpected="+std::to_string(altitude_expected_)+"|routeFmsAltitudeActual="+std::to_string(altitude_actual_)+"|routeFmsAltitudeDelta="+std::to_string(static_cast<long long>(altitude_actual_)-altitude_expected_):"")+
             (mcp_ready_ ? field("routeMcpSpeed",speed_)+field("routeMcpAltitude",dial_)+
               field("routeMcpHeading",hdg_)+field("routeMcpVertical",vsi_) : "");
     }

@@ -72,6 +72,13 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   routeFmsFaultCount?:number|null;
   routeFmsFaultDestination?:number|null;
   routeFmsFaultFields?:number|null;
+  routeFmsAltitudeEvents?:number|null;
+  routeFmsAltitudeMismatchCount?:number|null;
+  routeFmsVerticalBlocked?:number|null;
+  routeFmsAltitudeIndex?:number|null;
+  routeFmsAltitudeExpected?:number|null;
+  routeFmsAltitudeActual?:number|null;
+  routeFmsAltitudeDelta?:number|null;
   routeOwnershipFault?:number|null;
   routeTerrainAttempts?:number|null;
   routeTerrainMisses?:number|null;
@@ -310,7 +317,8 @@ export interface PhysicsFeedbackDiagnostics {
   nativeLinkEnd?: NativeLinkDiagnostics;
   finalNativeFault?: string;
   finalNativeControlFault?: string;
-  terminalNativeDetail?:Partial<Pick<FlightTelemetry,'routeFault'|'routeControlFault'|'routeFmsRequestedLeg'|'routeFmsFaultDetail'|'routeFmsFaultIndex'|'routeFmsFaultCount'|'routeFmsFaultDestination'|'routeFmsFaultFields'|'routeOwnershipFault'>>;
+  terminalNativeDetail?:Partial<Pick<FlightTelemetry,'routeFault'|'routeControlFault'|'routeFmsRequestedLeg'|'routeFmsFaultDetail'|'routeFmsFaultIndex'|'routeFmsFaultCount'|'routeFmsFaultDestination'|'routeFmsFaultFields'|'routeOwnershipFault'|'routeFmsAltitudeEvents'|'routeFmsAltitudeMismatchCount'|'routeFmsVerticalBlocked'|'routeFmsAltitudeIndex'|'routeFmsAltitudeExpected'|'routeFmsAltitudeActual'|'routeFmsAltitudeDelta'>>;
+  fmsAltitudeAudit?:Partial<Pick<FlightTelemetry,'routeFmsAltitudeEvents'|'routeFmsAltitudeMismatchCount'|'routeFmsVerticalBlocked'|'routeFmsAltitudeIndex'|'routeFmsAltitudeExpected'|'routeFmsAltitudeActual'|'routeFmsAltitudeDelta'>>;
   fmsLegPendingSamples?: number;
   fmsLegPendingSeconds?: number;
   maxFmsLegPendingSeconds?: number;
