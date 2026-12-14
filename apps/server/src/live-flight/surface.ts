@@ -516,3 +516,79 @@ export function routeSceneryTiles(points:readonly {lat:number;lon:number}[]){
  }
  return {tiles:[...tiles.values()],invalidPoints};
 }
+
+// Simulator-only conservative geometric buffer; not an ATC clearance or
+// surveyed runway holding-position boundary.
+export function runwayExitClearance(runways:readonly RouteRunway[],p:SurfacePoint){
+ if(!runways.length||!valid(p))return -Infinity;
+ return Math.min(...runways.map(r=>{
+  if(!valid(r)||![r.course,r.length,r.width].every(Number.isFinite)||r.length<=0||r.width<=0)return -Infinity;
+  const q=offset(r,p,r.course);
+  return Math.hypot(Math.max(0,-q.along,q.along-r.length),Math.max(0,Math.abs(q.lateral)-r.width/2))-100;
+ }));
+}
+export function planRunwayExits(text:string,r:RouteRunway):import('@xplane/shared').RunwayExitPlan{
+ const rows=text.split(/\r?\n/).map(x=>x.trim().split(/\s+/)),nodes=new Map<string,SurfacePoint>(),graph=new Map<string,Edge[]>(),runwayNodes=new Set<string>();
+ const runways:RouteRunway[]=[];
+ for(const a of rows){
+  if(a[0]==='100'){
+   const from={lat:+a[9],lon:+a[10]},to={lat:+a[18],lon:+a[19]},w=+a[1],d=delta(from,to);
+   if(!valid(from)||!valid(to)||!Number.isFinite(w)||w<=0||d.distance<100)throw Error('Invalid airport runway footprint');
+   runways.push({...from,name:a[8]+' / '+a[17],course:d.course,length:d.distance,width:w,elevation:r.elevation});
+  }
+  if(a[0]==='1201'){const q={lat:+a[1],lon:+a[2]};if(valid(q)&&a[4])nodes.set(a[4],q);}
+  if(a[0]!=='1202')continue;
+  if(a[4]==='runway'){runwayNodes.add(a[1]);runwayNodes.add(a[2]);continue;}
+  if(!/^taxiway(?:_[d-f])?$/i.test(a[4])||!['oneway','twoway'].includes(a[3]))continue;
+  const edge=(x:string,y:string)=>{const e=graph.get(x)??[];e.push({to:y,via:a.slice(5).join(' ')});graph.set(x,e);};
+  edge(a[1],a[2]);if(a[3]==='twoway')edge(a[2],a[1]);
+ }
+ if(!runways.length||!nodes.size||nodes.size>30000)throw Error('Local runway/taxi graph unavailable');
+ const exits:SurfaceLeg[]=[];
+ for(const id of runwayNodes){
+  const start=nodes.get(id);if(!start)continue;
+  const d=offset(r,start,r.course);
+  if(Math.abs(d.lateral)>Math.min(13,r.width*.3)||d.along<600||d.along>r.length-40)continue;
+  const pending=[{id,path:[id],via:[] as string[],cost:0}],seen=new Set<string>();
+  while(pending.length&&seen.size<400){
+   pending.sort((a,b)=>a.cost-b.cost);const q=pending.shift()!;
+   if(seen.has(q.id))continue;seen.add(q.id);
+   const point=nodes.get(q.id)!;
+   if(q.path.length>=2&&runwayExitClearance(runways,point)>=12){
+    const points=q.path.map(x=>nodes.get(x)!);
+    exits.push({gate:q.via[0]||'Runway exit',via:q.via,heading:delta(points.at(-2)!,point).course,nodes:points});break;
+   }
+   for(const e of graph.get(q.id)??[]){
+    const next=nodes.get(e.to);if(!next||runwayNodes.has(e.to)||seen.has(e.to))continue;
+    const leg=delta(point,next),cost=q.cost+leg.distance;
+    if(leg.distance<2||leg.distance>350||cost>650)continue;
+    const before=q.path.length===1?r.course:delta(nodes.get(q.path.at(-2)!)!,point).course;
+    if(Math.abs(shortest(leg.course-before))>110)continue;
+    let crosses=false;
+    for(const other of runways){
+     const same=Math.abs(shortest(other.course-r.course))<3||Math.abs(shortest(other.course-r.course))>177;
+     const on=offset(other,start,other.course);
+     if(same&&Math.abs(on.lateral)<other.width/2&&on.along>=-5&&on.along<=other.length+5)continue;
+     for(let k=0;k<=Math.ceil(leg.distance/5);k++){
+      const z=station({...r,...point,course:leg.course},Math.min(leg.distance,k*5)),o=offset(other,z,other.course);
+      if(o.along>=-30&&o.along<=other.length+30&&Math.abs(o.lateral)<=other.width/2+30)crosses=true;
+     }
+    }
+    if(!crosses)pending.push({id:e.to,path:[...q.path,e.to],via:[...q.via,e.via],cost});
+   }
+  }
+ }
+ exits.sort((a,b)=>offset(r,a.nodes[0],r.course).along-offset(r,b.nodes[0],r.course).along);
+ if(!exits.length)throw Error('No locally verified directed runway exit to a clear taxiway point');
+ return {runways,exits:exits.slice(0,32)};
+}
+export async function addRunwayExit(info:FlightLeg){
+ if(!info.plan)return;
+ const root=process.env.XMC_SIM_ROOT;
+ if(!root){info.runwayExitError='Local airport scenery unavailable';return;}
+ try{
+  if(!roots.has(root))roots.set(root,scenery(root));
+  const r=info.plan.arrival;
+  info.runwayExit=planRunwayExits(await airport(r.name.split(' ')[0],await roots.get(root)!),r);
+ }catch(e){info.runwayExitError=e instanceof Error?e.message:'Runway exit data unavailable';}
+}

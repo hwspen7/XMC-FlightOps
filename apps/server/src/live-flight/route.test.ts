@@ -1332,3 +1332,16 @@ it('separates high-speed pause/release from a verified completed runway stop',()
  t.groundSpeedKnots=0;expect(terminalStopped(r,sim)).toBe(true);
  Object.assign(t,{wheelGround0:0});expect(terminalStopped(r,sim)).toBe(false);
 });
+
+import {planRunwayExits,runwayExitClearance} from './surface';
+it('plans a directed runway exit without any gate and requires whole-aircraft buffer',()=>{
+ const r={name:'TEST 09',lat:0,lon:0,course:90,width:45,length:3335,elevation:0};
+ const apt=['100 45 1 0 0 0 0 0 09 0 0 0 0 0 0 0 0 27 0 .03 0 0 0 0 0 0',
+ '1201 0 .01 both A','1201 0 .02 both B','1201 .0005 .0102 both C','1201 .0015 .0104 both D',
+ '1202 A B twoway runway 09','1202 A C oneway taxiway_d E1','1202 C D oneway taxiway_d E1'].join('\n');
+ const p=planRunwayExits(apt,r);
+ expect(p.exits).toHaveLength(1);expect(p.exits[0].nodes).toHaveLength(3);
+ expect(runwayExitClearance(p.runways,p.exits[0].nodes[0])).toBeLessThan(0);
+ expect(runwayExitClearance(p.runways,p.exits[0].nodes.at(-1)!)).toBeGreaterThan(0);
+ expect(()=>planRunwayExits(apt.replace('A C oneway','C A oneway'),r)).toThrow(/No locally/);
+});

@@ -449,6 +449,8 @@ export interface FlightLeg {
   recorder?:{samples:number;maxGapSec:number;columns:string[]};
   scenarioId?:string;
   surface?:SurfacePlan;
+  runwayExit?:RunwayExitPlan;
+  runwayExitError?:string;
   surfaceOptions?: { outbound?: SurfaceLeg; inbound?: SurfaceLeg; alternatives?: SurfaceLeg[]; departureError?: string; arrivalError?: string };
   sceneryCoverage?: { checked: number; missing: string[]; scope: string };
   surfaceError?:string;
@@ -769,7 +771,9 @@ export interface FlightEvidence {
   maxAckMs:number;
   ground:boolean;
   parking:boolean;
-  surfaceMode?: 'runway-to-runway' | 'runway-to-gate' | 'gate-to-runway' | 'gate-to-gate';
+  surfaceMode?: 'runway-to-runway' | 'runway-to-gate' | 'gate-to-runway' | 'gate-to-gate' | 'runway-to-exit';
+  runwayExit?:{runways:RouteRunway[];position?:SurfacePoint;exit?:string;handoverRequested?:boolean;terminalPosition?:SurfacePoint};
+  pilotHandoverConfirmed?:boolean;
   arrivalGate?: string;
   taxiSamples?: number;
   maxTaxiSpeedKt?: number;
@@ -894,6 +898,7 @@ export interface PilotInputs {
 }
 export interface SurfacePoint { lat:number; lon:number }
 export interface SurfaceLeg { gate:string; heading:number; nodes:SurfacePoint[]; via:string[] }
+export interface RunwayExitPlan { runways:RouteRunway[]; exits:SurfaceLeg[] }
 export interface SurfacePlan { outbound:SurfaceLeg; inbound:SurfaceLeg; alternatives?:SurfaceLeg[] }
 export interface RouteFix extends SurfacePoint { altitude:number; distance:number }
 export interface RouteOperations {
