@@ -79,5 +79,7 @@ test('current flight reviewer requires the new landing controller revision, not 
  r.flightQuality.landingControlRevision='flare-response-3';
  assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
  r.flightQuality.landingControlRevision='flare-response-4';
+ assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
+ r.flightQuality.landingControlRevision='flare-response-5';
  assert.ok(!review(r,ok).missing.includes('Current landing-control revision unavailable'));
 });
