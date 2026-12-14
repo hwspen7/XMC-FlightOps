@@ -8,6 +8,7 @@ exports.planRoute = planRoute;
 exports.onRunway = onRunway;
 exports.measured = measured;
 const feedback_1 = require("./feedback");
+const approach_guard_1 = require("./approach-guard");
 const guidance_shaping_1 = require("./guidance-shaping");
 const aircraft_health_1 = require("./aircraft-health");
 const air_data_1 = require("./air-data");
@@ -276,6 +277,7 @@ class RoutePilot {
     availableThrust = 0;
     response = 1;
     bleedSeconds = 0;
+    approachGuard = (0, approach_guard_1.newApproachGuard)();
     side = 1;
     missedFrom;
     terrainTime = 0;
@@ -361,6 +363,7 @@ class RoutePilot {
         this.flareReference = undefined;
         this.bleedSeconds = 0;
         this.flareElapsed = 0;
+        this.approachGuard = (0, approach_guard_1.newApproachGuard)();
         this.noseContactLatched = false;
         this.noseStableSeconds = this.noseRecoverySeconds = 0;
         this.noseRecovery = false;
@@ -512,8 +515,8 @@ class RoutePilot {
         if (!this.airborne && !p.ground && this.rolling && agl > 1)
             this.airborne = true;
         const window = (0, guidance_shaping_2.flareContactWindow)({ height: agl, sink: p.climbMps, speed: gs, along: arr.along, length: arrival.length });
-        const observeLandingDecision = (outcome, reasons) => {
-            this.latestLandingDecision = { clock: this.latestFaultClock ?? null, alongM: arr.along, lateralM: arr.lateral, runwayLengthM: arrival.length, aglM: agl, sinkMps: p.climbMps, speedMps: gs, flareSeconds: this.flareElapsed, projectedContactM: window.stationM, projectedReserveM: window.reserveM, contactSeconds: window.seconds, window: window.status, outcome, reasons: [...reasons] };
+        const observeLandingDecision = (outcome, reasons, approachGuard) => {
+            this.latestLandingDecision = { clock: this.latestFaultClock ?? null, alongM: arr.along, lateralM: arr.lateral, runwayLengthM: arrival.length, aglM: agl, sinkMps: p.climbMps, speedMps: gs, flareSeconds: this.flareElapsed, projectedContactM: window.stationM, projectedReserveM: window.reserveM, contactSeconds: window.seconds, window: window.status, outcome, reasons: [...reasons], approachGuard };
         };
         // Native measured landing: never promote an absent or contradictory wheel
         // observation into ground authority. Legacy SDK-free plants retain their
@@ -753,26 +756,46 @@ class RoutePilot {
             if (this.flare && (ias < reference - 24 || ias > reference + 40 || p.climbMps < -10))
                 checks.push('Flare energy / sink margin');
             const unsafe = !!checks.length;
+            const hard = [...checks], moderate = [];
             if (dist > 350 && dist < 1800) {
-                if (ias < reference - 16 || ias > reference + 30)
+                const verticalError = Math.abs(p.mslM - arrival.elevation - 15 - dist * .0524);
+                if (ias < reference - 16 || ias > reference + 30) {
                     checks.push('Speed');
-                if (p.climbMps < -9)
+                    (ias < reference - 24 || ias > reference + 40 ? hard : moderate).push('Speed');
+                }
+                if (p.climbMps < -9) {
                     checks.push('Sink rate');
-                if (Math.abs(p.mslM - arrival.elevation - 15 - dist * 0.0524) > 80)
+                    (p.climbMps < -10 ? hard : moderate).push('Sink rate');
+                }
+                if (verticalError > 80) {
                     checks.push('Vertical path');
+                    (verticalError > 100 ? hard : moderate).push('Vertical path');
+                }
             }
-            if (this.flare)
-                observeLandingDecision('continue', checks);
-            const unstable = checks.length > 0;
-            this.bleedSeconds = unstable ? this.bleedSeconds + dt : 0;
-            if (this.requested ||
-                Math.abs(arr.lateral) > corridor ||
-                arr.along > arrival.length * 0.45 ||
-                unsafe ||
-                this.bleedSeconds > 2) {
-                const reason = this.requested ? 'Console request' : checks.length ? checks.join(', ') : 'Final approach corridor';
-                observeLandingDecision('go-around', [reason]);
-                this.retry(reason, p);
+            if (this.manualHandover) {
+                if (Math.abs(arr.lateral) > corridor || arr.along > arrival.length * .45)
+                    hard.push('Final approach corridor');
+                if (this.requested)
+                    hard.push('Console request');
+                // Treat severe configuration, terrain, wind-loss and flare checks
+                // as hard guards. Moderate tracking deviations can correct themselves
+                // only in the explicitly bounded, higher approach region.
+                const guard = (0, approach_guard_1.assessApproach)(this.approachGuard, { hard, moderate, height: agl, distance: dist, flaring: this.flare, dt });
+                if (this.flare || guard.mode !== 'stable') {
+                    observeLandingDecision(guard.mode === 'go-around' ? 'go-around' : 'continue', guard.reasons, guard);
+                }
+                if (guard.mode === 'go-around')
+                    this.retry(this.requested ? 'Console request' : guard.reasons.join(', '), p);
+            }
+            else {
+                if (this.flare)
+                    observeLandingDecision('continue', checks);
+                this.bleedSeconds = checks.length ? this.bleedSeconds + dt : 0;
+                if (this.requested || Math.abs(arr.lateral) > corridor || arr.along > arrival.length * .45 || unsafe || this.bleedSeconds > 2) {
+                    const reason = this.requested ? 'Console request' : checks.length ? checks.join(', ') : 'Final approach corridor';
+                    observeLandingDecision('go-around', [reason]);
+                    this.retry(reason, p);
+                }
             }
         }
         // A single simulated circuit uses runway-relative geometry. No position
