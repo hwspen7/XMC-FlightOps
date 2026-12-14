@@ -9,7 +9,7 @@ import { FuelMissionAudit } from './fuel-mission';
 import { MissionExecutionAudit } from './mission-execution';
 import { RunwayAudit } from './runway-audit';
 import { CoupledIdentifier } from './coupled-identification';
-import { qualifyLanding } from './landing-qualification';
+import { recordLandingRollout, qualifyLandingReport } from './landing-rollout-evidence';
 import { ResponseIdentifier } from './response-identification';
 import { gearContact } from './gear-evidence';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -111,6 +111,8 @@ export class FlightAudit {
       a.stationaryVerified ||= q.stopped;a.lastReverseState=t.routeReverseState??null;a.lastReverseStowed=t.routeReverseStowed??null;
     }
     const clock=t.routeSimTimeSec, air=!p.actual.ground;
+    const arrival=this.pilot.flight.plan.arrival;
+    recordLandingRollout(quality,t,p,p.stage.startsWith('Rollout')?arrival.length-offset(arrival,p.actual,arrival.course).along:null);
     if(clock!=null&&Number.isFinite(clock)&&(['Final approach','Flare','Landing bounce'].includes(p.stage)||p.stage.startsWith('Rollout'))&&(air||this.contactClock==null||clock-this.contactClock<=6)){
       const trace=quality.landingTrace??=[];
       const last=trace.at(-1);
@@ -318,7 +320,7 @@ export class FlightAudit {
       quality.runwayPerformance=this.runwayAudit.report;
       quality.weatherQuality=this.weatherAudit.finish(r.completed);
       quality.handling=this.handling.finish(r.completed);
-      quality.landingQualification=qualifyLanding(quality,r.completed);
+      quality.landingQualification=qualifyLandingReport(r);
       if(!quality.touchdown)quality.warnings.push('No continuous touchdown quality bracket');
       if(quality.touchdown && Math.abs(quality.touchdown.sinkFpm)>360)quality.warnings.push('Touchdown sink exceeded project target (360 fpm)');
       if(quality.touchdown?.normalG!=null && quality.touchdown.normalG>1.5)quality.warnings.push('Touchdown normal load exceeded project target (1.5 G)');

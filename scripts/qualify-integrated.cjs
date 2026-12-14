@@ -17,7 +17,7 @@ const safe=(f)=>{try{return f();}catch(e){return gate(['Malformed or insufficien
 const combine=(rows)=>gate(rows.flatMap(r=>r.missing),rows.flatMap(r=>r.failures),{reviews:rows.map(r=>r.details)});
 function loadReviewers(root){
  const get=(file)=>require(path.resolve(root,file+'.js'));
- const landing=get('landing-qualification').qualifyLanding;
+ const landing=get('landing-rollout-evidence').qualifyLandingReport;
  return {landing:r=>review(r,landing),landingMatrix:r=>suite(r,landing),weather:get('weather-audit').weatherMatrix,ftc:get('ftc-qualification').qualifyFtcMatrix,
   performance:get('performance-calibration').calibratePerformance,fuel:get('fuel-mission').calibrateMissionFuel,coupled:get('coupled-screening').qualifyCoupledCandidates,
   trial:get('gain-trial').reviewGainTrial,mission:get('mission-execution').qualifyMissionMatrix,

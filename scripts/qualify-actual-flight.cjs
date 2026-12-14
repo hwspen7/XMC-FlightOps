@@ -2,7 +2,7 @@
 // This is an offline evidence review, not proof that a supplied JSON originated
 // from a real simulator. No simulator, replay, or flight execution is launched.
 const fs=require('node:fs');
-const defaultQualifier=()=>require('../runtime/apps/server/dist/live-flight/landing-qualification.js').qualifyLanding;
+const defaultQualifier=()=>require('../runtime/apps/server/dist/live-flight/landing-rollout-evidence.js').qualifyLandingReport;
 function review(r,qualifyLanding=defaultQualifier()){
  const failures=[],missing=[];
  if(r?.incident)failures.push('Incident flights excluded from normal-flight qualification');
@@ -24,7 +24,7 @@ function review(r,qualifyLanding=defaultQualifier()){
  }
  if(!q||!q.phases||!Array.isArray(q.warnings))missing.push('Flight quality evidence');
  else {
-  try{const verdict=qualifyLanding(q,r.completed);failures.push(...verdict.failures);missing.push(...verdict.missing);}catch{missing.push('Malformed landing evidence');}
+  try{const verdict=qualifyLanding(r);failures.push(...verdict.failures);missing.push(...verdict.missing);}catch{missing.push('Malformed landing evidence');}
  }
  const env=q?.observedEnvironment,wind=[];
  if(env&&Number.isFinite(env.finalSamples)&&env.finalSamples>=100&&['minCrosswindKt','maxCrosswindKt','minHeadwindKt','maxHeadwindKt'].every(k=>Number.isFinite(env[k]))&&env.minCrosswindKt<=env.maxCrosswindKt&&env.minHeadwindKt<=env.maxHeadwindKt){

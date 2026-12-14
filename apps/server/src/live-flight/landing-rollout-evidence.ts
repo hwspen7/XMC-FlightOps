@@ -1,0 +1,127 @@
+import type {FlightEvidence,FlightQuality,FlightTelemetry,LandingQualification,LandingRolloutSample,LandingRolloutTerminal,RouteProgress,SimulatorStatus} from '@xplane/shared';
+import {gearContact} from './gear-evidence';
+import {qualifyLanding} from './landing-qualification';
+
+const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
+const n=(v:unknown):number|null=>finite(v)?v:null;
+const between=(v:unknown,a:number,b:number):v is number=>finite(v)&&v>=a&&v<=b;
+const mask=(v:unknown):v is number=>between(v,0,32767)&&Number.isInteger(v);
+const binary=(v:unknown)=>v===0||v===1;
+const landing=(s:string)=>['Final approach','Flare','Landing bounce'].includes(s)||s.startsWith('Rollout');
+const taxi=(s:string)=>['Taxi in','Docking','Verifying parking brake','Parked'].includes(s);
+const scope='X-Plane project landing and rollout evidence only; supplied observations are not authenticated provenance or flightworthiness.';
+const CAP=60000;
+
+export function recordLandingRollout(q:FlightQuality,t:FlightTelemetry,p:RouteProgress,remaining:number|null){
+ if(!landing(p.stage)&&!(q.landingRolloutEvidence&&taxi(p.stage)))return;
+ const a=q.landingRolloutEvidence??={revision:'ld12-1',samples:[],overflow:false};
+ if(a.samples.length>=CAP){a.overflow=true;return;}
+ a.samples.push({
+  clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),stage:p.stage,ground:n(t.onGround),active:n(t.routeActive),hold:n(t.routeHold),wheels:gearContact(t)??null,
+  speedKt:n(t.groundSpeedKnots),sinkFpm:n(t.verticalSpeedFpm),pitchDeg:n(t.pitchDegrees),bankDeg:n(t.rollDegrees),pitchRate:n(t.pitchRateDegreesPerSecond),normalG:n(t.normalLoadG),
+  pitchRequest:n(p.inputs.pitch),pitchReadback:n(t.simJoystickPitchRatio),throttleRequest:n(p.inputs.throttle),throttleReadback:n(t.throttleRatio),
+  brakeRequest:n(p.inputs.brakes),brakeLeft:n(t.leftBrakeRatio),brakeRight:n(t.rightBrakeRatio),spoilerRequest:n(p.inputs.spoiler),spoilerReadback:n(t.speedbrakeRatio),
+  expected:n(t.routeControlExpected),matched:n(t.routeControlMatched),mismatch:n(t.routeControlMismatch),
+  reverseRequest:n(p.inputs.reverse),reverseDemand:n(t.routeReverseDemand),reverseReady:n(t.routeReverseReady),reverseState:n(t.routeReverseState),reverseStowed:n(t.routeReverseStowed),reverseLeft:n(t.routeReverseLeft),reverseRight:n(t.routeReverseRight),
+  targetSinkFpm:n(p.targetVerticalFpm),targetPitch:n(p.targetPitch),decelEstimateMps2:n(p.rolloutControl?.decelMps2),targetDecelMps2:n(p.rolloutControl?.targetDecelMps2),predictedStopMarginM:n(p.rolloutControl?.stopMarginM),runwayRemainingM:n(remaining)
+ });
+}
+
+export function captureLandingTerminal(r:FlightEvidence,sim:SimulatorStatus){
+ const a=r.flightQuality?.landingRolloutEvidence;if(!a)return;
+ const t=sim.telemetry;
+ const terminal:LandingRolloutTerminal={session:n(sim.livePlugin?.session),fresh:sim.telemetryFresh===true,state:sim.livePlugin?.state??null,paused:sim.simPaused===true,
+  active:n(t.routeActive),checks:n(t.routeChecks),fault:n(t.routeFault),ground:n(t.onGround),speedKt:n(t.groundSpeedKnots),ap:n(t.autopilotServosOn),autothrottle:n(t.autothrottleOn),
+  reverseReady:n(t.routeReverseReady),reverseStowed:n(t.routeReverseStowed),reverseLeft:n(t.routeReverseLeft),reverseRight:n(t.routeReverseRight),wheels:gearContact(t)??null};
+ a.terminal=terminal;
+}
+const layout=(w:LandingRolloutSample['wheels'])=>w&&[w.layout?.nose,w.layout?.left,w.layout?.right].every(x=>Number.isInteger(x)&&x>=0&&x<10)&&new Set([w.layout.nose,w.layout.left,w.layout.right]).size===3&&[w.nose,w.left,w.right].every(x=>typeof x==='boolean');
+const allWheels=(w:LandingRolloutSample['wheels'])=>!!(layout(w)&&w?.nose&&w.left&&w.right);
+const stowed=(s:Pick<LandingRolloutSample,'reverseReady'|'reverseStowed'|'reverseLeft'|'reverseRight'>)=>s.reverseReady===1&&s.reverseStowed===1&&between(s.reverseLeft,0,.02)&&between(s.reverseRight,0,.02);
+const matched=(s:LandingRolloutSample,bits:number)=>mask(s.expected)&&mask(s.matched)&&mask(s.mismatch)&&(s.expected&bits)===bits&&(s.matched&bits)===bits&&(s.mismatch&bits)===0;
+
+export function qualifyRollout(r:FlightEvidence):LandingQualification {
+ const failures=new Set<string>(),missing=new Set<string>();
+ const fail=(s:string)=>failures.add(s),miss=(s:string)=>missing.add(s);
+ const result=():LandingQualification=>({status:failures.size?'fail':missing.size?'unverified':'pass',failures:[...failures],missing:[...missing],scope});
+ if(r.completed!==true)miss('Flight did not complete');
+ if(r.stopConfirmed!==true)miss('Native stop/release acknowledgement unavailable');
+ const a=r.flightQuality?.landingRolloutEvidence;
+ if(!a||a.revision!=='ld12-1'||!Array.isArray(a.samples)||a.samples.length===0){miss('LD-12 full landing/rollout observations unavailable');return result();}
+ if(a.overflow!==false||a.samples.length>CAP)miss('Landing/rollout observation buffer incomplete');
+ let previous:LandingRolloutSample|undefined,contact:LandingRolloutSample|undefined,preContact:LandingRolloutSample|undefined,lastRoll:LandingRolloutSample|undefined;
+ let reverseObserved=false,brakesObserved=false,spoilerObserved=false,stowAfterReverse=false,stoppedSince:number|undefined,stopDuration=0,initialSpeed:number|undefined;
+ let approach=0,flare=0,rollout=0,taxiObserved=false;
+ let maxLoad=0,maxPitchRate=0;
+ for(const s of a.samples.slice(0,CAP)){
+  if(!s||typeof s.stage!=='string'||(!landing(s.stage)&&!taxi(s.stage))){miss('Malformed landing observation');continue;}
+  if(!finite(s.clock)||s.clock<0||!finite(s.sequence)||!Number.isInteger(s.sequence)||s.sequence<0||s.active!==1||s.hold!==0||!binary(s.ground)){miss('Invalid or inactive landing observation');}
+  const dt=finite(s.clock)&&finite(previous?.clock)?s.clock-previous.clock:null;
+  if(previous&&(dt===null||dt<=0||dt>.3||!finite(s.sequence)||!finite(previous.sequence)||s.sequence<=previous.sequence)){miss('Landing/rollout observation continuity break');stoppedSince=undefined;}
+  if(!between(s.speedKt,0,600)||!finite(s.sinkFpm)||!finite(s.pitchDeg)||!finite(s.bankDeg)||!finite(s.pitchRate)||!finite(s.normalG)||!between(s.pitchReadback,-1,1)||!finite(s.throttleReadback)||!finite(s.targetSinkFpm)||!finite(s.targetPitch))miss('Measured attitude, motion or control evidence unavailable');
+  if(!layout(s.wheels))miss('Independent wheel contact observations unavailable');
+  if(!mask(s.expected)||!mask(s.matched)||!mask(s.mismatch)||(s.matched&s.mismatch)!==0||((s.matched|s.mismatch)&~s.expected)!==0)miss('Invalid actuator readback masks');
+  if(s.ground===0&&finite(s.reverseDemand)&&s.reverseDemand>0)fail('Native reverse demand observed airborne');
+  if(s.ground===1&&finite(s.reverseDemand)&&s.reverseDemand>0&&layout(s.wheels)&&(!s.wheels!.left||!s.wheels!.right))fail('Native reverse demand without both main wheels in contact');
+  if(s.stage==='Final approach')approach++;
+  if(s.stage==='Flare')flare++;
+  if(s.stage==='Landing bounce')fail('Airborne interval after touchdown observed');
+  if(s.stage.startsWith('Rollout')){
+   rollout++;lastRoll=s;
+   if(s.ground!==1)fail('Rollout without observed ground contact');
+   if(!contact&&previous?.ground===0&&s.ground===1&&dt!==null&&dt>0&&dt<=.3){contact=s;preContact=previous;initialSpeed=s.speedKt??undefined;}
+   if(!between(s.brakeLeft,0,1)||!between(s.brakeRight,0,1)||!between(s.spoilerReadback,0,1)||!between(s.brakeRequest,0,1)||!between(s.spoilerRequest,0,1))miss('Rollout brake/spoiler observation unavailable');
+   if(!between(s.reverseReady,0,1)||s.reverseReady!==1||!between(s.reverseDemand,0,1)||!between(s.reverseState,0,5)||!Number.isInteger(s.reverseState)||!binary(s.reverseStowed)||!between(s.reverseLeft,0,1)||!between(s.reverseRight,0,1)||!between(s.reverseRequest,0,1))miss('Independent reverse demand/deployment evidence unavailable');
+   if(s.reverseState===5)fail('Native reverse actuator fault observed');
+   if(s.reverseStowed===1&&((finite(s.reverseLeft)&&s.reverseLeft>.02)||(finite(s.reverseRight)&&s.reverseRight>.02)))fail('Reverse stow contradicts deployment readback');
+   if(s.reverseDemand!=null&&s.reverseDemand>0&&s.reverseReady===1&&between(s.reverseLeft,.9,1)&&between(s.reverseRight,.9,1))reverseObserved=true;
+   if(reverseObserved&&stowed(s))stowAfterReverse=true;
+   if(matched(s,48)&&between(s.brakeLeft,.05,1)&&between(s.brakeRight,.05,1))brakesObserved=true;
+   if(matched(s,256)&&between(s.spoilerReadback,.95,1))spoilerObserved=true;
+   if(!finite(s.predictedStopMarginM)||!finite(s.targetDecelMps2)||!finite(s.decelEstimateMps2)||!finite(s.runwayRemainingM))miss('Rollout distance/deceleration observation unavailable');
+   else if(s.runwayRemainingM<0)fail('Observed rollout exceeded runway endpoint');
+   if(finite(s.normalG))maxLoad=Math.max(maxLoad,s.normalG);
+   if(finite(s.pitchRate))maxPitchRate=Math.max(maxPitchRate,Math.abs(s.pitchRate));
+   const held=between(s.speedKt,0,.35*1.94384449)&&allWheels(s.wheels)&&stowed(s)&&matched(s,48)&&between(s.brakeLeft,.95,1)&&between(s.brakeRight,.95,1)&&between(s.throttleReadback,0,.025)&&s.reverseDemand===0;
+   if(held&&finite(s.clock)){stoppedSince??=s.clock;stopDuration=s.clock-stoppedSince;}else{stoppedSince=undefined;stopDuration=0;}
+  }else if(taxi(s.stage)){
+   taxiObserved=true;
+   if(!stowed(s))miss('Arrival taxi reverse stow not independently verified');
+  }
+  previous=s;
+ }
+ if(approach<5||flare<5||rollout<5)miss('Final approach, flare and full rollout observations required');
+ if(!contact||!preContact)miss('Continuous airborne-to-ground touchdown observation unavailable');
+ else{
+  const td=r.flightQuality?.touchdown;
+  if(!td||!finite(preContact.sinkFpm)||!finite(contact.normalG))miss('Touchdown summary cannot be corroborated');
+  else{
+   if(Math.abs(td.sinkFpm-preContact.sinkFpm)>1||!finite(td.normalG)||Math.abs(td.normalG-contact.normalG)>.02)fail('Touchdown summary contradicts recorded observations');
+   if(preContact.sinkFpm< -360||preContact.sinkFpm>0)fail('Recorded touchdown sink outside project target');
+   if(contact.normalG>1.5||contact.normalG<=0)fail('Recorded touchdown load outside project target');
+  }
+ }
+ if(maxLoad>1.5)fail('Recorded rollout normal load exceeds project target');
+ if(maxPitchRate>5)fail('Recorded rollout pitch rate exceeds project target');
+ if(!reverseObserved)miss('Both reversers not observed deployed under native demand');
+ if(!stowAfterReverse)miss('Post-deployment reverser stow not observed');
+ if(!brakesObserved||!spoilerObserved)miss('Independent brake and spoiler readbacks required');
+ if(!finite(initialSpeed)||!finite(lastRoll?.speedKt)||initialSpeed-lastRoll.speedKt<10)miss('Measured rollout speed reduction unavailable');
+ const inbound=r.surfaceMode==='gate-to-gate'||r.surfaceMode==='runway-to-gate';
+ if(inbound){if(!taxiObserved||r.parking!==true||!lastRoll||!between(lastRoll.speedKt,0,5*1.94384449)||!stowed(lastRoll))miss('Low-speed runway exit and arrival parking evidence incomplete');}
+ else if(!lastRoll||!stowed(lastRoll)||stopDuration<1.8)miss('Continuous stationary wheel/brake/stow dwell unavailable');
+ const z=a.terminal;
+ if(!z||z.session!==r.session||z.fresh!==true||z.paused!==true||z.state!=='stopped'||z.active!==0||!mask(z.checks)||(z.checks&25)!==17||z.ap!==0||z.autothrottle!==0||z.fault!==0||z.ground!==1||!between(z.speedKt,0,2)||!allWheels(z.wheels)||!stowed(z))miss('Independent same-session terminal stop, wheel and reverse stow evidence incomplete');
+ return result();
+}
+
+export function qualifyLandingReport(r:FlightEvidence):LandingQualification {
+ const q=r.flightQuality;
+ if(!q)return {status:'unverified',failures:[],missing:['Flight quality evidence unavailable'],scope};
+ const base=qualifyLanding(q,r.completed),roll=qualifyRollout(r);
+ // Runtime UI and offline reviewer use the same raw evidence rules, never
+ // accept the cached verdict as input. Keep the two sub-verdicts distinguishable.
+ q.landingRolloutQualification=roll;
+ const failures=[...new Set([...base.failures,...roll.failures])],missing=[...new Set([...base.missing,...roll.missing])];
+ return {status:failures.length?'fail':missing.length?'unverified':'pass',failures,missing,scope};
+}

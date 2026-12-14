@@ -362,6 +362,7 @@ export function FlightResult({ report: r }: { report: FlightEvidence }) {
       <p role={landing?.status==='fail'?'alert':undefined}>Landing quality · {landing?.status.toUpperCase()??'UNVERIFIED'}{r.flightQuality?.landingControlRevision?' · '+r.flightQuality.landingControlRevision:''}</p>
       {!!landing?.failures.length&&<p role="alert">{landing.failures.join(' · ')}</p>}
       {!!landing?.missing.length&&<p>{landing.missing.join(' · ')}</p>}
+      <p>LD-12 rollout evidence · {r.flightQuality?.landingRolloutQualification?.status.toUpperCase()??'UNVERIFIED'} · {r.flightQuality?.landingRolloutEvidence?.samples.length??0} recorded observations · terminal snapshot {r.flightQuality?.landingRolloutEvidence?.terminal?'present':'pending or unavailable'}</p>
       {r.incident&&<IncidentStatus report={r.incident}/>}
       <b>{r.stopConfirmed ? 'Pause and control release verified' : 'Pause or release unconfirmed'}</b>
       <details>

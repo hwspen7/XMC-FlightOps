@@ -651,6 +651,26 @@ export interface HealthContinuityEvidence {
  channels:Record<string,{confirmed:number;missingWhileConfirmed:number;lostLatch:number;recoveredAfterMissing:number}>;
 }
 export interface RuntimeFileIdentity {sourceCommit:string;manifestSha256:string;installedPluginSha256:string;protocol:7}
+// Raw simulator observations for independent LD-12 review. Controller
+// requests and native sensor readbacks are deliberately separate.
+export interface LandingRolloutSample {
+ clock:number|null;sequence:number|null;stage:string;ground:number|null;active:number|null;hold:number|null;
+ wheels:{layout:{nose:number;left:number;right:number};nose:boolean;left:boolean;right:boolean}|null;
+ speedKt:number|null;sinkFpm:number|null;pitchDeg:number|null;bankDeg:number|null;pitchRate:number|null;normalG:number|null;
+ pitchRequest:number|null;pitchReadback:number|null;throttleRequest:number|null;throttleReadback:number|null;
+ brakeRequest:number|null;brakeLeft:number|null;brakeRight:number|null;spoilerRequest:number|null;spoilerReadback:number|null;
+ expected:number|null;matched:number|null;mismatch:number|null;
+ reverseRequest:number|null;reverseDemand:number|null;reverseReady:number|null;reverseState:number|null;reverseStowed:number|null;reverseLeft:number|null;reverseRight:number|null;
+ targetSinkFpm:number|null;targetPitch:number|null;decelEstimateMps2:number|null;targetDecelMps2:number|null;predictedStopMarginM:number|null;runwayRemainingM:number|null;
+}
+export interface LandingRolloutTerminal {
+ session:number|null;fresh:boolean;state:string|null;paused:boolean;active:number|null;checks:number|null;fault:number|null;ground:number|null;speedKt:number|null;
+ ap:number|null;autothrottle:number|null;reverseReady:number|null;reverseStowed:number|null;reverseLeft:number|null;reverseRight:number|null;
+ wheels:LandingRolloutSample['wheels'];
+}
+export interface LandingRolloutEvidence {
+ revision:'ld12-1';samples:LandingRolloutSample[];overflow:boolean;terminal?:LandingRolloutTerminal;
+}
 export interface FlightQuality {
  healthContinuity?:HealthContinuityEvidence;
  fuelMission?:FuelMissionEvidence;
@@ -667,6 +687,8 @@ export interface FlightQuality {
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
   landingControlRevision?:'flare-response-3';
+  landingRolloutEvidence?:LandingRolloutEvidence;
+  landingRolloutQualification?:LandingQualification;
   rolloutAudit?:{samples:number;reverseRequestedSamples:number;bothDeployedSamples:number;reverseInhibitedSamples:number;minStopMarginM:number;peakDecelMps2:number;stationaryVerified:boolean;lastReverseState:number|null;lastReverseStowed:number|null};
   landingTrace?:{clock:number;stage:string;aglFt:number|null;sinkFpm:number|null;iasKt:number|null;pitchDeg:number|null;pitchRate:number|null;angleOfAttack:number|null;targetPitch:number|null;targetSinkFpm:number|null;pitchCommand:number|null;pitchReadback:number|null;throttleCommand:number|null;throttleReadback:number|null;normalG:number|null;ground:boolean}[];
  aircraftHealth?:{latest:AircraftHealth;samples:number;observedSamples:number;events:{clock:number;flags:string[]}[]};

@@ -9,6 +9,7 @@ import {caseRoute} from './case-route';
 import {IncidentRun} from './incidents';
 import { FlightAudit, stopped, saveEvidence } from './evidence';
 import { landingCompletionMessage } from './landing-qualification';
+import { captureLandingTerminal, qualifyLandingReport } from './landing-rollout-evidence';
 import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, flightClockStep } from './feedback';
 import { playerProfile, type FlightEvidence } from '@xplane/shared';
 import { onlineSearch, onlineTrack, type ProviderResult } from './flight-provider';
@@ -79,6 +80,12 @@ export class LiveSession {
       if(!r.incident.release)r.gaps.push('Failure cleanup unconfirmed. Inspect simulator failures before reuse.');
     }
     if(r.runtimeIdentity)r.runtimeIdentity.end=runtimeFileIdentity(settings.projectRoot,process.env.XMC_SIM_ROOT);
+    captureLandingTerminal(r,sim);
+    if(r.flightQuality){
+      r.flightQuality.landingQualification=qualifyLandingReport(r);
+      r.message=landingCompletionMessage(r.message.replace(/ Landing quality: (PASS|FAIL|UNVERIFIED)\.$/,''),r.completed,r.flightQuality.landingQualification);
+      if(this.last===r&&!this.run)this.message=r.message;
+    }
     this.pendingStop = undefined;
     void saveEvidence(r).catch(() => {
       r.gaps.push('Automatic save failed. Download this report.');
