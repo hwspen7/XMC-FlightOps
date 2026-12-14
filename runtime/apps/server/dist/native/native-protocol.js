@@ -198,7 +198,7 @@ function parseNativeTelemetry(packet, token, onReject) {
             return reject('invalid-field:' + key);
         if (['routeTerrainAttempts', 'routeTerrainMisses', 'routeTerrainMissingMask'].includes(key) && (!Number.isInteger(parsed) || parsed < 0 || parsed > (key === 'routeTerrainMissingMask' ? 63 : 1000000000)))
             return reject('invalid-field:' + key);
-        if (key === 'routeControlFault' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 9))
+        if (key === 'routeControlFault' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 10))
             return reject('invalid-field:routeControlFault');
         if (key === 'routeFmsAltitudeEvents' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 1000000000))
             return reject('invalid-field:' + key);

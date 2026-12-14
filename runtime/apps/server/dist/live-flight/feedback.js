@@ -69,7 +69,7 @@ function nativeFaultName(code) {
     return ['none', 'aircraft-or-automation-changed', 'path-override-conflict', 'initialization-timeout', 'initial-command-timeout', 'input-acquisition-failed', 'simulator-paused', 'command-watchdog-expired', 'weather-application-failed', 'control-application-failed', 'start-rejected', 'runway-initialization-failed', 'session-command-conflict', 'simulator-clock-lock-failed', 'historical-environment-initialization-failed', 'incident-write-or-readback-failed'][code] ?? 'unknown';
 }
 function nativeControlFaultName(code) {
-    return code == null ? 'unavailable' : ['none', 'input-ownership-conflict', 'fms-load-or-integrity', 'mcp-or-fms-entry-integrity', 'input-reacquisition', 'post-handoff-ownership-conflict', 'ground-tow', 'parking-interlock', 'external-tug', 'handoff-clock'][code] ?? 'unknown';
+    return code == null ? 'unavailable' : ['none', 'input-ownership-conflict', 'fms-load-or-integrity', 'mcp-or-fms-entry-integrity', 'input-reacquisition', 'post-handoff-ownership-conflict', 'ground-tow', 'parking-interlock', 'external-tug', 'handoff-clock', 'foreign-reverse-state'][code] ?? 'unknown';
 }
 function flightClockStep(current, previous, reset) {
     if (current == null || !Number.isFinite(current) || current < 0)
