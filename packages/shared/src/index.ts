@@ -615,7 +615,13 @@ export interface FaultControlEvidence {
 export interface SensorIntegrityEvidence {
  samples:number; airborneSamples:number; armedSamples:number; events:{clock:number;ias:AirDataState['state'];isolated:string[];confirmed:string[];commonMode:boolean;altitude:InstrumentConsensus['state'];altitudeConfirmed:string[];altitudeIsolated:string[];attitude:'consistent'|'ambiguous'|'unavailable'}[];
 }
+export interface HealthContinuityEvidence {
+ samples:number; gaps:number; massMeasured:number; massFallback:number; massRejected:number; massViolations:number;
+ channels:Record<string,{confirmed:number;missingWhileConfirmed:number;lostLatch:number;recoveredAfterMissing:number}>;
+}
+export interface RuntimeFileIdentity {sourceCommit:string;manifestSha256:string;installedPluginSha256:string;protocol:7}
 export interface FlightQuality {
+ healthContinuity?:HealthContinuityEvidence;
  fuelMission?:FuelMissionEvidence;
  sensorIntegrity?:SensorIntegrityEvidence;
  ftcRevision?:'observed-ftc-1';
@@ -651,6 +657,7 @@ export interface MissionExecutionEvidence {
  verdict:LandingQualification;
 }
 export interface FlightEvidence {
+ runtimeIdentity?:{start:RuntimeFileIdentity|null;end?:RuntimeFileIdentity|null};
  missionExecution?:MissionExecutionEvidence;
  sourceCommit?:string;
  gainTrial?:GainTrialEvidence;

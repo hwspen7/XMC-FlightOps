@@ -1,6 +1,7 @@
 import {prepareIndependentMission,missionDigest} from './mission-preparation';
 import {localMissionRunways} from './surface';
 import {loadGainTrial, runtimeSource} from './gain-trial';
+import {runtimeFileIdentity} from './runtime-file-identity';
 import {settings} from '../configuration/settings';
 import {loadNavData} from './nav-data';
 import {RecoveryMonitor} from './recovery';
@@ -74,6 +75,7 @@ export class LiveSession {
       r.incident.release=!!r.stopConfirmed && sim.telemetry.incidentDirty===0 && sim.telemetry.incidentApplied===0;
       if(!r.incident.release)r.gaps.push('Failure cleanup unconfirmed. Inspect simulator failures before reuse.');
     }
+    if(r.runtimeIdentity)r.runtimeIdentity.end=runtimeFileIdentity(settings.projectRoot,process.env.XMC_SIM_ROOT);
     this.pendingStop = undefined;
     void saveEvidence(r).catch(() => {
       r.gaps.push('Automatic save failed. Download this report.');
@@ -310,6 +312,7 @@ export class LiveSession {
     run.route.audit.report.historicalClock = historicalClock;
     run.route.audit.report.playerModel = playerProfile(sim).name;
     run.route.audit.report.sourceCommit=runtimeSource(settings.projectRoot)??undefined;
+    run.route.audit.report.runtimeIdentity={start:runtimeFileIdentity(settings.projectRoot,process.env.XMC_SIM_ROOT)};
     this.message = '';
     this.run = run;
     this.tick();

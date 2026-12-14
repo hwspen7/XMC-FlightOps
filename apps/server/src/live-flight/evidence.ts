@@ -1,3 +1,4 @@
+import {HealthContinuityAudit} from './health-continuity';
 import { screenResponse } from './gain-screening';
 import { ControlReadbackAudit } from './control-readback';
 import { HandlingAudit } from './handling-audit';
@@ -29,6 +30,7 @@ export class FlightAudit {
   private readonly weatherAudit=new WeatherAudit();
   private readonly subsystemAudit=new SubsystemAudit();
   private readonly performance=new PerformanceRecorder();
+  private readonly healthContinuity=new HealthContinuityAudit();
   private readonly fuelMission=new FuelMissionAudit();
   private readonly missionAudit:MissionExecutionAudit|undefined;
   private readonly runwayAudit=new RunwayAudit();
@@ -135,6 +137,8 @@ export class FlightAudit {
     }
     if(clock!=null&&Number.isFinite(clock)&&p.aircraftHealth){
       const health=p.aircraftHealth;
+      this.healthContinuity.observe(t,health,p.actual.ground);
+      quality.healthContinuity=this.healthContinuity.report;
       const m=quality.aircraftHealth??={latest:health,samples:0,observedSamples:0,events:[]};
       const previous=m.samples?m.latest.flags.join('|'):'';
       m.samples++;if(health.coverage>0)m.observedSamples++;
