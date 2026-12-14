@@ -500,7 +500,7 @@ int main(int argc,char** argv){
         LiveFlight release;release.resolve();
         auto h=*parse("FLY|108900|108900|0|10|90|0|0|0|0|0|1|1|0.375|0|15");
         position("psi")=90;position("groundspeed")=0;paused=0;
-        auto& wheels=system_arrays[&values["sim/flightmodel2/gear/on_ground"]];wheels[0]=wheels[1]=wheels[2]=1;
+        auto& wheels=system_arrays[&values["sim/flightmodel2/gear/on_ground"]];const auto saved_wheels=wheels;wheels[0]=wheels[1]=wheels[2]=1;
         release.accept(h,false,108900,now+8900ms);release.tick(now+8900ms);assert(release.active());
         release.accept(*parse("LRELEASE|108899"),false,108900,now+8900ms);assert(release.active());
         position("groundspeed")=5;release.accept(*parse("LRELEASE|108900"),false,108900,now+8900ms);assert(release.active());
@@ -509,7 +509,7 @@ int main(int argc,char** argv){
         wheels[0]=1;release.accept(*parse("LRELEASE|108900"),false,108900,now+8900ms);
         assert(!release.active()&&!paused&&!values["sim/operation/override/override_joystick_pitch"]);
         assert(release.telemetry().find("|live=stopped:108900:")!=std::string::npos);
-        values["sim/cockpit2/controls/parking_brake_ratio"]=0;
+        values["sim/cockpit2/controls/parking_brake_ratio"]=0;wheels=saved_wheels;
     }
     // Protocol 5: the verified feedback path updates real MCP selectors and
     // active FMS destination without engaging native servos.
