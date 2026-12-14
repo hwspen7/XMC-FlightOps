@@ -492,6 +492,13 @@ export class RoutePilot {
         this.recoveryGroundSeconds+=dt;this.recoveryGroundSeen=true;
         observeLandingDecision('recovery-contact',[this.reason]);
       }else{
+        if(!this.touchdown&&this.adaptiveLanding){
+          const wheels=gearContact(t);
+          if((wheels&&(!wheels.left&&!wheels.right||wheels.nose))||arr.along>arrival.length*.45){
+            observeLandingDecision('rejected-contact',['Measured main-wheel or touchdown-window evidence invalid']);
+            throw Error('Measured simulator touchdown outside contact conditions.');
+          }
+        }
         if(!this.touchdown){this.noseContactLatched=false;this.contactPitch=clamp(p.pitch!,0,8);this.contactElapsed=0;this.contactCommand=this.inputs.pitch;
           if(this.adaptiveLanding)this.pitchDemand={value:this.contactPitch,rate:0};
           observeLandingDecision('touchdown',[]);
@@ -811,7 +818,8 @@ export class RoutePilot {
     if(this.flare && !this.touchdown){
       // Shape the sink target once; do not attenuate the corrective pitch a second time.
       const sink=this.adaptiveLanding?adaptiveFlareSink(agl,this.flareHeight,this.flareEntrySink):flareSinkTarget(agl,this.flareHeight,this.flareEntrySink,p.climbMps);
-      vs=sink; // Report the actual blended flare vertical demand.
+      vs=sink; // Keep the controller state and reported target identical.
+      this.verticalDemand={value:sink,rate:0};
       const gamma=Math.atan2(p.climbMps,Math.max(50,gs))/rad;
       const aoa=clamp(t.angleOfAttackDegrees??p.pitch!-gamma,1,8);
       const flarePitch=clamp(aoa+Math.atan2(sink,Math.max(50,gs))/rad+1.4*(sink-p.climbMps),.5,8);
@@ -827,7 +835,13 @@ export class RoutePilot {
     if(this.touchdown)pitch=!p.ground?this.contactPitch:this.adaptiveLanding?derotationTarget(this.contactPitch,this.contactElapsed,this.noseContactLatched):this.noseContactLatched?0:this.contactPitch*(1-flareBlend(Math.max(0,4-this.contactElapsed),4));
     if(degraded&&!departureRoll&&!this.touchdown&&!this.flare)pitch=Math.min(pitch,glide?pitchBase:clamp(7+(ias-targetKt)*.18,-4,11));
     if(departureRoll && ias<rotation)this.pitchDemand={value:0,rate:0};
-    else pitch=smoothTarget(this.pitchDemand,pitch,dt,this.touchdown?(this.adaptiveLanding?1.6:2.5):this.flare?5:7,20,.25);
+    else if(flareFeedback){
+      // The measured law already slews its own target and uses it for the
+      // actuator request. Report that exact target instead of filtering a
+      // second copy which never participates in the actual pitch feedback.
+      this.pitchDemand={value:flareFeedback.pitch,rate:0};
+      pitch=flareFeedback.pitch;
+    }else pitch=smoothTarget(this.pitchDemand,pitch,dt,this.touchdown?(this.adaptiveLanding?1.6:2.5):this.flare?5:7,20,.25);
     const pitchError = pitch - p.pitch!;
     if (!faultControl.freezeIntegrators && !managed && this.airborne && !this.touchdown && !this.flare && envelope.high===0 && energy.low===0)
       this.pitchBias = clamp(this.pitchBias + (Math.abs(this.inputs.pitch)<.70?pitchError:0)*dt*.007, -0.38, 0.38);

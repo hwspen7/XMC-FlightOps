@@ -1134,8 +1134,23 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
  it('does not turn a valid imminent touchdown into a go-around solely at 12 seconds',()=>{
   const {pilot,t}=nearContact();pilot.update(t,.05);
   expect(pilot.progress?.stage).toBe('Flare');expect(pilot.progress?.landingDecision?.window).toBe('within-window');
+  const internal=pilot as unknown as {flareResponse:{pitch:number};pitchDemand:{value:number};verticalDemand:{value:number}};
+  expect(pilot.progress?.targetPitch).toBe(internal.flareResponse.pitch);
+  expect(internal.pitchDemand.value).toBe(internal.flareResponse.pitch);
+  expect(pilot.progress?.targetVerticalFpm).toBeCloseTo(internal.verticalDemand.value*60/.3048);
   Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});
   expect(()=>pilot.update(t,.05)).not.toThrow();expect(pilot.progress?.stage).toBe('Rollout');expect(pilot.finished).toBe(false);
+ });
+ it('rejects contradictory main-wheel or late contact before declaring measured touchdown',()=>{
+  for(const bad of ['none','nose','late']){
+   const {pilot,t}=nearContact();pilot.update(t,.05);
+   Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});
+   if(bad==='none')Object.assign(t,{wheelGround1:0,wheelGround2:0});
+   if(bad==='nose')Object.assign(t,{wheelGround0:1});
+   if(bad==='late')t.longitudeDegrees=(60000+1600)/111195;
+   expect(()=>pilot.update(t,.05)).toThrow('Measured simulator touchdown outside contact conditions');
+   expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');expect(pilot.finished).toBe(false);
+  }
  });
  it('retains stopping reserve and watchdog rejection for an excessive float',()=>{
   const {pilot,t}=nearContact(1450);

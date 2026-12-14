@@ -363,5 +363,7 @@ export function flareTimeExceeded(elapsed:number,w:ReturnType<typeof flareContac
  // The old 12-second watchdog still rejects unobserved or prolonged float.
  // It does not create a new recovery command when measured descent predicts
  // imminent contact within the unchanged runway/stop-reserve envelope.
- return !Number.isFinite(elapsed)||elapsed>12&&!(w.status==='within-window'&&w.seconds!==null&&w.seconds<=3);
+ // A measured imminent contact may use at most the original three-second
+ // grace interval. Repeated favorable projections cannot renew that budget.
+ return !Number.isFinite(elapsed)||elapsed<0||elapsed>15||elapsed>12&&!(w.status==='within-window'&&w.seconds!==null&&w.seconds<=3&&elapsed+w.seconds<=15);
 }

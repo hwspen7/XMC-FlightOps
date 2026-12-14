@@ -8,3 +8,11 @@ Confirmed source defects addressed:
 - LD-R33: independent wheel contact could contradict the global ground bit without an explicit raw reviewer failure. Reject that contradiction; test both directions.
 
 Open: mass/configuration/CG sensitivity and native response (LD-R30), vertical-energy coordination and residual sink physical verification (LD-R31/32), floating/bounce scenarios (LD-R33), ground-effect physical response (LD-R34), measured pitch/command continuity across frame rates (LD-R35). Existing source already scales approach reference with mass and uses measured sink/speed for entry; that is not sufficient evidence for all configuration changes. Do not retune gains or relax landing thresholds on historical input replay. Full CI and new native simulator runs are required before closure. No runtime publication is authorized by this candidate.
+
+## Second candidate
+
+- LD-R30/34: capture raw simulator configuration and near-ground context in each landing observation (including missing values). A bounded input matrix spans four control periods, three reference speeds and three entry sinks; it does not simulate CG-dependent aerodynamics.
+- LD-R31/35: keep recorded vertical/pitch targets identical to the feedback controller's actual internal targets; avoid the misleading second target-only filter.
+- LD-R33: cap the original watchdog grace at a single three-second interval and reject contradictory measured main-wheel/nose contact or late contact before declaring touchdown.
+- LD-R32/35: exercise bounded response over the synthetic input matrix; existing historical transient tests remain unchanged.
+- No physical gain retuning, invented ground effect, changed touchdown quality targets or actual X-Plane qualification. CI and field status remain unverified until independently observed.

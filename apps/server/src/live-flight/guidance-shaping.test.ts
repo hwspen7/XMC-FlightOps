@@ -227,3 +227,28 @@ describe('LD-R30–35 measured flare continuity audit',()=>{
   expect(s).toEqual(prior);
  });
 });
+
+
+describe('LD-R30–35 bounded simulator input coverage',()=>{
+ it('does not renew the three-second flare watchdog grace',()=>{
+  const w=flareContactWindow({height:1,sink:-1,speed:75,along:400,length:3500});
+  expect(w.status).toBe('within-window');expect(flareTimeExceeded(13,w)).toBe(false);
+  expect(flareTimeExceeded(14.5,w)).toBe(true);expect(flareTimeExceeded(15.01,w)).toBe(true);
+  expect(flareTimeExceeded(-1,w)).toBe(true);expect(flareTimeExceeded(NaN,w)).toBe(true);
+ });
+ it('maintains finite bounded measured response across input and control-period cases',()=>{
+  // This is an input coverage matrix, not a physical aircraft response model.
+  for(const dt of [.025,.05,.1,.2])for(const reference of [127,143,158])for(const entrySink of [-2,-4,-6]){
+   const s=newFlareResponse();
+   const entry=adaptiveFlareEntry(entrySink,reference/1.94384449,20)!;
+   for(let i=0;i<100;i++){
+    const height=entry.height*(1-i/100),target=adaptiveFlareSink(height,entry.height,entrySink);
+    const out=measuredFlare(s,{dt,height,start:entry.height,sink:target+(i<50?.8:-.8),target,pitch:3,rate:.2,g:i<50?1.12:.9,ias:reference+2,reference,power:.25,command:.3});
+    expect(Object.values(out).every(Number.isFinite)).toBe(true);
+    expect(out.pitch).toBeLessThanOrEqual(8);expect(out.command).toBeGreaterThanOrEqual(-.45);expect(out.command).toBeLessThanOrEqual(.8);
+    expect(out.power).toBeGreaterThanOrEqual(0);expect(out.power).toBeLessThanOrEqual(.55);
+    expect(out.sinkBias).toBeGreaterThanOrEqual(0);expect(out.sinkBias).toBeLessThanOrEqual(.12);
+   }
+  }
+ });
+});

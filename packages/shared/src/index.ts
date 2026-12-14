@@ -660,6 +660,8 @@ export interface LandingRolloutSample {
  wheelObservation?:{reason:string;source:string|null;raw:{radius:(number|null)[];tireX:(number|null)[];attachX:(number|null)[];deploy:(number|null)[];ground:(number|null)[]}};
  speedKt:number|null;sinkFpm:number|null;pitchDeg:number|null;bankDeg:number|null;pitchRate:number|null;normalG:number|null;
  pitchRequest:number|null;pitchReadback:number|null;throttleRequest:number|null;throttleReadback:number|null;
+ // Optional for historical reports. Raw measured configuration, never inferred.
+ flareContext?:{aglFt:number|null;iasKt:number|null;massKg:number|null;cgMac:number|null;flapRatio:number|null;density:number|null;aoaDeg:number|null;targetIasKt:number|null};
  forwardThrottleReadback?:number|null;reversePhase?:'waiting'|'deploying'|'deployed'|'stowing'|'stowed'|'blocked';
  brakeRequest:number|null;brakeLeft:number|null;brakeRight:number|null;spoilerRequest:number|null;spoilerReadback:number|null;
  expected:number|null;matched:number|null;mismatch:number|null;
