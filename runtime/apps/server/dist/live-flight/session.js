@@ -121,6 +121,7 @@ class LiveSession {
             r.runwayExit.terminalPosition = { lat: sim.telemetry.latitudeDegrees, lon: sim.telemetry.longitudeDegrees };
         if (r.manualHandover && sim.telemetryFresh && sim.livePlugin?.session === r.session && Number.isFinite(sim.telemetry.latitudeDegrees) && Number.isFinite(sim.telemetry.longitudeDegrees))
             r.manualHandover.terminalPosition = { lat: sim.telemetry.latitudeDegrees, lon: sim.telemetry.longitudeDegrees };
+        r.terminalMotion = (0, evidence_1.terminalMotionObserved)(r, sim);
         (0, landing_rollout_evidence_1.captureLandingTerminal)(r, sim);
         if (r.flightQuality) {
             r.flightQuality.landingQualification = (0, landing_rollout_evidence_1.qualifyLandingReport)(r);

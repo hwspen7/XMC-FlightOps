@@ -313,6 +313,8 @@ class RoutePilot {
     recoveryGroundSeconds = 0;
     recoveryGroundSeen = false;
     recoverySingleSeconds = 0;
+    recoveryClimbSeconds = 0;
+    recoveryClimbPrevious = false;
     recoveryEntryCommand = 0;
     recoveryWheelLayout;
     latestLandingDecision;
@@ -343,6 +345,8 @@ class RoutePilot {
         this.recoveryGroundSeconds = 0;
         this.recoveryGroundSeen = false;
         this.recoverySingleSeconds = 0;
+        this.recoveryClimbSeconds = 0;
+        this.recoveryClimbPrevious = false;
         this.recoveryEntryCommand = this.inputs.pitch;
         this.recoveryWheelLayout = this.landingWheelLayout;
         this.reason = reason;
@@ -573,6 +577,8 @@ class RoutePilot {
                 }
                 this.recoveryGroundSeconds += dt;
                 this.recoveryGroundSeen = true;
+                this.recoveryClimbSeconds = 0;
+                this.recoveryClimbPrevious = false;
                 if (single)
                     this.recoverySingleSeconds += dt;
                 this.recoveryWheelLayout ??= layout;
@@ -626,9 +632,27 @@ class RoutePilot {
         else if (!nativeContact || !this.touchdown)
             this.bounceTime = 0;
         if (this.recoveryGroundSeen && !p.ground) {
-            observeLandingDecision('recovery-airborne', [this.reason]);
-            this.recoveryGroundSeen = false;
-            this.recoveryContactStart = undefined;
+            // An unloaded wheel sample is not by itself an established climb.
+            // Keep the original bounded ground-contact budget across a brief bounce.
+            const observation = (0, gear_evidence_1.landingContactObservation)(t);
+            const w = observation.wheels, key = w ? [w.layout.nose, w.layout.left, w.layout.right].join('/') : undefined;
+            const rising = observation.status === 'verified' && !!w && !w.nose && !w.left && !w.right && key === this.recoveryWheelLayout && p.climbMps > .5 && agl >= 1.5;
+            if (this.manualHandover && agl < 25 && observation.status === 'contradictory') {
+                observeLandingDecision('rejected-contact', ['Recovery airborne flag contradicts wheel observation', this.reason]);
+                throw Error('Contradictory wheel observation during go-around recovery.');
+            }
+            if (rising && this.recoveryClimbPrevious)
+                this.recoveryClimbSeconds += dt;
+            else if (!rising)
+                this.recoveryClimbSeconds = 0;
+            this.recoveryClimbPrevious = rising;
+            if (!this.manualHandover || this.recoveryClimbSeconds >= .30 - 1e-9) {
+                observeLandingDecision('recovery-airborne', [this.reason]);
+                this.recoveryGroundSeen = false;
+                this.recoveryContactStart = undefined;
+            }
+            else
+                observeLandingDecision('recovering', [this.reason, 'Awaiting continuous measured recovery climb']);
         }
         const departureRoll = !this.airborne;
         if (departureRoll &&

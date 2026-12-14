@@ -28,7 +28,7 @@ function qualifyGroundMotion(r) {
     const failures = new Set(), missing = new Set(), fail = (v) => failures.add(v), miss = (v) => missing.add(v);
     const result = () => ({ status: failures.size ? 'fail' : missing.size ? 'unverified' : 'pass', failures: [...failures], missing: [...missing], scope });
     if (!r.completed)
-        miss('Gate-to-gate or surface route incomplete');
+        miss(r.surfaceMode === 'runway-to-pilot' ? 'Landing and low-speed pilot handover incomplete' : 'Gate-to-gate or surface route incomplete');
     const q = r.flightQuality, a = q?.groundMotionEvidence;
     if (!a || !['ld-r46-50-1', 'ground-motion-2'].includes(a.revision) || !Array.isArray(a.samples) || a.samples.length === 0 || a.overflow !== false || a.samples.length > CAP) {
         miss('Independent ground motion observations incomplete');

@@ -7,6 +7,7 @@ exports.handoverRetryAllowed = handoverRetryAllowed;
 exports.stopped = stopped;
 exports.saveEvidence = saveEvidence;
 exports.saveInterruptedEvidence = saveInterruptedEvidence;
+exports.terminalMotionObserved = terminalMotionObserved;
 const health_continuity_1 = require("./health-continuity");
 const gain_screening_1 = require("./gain-screening");
 const control_readback_1 = require("./control-readback");
@@ -569,5 +570,13 @@ function saveInterruptedEvidence(r) {
     const pending = path + '.writing';
     (0, node_fs_1.writeFileSync)(pending, JSON.stringify({ ...r, completed: false, stopConfirmed: false }, null, 2) + '\n', { flag: 'w' });
     (0, node_fs_1.renameSync)(pending, path);
+}
+// Independent terminal motion: stopping XMC is not stopping the aircraft.
+function terminalMotionObserved(r, sim) {
+    const t = sim.telemetry;
+    const available = sim.telemetryFresh === true && sim.livePlugin?.session === r.session;
+    const speed = available && typeof t.groundSpeedKnots === 'number' && Number.isFinite(t.groundSpeedKnots) && t.groundSpeedKnots >= 0 ? t.groundSpeedKnots : null;
+    const state = !available ? 'unverified' : t.onGround === 0 ? 'airborne' : t.onGround !== 1 || speed === null ? 'unverified' : speed < .35 * 1.94384449 ? 'stationary-on-ground' : 'moving-on-ground';
+    return { state, groundSpeedKt: speed, paused: available && typeof sim.simPaused === 'boolean' ? sim.simPaused : null };
 }
 //# sourceMappingURL=evidence.js.map
