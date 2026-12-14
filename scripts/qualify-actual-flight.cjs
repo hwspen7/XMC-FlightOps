@@ -2,8 +2,8 @@
 // This is an offline evidence review, not proof that a supplied JSON originated
 // from a real simulator. No simulator, replay, or flight execution is launched.
 const fs=require('node:fs');
-const {qualifyLanding}=require('../runtime/apps/server/dist/live-flight/landing-qualification.js');
-function review(r){
+const defaultQualifier=()=>require('../runtime/apps/server/dist/live-flight/landing-qualification.js').qualifyLanding;
+function review(r,qualifyLanding=defaultQualifier()){
  const failures=[],missing=[];
  if(r?.incident)failures.push('Incident flights excluded from normal-flight qualification');
  if(r?.gainTrial)failures.push('Experimental gain trials excluded from normal-flight qualification');
@@ -36,12 +36,12 @@ function review(r){
  if(typeof r?.playerModel!=='string'||!r.playerModel.trim())missing.push('Aircraft model identity');
  return {session:r?.session,model:r?.playerModel??null,status:failures.length?'FAIL':missing.length?'UNVERIFIED':'PASS',failures,missing,wind,source:'Supplied flight report; origin not independently authenticated'};
 }
-function suite(reports){
+function suite(reports,qualifyLanding=defaultQualifier()){
  const counts=new Map();
  const revision=reports[0]?.sourceCommit;
  const sameBuild=typeof revision==='string'&&/^[a-f0-9]{40}$/.test(revision)&&reports.every(r=>r?.sourceCommit===revision);
  for(const r of reports)counts.set(r?.session,(counts.get(r?.session)??0)+1);
- const results=reports.map(r=>{const x=review(r);if(counts.get(x.session)>1){x.missing.push('Duplicate session');if(x.status==='PASS')x.status='UNVERIFIED';}return x;}),eligible=results.filter(x=>x.status==='PASS'),models=[...new Set(eligible.map(x=>x.model))];
+ const results=reports.map(r=>{const x=review(r,qualifyLanding);if(counts.get(x.session)>1){x.missing.push('Duplicate session');if(x.status==='PASS')x.status='UNVERIFIED';}return x;}),eligible=results.filter(x=>x.status==='PASS'),models=[...new Set(eligible.map(x=>x.model))];
  const required=['calm','crosswind-positive','crosswind-negative','headwind','tailwind'];
  const modelCoverage=models.map(model=>{const group=eligible.filter(x=>x.model===model);const covered=[...new Set(group.flatMap(x=>x.wind))];return {model,covered,missing:required.filter(x=>!covered.includes(x)),sessions:new Set(group.map(x=>x.session)).size};});
  return {sourceCommit:sameBuild?revision:null,buildEvidence:sameBuild?'MATCHED LABELS':'UNVERIFIED',status:results.some(x=>x.status==='FAIL')?'FAIL':sameBuild&&results.length>=5&&results.every(x=>x.status==='PASS')&&models.length===1&&modelCoverage.some(x=>x.missing.length===0&&x.sessions>=5)?'PASS':'UNVERIFIED',results,modelCoverage,scope:'Normal landing evidence matrix only. No nonlinear model, windshear escape, gain deployment or certification verdict.'};

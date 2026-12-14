@@ -40,6 +40,8 @@ jobs:
             Copy-Item $pair.src $pair.dst -Recurse
             Get-ChildItem $pair.dst -Recurse -File | Where-Object {$_.Extension -ne '.js'} | Remove-Item -Force
           }
+      - name: Integrated simulator qualification workflow tests
+        run: node --test scripts/qualify-integrated.test.cjs
       - name: Test release integrity preflight
         run: node scripts/check-maturity-release.cjs --self-test
       - name: Verify published feedback runtime

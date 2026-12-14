@@ -28,6 +28,8 @@ jobs:
         run: pnpm build
       - name: Test
         run: pnpm test
+      - name: Integrated simulator qualification workflow tests
+        run: node --test scripts/qualify-integrated.test.cjs
       - name: Test release integrity preflight
         run: node scripts/check-maturity-release.cjs --self-test
       - name: Verify published feedback runtime
