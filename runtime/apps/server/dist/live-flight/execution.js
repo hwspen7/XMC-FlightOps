@@ -220,6 +220,8 @@ class RouteExecution {
                 this.released ||= 'Measured aircraft systems degraded';
             if (p.airData?.armed && p.airData.state !== 'consistent')
                 this.released ||= 'Instrument airspeed consensus degraded';
+            if (p.faultControl?.releaseAP)
+                this.released ||= 'Simulator fault-control reconfiguration';
             const confirmed = t.routeDirector === 2 &&
                 t.autopilotServosOn === 1 &&
                 t.autothrottleOn === 1 &&

@@ -224,6 +224,16 @@ function observeFailure(key, t) {
         return read('Cabin differential (psi)', t.cabinDifferentialPsi);
     if (/^rel_ice_surf/.test(key))
         return read('Wing ice fraction', t.wingIceRatio, (a, b) => b - a > 0.02);
+    // Residual against two mutually consistent independent instruments,
+    // not a change in the aircraft's actual airspeed or altitude.
+    const sensorIndex = (m) => m.endsWith('_stby') || m.endsWith('_stby_err') ? 2 : m.endsWith('2') || m.endsWith('2_err') ? 1 : 0;
+    const residual = (values, index, tolerance) => { const other = values.filter((_, i) => i !== index), v = values[index]; return typeof v === 'number' && Number.isFinite(v) && other.every(x => typeof x === 'number' && Number.isFinite(x)) && Math.abs(other[0] - other[1]) <= tolerance ? Math.abs(v - (other[0] + other[1]) / 2) : null; };
+    if (/^rel_pitot(2|_stby)?$/.test(key))
+        return read('IAS instrument disagreement (kt)', residual([t.pilotIasKt, t.copilotIasKt, t.standbyIasKt], sensorIndex(key), 8), (a, b) => a <= 8 && b > 12);
+    if (/^rel_static(1|2|_stby)?(_err)?$/.test(key)) {
+        const settings = [t.pilotBaroInHg, t.copilotBaroInHg, t.standbyBaroInHg], same = settings.every(x => typeof x === 'number' && Number.isFinite(x) && x >= 25 && x <= 35) && Math.max(...settings) - Math.min(...settings) <= .02;
+        return read('Barometric altitude disagreement (ft)', same ? residual([t.pilotAltitudeFt, t.copilotAltitudeFt, t.standbyAltitudeFt], sensorIndex(key), 150) : null, (a, b) => a <= 150 && b > 200);
+    }
     if (key === 'rel_wind_shear')
         return read('Wind (kt)', t.windSpeedKnots, (a, b) => Math.abs(a - b) > 10);
     if (key.startsWith('rel_bird_strike'))

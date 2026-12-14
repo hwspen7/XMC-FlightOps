@@ -632,6 +632,8 @@ class LiveSession {
                         }
                     }
                     catch (e) {
+                        if (run.route.scenario && pilot.progress && pilot.flight.faultController.latest.mode === 'stop-required')
+                            run.route.scenario.observeTerminal(sim.telemetry, pilot.progress, clock);
                         return this.stop(e.message);
                     }
                     command.inputs = { ...pilot.inputs };

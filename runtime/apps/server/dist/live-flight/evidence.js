@@ -51,7 +51,7 @@ class FlightAudit {
             ground: !!pilot.surface,
             surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
             parking: false,
-            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-3' },
+            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-3', ftcRevision: 'observed-ftc-1' },
             fmsExpected: pilot.fms.length,
             verified: false,
             nativeRequested: pilot.flight.managed,
@@ -104,12 +104,42 @@ class FlightAudit {
                     trace.splice(0, trace.length - 2400);
             }
         }
+        if (clock != null && Number.isFinite(clock) && p.faultControl) {
+            const v = p.faultControl, m = quality.faultControl ??= { latest: v, samples: 0, modeSeconds: {}, events: [] };
+            if (!m.samples || m.latest.mode !== v.mode || m.latest.reasons.join('|') !== v.reasons.join('|')) {
+                if (m.events.length < 300)
+                    m.events.push({ clock, mode: v.mode, reasons: v.reasons });
+            }
+            m.latest = v;
+            m.samples++;
+            m.modeSeconds = { ...this.pilot.flight.faultController.modeSeconds };
+        }
+        if (clock != null && Number.isFinite(clock) && p.controlAuthority) {
+            const value = p.controlAuthority, m = quality.controlAuthority ??= { latest: value, samples: 0, events: [] };
+            for (const axis of ['pitch', 'roll', 'yaw'])
+                if ((!m.samples || m.latest.axes[axis].status !== value.axes[axis].status || m.latest.axes[axis].confidence !== value.axes[axis].confidence) && m.events.length < 300) {
+                    const a = value.axes[axis];
+                    m.events.push({ clock, axis, status: a.status, ratio: a.ratio, confidence: a.confidence, surfaceRatio: a.surfaceRatio, angularRatio: a.angularRatio, baselineSamples: a.baselineSamples, samples: a.samples });
+                }
+            m.latest = value;
+            m.samples++;
+        }
         if (clock != null && Number.isFinite(clock) && p.airData) {
             const a = p.airData, m = quality.airData ??= { samples: 0, armedSamples: 0, isolatedSamples: 0, ambiguousSamples: 0, latest: a, events: [] };
             if (m.samples === 0 || m.latest.state !== a.state || m.latest.isolated.join('|') !== a.isolated.join('|')) {
                 if (m.events.length < 200)
                     m.events.push({ clock, state: a.state, isolated: [...a.isolated] });
             }
+            const s = quality.sensorIntegrity ??= { samples: 0, airborneSamples: 0, armedSamples: 0, events: [] };
+            const event = { clock, ias: a.state, isolated: [...a.isolated], confirmed: [...(a.confirmed ?? [])], commonMode: a.commonMode === true, altitude: a.altitude?.state ?? 'unavailable', altitudeConfirmed: [...(a.altitude?.confirmed ?? [])], altitudeIsolated: [...(a.altitude?.isolated ?? [])], attitude: a.attitude?.state ?? 'unavailable' };
+            const last = s.events.at(-1);
+            if (s.events.length < 400 && (!last || JSON.stringify({ ...last, clock: 0 }) !== JSON.stringify({ ...event, clock: 0 })))
+                s.events.push(event);
+            s.samples++;
+            if (air)
+                s.airborneSamples++;
+            if (a.armed && air)
+                s.armedSamples++;
             m.samples++;
             if (a.armed)
                 m.armedSamples++;
@@ -352,6 +382,24 @@ class FlightAudit {
         r.completed = this.pilot.finished;
         if (this.pilot.flight.gainTrial)
             r.gainTrial = this.pilot.flight.gainTrial.report;
+        const finalFault = this.pilot.flight.faultController.latest;
+        if (finalFault && r.flightQuality) {
+            const q = r.flightQuality;
+            const f = q.faultControl ??= { latest: finalFault, samples: 0, modeSeconds: {}, events: [] };
+            f.latest = finalFault;
+            f.terminalClock = this.pilot.flight.latestFaultClock;
+            f.modeSeconds = { ...this.pilot.flight.faultController.modeSeconds };
+            if (this.pilot.flight.latestAirData) {
+                const v = this.pilot.flight.latestAirData;
+                const a = q.airData ??= { samples: 0, armedSamples: 0, isolatedSamples: 0, ambiguousSamples: 0, latest: v, events: [] };
+                a.latest = v;
+            }
+            if (this.pilot.flight.latestAuthority) {
+                const v = this.pilot.flight.latestAuthority;
+                const a = q.controlAuthority ??= { latest: v, samples: 0, events: [] };
+                a.latest = v;
+            }
+        }
         r.nativeSeconds = Math.round(r.nativeSeconds * 100) / 100;
         if (!r.completed)
             this.flag('Flight interrupted');

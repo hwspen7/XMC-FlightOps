@@ -71,6 +71,8 @@ class IncidentRun {
         this.confirmed = applied;
         if (p.stage === 'Takeoff roll')
             this.start ??= clock;
+        if (this.start !== undefined)
+            r.startClock = this.start;
         // Keep large historical attachments and the evidence trace off live telemetry.
         p.incident = { ...r, reference: undefined, trace: [] };
         if (this.start == null)
@@ -91,7 +93,10 @@ class IncidentRun {
         };
         for (const e of r.events) {
             const bit = 1 << (this.command.slots?.indexOf(e.channel) ?? e.channel);
-            const observation = (0, shared_1.observeFailure)(shared_1.failures[e.channel][0], t);
+            const selector = shared_1.failures[e.channel][0];
+            const axis = /^rel_(elv_|fcon_elev)/.test(selector) ? 'pitch' : /^rel_(ail_|fcon_ailn)/.test(selector) ? 'roll' : /^rel_(rud_|fcon_rudd)/.test(selector) ? 'yaw' : undefined;
+            const response = axis ? p.controlAuthority?.axes[axis] : undefined;
+            const observation = axis ? { label: axis + ' observed local authority ratio', value: response?.confidence === 'observed' ? response.ratio : null, changed: (a, b) => a >= .65 && b < .65 } : (0, shared_1.observeFailure)(selector, t);
             const signal = observation?.value;
             e.signalLabel = observation?.label;
             if (!e.requested &&
@@ -132,6 +137,33 @@ class IncidentRun {
             }
         }
         p.incident = { ...r, reference: undefined, trace: [] };
+    }
+    // A fault can stop route control before the normal post-control incident
+    // tick. Capture only already-requested native acknowledgements on that
+    // fresh terminal sample; never schedule another failure from this path.
+    observeTerminal(t, p, clock) {
+        const r = this.report, applied = t.incidentApplied;
+        if (this.start === undefined || !Number.isFinite(clock) || clock < this.start + r.elapsed - 1e-6 || t.incidentDirty !== 0 || applied == null || (applied & ~this.command.mask) !== 0 || (this.confirmed & ~applied) !== 0 || (this.command.slots && !t.incidentCatalog?.startsWith(shared_1.failureDigest)))
+            return;
+        if (![t.altitudeFeet, t.indicatedAirspeedKnots, t.rollDegrees, p.actual.lat, p.actual.lon].every(v => typeof v === 'number' && Number.isFinite(v)))
+            return;
+        this.confirmed = applied;
+        r.elapsed = clock - this.start;
+        r.startClock = this.start;
+        const sample = { seconds: r.elapsed, stage: p.stage, lat: p.actual.lat, lon: p.actual.lon, altitudeFt: t.altitudeFeet, iasKt: t.indicatedAirspeedKnots, bank: t.rollDegrees, slip: t.sideslipDegrees, propulsion: p.propulsion };
+        for (const e of r.events) {
+            const bit = 1 << (this.command.slots?.indexOf(e.channel) ?? e.channel);
+            if (!e.requested || !(applied & bit))
+                continue;
+            const observation = (0, shared_1.observeFailure)(shared_1.failures[e.channel][0], t), signal = observation?.value;
+            e.confirmed ??= { ...sample, signal };
+            if (observation) {
+                e.signalLabel = observation.label;
+                e.latestSignal = signal;
+                if (e.requested.signal != null && signal != null && observation.changed(e.requested.signal, signal))
+                    e.response ??= { ...sample, signal };
+            }
+        }
     }
     finish(gaps) {
         for (const e of this.report.events) {
