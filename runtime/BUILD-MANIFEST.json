@@ -1,7 +1,7 @@
 {
-  "sourceCommit": "01f45ddf38d1a53a4b26e01737a82a94da6f45bd",
-  "nativeSourceCommit": "01f45ddf38d1a53a4b26e01737a82a94da6f45bd",
-  "webSourceCommit": "01f45ddf38d1a53a4b26e01737a82a94da6f45bd",
+  "sourceCommit": "50a7cf5536d55288e173a7b4e311d5c1928032ac",
+  "nativeSourceCommit": "50a7cf5536d55288e173a7b4e311d5c1928032ac",
+  "webSourceCommit": "50a7cf5536d55288e173a7b4e311d5c1928032ac",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "serverUpdate": "Strict landing evidence validation; full source-aligned runtime rebuild pending publication.",
@@ -116,9 +116,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 29857,
-      "crc32": "a563b2c4",
-      "sha256": "810167e16bb376a05c87f5a8b51612a69ea2ccae97558e0e548765baf8971151"
+      "bytes": 29943,
+      "crc32": "bb69891a",
+      "sha256": "8d92995c9c6b415e9ae9f6f28269be130b2751ae540100f8406d8f6497993ef4"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
@@ -170,15 +170,15 @@
     },
     {
       "path": "apps/server/dist/live-flight/gear-evidence.js",
-      "bytes": 1272,
-      "crc32": "2ca37c2d",
-      "sha256": "2c2f97e4574f7f224d7f0270becc6c5c4f08fc10f666ef50ae25fe6b9285c597"
+      "bytes": 2243,
+      "crc32": "3686e56e",
+      "sha256": "1774f162ad9d8862898580492327cdac17fb60ab5e79338b054a08d717a33c6a"
     },
     {
       "path": "apps/server/dist/live-flight/guidance-shaping.js",
-      "bytes": 20232,
-      "crc32": "808fc4aa",
-      "sha256": "31e33df293a666c4458e86d9f765fab66dc849766e03721538727b9893d16761"
+      "bytes": 23089,
+      "crc32": "54de4fec",
+      "sha256": "6caee3ae3739a9a044deabbeaeb1db346226c2c60a7acfb174e9bea736f75c7e"
     },
     {
       "path": "apps/server/dist/live-flight/handling-audit.js",
@@ -212,9 +212,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/landing-rollout-evidence.js",
-      "bytes": 19264,
-      "crc32": "8f172c4e",
-      "sha256": "3b4d56176e7034d72eb697f8ec4f8518c80d51c9b33996916ca41029a2bf8061"
+      "bytes": 20706,
+      "crc32": "a7196c31",
+      "sha256": "59d1e114db510a683df73b340ee0b543ab01c45b93267a2c3f2ab4baea703781"
     },
     {
       "path": "apps/server/dist/live-flight/mission-execution.js",
@@ -278,9 +278,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 56424,
-      "crc32": "12ce7810",
-      "sha256": "821de8f07a77265ef1bfd061e100288227358ff777fdbf71db5feb5a16d7b24d"
+      "bytes": 57453,
+      "crc32": "f43a5e52",
+      "sha256": "ef26291f530d410b3b520926e146a5c6b7842faaa930dbd342309a8d1cd22195"
     },
     {
       "path": "apps/server/dist/live-flight/runtime-file-identity.js",
@@ -362,9 +362,9 @@
     },
     {
       "path": "apps/server/dist/native/native-protocol.js",
-      "bytes": 25408,
-      "crc32": "771ab6a9",
-      "sha256": "2134fae7b2ddcc4241e59aa8c2c33cade172833d47af03de3e84ac917c89eb46"
+      "bytes": 25424,
+      "crc32": "b5fb04ba",
+      "sha256": "9b06909cbe8606516b2b5f6f24003dfb2af4a2da9ef658cb661b24295fab7817"
     },
     {
       "path": "apps/server/dist/transport/control-phase.js",
@@ -512,15 +512,15 @@
     },
     {
       "path": "plugin/64/win.xpl",
-      "bytes": 259584,
-      "crc32": "42e76732",
-      "sha256": "1d96efcbf4a77be348151435bf4e4bd10e6c52b7f4f31b1ce97577fe6dc0cccc"
+      "bytes": 260096,
+      "crc32": "0504366b",
+      "sha256": "39367d8ec7289399f1a672b354fe78307e6fa6976dc88654fc44a745ad29f5c5"
     },
     {
       "path": "plugin/BUILD-REVISION.txt",
       "bytes": 41,
-      "crc32": "71937966",
-      "sha256": "8fd4417aa47fb2436d7bf39ba5b7e839087f5482f747389c2542d7202bb397c8"
+      "crc32": "f40eb651",
+      "sha256": "d9dae660ea5e2c0e28b073cc2d299241ab997cd83d6343393b41e627c9c84a91"
     },
     {
       "path": "plugin/FEEDBACK-PROTOCOL.txt",
@@ -584,5 +584,5 @@
     }
   ],
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverSourceCommit": "01f45ddf38d1a53a4b26e01737a82a94da6f45bd"
+  "serverSourceCommit": "50a7cf5536d55288e173a7b4e311d5c1928032ac"
 }

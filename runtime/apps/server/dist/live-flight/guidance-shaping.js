@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.newRolloutState = void 0;
+exports.newFlareResponse = exports.newRolloutState = void 0;
 exports.smoothTarget = smoothTarget;
 exports.controlGains = controlGains;
 exports.flareBlend = flareBlend;
@@ -31,6 +31,8 @@ exports.adaptiveFlarePower = adaptiveFlarePower;
 exports.landingPitchCommand = landingPitchCommand;
 exports.derotationTarget = derotationTarget;
 exports.coordinatedRollout = coordinatedRollout;
+exports.measuredFlare = measuredFlare;
+exports.contactPitchCommand = contactPitchCommand;
 function smoothTarget(state, demand, dt, rate, accel, lag) {
     if (!Number.isFinite(dt) || dt <= 0 || dt > .3 || !Number.isFinite(demand))
         return state.value;
@@ -376,12 +378,13 @@ function coordinatedRollout(s, t) {
     // A measured deceleration estimate is capped conservatively; never assume
     // reverse or wheel friction from a requested actuator value.
     const effective = c(s.decel, .25, 3.5), reserve = Math.max(0, remaining - 180 - speed * .8);
-    const needed = speed * speed / (2 * Math.max(1, reserve)), margin = reserve - speed * speed / (2 * effective);
-    const goal = c(needed + .35, 1.8, 4.5), urgent = needed >= 3.8 || margin < 0 && s.groundSeconds >= 1.5;
+    const needed = speed * speed / (2 * Math.max(1, reserve));
+    const margin = speed < .35 ? reserve : s.groundSeconds >= .6 && s.decel > .4 ? reserve - speed * speed / (2 * effective) : null;
+    const goal = c(needed + .35, 1.8, 4.5), urgent = needed >= 3.8 || s.groundSeconds >= 1.5 && (margin === null || margin < 0);
     const slew = (old, next, rate) => c(next, old - rate * dt, old + rate * dt);
     const demand = usable ? c((speed - 14) / 18, 0, 1) * .65 : 0;
     s.reverse = !t.main || !usable ? 0 : slew(s.reverse, demand, .6);
-    s.spoiler = t.main ? slew(s.spoiler, speed > 5 ? 1 : 0, 2) : 0;
+    s.spoiler = t.main && s.contact >= .15 ? slew(s.spoiler, speed > 5 ? 1 : 0, 2) : 0;
     const feed = goal / 5 + (goal - s.decel) * .17;
     const brake = c(feed - (verified && t.spoilerVerified ? .15 : 0), 0, 1);
     s.brake = speed < .35 || urgent ? 1 : slew(s.brake, brake, brake > s.brake ? .7 : .55);
@@ -397,5 +400,42 @@ function coordinatedRollout(s, t) {
     if (s.stationaryUnverified > 8)
         throw Error('Simulator stopped, but wheel/brake or reverser stow evidence unavailable');
     return { decelMps2: s.decel, targetDecelMps2: goal, stopMarginM: margin, reverse: s.reverse, brake: s.brake, spoiler: s.spoiler, stopped: s.stopSeconds >= 2 };
+}
+const newFlareResponse = () => ({ entryPitch: 0, entryPower: 0, entryCommand: 0, pitch: 0, power: 0, command: 0, lastSink: 0, accel: 0, initialized: false });
+exports.newFlareResponse = newFlareResponse;
+function measuredFlare(s, t) {
+    if (!Object.values(t).every(Number.isFinite) || t.dt < 0 || t.dt > .2 || t.start <= 0)
+        throw Error('Invalid measured simulator flare feedback');
+    const c = (x, a, b) => Math.max(a, Math.min(b, x));
+    if (!s.initialized) {
+        Object.assign(s, { entryPitch: t.pitch, entryPower: t.power, entryCommand: t.command, pitch: t.pitch, power: t.power, command: t.command, lastSink: t.sink, accel: 0, initialized: true });
+    }
+    const dt = t.dt, blend = c(1 - t.height / t.start, 0, 1), err = t.target - t.sink;
+    if (dt > 0)
+        s.accel += dt / (.45 + dt) * (c((t.sink - s.lastSink) / dt, -5, 5) - s.accel);
+    s.lastSink = t.sink;
+    // A fixed entry-referenced floor prevents the observed AoA/sink positive
+    // feedback loop from removing pitch demand after a transient arrest.
+    const base = c(s.entryPitch + 3.8 * Math.min(1, blend * 2.5), .5, 6.3);
+    const target = c(base + 1.15 * err - .38 * s.accel + .8 * (1 - t.g), .5, 8);
+    const pitchGoal = Math.max(base, target);
+    s.pitch = c(pitchGoal, s.pitch - 1.1 * dt, s.pitch + 4.0 * dt);
+    const desired = c(s.entryCommand + .13 * (s.pitch - t.pitch) - .12 * t.rate + .12 * Math.max(0, err) - .035 * s.accel, -.45, .8);
+    s.command = c(desired, s.command - .45 * dt, s.command + .9 * dt);
+    // Do not cut the captured energy solely on elapsed flare time. The
+    // height-based taper retains modest support while downward acceleration
+    // or underspeed is observed, with a bounded low-height idle transition.
+    const taper = c(t.height / Math.max(1, s.entryPower > 0 ? t.start * .55 : t.start), 0, 1);
+    const support = c(.075 * Math.max(0, err - .2) + .05 * Math.max(0, -s.accel) + .012 * Math.max(0, t.reference - t.ias), 0, .28);
+    const nominal = c(s.entryPower, 0, .55) * taper;
+    const pGoal = Math.max(nominal, support);
+    s.power = c(pGoal, s.power - .12 * dt, s.power + .35 * dt);
+    return { pitch: s.pitch, command: s.command, power: c(s.power, 0, .55), accel: s.accel };
+}
+function contactPitchCommand(target, actual, rate, entry, elapsed, nose) {
+    if (![target, actual, rate, entry, elapsed].every(Number.isFinite))
+        throw Error('Invalid simulator contact feedback');
+    const hold = nose ? 0 : Math.max(0, Math.min(.8, entry)) * Math.max(0, 1 - elapsed / 3);
+    return Math.max(-.3, Math.min(.8, hold + .13 * (target - actual) - .19 * rate));
 }
 //# sourceMappingURL=guidance-shaping.js.map

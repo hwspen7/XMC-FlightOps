@@ -111,7 +111,8 @@ class FlightAudit {
                 a.bothDeployedSamples++;
             if (t.routeReverseState === 3 || t.routeReverseState === 5)
                 a.reverseInhibitedSamples++;
-            a.minStopMarginM = Math.min(a.minStopMarginM, q.stopMarginM);
+            if (q.stopMarginM != null)
+                a.minStopMarginM = a.minStopMarginM == null ? q.stopMarginM : Math.min(a.minStopMarginM, q.stopMarginM);
             a.peakDecelMps2 = Math.max(a.peakDecelMps2, q.decelMps2);
             a.stationaryVerified ||= q.stopped;
             a.lastReverseState = t.routeReverseState ?? null;

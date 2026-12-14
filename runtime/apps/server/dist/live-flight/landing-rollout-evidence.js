@@ -23,8 +23,9 @@ function recordLandingRollout(q, t, p, remaining) {
         a.overflow = true;
         return;
     }
+    const observation = (0, gear_evidence_1.gearObservation)(t);
     a.samples.push({
-        clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), stage: p.stage, ground: n(t.onGround), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), wheels: (0, gear_evidence_1.gearContact)(t) ?? null,
+        clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), stage: p.stage, ground: n(t.onGround), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), wheels: observation.contact, wheelObservation: { reason: observation.reason, source: observation.source, raw: observation.raw },
         speedKt: n(t.groundSpeedKnots), sinkFpm: n(t.verticalSpeedFpm), pitchDeg: n(t.pitchDegrees), bankDeg: n(t.rollDegrees), pitchRate: n(t.pitchRateDegreesPerSecond), normalG: n(t.normalLoadG),
         pitchRequest: n(p.inputs.pitch), pitchReadback: n(t.simJoystickPitchRatio), throttleRequest: n(p.inputs.throttle), throttleReadback: n(t.throttleRatio),
         brakeRequest: n(p.inputs.brakes), brakeLeft: n(t.leftBrakeRatio), brakeRight: n(t.rightBrakeRatio), spoilerRequest: n(p.inputs.spoiler), spoilerReadback: n(t.speedbrakeRatio),
@@ -98,6 +99,21 @@ function qualifyRollout(r) {
             miss('Measured attitude, motion or control evidence unavailable');
         if (s.stage !== 'Final approach' && !layout(s.wheels))
             miss('Independent wheel contact observations unavailable');
+        if (s.wheelObservation) {
+            const raw = s.wheelObservation.raw;
+            if (!raw || ![raw.radius, raw.tireX, raw.attachX, raw.deploy, raw.ground].every(v => Array.isArray(v) && v.length === 10 && v.every(x => x === null || finite(x))))
+                miss('Malformed raw wheel observation');
+            else {
+                const t = {};
+                for (const [k, vs] of [['wheelRadius', raw.radius], ['wheelX', raw.tireX], ['wheelAttachX', raw.attachX], ['wheelDeploy', raw.deploy], ['wheelGround', raw.ground]])
+                    for (let i = 0; i < 10; i++)
+                        t[(k + i)] = vs[i];
+                const observed = (0, gear_evidence_1.gearObservation)(t);
+                const w = s.wheels, c = observed.contact;
+                if (observed.reason !== s.wheelObservation.reason || observed.source !== s.wheelObservation.source || !!w !== !!c || (w && c && (!layout(w) || w.layout.nose !== c.layout.nose || w.layout.left !== c.layout.left || w.layout.right !== c.layout.right || w.nose !== c.nose || w.left !== c.left || w.right !== c.right)))
+                    fail('Wheel contact summary contradicts raw wheel observations');
+            }
+        }
         if (layout(s.wheels) && s.wheels && finite(s.clock)) {
             const w = s.wheels, key = [w.layout.nose, w.layout.left, w.layout.right].join('/');
             wheelLayout ??= key;
@@ -169,7 +185,7 @@ function qualifyRollout(r) {
                 brakesObserved = true;
             if (matched(s, 256) && between(s.spoilerReadback, .95, 1))
                 spoilerObserved = true;
-            if (!finite(s.predictedStopMarginM) || !finite(s.targetDecelMps2) || !finite(s.decelEstimateMps2) || !finite(s.runwayRemainingM))
+            if ((contact && finite(contact.clock) && finite(s.clock) && s.clock - contact.clock > 1.5 && !finite(s.predictedStopMarginM)) || !finite(s.targetDecelMps2) || !finite(s.decelEstimateMps2) || !finite(s.runwayRemainingM))
                 miss('Rollout distance/deceleration observation unavailable');
             else if (s.runwayRemainingM < 0)
                 fail('Observed rollout exceeded runway endpoint');

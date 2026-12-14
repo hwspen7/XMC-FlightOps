@@ -23,7 +23,7 @@ exports.NATIVE_METRIC_FIELDS = {
     nativeAckSeq: 'lastAckSequence',
 };
 const channels = [];
-for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrust', 'engThrottle', 'wheelGround', 'wheelX', 'wheelRadius', 'wheelForce', 'wheelDeploy']) {
+for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrust', 'engThrottle', 'wheelGround', 'wheelX', 'wheelAttachX', 'wheelRadius', 'wheelForce', 'wheelDeploy']) {
     for (let i = 0; i < (key.startsWith('eng') ? 16 : 10); i++)
         channels.push(`${key}${i}`);
 }
