@@ -577,7 +577,7 @@ int main(int argc,char** argv){
     // A complete probe miss must invalidate, not reuse the previous height.
     transient_probe_misses=21;values["sim/time/total_flight_time_sec"]+=.1;advance(500);
     assert(f.active() && f.operations().find("|routeClearance=")==std::string::npos);
-    assert(f.operations().find("|routeTerrainMissingMask=63|")!=std::string::npos);
+    assert(f.operations().ends_with("|routeTerrainMissingMask=63"));
     assert(f.operations().find("|routeTerrainMisses=1|")!=std::string::npos);
     transient_probe_misses=0;values["sim/time/total_flight_time_sec"]+=.05;advance(550);
     assert(f.active() && f.operations().find("|routeClearance=66")!=std::string::npos);
