@@ -10,7 +10,7 @@ import {IncidentRun} from './incidents';
 import { FlightAudit, stopped, saveEvidence, saveInterruptedEvidence } from './evidence';
 import { landingCompletionMessage } from './landing-qualification';
 import { captureLandingTerminal, qualifyLandingReport } from './landing-rollout-evidence';
-import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, flightClockStep } from './feedback';
+import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, flightClockStep, reverseFrameIssue } from './feedback';
 import { playerProfile, type FlightEvidence } from '@xplane/shared';
 import { onlineSearch, onlineTrack, type ProviderResult } from './flight-provider';
 import { RoutePilot, onRunway, initialInputs, measured, FlightRoute, delta } from './route';
@@ -598,8 +598,11 @@ export class LiveSession {
         if (age != null) diag.peakHeartbeatAgeMs = Math.max(diag.peakHeartbeatAgeMs, age);
         if (issued != null && issued <= now) diag.peakAckAgeMs = Math.max(diag.peakAckAgeMs, now - issued);
         if (run.lastFeedback) diag.maxFeedbackGapMs = Math.max(diag.maxFeedbackGapMs, now - run.lastFeedback);
-        const problem = issued != null && issued < run.lastApplied ? 'Regressed command acknowledgement' :
-          feedbackIssue(sim.telemetry, now, age, run.sent, run.lastStamp);
+        const reversePhase=pilot.progress?.rolloutControl?.reversePhase;
+        const activeReverse=(command.inputs.reverse??0)>0||(sim.telemetry.routeReverseDemand??0)>0||reversePhase==='deploying'||reversePhase==='deployed'||reversePhase==='stowing'||sim.telemetry.routeReverseState===4;
+        const problem = (issued != null && issued < run.lastApplied ? 'Regressed command acknowledgement' :
+          feedbackIssue(sim.telemetry, now, age, run.sent, run.lastStamp))||
+          (activeReverse?reverseFrameIssue(sim.telemetry,run.lastStamp,run.lastReverseSource,issued==null?undefined:run.sentReverse.get(issued)):'');
         if (!run.lastFeedback && !run.feedbackStarted) run.feedbackStarted = now;
         if (run.recoveryDeadline && now >= run.recoveryDeadline)
           return this.stop('Physics feedback lost: recovery deadline expired' + (problem ? ' (' + problem + ')' : ' before fresh feedback') + '.');
@@ -654,6 +657,7 @@ export class LiveSession {
               audit.report.arrival=pilot.flight.plan.arrival.name;
             }
             run.lastStamp = stamp;
+            if(sim.telemetry.nativeSampleTimeUs!=null)run.lastReverseSource=sim.telemetry.nativeSampleTimeUs;
             run.lastApplied = issued!;
             run.lastFeedback = now;
             if (recovering) {
@@ -734,7 +738,12 @@ export class LiveSession {
     run.lastSent = now;
     run.sent.set(now, target);
     if (run.sent.size > 100) run.sent.delete(run.sent.keys().next().value!);
-    if (run.route) this.bridge.liveFrame(run.session, now, target, run.route.command);
+    if (run.route){
+      const inputs=run.route.command.inputs;
+      run.sentReverse.set(now,{reverse:inputs.reverse??0,attempt:inputs.reverseAttempt??0});
+      if(run.sentReverse.size>100)run.sentReverse.delete(run.sentReverse.keys().next().value!);
+      this.bridge.liveFrame(run.session, now, target, run.route.command);
+    }
     else this.bridge.liveFrame(run.session, now, target);
   }
 }
@@ -746,6 +755,8 @@ function newRun(owner: object, selected: LiveAircraft, sim: SimulatorStatus) {
     sent: new Map<number, LivePoint>(),
     endTime: 0,
     lastStamp: -1,
+    lastReverseSource:null as number|null,
+    sentReverse:new Map<number,{reverse:number;attempt:number}>(),
     lastFeedback: 0,
     lastSimTime: null as number | null,
     feedbackStarted: 0,

@@ -327,6 +327,7 @@ export class RoutePilot {
   resetPreparation() {
     if (!this.rolling) this.readyTime = 0;
   }
+  get reverseAttempt(){return this.circuit>=2?1:0;}
   goAround() {
     if (this.loss===3 || !this.final || this.touchdown || this.circuit || this.requested) return false;
     this.requested = true;

@@ -365,6 +365,8 @@ export class RouteExecution {
   }
   update(t: FlightTelemetry, dt: number) {
     const target = this.next(t, clip(dt, 0, 0.2));
+    if(this.flight.reverseAttempt===1)this.inputs.reverseAttempt=1;
+    if(this.progress)this.progress.inputs={...this.inputs};
     this.progress!.clearanceM = t.routeClearance ?? undefined;
     this.progress!.exitChange = this.exitChange;
     if (this.driver) {

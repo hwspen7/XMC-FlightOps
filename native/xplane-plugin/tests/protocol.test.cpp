@@ -39,6 +39,9 @@ int main() {
     const std::string fly="XMC1|A_ValidPrivateToken123|FLY|100|100|0|10|90|0|0|0|0|0|0.4|1|0.875|1|15";
     assert(parse_command(fly+"|REV|0.5",token)->live.pilot.reverse==.5);
     assert(parse_command(fly,token)->live.pilot.reverse==0);
+    assert(parse_command(fly+"|REV|0.5|RAT|1",token)->live.pilot.reverse_attempt==1);
+    assert(!parse_command(fly+"|RAT|2",token));assert(!parse_command(fly+"|RAT|-1",token));
+    assert(!parse_command("XMC1|A_ValidPrivateToken123|ARM|RAT|1",token));
     assert(!parse_command(fly+"|REV|1.1",token));
     assert(!parse_command(fly+"|REV|nan",token));
     assert(!parse_command("XMC1|A_ValidPrivateToken123|ARM|REV|0.5",token));

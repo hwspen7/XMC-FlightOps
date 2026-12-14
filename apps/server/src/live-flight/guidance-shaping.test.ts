@@ -318,3 +318,27 @@ describe('LD-R41–45 strict native reverse lifecycle',()=>{
   expect(s.reverse).toBe(0);expect(s.reverseBlocked).toBe(true);
  });
 });
+
+
+it('LD-R42-A rejects unresolved stow within a bounded measured interval',()=>{
+ const base={ground:true,main:true,nose:true,speed:70,remaining:3000,dt:.1,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseDemand:0,reverseLeft:0,reverseRight:0,reverseHandle:0,strictReverse:true,brakesVerified:true,spoilerVerified:true,normal:true};
+ const s=newRolloutState();for(let i=0;i<10;i++)coordinatedRollout(s,{...base,speed:70-i*.2});
+ const v=s.reverse;coordinatedRollout(s,{...base,speed:68,reverseState:2,reverseDemand:v,reverseHandle:-v,forward:v,reverseStowed:false,reverseLeft:1,reverseRight:1});
+ expect(()=>{for(let i=0;i<45;i++)coordinatedRollout(s,{...base,speed:67.8-i*.2,reverseReady:false,reverseStowed:false,reverseLeft:1,reverseRight:1,reverseState:4});}).toThrow('Simulator reverse stow observation timed out');
+ expect(s.reverse).toBe(0);
+});
+
+it('LD-R45-A shapes one magnitude ramp under nonuniform frame periods and fluctuating speed',()=>{
+ const base={ground:true,main:true,nose:true,speed:70,remaining:3000,dt:.05,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseDemand:0,reverseLeft:0,reverseRight:0,reverseHandle:0,strictReverse:true,brakesVerified:true,spoilerVerified:true,normal:true};
+ const s=newRolloutState();let reduced=false,prior=0,elapsed=0;
+ for(let i=0;i<1800;i++){
+  const dt=[.025,.05,.1,.2][i%4];elapsed+=dt;
+  const speed=Math.max(0,70-2*elapsed+Math.sin(i)*.4),v=s.reverse;
+  const t=v>0?{...base,reverseState:2,reverseDemand:v,reverseHandle:-v,forward:v,reverseStowed:false,reverseLeft:1,reverseRight:1}:base;
+  const out=coordinatedRollout(s,{...t,dt,speed});
+  if(out.reverse<prior-1e-8)reduced=true;
+  if(reduced)expect(out.reverse).toBeLessThanOrEqual(prior+1e-8);
+  prior=out.reverse;
+ }
+ expect(reduced).toBe(true);expect(s.reverse).toBe(0);
+});

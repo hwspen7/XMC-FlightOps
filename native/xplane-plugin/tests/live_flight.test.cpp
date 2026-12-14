@@ -22,6 +22,7 @@ std::string initialized;
 bool writable=true;
 bool ignore_pitch_write=false;
 bool ignore_reverse_write=false;
+int reverse_writes=0,forward_writes=0;
 std::array<float,2> reverse_doors{};
 std::array<float,10> wheel_radii{.4f,.6f,.6f},wheel_lateral{0,-3,3},wheel_attach{0,-3,3},wheel_deploy{1,1,1};
 bool ignore_system_write=false;
@@ -118,7 +119,8 @@ void XPLMSetDataf(XPLMDataRef ref,float v){
             assert(name.starts_with("sim/flightmodel/forces/") || name.starts_with("sim/cockpit2/autopilot/") || name.starts_with("sim/joystick/") || name.starts_with("sim/cockpit2/controls/") ||
               name=="sim/cockpit2/engine/actuators/throttle_ratio_all" || name=="sim/cockpit2/engine/actuators/throttle_jet_rev_ratio_all" || name=="sim/time/zulu_time_sec");
             if(ignore_pitch_write && name=="sim/joystick/yoke_pitch_ratio")return;
-            if(ignore_reverse_write && name=="sim/cockpit2/engine/actuators/throttle_jet_rev_ratio_all"&&v<0)return;
+            if(name=="sim/cockpit2/engine/actuators/throttle_jet_rev_ratio_all"){++reverse_writes;if(ignore_reverse_write&&v<0)return;}
+            if(name=="sim/cockpit2/engine/actuators/throttle_ratio_all")++forward_writes;
             value=v;return;
         }
         assert(false);
@@ -705,6 +707,9 @@ int main(int argc,char** argv){
         assert(rc.telemetry(true).find("|routeReverseState=1|")!=std::string::npos);
         reverse_doors={1,1};assert(rc.apply(a,now+23150ms));
         assert(rc.telemetry(true).find("|routeReverseState=2|")!=std::string::npos);
+        const int stable_writes=reverse_writes;
+        for(int i=0;i<1000;i++)assert(rc.apply(a,now+23151ms+i*10ms));
+        assert(reverse_writes==stable_writes);
         assert(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]==0);
         // Lost ground contact must immediately stow, not sustain reverse.
         values["sim/flightmodel/failures/onground_any"]=0;assert(rc.apply(a,now+23200ms)&&handle==0);
@@ -748,6 +753,32 @@ int main(int argc,char** argv){
         position("groundspeed")=0;a.pilot.reverse=0;assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+110s));
         position("groundspeed")=50;a.pilot.reverse=.5;assert(rc.apply(a,now+110050ms)&&handle==-.5);
         handle=-.2;assert(!rc.apply(a,now+110100ms)&&handle==-.2);rc.release(true);assert(handle==-.2);handle=0;
+        // Independent stow deadline and release must not reassert an owned
+        // register or touch the throttle alias when deployment is unresolved.
+        position("groundspeed")=0;a.pilot.reverse=0;assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+120s));
+        position("groundspeed")=50;a.pilot.reverse=.5;assert(rc.apply(a,now+120050ms));reverse_doors={1,1};assert(rc.apply(a,now+120100ms));
+        a.pilot.reverse=0;assert(rc.apply(a,now+120150ms)&&handle==0);const int stow_writes=reverse_writes;
+        assert(rc.apply(a,now+124000ms));assert(reverse_writes==stow_writes);
+        assert(!rc.apply(a,now+124200ms));assert(rc.telemetry(true).find("|routeControlFault=11|")!=std::string::npos);
+        const int before_release=forward_writes;rc.release(true);assert(forward_writes==before_release);reverse_doors={0,0};
+        // External modification during stow is not overwritten on release.
+        position("groundspeed")=0;assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+130s));
+        position("groundspeed")=50;a.pilot.reverse=.5;assert(rc.apply(a,now+130050ms));reverse_doors={1,1};assert(rc.apply(a,now+130100ms));
+        a.pilot.reverse=0;assert(rc.apply(a,now+130150ms));handle=-.3;const int before_foreign=reverse_writes;
+        rc.release(true);assert(std::abs(handle+.3)<.001&&reverse_writes==before_foreign);handle=0;reverse_doors={0,0};
+        // A bounced ground bit cannot rearm. Only a new server attempt with
+        // independently observed airborne state and stow can reset the latch.
+        position("groundspeed")=0;assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+140s));
+        position("groundspeed")=50;a.pilot.reverse=.5;assert(rc.apply(a,now+140050ms));reverse_doors={1,1};assert(rc.apply(a,now+140100ms));
+        a.pilot.reverse=0;assert(rc.apply(a,now+140150ms));reverse_doors={0,0};assert(rc.apply(a,now+140200ms));
+        a.pilot.reverse_attempt=1;assert(!rc.apply(a,now+140250ms));
+        values["sim/flightmodel/failures/onground_any"]=0;wheels[1]=wheels[2]=0;position("y_agl")=3;
+        assert(!rc.apply(a,now+140300ms));position("y_agl")=410;
+        assert(rc.apply(a,now+160s));assert(rc.telemetry(true).find("|routeReverseAttempt=1|")!=std::string::npos);
+        values["sim/flightmodel/failures/onground_any"]=1;wheels[1]=wheels[2]=1;position("y_agl")=0;
+        a.pilot.reverse=.5;assert(rc.apply(a,now+200s)&&handle==-.5);reverse_doors={1,1};assert(rc.apply(a,now+200050ms));
+        a.pilot.reverse=.4;assert(rc.apply(a,now+200100ms));a.pilot.reverse=.5;assert(rc.apply(a,now+200150ms)&&handle==0);
+        assert(rc.telemetry(true).find("|routeReverseState=5|")!=std::string::npos);reverse_doors={0,0};rc.release(true);a.pilot.reverse_attempt=0;
     }
     std::cout<<"Live Flight lifecycle passed\n";
 }

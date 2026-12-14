@@ -16,6 +16,7 @@ struct LiveFrame {
     int utc_day{}, utc_seconds{};
     struct {
         double roll{},pitch{},yaw{},throttle{},brakes{},gear{},flap{},spoiler{},lights{},reverse{};
+        unsigned reverse_attempt{};
     } pilot;
     struct Operations {
         bool enabled{}, ground{}, park{}, engage{}, mcp{};

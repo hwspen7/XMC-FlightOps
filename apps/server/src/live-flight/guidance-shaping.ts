@@ -264,7 +264,7 @@ export function nativeReverseFeedbackValid(t:{state?:number|null;demand?:number|
  if(t.state===1||t.state===2)return t.demand>0&&t.handle<0&&Math.abs(t.handle+t.demand)<=.025&&!t.stowed&&(t.state!==2||t.left>=.9&&t.right>=.9);
  return t.state!==5&&t.demand===0&&t.handle>=-.02&&(t.state!==0||doorsStowed&&t.stowed);
 }
-export type RolloutState={speed?:number;decel:number;brake:number;reverse:number;spoiler:number;contact:number;groundSeconds:number;stopSeconds:number;weakSeconds:number;reverseBlocked:boolean;reversePending:number;stationaryUnverified:number;reversePhase:ReversePhase;reverseAcknowledged:boolean;noseSeen:boolean;urgent:boolean};
+export type RolloutState={speed?:number;decel:number;brake:number;reverse:number;spoiler:number;contact:number;groundSeconds:number;stopSeconds:number;weakSeconds:number;reverseBlocked:boolean;reversePending:number;stationaryUnverified:number;reversePhase:ReversePhase;reverseAcknowledged:boolean;noseSeen:boolean;urgent:boolean;reverseTarget?:number;reverseStowSeconds?:number};
 export const newRolloutState=():RolloutState=>({decel:0,brake:0,reverse:0,spoiler:0,contact:0,groundSeconds:0,stopSeconds:0,weakSeconds:0,reverseBlocked:false,reversePending:0,stationaryUnverified:0,reversePhase:'waiting',reverseAcknowledged:false,noseSeen:false,urgent:false});
 export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean;nose:boolean;speed:number;remaining:number;dt:number;forward:number|null;reverseReady:boolean;reverseStowed:boolean;reverseState?:number;reverseDemand?:number|null;reverseLeft?:number|null;reverseRight?:number|null;reverseHandle?:number|null;strictReverse?:boolean;brakesVerified:boolean;spoilerVerified:boolean;normal:boolean}){
  const {speed,remaining,dt}=t;
@@ -297,11 +297,15 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  const urgent=s.urgent;
  const slew=(old:number,next:number,rate:number)=>c(next,old-rate*dt,old+rate*dt);
  const eligible=feedbackValid&&t.reverseReady&&t.main&&s.contact>=.35&&t.normal&&t.spoilerVerified;
- const demand=c((speed-14)/18,0,1)*.65;
+ const rawDemand=c((speed-14)/18,0,1)*.65;
+ // Once the deployment begins, a noisy increase in speed cannot restart
+ // the positive ramp. The target is a non-increasing envelope per attempt.
+ const demand=s.reverseTarget===undefined?rawDemand:Math.min(s.reverseTarget,rawDemand);
+ if(dt>0&&s.reversePhase!=='waiting')s.reverseTarget=demand;
  // One deployment cycle per continuous simulator rollout.
  if(s.reversePhase==='waiting'&&s.reverseBlocked)s.reversePhase='blocked';
  if(s.reversePhase==='waiting'&&dt>0&&eligible&&forward!==null&&forward<=.025&&t.reverseStowed&&demand>0&&(s.noseSeen||urgent)){
-  s.reversePhase='deploying';s.reversePending=0;
+  s.reversePhase='deploying';s.reversePending=0;s.reverseTarget=demand;
  }
  if(s.reversePhase==='deploying'||s.reversePhase==='deployed'){
   const conflict=!eligible||forward===null||forward>.025||t.reverseState===3||t.reverseState===4||(s.reverseAcknowledged&&!acknowledged)||(s.reversePhase==='deployed'&&!verified);
@@ -310,7 +314,9 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
   else{if(verified)s.reversePhase='deployed';s.reverse=slew(s.reverse,demand,.6);}
  }
  if(s.reversePhase==='stowing'){
-  s.reverse=0;if(t.reverseStowed&&(t.reverseDemand??0)===0&&!acknowledged&&t.reverseLeft!=null&&t.reverseRight!=null&&t.reverseLeft<=.02&&t.reverseRight<=.02&&forward!==null&&forward<=.025)s.reversePhase=s.reverseBlocked?'blocked':'stowed';
+  s.reverse=0;
+  if(t.reverseStowed&&(t.reverseDemand??0)===0&&!acknowledged&&t.reverseLeft!=null&&t.reverseRight!=null&&t.reverseLeft<=.02&&t.reverseRight<=.02&&forward!==null&&forward<=.025){s.reversePhase=s.reverseBlocked?'blocked':'stowed';s.reverseStowSeconds=0;}
+  else {s.reverseStowSeconds=(s.reverseStowSeconds??0)+dt;if(s.reverseStowSeconds>=4-1e-9)throw Error('Simulator reverse stow observation timed out');}
  }
  if(s.reversePhase==='waiting'||s.reversePhase==='stowed'||s.reversePhase==='blocked')s.reverse=0;
  // Shape initial contact only with adequate stopping reserve.

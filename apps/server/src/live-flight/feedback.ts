@@ -50,7 +50,7 @@ export function nativeFaultName(code: number | null | undefined): string {
 }
 
 export function nativeControlFaultName(code:number|null|undefined):string {
-    return code==null?'unavailable':['none','input-ownership-conflict','fms-load-or-integrity','mcp-or-fms-entry-integrity','input-reacquisition','post-handoff-ownership-conflict','ground-tow','parking-interlock','external-tug','handoff-clock','foreign-reverse-state'][code]??'unknown';
+    return code==null?'unavailable':['none','input-ownership-conflict','fms-load-or-integrity','mcp-or-fms-entry-integrity','input-reacquisition','post-handoff-ownership-conflict','ground-tow','parking-interlock','external-tug','handoff-clock','foreign-reverse-state','reverse-stow-timeout','reverse-attempt-unverified'][code]??'unknown';
 }
 
 export function flightClockStep(current: number | null | undefined, previous: number | null, reset: boolean): number {
@@ -58,4 +58,16 @@ export function flightClockStep(current: number | null | undefined, previous: nu
     if (previous != null && current < previous) throw Error('Simulator flight clock reset during route.');
     if (previous == null || reset) return 0;
     return Math.min(0.2, current - previous);
+}
+
+
+/** Independent native clock and command acknowledgement for active reverse. */
+export function reverseFrameIssue(t:FlightTelemetry,lastSequence:number,lastSource:number|null,sent:{reverse:number;attempt:number}|undefined):string{
+ const seq=t.nativeSampleSequence,source=t.nativeSampleTimeUs;
+ if(seq==null||source==null||!Number.isSafeInteger(seq)||!Number.isSafeInteger(source)||seq<0||source<0)return 'Native reverse source identity unavailable';
+ if(lastSource!==null&&seq>lastSequence&&(source<=lastSource||source-lastSource>450000))return 'Native reverse source clock discontinuity';
+ if(!sent)return 'Native reverse acknowledgement has no matching request';
+ if(t.routeReverseAttempt!==sent.attempt)return 'Native reverse attempt acknowledgement mismatch';
+ if((t.routeReverseDemand??0)>0&&(!Number.isFinite(t.routeReverseDemand)||sent.reverse<=0||Math.abs(t.routeReverseDemand!-sent.reverse)>.025))return 'Native reverse demand acknowledgement mismatch';
+ return '';
 }

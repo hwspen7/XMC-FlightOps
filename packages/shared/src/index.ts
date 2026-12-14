@@ -98,6 +98,7 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   routeReverseState?:number|null;
   routeReverseDemand?:number|null;
   routeReverseHandle?:number|null;
+  routeReverseAttempt?:number|null;
   routeReverseStowed?:number|null;
   routeReverseLeft?:number|null;
   routeReverseRight?:number|null;
@@ -870,6 +871,8 @@ export interface PilotInputs {
   lights: number;
   /** Simulator-only reverse request; zero/absent means no reverse. */
   reverse?: number;
+  /** Simulator-only attempt index; 1 follows a verified recovery departure. */
+  reverseAttempt?: number;
 }
 export interface SurfacePoint { lat:number; lon:number }
 export interface SurfaceLeg { gate:string; heading:number; nodes:SurfacePoint[]; via:string[] }
