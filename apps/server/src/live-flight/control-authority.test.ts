@@ -30,3 +30,10 @@ it('identifies an excited complete loss, retains it across regime changes, and n
  const q=fly(100,0,1);expect(q.axes.pitch.status).toBe('lost');
  expect(id.observe({...t,indicatedAirspeedKnots:260},true).axes.pitch.status).toBe('lost');
 });
+
+it('reports real local sample coverage but never promotes a low-excitation cruise to observed authority',()=>{
+ const id=new AuthorityIdentifier(),q=plant(id,1,true)(90);
+ expect(q.axes.pitch).toMatchObject({status:'unknown',confidence:'unverified',reason:'Insufficient independent input excitation'});
+ expect(q.axes.pitch.samples).toBeGreaterThanOrEqual(180);
+ expect(q.axes.pitch.ratio).toBeNull();
+});

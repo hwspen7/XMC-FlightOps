@@ -4,7 +4,7 @@ import { AuthorityIdentifier } from './control-authority';
 import { FaultController } from './fault-control';
 import { GainTrial } from './gain-trial';
 import { gearContact } from './gear-evidence';
-import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower } from './guidance-shaping';
+import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage } from './guidance-shaping';
 export { smoothTarget, controlGains, flareBlend, scheduledFlap } from './guidance-shaping';
 import type {
   FlightTelemetry,
@@ -299,6 +299,7 @@ export class RoutePilot {
   private pitchDemand = {value:0,rate:0};
   private speedDemand = {value:0,rate:0};
   private verticalDemand = {value:0,rate:0};
+  private enroutePhase:{phase?:EnrouteStage;candidate?:EnrouteStage;seconds:number}={seconds:0};
   private flareHeight = 15;
   private flareEntrySink = -3.8;
   private noseContactLatched = false;
@@ -684,7 +685,7 @@ export class RoutePilot {
     const ratio =
       t.trueAirspeedKnots && t.trueAirspeedKnots > 70 ? clamp(ias / t.trueAirspeedKnots, 0.35, 1.15) : 1;
     const desired = (ahead.speedMps * kt + headwind) * ratio;
-    let targetKt = this.independentProfile ? (p.mslM < 3050 ? 230 : 280)*clamp(Math.sqrt(mass/65000),.94,1.06) : clamp(desired, 205, p.mslM < 3050 ? 250 : 315);
+    let targetKt = this.independentProfile ? independentSpeedTarget(p.mslM,mass) : clamp(desired, 205, p.mslM < 3050 ? 250 : 315);
     if ((t.machNumber ?? 0) > 0.01) targetKt = Math.min(targetKt, (ias * 0.79) / t.machNumber!);
     if (approach) targetKt = clamp(reference + 5 + (remaining - 6000) * 0.0035, reference + 5, 220);
     if (departureRoll || initial) targetKt = rotation + 18 + clamp((agl - 120) / 4, 0, 48);
@@ -877,11 +878,7 @@ export class RoutePilot {
                     ? 'Initial climb'
                     : approach
                       ? 'Approach'
-                      : vs > 1.5
-                        ? 'Climb'
-                        : vs < -1.5
-                          ? 'Descent'
-                          : 'Cruise';
+                      : enrouteStage(this.enroutePhase,vs,slope,dt);
     this.progress = {
       stage,
       missionProfile:this.independentProfile?'geometry-based':'historical-reference',

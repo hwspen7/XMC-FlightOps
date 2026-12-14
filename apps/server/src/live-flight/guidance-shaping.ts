@@ -170,3 +170,24 @@ export function flarePower(entry:number,elapsed:number,targetSink:number,actualS
  const speedSupport=Math.max(0,Math.min(.15,(reference-ias-4)*.012));
  return Math.max(taper,Math.min(.35,sinkSupport+speedSupport));
 }
+
+ // Independent simulator mission speed schedule: continuous rather than a
+ // 50 kt command step at the modeled 3050 m transition.
+ export function independentSpeedTarget(altitudeM:number,massKg:number){
+  if(!Number.isFinite(altitudeM)||!Number.isFinite(massKg)||massKg<=0)throw Error('Invalid simulator speed schedule input');
+  const fraction=Math.max(0,Math.min(1,(altitudeM-3050)/1500));
+  return (230+50*fraction)*Math.max(.94,Math.min(1.06,Math.sqrt(massKg/65000)));
+ }
+ export type EnrouteStage='Climb'|'Cruise'|'Descent';
+ // Dwell and asymmetric thresholds prevent transient energy management
+ // from becoming a phase change; use profile slope as an independent input.
+ export function enrouteStage(state:{phase?:EnrouteStage;candidate?:EnrouteStage;seconds:number},vertical:number,slope:number,dt:number):EnrouteStage{
+  if(![vertical,slope,dt].every(Number.isFinite)||dt<0||dt>.2){state.candidate=undefined;state.seconds=0;return state.phase??'Cruise';}
+  const next:EnrouteStage=slope>.006||vertical>2?'Climb':slope<-.006||vertical< -2?'Descent':'Cruise';
+  if(!state.phase){state.phase=next;return next;}
+  if(next===state.phase){state.candidate=undefined;state.seconds=0;return state.phase;}
+  if(state.candidate!==next){state.candidate=next;state.seconds=0;}
+  state.seconds+=dt;
+  if(state.seconds>=6-1e-8){state.phase=next;state.candidate=undefined;state.seconds=0;}
+  return state.phase;
+ }

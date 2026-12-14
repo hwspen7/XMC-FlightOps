@@ -48,9 +48,10 @@ XPLMDataRef XPLMFindDataRef(const char* name) {return &values[name];}
 double& region(std::string name){return values["sim/weather/region/"+name];}
 std::map<void*,std::array<float,3>> weather;
 int probes=0;
+int transient_probe_misses=0;
 XPLMProbeRef XPLMCreateProbe(int){probes++;return &probes;}
 void XPLMDestroyProbe(XPLMProbeRef){probes--;}
-int XPLMProbeTerrainXYZ(XPLMProbeRef,float,float,float,XPLMProbeInfo_t* p){p->locationY=90;return 0;}
+int XPLMProbeTerrainXYZ(XPLMProbeRef,float,float,float,XPLMProbeInfo_t* p){if(transient_probe_misses>0){--transient_probe_misses;return xplm_ProbeMissed;}p->locationY=90;return 0;}
 void XPLMSetDatai(XPLMDataRef r,int v){
     if(r==&values["sim/cockpit2/autopilot/flight_director_mode"]) values["sim/cockpit2/autopilot/servos_on"]=v==2;
     if(r==&values["sim/cockpit2/autopilot/autothrottle_enabled"]) values["sim/cockpit2/autopilot/autothrottle_on"]=v>0;
@@ -454,7 +455,9 @@ int main(int argc,char** argv){
         values["sim/flightmodel/position/mag_psi"]=85;
         position("psi")=90;
         values["sim/time/use_system_time"]=1;
+        transient_probe_misses=1;
         m.accept(c,false,109000,now+9s);m.tick(now+9s);
+        assert(transient_probe_misses==0);
         assert(values["sim/time/zulu_date_days"]==345 && values["sim/time/zulu_time_sec"]==43200 && !values["sim/time/use_system_time"]);
         assert(m.operations().find("|routeSceneryStatus=1|")!=std::string::npos);
         c.live.ops.index=1;c.live.ops.lon=11;c.live.ops.altitude=10000;c.live.issued=109050;
@@ -503,7 +506,7 @@ int main(int argc,char** argv){
         // terminal diagnostic must survive input release.
         fixes[1][2]+=1000;c.live.issued+=50;
         m.accept(c,false,c.live.issued,now+16350ms);m.tick(now+16350ms);
-        assert(!m.active() && paused && m.operations().find("|routeControlFault=3|")!=std::string::npos || !m.active() && paused && m.operations().find("|routeControlFault=2|")!=std::string::npos);
+        assert(!m.active() && paused && (m.operations().find("|routeControlFault=3|")!=std::string::npos || m.operations().find("|routeControlFault=2|")!=std::string::npos));
         assert(values["sim/time/use_system_time"]==1);paused=0;
         values["sim/flightmodel/failures/onground_any"]=1;
         position("y_agl")=position("indicated_airspeed")=position("theta")=0;

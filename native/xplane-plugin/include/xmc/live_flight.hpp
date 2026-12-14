@@ -71,6 +71,8 @@ private:
     void sample_terrain(Clock::time_point);
     Clock::time_point sampled_{};
     int clearance_{-9999};
+    // Retry the exact same horizontal probe location, not a fabricated height.
+    bool terrain_hit(double x,double y,double z,XPLMProbeInfo_t& info);
     Clock::time_point received_{}, started_{}, last_tick_{}, grace_{};
 };
 }

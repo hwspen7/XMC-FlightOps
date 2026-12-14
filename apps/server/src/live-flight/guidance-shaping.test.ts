@@ -51,3 +51,23 @@ describe('FC-01 simulator flare vertical and energy response',()=>{
   expect(()=>flarePower(.6,NaN,-1,-1,150,143)).toThrow();
  });
 });
+
+import {independentSpeedTarget,enrouteStage} from './guidance-shaping';
+describe('ZGGG-VHHH field regression: altitude speed schedule and stage dwell',()=>{
+ it('removes the 50 kt discontinuity at 3050 m for measured 77.6 t mass',()=>{
+  expect(independentSpeedTarget(3050.1,77654)-independentSpeedTarget(3049.9,77654)).toBeLessThan(.01);
+  expect(independentSpeedTarget(3050,77654)).toBeCloseTo(243.8);
+  expect(independentSpeedTarget(4550,77654)).toBeCloseTo(296.8);
+  expect(()=>independentSpeedTarget(NaN,77654)).toThrow();
+ });
+ it('holds climb during the observed 3.269-second energy management transient, then admits sustained level and descent',()=>{
+  const s:{phase?:'Climb'|'Cruise'|'Descent';candidate?:'Climb'|'Cruise'|'Descent';seconds:number}={seconds:0};
+  expect(enrouteStage(s,8,.08,.1)).toBe('Climb');
+  for(let i=0;i<33;i++)expect(enrouteStage(s,0,0,.1)).toBe('Climb');
+  expect(enrouteStage(s,9,.08,.1)).toBe('Climb');
+  for(let i=0;i<60;i++)enrouteStage(s,0,0,.1);
+  expect(s.phase).toBe('Cruise');
+  for(let i=0;i<60;i++)enrouteStage(s,-5,-.0524,.1);
+  expect(s.phase).toBe('Descent');
+ });
+});

@@ -117,6 +117,14 @@ bool LiveFlight::set_environment() {
     return XPLMGetDatai(system_time_)==0 && XPLMGetDatai(utc_day_)==frame_.utc_day &&
         std::abs(XPLMGetDataf(utc_seconds_)-frame_.utc_seconds)<2;
 }
+bool LiveFlight::terrain_hit(double x,double y,double z,XPLMProbeInfo_t& info) {
+    if(!probe_ || !std::isfinite(x+y+z))return false;
+    for(double offset:{6000.,3000.,12000.}){
+        info={};info.structSize=sizeof(info);
+        if(XPLMProbeTerrainXYZ(probe_,float(x),float(y+offset),float(z),&info)==xplm_ProbeHitTerrain && std::isfinite(info.locationY))return true;
+    }
+    return false;
+}
 void LiveFlight::sample_ground(Clock::time_point now) {
     if(ground_probe_at_.time_since_epoch().count() && now-ground_probe_at_<std::chrono::milliseconds(500)) return;
     ground_probe_at_=now;
@@ -126,8 +134,7 @@ void LiveFlight::sample_ground(Clock::time_point now) {
     const auto x=XPLMGetDatad(refs_[0]), y=XPLMGetDatad(refs_[1]), z=XPLMGetDatad(refs_[2]);
     if(!std::isfinite(x+y+z))return;
     XPLMProbeInfo_t info{};
-    info.structSize=sizeof(info);
-    if(XPLMProbeTerrainXYZ(probe_,float(x),float(y+6000),float(z),&info)!=xplm_ProbeHitTerrain || !std::isfinite(info.locationY)) return;
+    if(!terrain_hit(x,y,z,info))return;
     scenery_status_=info.is_wet?2:1;
 }
 bool LiveFlight::stationary_lease(Clock::time_point now) const {
@@ -183,7 +190,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     preparing_=false; hold_=false; hold_count_=stale_commands_=loop_gap_ms_=command_gap_ms_=0;
     route_tick_=now;
     clock_corrections_=blocked_commands_=0;
-    environment_set_=false; scenery_status_=0; ground_probe_at_={};
+    environment_set_=false; scenery_status_=0; ground_probe_at_={}; sampled_={}; clearance_=-9999;
     failed_ = true;
     player_=player();
     if (player_.path.empty()) return;
@@ -231,7 +238,7 @@ void LiveFlight::sample_terrain(Clock::time_point now) {
     sampled_=now;
     clearance_=-9999;
     const double vx=XPLMGetDataf(refs_[3]),vy=XPLMGetDataf(refs_[4]),vz=XPLMGetDataf(refs_[5]);
-    if(!std::isfinite(vx+vy+vz) || std::hypot(vx,vz)<35)return;
+    if(!std::isfinite(vx+vy+vz))return;
     if(!probe_)probe_=XPLMCreateProbe(xplm_ProbeY);
     if(!probe_)return;
     const double x=XPLMGetDatad(refs_[0]),y=XPLMGetDatad(refs_[1]),z=XPLMGetDatad(refs_[2]);
@@ -239,9 +246,7 @@ void LiveFlight::sample_terrain(Clock::time_point now) {
     double lowest=30000;
     for(int seconds=2;seconds<=12;seconds+=2){
         XPLMProbeInfo_t info{};
-        info.structSize=sizeof(info);
-        if(XPLMProbeTerrainXYZ(probe_,float(x+seconds*vx),float(y+6000),float(z+seconds*vz),&info)
-           !=xplm_ProbeHitTerrain || !std::isfinite(info.locationY))return;
+        if(!terrain_hit(x+seconds*vx,y,z+seconds*vz,info))return;
         lowest=std::min(lowest,y+seconds*vy-info.locationY);
     }
     clearance_=int(std::floor(std::clamp(lowest,-9000.,30000.)));
