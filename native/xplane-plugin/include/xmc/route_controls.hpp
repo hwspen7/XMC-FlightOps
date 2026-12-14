@@ -52,6 +52,12 @@ class RouteControls {
         {"sim/cockpit2/switches/taxi_light_on",xplmType_Int}
     }};
     XPLMDataRef servos_{},autothrottle_{},global_{},power_{},ground_{},speed_{},heading_{};
+    XPLMDataRef landing_switch_{},landing_brightness_{},nav_brightness_{},taxi_brightness_{},steer_cmd_{},steer_actual_{};
+    Input steer_override_{"sim/operation/override/override_wheel_steer",xplmType_Int};
+    bool steer_owned_{},steer_conflict_{};int steer_slot_{-1},landing_switch_count_{},landing_switch_match_{};
+    double steer_demand_{},steer_clock_{};
+    std::array<XPLMDataRef,2> linked_yoke_{};
+    unsigned cockpit_axis_mask_{};
     // X-Plane request register and independent physical reverser deployment.
     Input reverse_{"sim/cockpit2/engine/actuators/throttle_jet_rev_ratio_all"};
     XPLMDataRef reverse_deploy_{},wheel_ground_{},wheel_x_{},wheel_attach_x_{},wheel_radius_{},wheel_deploy_{};
@@ -82,7 +88,7 @@ class RouteControls {
     }
     // Actual tire coordinates relative to CG, not the obsolete extended-gear
     // configuration values (all zero in the recorded B738 field session).
-    bool main_contact(bool require_nose=false) const {
+    bool main_contact(bool require_nose=false,int* nose_slot=nullptr) const {
         int g[10]{};float r[10]{},d[10]{};
         const auto read=[](XPLMDataRef ref,float* out){return ref&&(XPLMGetDataRefTypes(ref)&xplmType_FloatArray)&&XPLMGetDatavf(ref,out,0,10)==10;};
         if(!wheel_ground_||!(XPLMGetDataRefTypes(wheel_ground_)&xplmType_IntArray)||
@@ -110,7 +116,53 @@ class RouteControls {
         const auto a=layout(wheel_x_),b=layout(wheel_attach_x_);
         if(a[0]>=0&&b[0]>=0&&a!=b)return false;
         const auto ids=a[0]>=0?a:b;
-        return ids[0]>=0&&g[ids[1]]==1&&g[ids[2]]==1&&(!require_nose||g[ids[0]]==1);
+        const bool valid=ids[0]>=0&&g[ids[1]]==1&&g[ids[2]]==1&&(!require_nose||g[ids[0]]==1);
+        if(valid&&nose_slot)*nose_slot=ids[0];return valid;
+    }
+    void release_steering(bool same_aircraft){
+        if(steer_owned_&&steer_override_.ref&&XPLMGetDatai(steer_override_.ref)==1){
+            if(same_aircraft&&steer_cmd_&&steer_slot_>=0){float neutral=0;XPLMSetDatavf(steer_cmd_,&neutral,steer_slot_,1);}
+            XPLMSetDatai(steer_override_.ref,0);
+        }
+        steer_owned_=false;steer_slot_=-1;steer_demand_=0;
+    }
+    void update_steering(bool ground,float speed,double yaw,double clock){
+        int slot=-1;
+        if(steer_owned_&&XPLMGetDatai(steer_override_.ref)!=1){steer_owned_=false;steer_conflict_=true;steer_slot_=-1;return;}
+        const bool eligible=!steer_conflict_&&steer_override_.ref&&steer_cmd_&&steer_actual_&&ownsAll()&&!flight_.coupled()&&ground&&std::isfinite(speed)&&speed>=0&&speed<8&&std::isfinite(clock)&&main_contact(true,&slot);
+        if(!eligible){release_steering(true);return;}
+        if(!steer_owned_){
+            if(XPLMGetDatai(steer_override_.ref)!=0){steer_conflict_=true;return;}
+            float actual=0;if(XPLMGetDatavf(steer_actual_,&actual,slot,1)!=1||!std::isfinite(actual))return;
+            steer_demand_=std::clamp(double(actual),-25.,25.);
+            XPLMSetDatai(steer_override_.ref,1);if(XPLMGetDatai(steer_override_.ref)!=1)return;
+            steer_owned_=true;steer_slot_=slot;steer_clock_=clock;
+        }
+        if(slot!=steer_slot_||clock<steer_clock_||clock-steer_clock_>.2005){release_steering(true);steer_conflict_=true;return;}
+        const double dt=std::clamp(clock-steer_clock_,0.,.2);
+        const double limit=25*std::clamp((8.-speed)/6.,0.,1.);
+        const double target=std::clamp(yaw,-1.,1.)*limit;
+        steer_demand_+=std::clamp(target-steer_demand_,-35*dt,35*dt);
+        float value=float(steer_demand_);XPLMSetDatavf(steer_cmd_,&value,slot,1);steer_clock_=clock;
+    }
+    static std::string scalar_observation(const char* name,XPLMDataRef ref){
+        const float value=ref?XPLMGetDataf(ref):NAN;
+        return std::isfinite(value)&&std::abs(value)<=1.01f?std::string("|")+name+"="+std::to_string(value):"";
+    }
+    static std::string brightness(const char* name,XPLMDataRef ref){
+        float a[16]{};if(!ref)return "";
+        const int count=XPLMGetDatavf(ref,nullptr,0,0);
+        if(count<1||count>16||XPLMGetDatavf(ref,a,0,count)!=count||!std::all_of(a,a+count,[](float x){return std::isfinite(x)&&x>=0&&x<=1.01f;}))return "";
+        return std::string("|")+name+"="+std::to_string(*std::max_element(a,a+count));
+    }
+    void update_landing_switch(int demand){
+        landing_switch_match_=0;
+        if(!landing_switch_||landing_switch_count_<=0)return;
+        float a[16]{};
+        if(XPLMGetDatavf(landing_switch_,a,0,landing_switch_count_)!=landing_switch_count_)return;
+        for(int i=0;i<landing_switch_count_;++i){float value=float(demand);if(!std::isfinite(a[i])||std::abs(a[i]-value)>.025f)XPLMSetDatavf(landing_switch_,&value,i,1);}
+        if(XPLMGetDatavf(landing_switch_,a,0,landing_switch_count_)!=landing_switch_count_)return;
+        for(int i=0;i<landing_switch_count_;++i)if(std::isfinite(a[i])&&std::abs(a[i]-demand)<=.025f)++landing_switch_match_;
     }
     bool reverse_step(const LiveFrame& f,bool ground,float speed,std::chrono::steady_clock::time_point now){
         const auto& p=f.pilot;float actual[2]{};
@@ -244,7 +296,22 @@ public:
         heading_=XPLMFindDataRef("sim/flightmodel/position/psi");
         ready_=servos_ && autothrottle_ && global_ && power_ && ground_ && speed_ && heading_;
         for (auto& c:overrides_) if (!c.resolve()) ready_=false;
+        // Use the canonical writable pilot-side cockpit inputs when available,
+        // otherwise retain the older joystick register. Never write both.
+        const char* axes[]={"sim/cockpit2/controls/yoke_roll_ratio","sim/cockpit2/controls/yoke_pitch_ratio","sim/cockpit2/controls/yoke_heading_ratio"};
+        cockpit_axis_mask_=0;
+        for(unsigned i=0;i<3;i++){Input candidate{axes[i]};if(candidate.resolve()){inputs_[i]=candidate;cockpit_axis_mask_|=1u<<i;}}
         for (auto& c:inputs_) if (!c.resolve()) ready_=false;
+        const auto array_ref=[](const char* name,bool writable){auto r=XPLMFindDataRef(name);return r&&(XPLMGetDataRefTypes(r)&xplmType_FloatArray)&&(!writable||XPLMCanWriteDataRef(r))?r:nullptr;};
+        landing_switch_=array_ref("sim/cockpit2/switches/landing_lights_switch",true);
+        landing_switch_count_=landing_switch_?XPLMGetDatavf(landing_switch_,nullptr,0,0):0;
+        if(landing_switch_count_<1||landing_switch_count_>16){landing_switch_=nullptr;landing_switch_count_=0;}
+        landing_brightness_=array_ref("sim/flightmodel2/lights/landing_lights_brightness_ratio",false);
+        nav_brightness_=array_ref("sim/flightmodel2/lights/nav_lights_brightness_ratio",false);
+        taxi_brightness_=array_ref("sim/flightmodel2/lights/taxi_lights_brightness_ratio",false);
+        steer_override_.resolve();steer_cmd_=array_ref("sim/flightmodel/parts/tire_steer_cmd",true);steer_actual_=array_ref("sim/flightmodel/parts/tire_steer_act",false);
+        linked_yoke_[0]=XPLMFindDataRef("sim/cockpit2/controls/total_roll_ratio");linked_yoke_[1]=XPLMFindDataRef("sim/cockpit2/controls/total_pitch_ratio");
+        for(auto& ref:linked_yoke_)if(ref&&!(XPLMGetDataRefTypes(ref)&xplmType_Float))ref=nullptr;
         for (auto& c:lights_) c.resolve();
         const char* names[]={"sim/time/total_flight_time_sec","sim/flightmodel/position/y_agl",
             "sim/flightmodel/position/indicated_airspeed","sim/flightmodel/position/Q",
@@ -278,6 +345,11 @@ public:
           "|routeTrimReady="+std::to_string(trim_ready_?1:0)+
           "|routeTrimState="+std::to_string(active?trim_.state():0)+
           "|routeTrimWrites="+std::to_string(trim_.writes())+
+          "|routeCockpitAxisMask="+std::to_string(cockpit_axis_mask_)+
+          scalar_observation("routeLinkedYokeRoll",linked_yoke_[0])+scalar_observation("routeLinkedYokePitch",linked_yoke_[1])+
+          "|routeLandingSwitchCount="+std::to_string(landing_switch_count_)+"|routeLandingSwitchMatched="+std::to_string(active?landing_switch_match_:0)+
+          brightness("routeLandingBrightness",landing_brightness_)+brightness("routeNavBrightness",nav_brightness_)+brightness("routeTaxiBrightness",taxi_brightness_)+
+          "|routeTillerOwned="+std::to_string(steer_owned_?1:0)+"|routeTillerConflict="+std::to_string(steer_conflict_?1:0)+"|routeTillerDemand="+std::to_string(steer_demand_)+
           "|routeControlFault="+std::to_string(apply_fault_)+
           "|routeOwnershipFault="+std::to_string(ownership_fault_)+
           "|routeControlExpected="+std::to_string(active?requested_:0)+
@@ -300,6 +372,7 @@ public:
     }
     bool initialize(const LiveFrame& f,const std::string& aircraft) {
         trim_.reset();
+        release_steering(false);steer_conflict_=false;landing_switch_match_=0;
         reverse_owned_=reverse_inhibited_=reverse_cycle_used_=reverse_stowing_=reverse_deployed_=reverse_stow_timeout_=reverse_reducing_=false;reverse_started_={};reverse_stow_started_={};reverse_attempt_=0;reverse_state_=0;reverse_demand_=0;
         if(reverse_ready_&&!reverse_stowed())return false;
         systems_.reset(f.initialize);
@@ -452,14 +525,17 @@ public:
         XPLMSetDatai(inputs_[9].ref,gear);
         verify_request(9,inputs_[9],gear);
         update_trim(f,ground);
+        update_steering(ground,speed,p.yaw,clock);
         for (unsigned i=0;i<lights_.size();i++) {
             const int demand=(int(p.lights)>>i)&1;
             if (lights_[i].ref) XPLMSetDatai(lights_[i].ref,demand);
             verify_request(10+i,lights_[i],demand);
         }
+        update_landing_switch((int(p.lights)>>3)&1);
         return true;
     }
     void release(bool same_aircraft) {
+        release_steering(same_aircraft);
         bool foreign_reverse=apply_fault_==10;
         if(same_aircraft&&reverse_owned_&&reverse_.ref&&XPLMCanWriteDataRef(reverse_.ref)){
             const float handle=XPLMGetDataf(reverse_.ref);

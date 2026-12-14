@@ -26,6 +26,9 @@ export type EngineSignal = 'engFlow' | 'engEgt' | 'engN1' | 'engRPM' | 'engPower
 export type WheelSignal = 'wheelGround' | 'wheelX' | 'wheelAttachX' | 'wheelRadius' | 'wheelForce' | 'wheelDeploy';
 export type IndexedSignal = `${EngineSignal | WheelSignal}${number}`;
 export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | null>> {
+  routeCockpitAxisMask?:number|null;routeLinkedYokeRoll?:number|null;routeLinkedYokePitch?:number|null;
+  routeLandingSwitchCount?:number|null;routeLandingSwitchMatched?:number|null;routeLandingBrightness?:number|null;routeNavBrightness?:number|null;routeTaxiBrightness?:number|null;
+  routeTillerOwned?:number|null;routeTillerConflict?:number|null;routeTillerDemand?:number|null;
   generatorNominalV?: number | null;
   maxCabinDifferentialPa?: number | null;
   windLayerM?: number | null;
@@ -713,6 +716,7 @@ export interface GroundMotionSample {
 }
 export interface GroundMotionEvidence {revision:'ld-r46-50-1'|'ground-motion-2';samples:GroundMotionSample[];overflow:boolean;}
 export interface FlightQuality {
+ cockpitIntegration?:{samples:number;axisMask:number|null;linkedYokeSamples:number;maxLinkedYokeRoll:number;maxLinkedYokePitch:number;landingArraySamples:number;landingArrayMatchedSamples:number;brightnessSamples:number;maxLandingBrightness:number;tillerOwnedSamples:number;tillerConflictSamples:number;maxTillerDemandDeg:number};
  healthContinuity?:HealthContinuityEvidence;
  fuelMission?:FuelMissionEvidence;
  sensorIntegrity?:SensorIntegrityEvidence;

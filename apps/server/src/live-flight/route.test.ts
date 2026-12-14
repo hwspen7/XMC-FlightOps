@@ -1544,3 +1544,14 @@ it('filters normal recovery candidates using measured fuel and wind and prior ru
  expect(normalRecoveryChoice({...t,windSpeedKnots:null},p,plan.departure,a,[b],new Set(),undefined)).toEqual([]);
  expect(normalRecoveryChoice(t,{...p,aircraftHealth:{...p.aircraftHealth!,performance:{...p.aircraftHealth!.performance,fuelKg:50}}},plan.departure,a,[b],new Set(),undefined)).toEqual([]);
 });
+
+import {normalLightMask} from './execution';
+it('schedules the five exterior lighting channels across preparation, takeoff, climb, approach, rollout and handover',()=>{
+ expect(normalLightMask('Preparing',true,0,0)).toBe(19);
+ expect(normalLightMask('Takeoff roll',true,0,70)).toBe(15);
+ expect(normalLightMask('Climb',false,12000,250)).toBe(7);
+ expect(normalLightMask('Final approach',false,1000,150)).toBe(15);
+ expect(normalLightMask('Go-around',false,50,150)).toBe(15);
+ expect(normalLightMask('Rollout',true,0,100)).toBe(15);
+ expect(normalLightMask('Rollout · pilot handover',true,0,12)).toBe(23);
+});

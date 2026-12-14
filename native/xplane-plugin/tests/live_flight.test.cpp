@@ -49,9 +49,15 @@ int init_flight(const char* json){
     initializations++;return 0;
 }
 void* XPLMFindSymbol(const char*){return reinterpret_cast<void*>(&init_flight);}
-XPLMDataRef XPLMFindDataRef(const char* name) {return &values[name];}
+XPLMDataRef XPLMFindDataRef(const char* name) {
+    // SDK aliases share the same pilot-input register in this mock.
+    for(auto axis:{"roll","pitch","heading"})if(std::string(name)==std::string("sim/cockpit2/controls/yoke_")+axis+"_ratio")return &values[std::string("sim/joystick/yoke_")+axis+"_ratio"];
+    return &values[name];
+}
 double& region(std::string name){return values["sim/weather/region/"+name];}
 std::map<void*,std::array<float,3>> weather;
+std::map<void*,std::array<float,16>> cockpit_arrays;
+bool cockpit_array(XPLMDataRef r){for(auto name:{"sim/cockpit2/switches/landing_lights_switch","sim/flightmodel2/lights/landing_lights_brightness_ratio","sim/flightmodel2/lights/nav_lights_brightness_ratio","sim/flightmodel2/lights/taxi_lights_brightness_ratio","sim/flightmodel/parts/tire_steer_cmd","sim/flightmodel/parts/tire_steer_act"})if(r==&values[name])return true;return false;}
 int probes=0;
 int transient_probe_misses=0;
 XPLMProbeRef XPLMCreateProbe(int){probes++;return &probes;}
@@ -62,7 +68,8 @@ void XPLMSetDatai(XPLMDataRef r,int v){
     if(r==&values["sim/cockpit2/autopilot/autothrottle_enabled"]) values["sim/cockpit2/autopilot/autothrottle_on"]=v>0;
     if(ignore_system_write && r==&values["sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump_on"])return;
     *static_cast<double*>(r)=v;}
-int XPLMGetDatavf(XPLMDataRef r,float* dst,int,int n){
+int XPLMGetDatavf(XPLMDataRef r,float* dst,int offset,int n){
+    if(cockpit_array(r)){if(!dst)return 16;assert(offset>=0&&n>=0&&offset+n<=16);std::copy_n(cockpit_arrays[r].begin()+offset,n,dst);return n;}
     if(r==&values["sim/flightmodel2/engines/thrust_reverser_deploy_ratio"]&&dst&&n==2){std::copy_n(reverse_doors.begin(),n,dst);return n;}
     if(dst&&n==10){
         if(r==&values["sim/flightmodel2/gear/tire_radius_mtrs"]){std::copy_n(wheel_radii.begin(),n,dst);return n;}
@@ -75,13 +82,16 @@ int XPLMGetDatavf(XPLMDataRef r,float* dst,int,int n){
     std::copy_n(weather[r].data(),n,dst);
     return n;
 }
-void XPLMSetDatavf(XPLMDataRef r,float* src,int,int n){
+void XPLMSetDatavf(XPLMDataRef r,float* src,int offset,int n){
+    if(cockpit_array(r)){assert(offset>=0&&n>=0&&offset+n<=16);std::copy_n(src,n,cockpit_arrays[r].begin()+offset);return;}
     assert(n==3||n==2);
     std::copy_n(src,n,weather[r].data());
 }
 int XPLMIsDataRefGood(XPLMDataRef) {return 1;}
 int XPLMCanWriteDataRef(XPLMDataRef) {return writable;}
 int XPLMGetDataRefTypes(XPLMDataRef ref) {
+    if(cockpit_array(ref))return xplmType_FloatArray;
+    if(ref==&values["sim/operation/override/override_wheel_steer"])return xplmType_Int;
     for(auto& [key,v]:values) if(ref==&v && key.starts_with("sim/operation/failures/")) return xplmType_Int;
     if(ref==&values["sim/time/sim_speed"]||ref==&values["sim/time/ground_speed"]||ref==&values["sim/time/zulu_date_days"]||ref==&values["sim/time/use_system_time"])return xplmType_Int;
     if(ref==&values["sim/cockpit2/controls/gear_handle_down"]||ref==&values["sim/cockpit2/switches/beacon_on"])return xplmType_Int;

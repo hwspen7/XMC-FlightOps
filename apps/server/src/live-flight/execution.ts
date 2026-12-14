@@ -484,6 +484,7 @@ export class RouteExecution {
   update(t: FlightTelemetry, dt: number) {
     const target = this.next(t, requireControlDt(dt));
     if(this.flight.reverseAttempt>0)this.inputs.reverseAttempt=this.flight.reverseAttempt;
+    if(this.manualHandover&&this.progress)this.inputs.lights=normalLightMask(this.progress.stage,this.progress.actual.ground,t.aglFeet??Infinity,t.groundSpeedKnots??Infinity);
     if(this.progress){
       this.progress.inputs={...this.inputs};
       const q=this.progress.rolloutControl;
@@ -503,4 +504,14 @@ export class RouteExecution {
     if(this.flight.plan.missionEvidence&&this.progress!.actual.ground&&this.progress!.stage==='Preparing'&&this.progress!.fuelPlan.status==='below-plan')throw Error('Independent simulator mission: measured fuel is below the planned trip and reserve budget.');
     return target;
   }
+}
+
+// Simulator exterior lighting schedule, retaining the five established bits.
+export function normalLightMask(stage:string,ground:boolean,aglFt:number,speedKt:number){
+ const navigation=1,beacon=2,strobe=4,landing=8,taxi=16;
+ const base=navigation|beacon;
+ if(stage==='Loading FMS'||stage==='Preparing')return base|taxi;
+ if(stage.startsWith('Rollout'))return base|strobe|(speedKt>30?landing:taxi);
+ if(ground&&stage!=='Takeoff roll'&&stage!=='Rotation')return base|taxi;
+ return base|strobe|((Number.isFinite(aglFt)&&aglFt<10000)||['Final approach','Flare','Go-around','Initial climb'].includes(stage)?landing:0);
 }
