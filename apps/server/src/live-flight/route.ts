@@ -6,7 +6,7 @@ import { AuthorityIdentifier } from './control-authority';
 import { FaultController } from './fault-control';
 import { GainTrial } from './gain-trial';
 import { gearContact, landingContactObservation } from './gear-evidence';
-import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage, coordinatedRollout, newRolloutState, adaptiveFlareEntry, adaptiveFlareSink, adaptiveFlarePitch, adaptiveFlarePower, landingPitchCommand, derotationTarget, newFlareResponse, measuredFlare, contactPitchCommand, flareContactWindow, flareTimeExceeded, flareAttemptReference, normalContactPitch, normalDerotationTarget } from './guidance-shaping';
+import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage, coordinatedRollout, newRolloutState, adaptiveFlareEntry, adaptiveFlareSink, adaptiveFlarePitch, adaptiveFlarePower, landingPitchCommand, derotationTarget, newFlareResponse, measuredFlare, contactPitchCommand, flareContactWindow, flareTimeExceeded, flareAttemptReference, normalContactPitch, normalDerotationTarget, normalFlareTimeExceeded, recoveryPitchDemand } from './guidance-shaping';
 export { smoothTarget, controlGains, flareBlend, scheduledFlap } from './guidance-shaping';
 import type {
   FlightTelemetry,
@@ -327,6 +327,9 @@ export class RoutePilot {
   private recoveryContactStart?:number;
   private recoveryGroundSeconds=0;
   private recoveryGroundSeen=false;
+  private recoverySingleSeconds=0;
+  private recoveryEntryCommand=0;
+  private recoveryWheelLayout?:string;
   latestLandingDecision?:LandingTransitionDecision;
   private contactPitch = 0;
   private contactElapsed = 0;
@@ -348,7 +351,8 @@ export class RoutePilot {
     if (this.loss===3) throw Error('No powered recovery available during glide. '+reason);
     if (this.circuit || this.touchdown || p.ground) throw Error('Approach retry exhausted. ' + reason);
     this.recoveryContactStart=this.final&&this.flare&&this.adaptiveLanding?this.elapsed:undefined;
-    this.recoveryGroundSeconds=0;this.recoveryGroundSeen=false;
+    this.recoveryGroundSeconds=0;this.recoveryGroundSeen=false;this.recoverySingleSeconds=0;
+    this.recoveryEntryCommand=this.inputs.pitch;this.recoveryWheelLayout=this.landingWheelLayout;
     this.reason = reason;
     this.requested = false;
     this.side = offset(this.plan.arrival, p, this.plan.arrival.course).lateral < 0 ? -1 : 1;
@@ -516,18 +520,28 @@ export class RoutePilot {
         // in the recovery state through transient main-wheel contact.
         // Never classify that contact as a successful landing or enable
         // landing deceleration devices during the recovery.
-        recoveryContact=this.circuit===1&&this.recoveryContactStart!=null&&this.elapsed-this.recoveryContactStart<=4&&
-          this.recoveryGroundSeconds+dt<=2.5&&arr.along>=0&&landingReserve(arr.along,arrival.length,gs)>0&&
-          !degraded&&faultControl.mode==='normal'&&gearDown&&!!wheels?.left&&!!wheels?.right&&!wheels.nose&&
-          t.routeReverseStowed===1&&quiet(t.routeReverseLeft,.02)&&quiet(t.routeReverseRight,.02)&&
-          quiet(t.speedbrakeRatio,.05)&&quiet(t.leftBrakeRatio,.025)&&quiet(t.rightBrakeRatio,.025)&&
-          Math.abs(shortest(arrival.course-p.heading!))<12&&Math.abs(p.roll!)<8&&ias>=reference-16;
+        const both=!!wheels?.left&&!!wheels.right,single=!!wheels&&(wheels.left!==wheels.right);
+        const layout=wheels?[wheels.layout.nose,wheels.layout.left,wheels.layout.right].join('/'):undefined;
+        const reject:string[]=[];
+        if(this.circuit!==1||this.recoveryContactStart==null||this.elapsed-this.recoveryContactStart>4)reject.push('Recovery contact time window expired');
+        if(this.recoveryGroundSeconds+dt>2.5)reject.push('Recovery ground dwell exceeded');
+        if(arr.along<0||landingReserve(arr.along,arrival.length,gs)<=0)reject.push('Recovery runway reserve unavailable');
+        if(degraded||faultControl.mode!=='normal'||!gearDown)reject.push('Recovery configuration or control degraded');
+        if(!wheels||wheels.nose||!both&&!(this.manualHandover&&single&&this.recoverySingleSeconds+dt<=.30+1e-9))reject.push('Recovery main-wheel support not verified');
+        if(this.recoveryWheelLayout!==undefined&&layout!==this.recoveryWheelLayout)reject.push('Recovery wheel identity changed');
+        if(t.routeReverseStowed!==1||!quiet(t.routeReverseLeft,.02)||!quiet(t.routeReverseRight,.02)||t.routeReverseDemand!=null&&t.routeReverseDemand!==0)reject.push('Recovery reversers not stowed');
+        if(!quiet(t.speedbrakeRatio,.05)||!quiet(t.leftBrakeRatio,.025)||!quiet(t.rightBrakeRatio,.025))reject.push('Recovery spoilers or wheel brakes active');
+        if(Math.abs(shortest(arrival.course-p.heading!))>=12||Math.abs(p.roll!)>=8||ias<reference-16)reject.push('Recovery alignment or energy outside envelope');
+        if(this.manualHandover&&(agl>3||p.pitch!<0||p.pitch!>10||p.climbMps< -4||p.climbMps>3))reject.push('Recovery contact attitude, height or sink outside envelope');
+        recoveryContact=reject.length===0;
         if(!recoveryContact){
-          observeLandingDecision('rejected-contact',['In-runway contact during recovery; measured transition conditions not satisfied',this.reason]);
+          observeLandingDecision('rejected-contact',['In-runway contact during recovery; measured transition conditions not satisfied',...reject,this.reason]);
           throw Error('Unexpected ground contact during '+(this.circuit?'go-around':'non-final flight')+'; recovery conditions unverified.');
         }
         this.recoveryGroundSeconds+=dt;this.recoveryGroundSeen=true;
-        observeLandingDecision('recovery-contact',[this.reason]);
+        if(single)this.recoverySingleSeconds+=dt;
+        this.recoveryWheelLayout??=layout;
+        observeLandingDecision('recovery-contact',[this.reason,...(single?['Transient unilateral main contact during recovery']:[])]);
       }else{
         if(!this.touchdown&&nativeContact){
           const wheels=gearContact(t);
@@ -642,7 +656,7 @@ export class RoutePilot {
       if(arr.along>0&&this.flare){
         if(landingReserve(arr.along,arrival.length,gs)<0)checks.push('Landing stopping reserve exhausted');
         else if(this.adaptiveLanding&&window.status==='outside-window'&&window.seconds!=null&&window.seconds<=8)checks.push('Projected touchdown outside landing window');
-        else if(this.adaptiveLanding?flareTimeExceeded(this.flareElapsed,window):this.flareElapsed>12)checks.push('Flare watchdog: imminent valid contact unverified');
+        else if(this.adaptiveLanding?(this.manualHandover?normalFlareTimeExceeded(this.flareElapsed,window,agl,p.climbMps):flareTimeExceeded(this.flareElapsed,window)):this.flareElapsed>12)checks.push('Flare watchdog: imminent valid contact unverified');
       }
       if(this.flare && (ias<reference-24 || ias>reference+40 || p.climbMps < -10))checks.push('Flare energy / sink margin');
       const unsafe = !!checks.length;
@@ -1020,7 +1034,9 @@ export class RoutePilot {
         ? 0
         : this.adaptiveLanding && (this.flare||this.touchdown)
           ? clamp(faultControl.pitchGain*(this.touchdown?(this.manualHandover?normalContactPitch:contactPitchCommand)(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.contactCommand,this.contactElapsed,this.noseContactLatched,this.noseRecovery):flareFeedback?.command??landingPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.pitchBias,this.flare,false)),-.75,this.manualHandover&&this.touchdown?.95:.8)
-          : clamp(
+          : this.manualHandover&&missed&&this.circuit===1&&this.recoveryContactStart!=null&&agl<25
+            ? recoveryPitchDemand(faultControl.pitchGain*(.065*gains.p*trial.pitchP*pitchError-.08*gains.d*trial.pitchD*t.pitchRateDegreesPerSecond!)+this.pitchBias,this.recoveryEntryCommand,pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.elapsed-this.recoveryContactStart)
+            : clamp(
             faultControl.pitchGain*(.065*gains.p*trial.pitchP*pitchError-.08*gains.d*trial.pitchD*t.pitchRateDegreesPerSecond!)+(this.touchdown?0:this.pitchBias),
             -0.75,
             0.8,

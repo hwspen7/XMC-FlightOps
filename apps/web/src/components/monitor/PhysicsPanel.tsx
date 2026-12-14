@@ -306,7 +306,8 @@ export function FlightResult({ report: r }: { report: FlightEvidence }) {
       {!!landing?.missing.length&&<p>{landing.missing.join(' · ')}</p>}
       <p>LD-12 rollout evidence · {r.flightQuality?.landingRolloutQualification?.status.toUpperCase()??'UNVERIFIED'} · {r.flightQuality?.landingRolloutEvidence?.samples.length??0} recorded observations · terminal snapshot {r.flightQuality?.landingRolloutEvidence?.terminal?'present':'pending or unavailable'}</p>
       {r.incident&&<IncidentStatus report={r.incident}/>}
-      <b>{r.pilotHandoverConfirmed ? (r.surfaceMode==='runway-to-pilot'?'Pilot control restored · Manual runway exit':'Runway vacated · Pilot control restored') : r.stopConfirmed ? 'Terminal stop confirmed' : r.pauseReleaseConfirmed ? 'Pause and control release verified · terminal stop incomplete' : 'Pause or release unconfirmed'}</b>
+      <b>{r.pilotHandoverConfirmed ? (r.surfaceMode==='runway-to-pilot'?'Pilot control restored · Manual runway exit':'Runway vacated · Pilot control restored') : r.stopConfirmed ? (r.completed?'Terminal stop confirmed':'Automatic control stopped · flight interrupted') : r.pauseReleaseConfirmed ? 'Pause and control release verified · terminal stop incomplete' : 'Pause or release unconfirmed'}</b>
+      {!r.completed&&r.flightQuality?.landingRolloutEvidence?.terminal&&<p>Terminal aircraft · {r.flightQuality.landingRolloutEvidence.terminal.ground===1?'on ground':'airborne or unverified'} · measured ground speed {n(r.flightQuality.landingRolloutEvidence.terminal.speedKt??undefined,1)} kt · simulator {r.flightQuality.landingRolloutEvidence.terminal.paused?'paused':'not paused'}</p>}
       {r.runwayExit&&<p>Selected runway exit · {r.runwayExit.exit??'unverified'} · Pilot handover {r.pilotHandoverConfirmed?'verified':'unconfirmed'}</p>}
       {r.reverseStowConfirmed!=null&&<p>Independent reverser stow · {r.reverseStowConfirmed?'verified':'unconfirmed'}</p>}
       <details>

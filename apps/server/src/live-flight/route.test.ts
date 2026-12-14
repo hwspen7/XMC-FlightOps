@@ -1147,6 +1147,26 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});
   expect(()=>pilot.update(t,.05)).not.toThrow();expect(pilot.progress?.stage).toBe('Rollout');expect(pilot.finished).toBe(false);
  });
+ it('keeps the measured late-flare boundary in landing, then accepts the observed unilateral-to-bilateral main contact',()=>{
+  const {pilot,t}=nearContact(1045.6269);pilot.manualHandover=true;
+  Object.assign(pilot,{flareElapsed:13.58252,flareHeight:26.419,flareReference:158});
+  Object.assign(t,{aglFeet:7.037687,verticalSpeedFpm:-294.4913,groundSpeedKnots:156.0959,indicatedAirspeedKnots:154.0068,pitchDegrees:4.806843,pitchRateDegreesPerSecond:-.4091744});
+  pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Flare');
+  Object.assign(t,{onGround:1,aglFeet:1.63,longitudeDegrees:(60000+1189.037)/111195,wheelGround1:1,wheelGround2:0});
+  pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Rollout');expect(pilot.inputs.brakes).toBe(0);
+  Object.assign(t,{wheelGround2:1});pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Rollout');expect(pilot.finished).toBe(false);
+ });
+ it('accepts only bounded asymmetric main contact in a commanded normal near-ground recovery',()=>{
+  const {pilot,t}=nearContact();pilot.manualHandover=true;pilot.goAround();pilot.update(t,.05);
+  Object.assign(t,{onGround:1,aglFeet:1.63,wheelGround1:1,wheelGround2:0});
+  pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-contact');expect(pilot.inputs).toMatchObject({brakes:0,spoiler:0,gear:1});
+  Object.assign(t,{wheelGround2:1});pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Go-around');expect(pilot.finished).toBe(false);
+  Object.assign(t,{onGround:0,aglFeet:5,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:100});pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-airborne');
+  const bad=nearContact();bad.pilot.manualHandover=true;bad.pilot.goAround();bad.pilot.update(bad.t,.05);
+  Object.assign(bad.t,{onGround:1,aglFeet:1.63,wheelGround1:1,wheelGround2:0});
+  for(let i=0;i<6;i++)bad.pilot.update(bad.t,.05);
+  expect(()=>bad.pilot.update(bad.t,.05)).toThrow(/Unexpected ground contact/);expect(bad.pilot.latestLandingDecision?.reasons).toContain('Recovery main-wheel support not verified');
+ });
  it('rejects contradictory main-wheel or late contact before declaring measured touchdown',()=>{
   for(const bad of ['none','nose','late','missing']){
    const {pilot,t}=nearContact();pilot.update(t,.05);

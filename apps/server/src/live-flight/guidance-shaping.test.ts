@@ -425,3 +425,27 @@ it('retains bounded additional flare support only for the measured late sink and
  for(let i=0;i<20;i++){x=measuredFlare(a,{...base,ias:155-i*.1,normalLanding:true});y=measuredFlare(b,{...base,ias:155-i*.1});}
  expect(x.power).toBeGreaterThanOrEqual(y.power);expect(x.power).toBeLessThanOrEqual(.32);expect(x.command).toBeLessThanOrEqual(.8);
 });
+
+import {normalFlareTimeExceeded,recoveryPitchDemand} from './guidance-shaping';
+it('replays measured ZGSZ-ZGSD flare deadline boundary with nonrenewable low-height grace',()=>{
+ const w=flareContactWindow({height:2.1450869976,sink:-1.496015804,speed:80.30266865638002,along:1045.6269006120758,length:4006.3803377977665});
+ expect(w.status).toBe('within-window');expect(flareTimeExceeded(13.582520000000045,w)).toBe(true);
+ expect(normalFlareTimeExceeded(13.582520000000045,w,2.1450869976,-1.496015804)).toBe(false);
+ expect(normalFlareTimeExceeded(17.9,w,2.1450869976,-1.496015804)).toBe(false);
+ expect(normalFlareTimeExceeded(18.01,w,2.1450869976,-1.496015804)).toBe(true);
+ for(const bad of [{...w,status:'outside-window' as const},{...w,reserveM:-1},{...w,seconds:3.1},{...w,status:'unverified' as const}])expect(normalFlareTimeExceeded(14,bad,2,-1)).toBe(true);
+ expect(normalFlareTimeExceeded(14,w,4,-1)).toBe(true);expect(normalFlareTimeExceeded(14,w,2,0)).toBe(true);
+});
+it('relieves the measured arrested descent without weakening late sink response or overtravel',()=>{
+ const initial={dt:.1,height:26.42,start:26.42,sink:-4.766,target:-4.766,pitch:.734,rate:0,g:1,ias:163.08,reference:158,power:.247,command:.196};
+ const normal=newFlareResponse(),legacy=newFlareResponse();measuredFlare(normal,{...initial,normalLanding:true});measuredFlare(legacy,initial);
+ const float={...initial,height:11.73,sink:0.0016,target:-1.54,pitch:4.13,rate:-.8,g:1.02,ias:159.21};
+ let a!:ReturnType<typeof measuredFlare>,b!:ReturnType<typeof measuredFlare>;
+ for(let i=0;i<30;i++){a=measuredFlare(normal,{...float,normalLanding:true});b=measuredFlare(legacy,float);}
+ expect(a.pitch).toBeLessThan(b.pitch);expect(a.command).toBeLessThan(b.command);expect(a.power).toBeLessThanOrEqual(b.power);
+ const late={...float,height:2.145,sink:-1.496,target:-.78,ias:154,pitch:4.81,rate:-.409};
+ for(let i=0;i<20;i++)a=measuredFlare(normal,{...late,normalLanding:true});
+ expect(a.command).toBeGreaterThan(0);expect(a.power).toBeGreaterThan(0);expect(a.command).toBeLessThanOrEqual(.8);
+ expect(recoveryPitchDemand(.30,.489,8,4.8,-.409,.05)).toBeGreaterThan(.489);
+ expect(recoveryPitchDemand(.30,.489,8,4.8,-.409,.05)).toBeLessThanOrEqual(.8);
+});
