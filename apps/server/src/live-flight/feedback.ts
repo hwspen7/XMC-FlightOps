@@ -49,6 +49,10 @@ export function nativeFaultName(code: number | null | undefined): string {
     return ['none','aircraft-or-automation-changed','path-override-conflict','initialization-timeout','initial-command-timeout','input-acquisition-failed','simulator-paused','command-watchdog-expired','weather-application-failed','control-application-failed','start-rejected','runway-initialization-failed','session-command-conflict','simulator-clock-lock-failed','historical-environment-initialization-failed','incident-write-or-readback-failed'][code] ?? 'unknown';
 }
 
+export function nativeControlFaultName(code:number|null|undefined):string {
+    return code==null?'unavailable':['none','input-ownership-conflict','fms-load-or-integrity','mcp-or-fms-entry-integrity','input-reacquisition','post-handoff-ownership-conflict','ground-tow','parking-interlock','external-tug','handoff-clock'][code]??'unknown';
+}
+
 export function flightClockStep(current: number | null | undefined, previous: number | null, reset: boolean): number {
     if (current == null || !Number.isFinite(current) || current < 0) throw Error('Simulator flight clock unavailable.');
     if (previous != null && current < previous) throw Error('Simulator flight clock reset during route.');

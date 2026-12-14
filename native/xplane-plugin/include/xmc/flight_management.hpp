@@ -19,6 +19,7 @@ class FlightManagement {
     int loaded_{}, director_{}, reason_{}, audit_{};
     bool ready_{}, tug_{}, programmed_{}, mcp_ready_{};
     int mcp_status_{};
+    int leg_sync_{}; // 0 not requested, 1 matched, 2 pending/unavailable
     XPLMDataRef hdg_{},vsi_{},true_heading_{},mag_heading_{};
     Clock::time_point requested_{};
     XPLMCommandRef gpss_{};
@@ -61,7 +62,7 @@ public:
     }
     bool begin(const LiveFrame::Operations& o) {
         loaded_=director_=reason_=audit_=0;
-        programmed_=false; mcp_status_=0;
+        programmed_=false; mcp_status_=leg_sync_=0;
         return (!o.mcp || mcp_ready_) && !o.engage && !o.index && !o.tow && !o.moment && !o.park;
     }
     bool load(const LiveFrame::Operations& o,bool stationary){
@@ -123,7 +124,7 @@ public:
                 XPLMSetDestinationFMSEntry(o.index);
                 XPLMSetDisplayedFMSEntry(o.index);
             }
-            if(XPLMGetDestinationFMSEntry()!=o.index) return false;
+            leg_sync_=XPLMGetDestinationFMSEntry()==o.index?1:2;
         }
         // A selector can be inhibited by native avionics in a captured mode;
         // report actual readback rather than claiming success or interrupting safe feedback.
@@ -146,7 +147,7 @@ public:
             (throttle?4:0);
     }
     void forget() {
-        programmed_=false;loaded_=director_=reason_=audit_=mcp_status_=0;
+        programmed_=false;loaded_=director_=reason_=audit_=mcp_status_=leg_sync_=0;
     }
     void disconnect(bool failed) {
         if(!coupled())return;
@@ -210,6 +211,7 @@ public:
             "|routeLeg="+std::to_string(leg>=0 && leg<loaded_?leg+1:0)+
             "|routeMcpReady="+std::to_string(mcp_ready_?1:0)+
             "|routeMcpStatus="+std::to_string(active ? mcp_status_:0)+
+            "|routeFmsLegSync="+std::to_string(active?leg_sync_:0)+
             (mcp_ready_ ? field("routeMcpSpeed",speed_)+field("routeMcpAltitude",dial_)+
               field("routeMcpHeading",hdg_)+field("routeMcpVertical",vsi_) : "");
     }

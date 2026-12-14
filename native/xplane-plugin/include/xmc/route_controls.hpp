@@ -65,6 +65,8 @@ class RouteControls {
     // Simulator request-register readback, not actual aerodynamic surface motion.
     // Bits 0..9 correspond to inputs_, bits 10..14 to lights_.
     unsigned requested_{}, matched_{}, mismatched_{};
+    int apply_fault_{};
+    bool reject_apply(int reason){apply_fault_=reason;return false;}
     void verify_request(unsigned bit,const Input& input,double demand) {
         const unsigned mask=1u<<bit;
         requested_|=mask;
@@ -150,6 +152,7 @@ public:
           "|routeTrimReady="+std::to_string(trim_ready_?1:0)+
           "|routeTrimState="+std::to_string(active?trim_.state():0)+
           "|routeTrimWrites="+std::to_string(trim_.writes())+
+          "|routeControlFault="+std::to_string(apply_fault_)+
           "|routeControlExpected="+std::to_string(active?requested_:0)+
           "|routeControlMatched="+std::to_string(active?matched_:0)+
           "|routeControlMismatch="+std::to_string(active?mismatched_:0);
@@ -166,6 +169,7 @@ public:
         trim_.reset();
         systems_.reset(f.initialize);
         requested_=matched_=mismatched_=0;
+        apply_fault_=0;
         handoff_active_=false;
         if(!flight_.begin(f.ops))return false;
         const auto& p=f.pilot;
@@ -211,12 +215,13 @@ public:
         return clear();
     }
     bool apply(const LiveFrame& f,std::chrono::steady_clock::time_point now) {
-        if (!clear()) return false;
+        apply_fault_=0;
+        if (!clear()) return reject_apply(1);
         const auto& p=f.pilot;
         const bool ground=XPLMGetDatai(ground_)!=0;
         const auto speed=XPLMGetDataf(speed_);
-        if(!flight_.load(f.ops,ground && speed<2.1f && p.brakes==1 && p.throttle==0))return false;
-        if(!flight_.sync_mcp(f.ops))return false;
+        if(!flight_.load(f.ops,ground && speed<2.1f && p.brakes==1 && p.throttle==0))return reject_apply(2);
+        if(!flight_.sync_mcp(f.ops))return reject_apply(3);
         const bool was_coupled=flight_.coupled();
         std::array<double,4> before{};
         if(was_coupled){
@@ -233,11 +238,12 @@ public:
             }
             flight_.guide(f.ops,now,XPLMGetDatai(servos_),XPLMGetDatai(autothrottle_));
         } else flight_.disconnect(f.ops.engage);
-        if(!flight_.coupled() && !owned_ && !acquire())return false;
-        if(!clear() || !flight_.tow(f.ops,ground,speed))return false;
+        if(!flight_.coupled() && !owned_ && !acquire())return reject_apply(4);
+        if(!clear())return reject_apply(5);
+        if(!flight_.tow(f.ops,ground,speed))return reject_apply(6);
         systems_.step(ground,speed,p.throttle,p.brakes,f.incident_allowed!=0);
-        if(f.ops.park && (!ground || speed>1))return false;
-        if(f.ops.ground && ground && flight_.attached())return false;
+        if(f.ops.park && (!ground || speed>1))return reject_apply(7);
+        if(f.ops.ground && ground && flight_.attached())return reject_apply(8);
         const double brakes=ground?p.brakes:0;
         double values[]={p.roll,p.pitch,p.yaw,p.throttle,brakes,brakes,double(f.ops.park),p.flap,
                             ground?p.spoiler:std::min(.5,p.spoiler)};
@@ -250,7 +256,7 @@ public:
             handoff_=before;handoff_clock_=clock;handoff_active_=true;
         }
         if(handoff_active_){
-            if(!ownsAll() || !std::isfinite(clock) || clock<handoff_clock_)return false;
+            if(!ownsAll() || !std::isfinite(clock) || clock<handoff_clock_)return reject_apply(9);
             const double dt=std::clamp(clock-handoff_clock_,0.,0.2);
             handoff_clock_=clock;
             const double rate[]={1.2,0.8,1.6,0.4};

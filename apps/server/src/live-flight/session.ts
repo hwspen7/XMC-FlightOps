@@ -9,7 +9,7 @@ import {caseRoute} from './case-route';
 import {IncidentRun} from './incidents';
 import { FlightAudit, stopped, saveEvidence } from './evidence';
 import { landingCompletionMessage } from './landing-qualification';
-import { feedbackIssue, recoveryMode, nativeFaultName, flightClockStep } from './feedback';
+import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, flightClockStep } from './feedback';
 import { playerProfile, type FlightEvidence } from '@xplane/shared';
 import { onlineSearch, onlineTrack, type ProviderResult } from './flight-provider';
 import { RoutePilot, onRunway, initialInputs, measured, FlightRoute, delta } from './route';
@@ -63,6 +63,7 @@ export class LiveSession {
       if (r.feedbackDiagnostics) {
         r.feedbackDiagnostics.nativeLinkEnd = sim.nativeLinkDiagnostics;
         r.feedbackDiagnostics.finalNativeFault = nativeFaultName(sim.telemetry.routeFault);
+        r.feedbackDiagnostics.finalNativeControlFault=nativeControlFaultName(sim.telemetry.routeControlFault);
         r.feedbackDiagnostics.nativeHoldCount = Math.max(r.feedbackDiagnostics.nativeHoldCount ?? 0, sim.telemetry.routeHoldCount ?? 0);
         r.feedbackDiagnostics.nativeStaleCommands = Math.max(r.feedbackDiagnostics.nativeStaleCommands ?? 0, sim.telemetry.routeStaleCommands ?? 0);
         r.feedbackDiagnostics.clockCorrections = Math.max(r.feedbackDiagnostics.clockCorrections ?? 0, sim.telemetry.routeClockCorrections ?? 0);
@@ -445,6 +446,7 @@ export class LiveSession {
       const finalSim = this.bridge.status();
       run.feedbackDiagnostics.nativeLinkEnd = finalSim.nativeLinkDiagnostics;
       run.feedbackDiagnostics.finalNativeFault = nativeFaultName(finalSim.telemetry.routeFault);
+      run.feedbackDiagnostics.finalNativeControlFault=nativeControlFaultName(finalSim.telemetry.routeControlFault);
       if (run.feedbackDiagnostics.events.length < 64) run.feedbackDiagnostics.events.push({ atMs: report.ended - run.started, state: 'ended', detail: message });
       report.feedbackDiagnostics = run.feedbackDiagnostics;
       this.last = this.pendingStop = report;
@@ -500,7 +502,7 @@ export class LiveSession {
         plugin.session === run.session &&
         ['failed', 'stopped'].includes(plugin.state)
       )
-        return this.stop('Plugin released the flight path (' + nativeFaultName(sim.telemetry.routeFault) + '). Check X-Plane and reload the flight.');
+        return this.stop('Plugin released the flight path (' + nativeFaultName(sim.telemetry.routeFault) + (sim.telemetry.routeFault===9?' / '+nativeControlFaultName(sim.telemetry.routeControlFault):'') + '). Check X-Plane and reload the flight.');
       if (sim.simPaused && run.session && !(placing && run.route?.command.initialize))
         return this.stop('X-Plane paused. Reload the flight before resuming.');
       const error =
@@ -519,6 +521,7 @@ export class LiveSession {
       if (plugin?.session === run.session && plugin.state === 'tracking') {
         const issued = sim.telemetry.nativePathIssuedMs;
         const diag = run.feedbackDiagnostics;
+        if(sim.telemetry.routeFmsLegSync===2)diag.fmsLegPendingSamples=(diag.fmsLegPendingSamples??0)+1;
         const age = sim.lastHeartbeatAgeMs;
         const clock = sim.telemetry.routeSimTimeSec;
         if (sim.telemetry.routeClockReady !== 1 || sim.telemetry.routeSimRateSet !== 1 || sim.telemetry.routeGroundRateSet !== 1)

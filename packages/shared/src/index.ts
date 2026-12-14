@@ -64,6 +64,8 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   incidentApplied?:number|null;
   incidentDirty?:number|null;
   routeFault?: number | null;
+  routeControlFault?: number | null;
+  routeFmsLegSync?: number | null;
   routeClockReady?: number | null;
   routeClockCorrections?: number | null;
   routeBlockedCommands?: number | null;
@@ -297,6 +299,8 @@ export interface PhysicsFeedbackDiagnostics {
   nativeLinkStart?: NativeLinkDiagnostics;
   nativeLinkEnd?: NativeLinkDiagnostics;
   finalNativeFault?: string;
+  finalNativeControlFault?: string;
+  fmsLegPendingSamples?: number;
   peakNativeLoopGapMs?: number;
   peakNativeCommandGapMs?: number;
   peakNativeLoopWorkUs?: number;

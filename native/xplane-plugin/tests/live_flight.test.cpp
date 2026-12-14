@@ -27,6 +27,7 @@ double& position(std::string name) {return values["sim/flightmodel/position/"+na
 }
 std::array<std::array<float,3>,100> fixes{};
 int size_fms=0,destination=-1;
+bool defer_fms_destination=false;
 int XPLMCountFMSEntries(){return size_fms;}
 int XPLMGetDestinationFMSEntry(){return destination;}
 void XPLMClearFMSEntry(int i){assert(i==size_fms-1);--size_fms;}
@@ -36,7 +37,7 @@ void XPLMSetFMSEntryLatLon(int i,float lat,float lon,int altitude){
 void XPLMGetFMSEntryInfo(int i,int*,char*,int*,int* alt,float* lat,float* lon){
     *alt=int(fixes[i][2]);*lat=fixes[i][0];*lon=fixes[i][1];
 }
-void XPLMSetDestinationFMSEntry(int i){destination=i;}
+void XPLMSetDestinationFMSEntry(int i){if(!defer_fms_destination)destination=i;}
 void XPLMSetDisplayedFMSEntry(int){}
 int init_flight(const char* json){
     initialized=json; assert(std::strstr(json,"lle_ground_start") && std::strstr(json,".acf"));
@@ -80,7 +81,7 @@ int XPLMGetDataRefTypes(XPLMDataRef ref) {
     for (auto name:{"wind_speed_msc","wind_direction_degt","wind_altitude_msl_m","cloud_coverage_percent"})
         if(ref==&region(name))return xplmType_FloatArray;
     for(auto name:{"sim/cockpit2/electrical/battery_on","sim/cockpit2/electrical/generator_on","sim/cockpit2/hydraulics/actuators/engine_pump","sim/cockpit2/engine/actuators/fuel_pump_on","sim/flightmodel/engine/ENGN_running","sim/cockpit2/bleedair/actuators/engine_bleed_sov","sim/cockpit2/ice/cowling_thermal_anti_ice_per_engine"})if(ref==&values[name])return xplmType_IntArray;
-    for(auto name:{"sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump_on","sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump2_on","sim/cockpit2/ice/ice_pitot_heat_on_pilot","sim/cockpit2/ice/ice_pitot_heat_on_copilot","sim/cockpit2/ice/ice_pitot_heat_on_stby","sim/cockpit2/ice/ice_surface_hot_bleed_air_on","sim/cockpit2/bleedair/actuators/pack_left","sim/cockpit2/bleedair/actuators/pack_right","sim/cockpit2/bleedair/actuators/pack_center"})if(ref==&values[name])return xplmType_Int;
+    for(auto name:{"sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump_on","sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump2_on","sim/cockpit2/ice/ice_pitot_heat_on_pilot","sim/cockpit2/ice/ice_pitot_heat_on_copilot","sim/cockpit2/ice/ice_pitot_heat_on_standby","sim/cockpit2/ice/ice_surface_hot_bleed_air_on","sim/cockpit2/bleedair/actuators/pack_left","sim/cockpit2/bleedair/actuators/pack_right","sim/cockpit2/bleedair/actuators/pack_center"})if(ref==&values[name])return xplmType_Int;
     if(ref==&values["sim/operation/override/override_planepath"])return xplmType_IntArray;
     return ref==&position("local_x")||ref==&position("local_y")||ref==&position("local_z") ? xplmType_Double : xplmType_Float;
 }
@@ -486,11 +487,24 @@ int main(int argc,char** argv){
         }
         const auto trimmed=values["sim/cockpit2/controls/elevator_trim"];
         assert(trimmed>.151 && trimmed<.17 && m.operations().find("|routeTrimState=2|")!=std::string::npos);
+        // The stock FMS may acknowledge destination selection later than the
+        // current simulator frame. It is not a loss of direct pilot control.
+        c.live.ops.index=1;defer_fms_destination=true;c.live.issued+=50;
+        m.accept(c,false,c.live.issued,now+16200ms);m.tick(now+16200ms);
+        assert(m.active() && destination==2 && m.operations().find("|routeFmsLegSync=2|")!=std::string::npos);
+        defer_fms_destination=false;c.live.issued+=50;
+        m.accept(c,false,c.live.issued,now+16250ms);m.tick(now+16250ms);
+        assert(m.active() && destination==1 && m.operations().find("|routeFmsLegSync=1|")!=std::string::npos);
         c.live.pilot.flap=.375;c.live.issued+=50;
         values["sim/time/total_flight_time_sec"]+=.05;
-        m.accept(c,false,c.live.issued,now+16200ms);m.tick(now+16200ms);
+        m.accept(c,false,c.live.issued,now+16300ms);m.tick(now+16300ms);
         assert(values["sim/cockpit2/controls/elevator_trim"]==trimmed);
-        m.stop();assert(values["sim/time/use_system_time"]==1);paused=0;
+        // An actual FMS entry change is still a hard failure and the
+        // terminal diagnostic must survive input release.
+        fixes[1][2]+=1000;c.live.issued+=50;
+        m.accept(c,false,c.live.issued,now+16350ms);m.tick(now+16350ms);
+        assert(!m.active() && paused && m.operations().find("|routeControlFault=3|")!=std::string::npos || !m.active() && paused && m.operations().find("|routeControlFault=2|")!=std::string::npos);
+        assert(values["sim/time/use_system_time"]==1);paused=0;
         values["sim/flightmodel/failures/onground_any"]=1;
         position("y_agl")=position("indicated_airspeed")=position("theta")=0;
         values["sim/cockpit2/controls/elevator_trim"]=0;

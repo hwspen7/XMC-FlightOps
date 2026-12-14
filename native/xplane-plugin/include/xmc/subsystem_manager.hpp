@@ -42,7 +42,7 @@ class SubsystemManager {
   {"sim/cockpit2/engine/actuators/fuel_pump_on",1},
   {"sim/cockpit2/ice/ice_pitot_heat_on_pilot"},
   {"sim/cockpit2/ice/ice_pitot_heat_on_copilot"},
-  {"sim/cockpit2/ice/ice_pitot_heat_on_stby"},
+  {"sim/cockpit2/ice/ice_pitot_heat_on_standby"},
   {"sim/cockpit2/ice/ice_surface_hot_bleed_air_on"},
   {"sim/cockpit2/bleedair/actuators/engine_bleed_sov",0},
   {"sim/cockpit2/bleedair/actuators/engine_bleed_sov",1},
