@@ -191,3 +191,42 @@ export function flarePower(entry:number,elapsed:number,targetSink:number,actualS
   if(state.seconds>=6-1e-8){state.phase=next;state.candidate=undefined;state.seconds=0;}
   return state.phase;
  }
+
+
+// Simulator-only adaptive landing envelope. The stopping-distance calculation
+// is a local prediction, not certified aircraft performance. Preserve the
+// independent route and do not synthesize any aircraft force or position.
+export function adaptiveFlareEntry(sink:number,gs:number,agl:number){
+ if(![sink,gs,agl].every(Number.isFinite)||gs<=0||agl<0)return null;
+ const down=Math.max(0,-sink);
+ const height=Math.max(16,Math.min(42,down*2.5+Math.max(0,down*down-.85*.85)/(2*.75)));
+ return {height,lookAhead:Math.max(350,Math.min(850,gs*(height/Math.max(1.5,down)+1.2)))};
+}
+export function adaptiveFlareSink(height:number,start:number,entry:number){
+ if(![height,start,entry].every(Number.isFinite)||start<=0)throw Error('Invalid simulator flare observation');
+ const f=Math.max(0,Math.min(1,height/start));
+ return -0.75+(Math.max(-7,Math.min(-1.2,entry))+.75)*f*f;
+}
+export function adaptiveFlarePitch(sink:number,measured:number,gs:number,aoa:number){
+ if(![sink,measured,gs,aoa].every(Number.isFinite))throw Error('Invalid simulator flare attitude');
+ const err=sink-measured;
+ return Math.max(.5,Math.min(8,Math.max(1,Math.min(8,aoa))+Math.atan2(sink,Math.max(50,gs))*180/Math.PI+1.6*err));
+}
+export function adaptiveFlarePower(entry:number,elapsed:number,target:number,actual:number,ias:number,reference:number){
+ if(![entry,elapsed,target,actual,ias,reference].every(Number.isFinite))throw Error('Invalid simulator flare energy');
+ const deficit=Math.max(0,target-actual-.4);
+ const base=Math.max(0,Math.min(.55,entry))*(1-Math.max(0,Math.min(1,elapsed/5)));
+ const support=Math.max(0,Math.min(.28,.075*deficit+Math.max(0,reference-ias-2)*.012));
+ return Math.max(base,support);
+}
+export function landingPitchCommand(target:number,actual:number,rate:number,bias:number,flare:boolean,ground:boolean){
+ if(![target,actual,rate,bias].every(Number.isFinite))throw Error('Invalid landing pitch feedback');
+ if(ground)return Math.max(-.3,Math.min(.65,.12*(target-actual)-.16*rate));
+ if(flare)return Math.max(-.45,Math.min(.8,.13*(target-actual)-.09*rate+Math.max(-.1,Math.min(.25,bias))));
+ return 0;
+}
+export function derotationTarget(contactPitch:number,elapsed:number,nose:boolean){
+ if(![contactPitch,elapsed].every(Number.isFinite))throw Error('Invalid contact attitude');
+ const x=Math.max(0,Math.min(1,(elapsed-.35)/3.5));
+ return nose?0:Math.max(0,Math.min(8,contactPitch))*(1-x*x*(3-2*x));
+}

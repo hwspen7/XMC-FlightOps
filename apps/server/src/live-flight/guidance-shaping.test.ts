@@ -71,3 +71,32 @@ describe('ZGGG-VHHH field regression: altitude speed schedule and stage dwell',(
   expect(s.phase).toBe('Descent');
  });
 });
+
+import {adaptiveFlareEntry,adaptiveFlareSink,adaptiveFlarePitch,adaptiveFlarePower,landingPitchCommand,derotationTarget} from './guidance-shaping';
+describe('LD-01 to LD-05: Shenzhen measured field regression',()=>{
+ it('starts earlier for the recorded -953 fpm sink and remains bounded',()=>{
+  const e=adaptiveFlareEntry(-952.8422*.3048/60,83.9,30)!;
+  expect(e.height).toBeGreaterThan(24);expect(e.lookAhead).toBeGreaterThan(350);
+  expect(adaptiveFlareEntry(-20,100,50)!.height).toBe(42);
+  expect(adaptiveFlareEntry(NaN,80,20)).toBeNull();
+ });
+ it('provides continuous sink and pitch targets with earlier response',()=>{
+  expect(adaptiveFlareSink(30,30,-4.84)).toBeCloseTo(-4.84);
+  expect(adaptiveFlareSink(0,30,-4.84)).toBe(-.75);
+  expect(adaptiveFlarePitch(-1,-4.84,83,4.66)).toBeLessThanOrEqual(8);
+  const u=landingPitchCommand(7.86,3.27,-.7,.1,true,false);
+  expect(u).toBeGreaterThan(.628);expect(u).toBeLessThanOrEqual(.8);
+ });
+ it('retains bounded energy support rather than cutting thrust during the observed sink deficit',()=>{
+  expect(adaptiveFlarePower(.243,4.58,-.668,-3.09,161,158)).toBeGreaterThan(.10);
+  expect(adaptiveFlarePower(.243,8,-.75,-.75,161,158)).toBe(0);
+  expect(adaptiveFlarePower(.8,8,-.75,-20,120,158)).toBeLessThanOrEqual(.28);
+ });
+ it('preserves contact pitch, ramps nose lowering and damps measured nose-down rate',()=>{
+  expect(derotationTarget(3.25,0,false)).toBe(3.25);
+  expect(derotationTarget(3.25,.45,false)).toBeGreaterThan(3.2);
+  expect(derotationTarget(3.25,4,false)).toBe(0);
+  expect(derotationTarget(3.25,1,true)).toBe(0);
+  expect(landingPitchCommand(3.2,2,-7.43,0,false,true)).toBeGreaterThan(0);
+ });
+});

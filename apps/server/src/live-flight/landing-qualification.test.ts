@@ -42,3 +42,12 @@ it('QA-01 never represents a completed route as an unqualified landing success',
   expect(landingCompletionMessage(msg,true)).toContain('Landing quality: UNVERIFIED');
   expect(landingCompletionMessage('Interrupted',false)).toBe('Interrupted');
 });
+
+it('rejects the measured Shenzhen impact even when sink rate alone passes',()=>{
+ const q=fixture();q.touchdown!.normalG=1.629844;
+ expect(qualifyLanding(q,true).failures).toContain('Touchdown normal load exceeds project limit 1.5 G');
+});
+it('rejects the measured rollout load and rapid nose rotation',()=>{
+ const q=fixture();Object.assign(q.phases.Rollout,{maxNormalG:1.868689,maxPitchRate:7.427186});
+ expect(qualifyLanding(q,true).failures).toEqual(expect.arrayContaining(['Rollout pitch rate exceeds project limit 5 deg/s','Rollout normal load exceeds project limit 1.5 G']));
+});

@@ -27,7 +27,7 @@ private:
         {"engThrottle", "sim/cockpit2/engine/actuators/throttle_ratio", 1, -1},
         {"wheelGround", "sim/flightmodel2/gear/on_ground", 1, -1},
         {"wheelX", "sim/aircraft/parts/acf_gear_latE", 1, -1},
-        {"wheelRadius", "sim/aircraft/parts/acf_gear_tirrad", 1, -1},
+        {"wheelRadius", "sim/flightmodel2/gear/tire_radius_mtrs", 1, -1},
         {"wheelForce", "sim/flightmodel2/gear/tire_vertical_force_n_mtr", 1, -1},
         {"wheelDeploy", "sim/flightmodel2/gear/deploy_ratio", 1, -1},
     }};
