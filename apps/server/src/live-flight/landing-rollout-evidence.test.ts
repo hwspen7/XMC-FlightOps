@@ -200,3 +200,17 @@ it('LD-R36/39 rejects absent raw geometry and independently captures observed po
  a[i+1].wheelForceN![0]=47000;delete a[i+1].wheelObservation;
  expect(qualifyRollout(r).missing).toContain('Current landing raw wheel geometry unavailable');
 });
+
+
+it('LD-R41–45 independently rejects forged signed handles, unilateral deployment and renewed requests',()=>{
+ const {ld45Fixture}=require('../../../../scripts/fixtures/ld12-landing.cjs') as {ld45Fixture:()=>LandingRolloutEvidence};
+ const r=fixture();r.flightQuality!.landingControlRevision='flare-response-7';r.flightQuality!.landingRolloutEvidence=ld45Fixture();
+ expect(qualifyRollout(r).status).toBe('pass');
+ const a=r.flightQuality!.landingRolloutEvidence!.samples;
+ const i=a.findIndex(s=>s.reverseDemand===.6);
+ a[i].reverseHandle=0;expect(qualifyRollout(r).failures).toContain('Signed reverse handle or bilateral deployment contradicts native lifecycle');
+ a[i].reverseHandle=-.6;a[i].reverseRight=.2;expect(qualifyRollout(r).failures).toContain('Signed reverse handle or bilateral deployment contradicts native lifecycle');
+ a[i].reverseRight=1;a[i].reverseHandle=null;expect(qualifyRollout(r).missing).toContain('Signed native reverse lifecycle observation unavailable');
+ a[i].reverseHandle=-.6;a[i].throttleRequest=.3;expect(qualifyRollout(r).failures).toContain('Forward throttle requested during reverse lifecycle');
+ a[i].throttleRequest=0;const last=a.find(s=>s.stage==='Rollout'&&s.clock>30)!;last.reverseRequest=.2;expect(qualifyRollout(r).failures).toContain('Server reverse request reactivated after withdrawal');
+});

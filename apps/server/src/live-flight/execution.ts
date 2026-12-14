@@ -1,4 +1,4 @@
-import { exitControl } from './guidance-shaping';
+import { exitControl, nativeReverseFeedbackValid } from './guidance-shaping';
 import type {
   FlightTelemetry,
   LivePoint,
@@ -337,7 +337,8 @@ export class RouteExecution {
       }
       // The taxi driver must never inherit a reverse request. Hold idle
       // until the native deployment readback confirms both doors stowed.
-      const reverseStowed=t.routeReverseReady!==1||t.routeReverseStowed===1;
+      const native=t.routeActive===1||t.routeReverseHandle!==undefined;
+      const reverseStowed=native?t.routeReverseReady===1&&t.routeReverseStowed===1&&t.routeReverseDemand===0&&nativeReverseFeedbackValid({state:t.routeReverseState,demand:t.routeReverseDemand,handle:t.routeReverseHandle,left:t.routeReverseLeft,right:t.routeReverseRight,stowed:true}):t.routeReverseReady!==1||t.routeReverseStowed===1;
       if(p.rolloutControl){
         if(speed>7){ // preserve reverse, with an independent exit-distance braking floor
           const exit=exitControl(this.exitControlState,speed,gap,a.length-station,dt,true);

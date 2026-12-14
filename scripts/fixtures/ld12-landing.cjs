@@ -47,4 +47,11 @@ function ld40Fixture(session=1){
  }
  return evidence;
 }
-module.exports={ld12Fixture,ld29Fixture,ld35Fixture,ld40Fixture};
+// Synthetic signed reverse observations, not a native physical flight.
+function ld45Fixture(session=1){
+ const evidence=ld40Fixture(session);
+ for(const s of evidence.samples)s.reverseHandle=-s.reverseDemand;
+ evidence.terminal.reverseHandle=0;
+ return evidence;
+}
+module.exports={ld12Fixture,ld29Fixture,ld35Fixture,ld40Fixture,ld45Fixture};

@@ -105,7 +105,7 @@ class RouteControls {
         const auto& p=f.pilot;float actual[2]{};
         const bool sensed=reverse_ready_&&deployment(actual);
         const bool bilateral=sensed&&actual[0]>=.9f&&actual[1]>=.9f;
-        if(reverse_owned_&&!reverse_stowing_&&(!sensed||(reverse_deployed_&&!bilateral)||(!bilateral&&now-reverse_started_>=std::chrono::seconds(4))))reverse_inhibited_=true;
+        if(reverse_owned_&&!reverse_stowing_&&(!sensed||(reverse_deployed_&&!bilateral)||(!bilateral&&now-reverse_started_>=std::chrono::seconds(4)))){reverse_inhibited_=true;reverse_state_=5;}
         const bool eligible=sensed&&!reverse_inhibited_&&!reverse_stowing_&&(!reverse_cycle_used_||reverse_owned_)&&ground&&std::isfinite(speed)&&speed>5&&p.gear==1&&main_contact()&&
             !flight_.coupled()&&ownsAll()&&!f.initialize&&!f.ops.engage&&!f.ops.park&&!f.ops.tow&&!f.ops.moment&&p.throttle==0;
         reverse_demand_=0;
