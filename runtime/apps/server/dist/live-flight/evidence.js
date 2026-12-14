@@ -9,6 +9,8 @@ const handling_audit_1 = require("./handling-audit");
 const weather_audit_1 = require("./weather-audit");
 const subsystem_audit_1 = require("./subsystem-audit");
 const performance_model_1 = require("./performance-model");
+const fuel_mission_1 = require("./fuel-mission");
+const mission_execution_1 = require("./mission-execution");
 const runway_audit_1 = require("./runway-audit");
 const coupled_identification_1 = require("./coupled-identification");
 const landing_qualification_1 = require("./landing-qualification");
@@ -30,6 +32,8 @@ class FlightAudit {
     weatherAudit = new weather_audit_1.WeatherAudit();
     subsystemAudit = new subsystem_audit_1.SubsystemAudit();
     performance = new performance_model_1.PerformanceRecorder();
+    fuelMission = new fuel_mission_1.FuelMissionAudit();
+    missionAudit;
     runwayAudit = new runway_audit_1.RunwayAudit();
     coupledIdentifier = new coupled_identification_1.CoupledIdentifier();
     qualityPrev;
@@ -39,6 +43,7 @@ class FlightAudit {
     constructor(pilot, callsign, started) {
         this.pilot = pilot;
         const { departure, arrival } = pilot.flight.plan;
+        this.missionAudit = pilot.flight.plan.missionEvidence ? new mission_execution_1.MissionExecutionAudit(pilot.flight.plan.missionEvidence) : undefined;
         this.report = {
             session: started,
             callsign,
@@ -85,8 +90,10 @@ class FlightAudit {
         this.subsystemAudit.observe(t);
         quality.subsystemManagement = this.subsystemAudit.report;
         this.performance.observe(t, p);
+        this.missionAudit?.observe(t, p, this.pilot.flight.plan);
         this.runwayAudit.observe(t, p, this.pilot.flight.plan.departure, this.pilot.flight.plan.arrival);
         if (p.fuelPlan) {
+            this.fuelMission.observe(t, p, p.fuelPlan);
             const m = quality.fuelPlan ??= { initial: p.fuelPlan, latest: p.fuelPlan, observedBurnKg: null };
             m.latest = p.fuelPlan;
             m.observedBurnKg = p.fuelUsed ?? null;
@@ -380,6 +387,8 @@ class FlightAudit {
         r.message = message;
         r.ended = now;
         r.completed = this.pilot.finished;
+        if (this.missionAudit)
+            r.missionExecution = this.missionAudit.finish(r.completed, r.surfaceMode === 'gate-to-gate' || r.surfaceMode === 'runway-to-gate', r.parking);
         if (this.pilot.flight.gainTrial)
             r.gainTrial = this.pilot.flight.gainTrial.report;
         const finalFault = this.pilot.flight.faultController.latest;
@@ -423,6 +432,7 @@ class FlightAudit {
             quality.responseIdentification.coupled = this.coupledIdentifier.report();
             quality.responseIdentification.gainScreening = (0, gain_screening_1.screenResponse)(quality.responseIdentification);
             quality.performanceTrace = this.performance.report;
+            quality.fuelMission = this.fuelMission.finish(r.completed);
             quality.runwayPerformance = this.runwayAudit.report;
             quality.weatherQuality = this.weatherAudit.finish(r.completed);
             quality.handling = this.handling.finish(r.completed);

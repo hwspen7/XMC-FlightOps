@@ -5,6 +5,7 @@ exports.buildFms = buildFms;
 const guidance_shaping_1 = require("./guidance-shaping");
 const route_1 = require("./route");
 const performance_model_1 = require("./performance-model");
+const fuel_mission_1 = require("./fuel-mission");
 const surface_1 = require("./surface");
 const trajectory_1 = require("./trajectory");
 // Split the most poorly represented segment first. Include vertical error so
@@ -75,12 +76,12 @@ class RouteExecution {
     progress;
     inputs = (0, route_1.initialInputs)();
     finished = false;
-    constructor(flight, fms, surface, cockpitSync = false, alternateDistanceM = null) {
+    constructor(flight, fms, surface, cockpitSync = false, alternateDistanceM = null, alternatePhaseDistances) {
         this.flight = flight;
         this.fms = fms;
         this.surface = surface;
         this.cockpitSync = cockpitSync;
-        this.fuelPlanner = new performance_model_1.FuelPlanner(alternateDistanceM, surface?.outbound ? 10 : 0, surface?.inbound ? 8 : 0);
+        this.fuelPlanner = new performance_model_1.FuelPlanner(alternateDistanceM, surface?.outbound ? 10 : 0, surface?.inbound ? 8 : 0, alternatePhaseDistances);
         const r = flight.plan.departure;
         this.start = surface?.outbound
             ? { ...r, ...surface.outbound.nodes[0], course: surface.outbound.heading }
@@ -374,7 +375,9 @@ class RouteExecution {
             if (t.fuelWeightKg <= this.fuel)
                 this.progress.fuelUsed = this.fuel - t.fuelWeightKg;
         }
-        this.progress.fuelPlan = this.fuelPlanner.update(t, this.progress, dt, this.flight.path.total);
+        this.progress.fuelPlan = this.fuelPlanner.update(t, this.progress, dt, this.flight.path.total, (0, fuel_mission_1.remainingFuelDistances)(this.flight.path, this.progress.remainingM));
+        if (this.flight.plan.missionEvidence && this.progress.actual.ground && this.progress.stage === 'Preparing' && this.progress.fuelPlan.status === 'below-plan')
+            throw Error('Independent simulator mission: measured fuel is below the planned trip and reserve budget.');
         return target;
     }
 }

@@ -1,7 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.LiveSession = void 0;
-const mission_1 = require("./mission");
+const mission_preparation_1 = require("./mission-preparation");
+const surface_1 = require("./surface");
 const gain_trial_1 = require("./gain-trial");
 const settings_1 = require("../configuration/settings");
 const nav_data_1 = require("./nav-data");
@@ -15,7 +16,7 @@ const shared_1 = require("@xplane/shared");
 const flight_provider_1 = require("./flight-provider");
 const route_1 = require("./route");
 const execution_1 = require("./execution");
-const surface_1 = require("./surface");
+const surface_2 = require("./surface");
 const catalog_1 = require("./catalog");
 const systems_1 = require("./systems");
 const history_1 = require("./history");
@@ -110,7 +111,7 @@ class LiveSession {
         this.loading.add(client);
         try {
             const online = this.results.get(client)?.find((x) => x.row.key === request.catalogId);
-            const legs = request.mission != null ? [(0, mission_1.missionRoute)(request.mission, undefined, Date.now(), request.mission.navigationMode === 'airway' ? await (0, nav_data_1.loadNavData)(process.env.XMC_SIM_ROOT) : undefined)] : request.scenarioId != null ? [(0, case_route_1.caseRoute)(request.scenarioId)] : online
+            const legs = request.mission != null ? [await (0, mission_preparation_1.prepareIndependentMission)(request.mission, await (0, surface_1.localMissionRunways)(process.env.XMC_SIM_ROOT, request.mission), request.mission.navigationMode === 'airway' ? await (0, nav_data_1.loadNavData)(process.env.XMC_SIM_ROOT) : undefined, process.env.XMC_TERRAIN_ROOT)] : request.scenarioId != null ? [(0, case_route_1.caseRoute)(request.scenarioId)] : online
                 ? await (0, flight_provider_1.onlineTrack)(online)
                 : request.catalogId != null
                     ? this.catalog().open(request.catalogId)
@@ -119,7 +120,7 @@ class LiveSession {
                 if (!info.plan)
                     continue;
                 info.fms = (0, execution_1.buildFms)(new route_1.FlightRoute(points, info.plan, false, !info.scenarioId));
-                await (0, surface_1.addSurface)(info, points);
+                await (0, surface_2.addSurface)(info, points);
             }
             this.archives.set(client, legs);
             return legs.map((l) => l.info);
@@ -202,6 +203,8 @@ class LiveSession {
         const { plan, callsign, registration, hex } = leg.info;
         if (!plan)
             return leg.info.planError ?? 'Flight has no runway-to-runway plan.';
+        if (leg.info.plannedMission && (!plan.missionEvidence || plan.missionEvidence.digest !== (0, mission_preparation_1.missionDigest)(leg.points, plan)))
+            return 'Independent mission geometry or terrain evidence changed; regenerate the mission.';
         const sim = this.bridge.status(), error = blocked(sim);
         if (error)
             return error;
@@ -285,7 +288,7 @@ class LiveSession {
         const run = newRun(client, selected, sim);
         run.source = selected;
         run.playback = { leg, path: leg.points, at: selected.at, rate: 1, paused: false, weather };
-        const execution = new execution_1.RouteExecution(pilot, fms ? (0, execution_1.buildFms)(pilot.path) : [], ground || arrivalTaxi ? { outbound: ground ? surface?.outbound : undefined, inbound: arrivalTaxi ? surface?.inbound : undefined, alternatives: arrivalTaxi ? surface?.alternatives : undefined } : undefined, cockpitSync, leg.info.missionAlternate?.distanceM ?? null);
+        const execution = new execution_1.RouteExecution(pilot, fms ? (0, execution_1.buildFms)(pilot.path) : [], ground || arrivalTaxi ? { outbound: ground ? surface?.outbound : undefined, inbound: arrivalTaxi ? surface?.inbound : undefined, alternatives: arrivalTaxi ? surface?.alternatives : undefined } : undefined, cockpitSync, leg.info.missionAlternate?.distanceM ?? null, leg.info.missionAlternate?.phaseDistances);
         const { start, ops } = execution;
         if (ground &&
             !initialize &&
