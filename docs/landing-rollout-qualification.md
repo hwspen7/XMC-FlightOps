@@ -17,7 +17,7 @@ Field session 1797215790534: ZGGG–ZGSZ, touchdown -608.573 fpm / 1.629844 G, r
 | LD-11 | Verified stationary dwell, three-wheel contact, reverse stow, brake readback, release evidence | Stop and failure regression |
 
 The monitor and basic rollout summary expose measured deployment separately from requests. Full-rate landing/rollout observations and an independent report reviewer are integrated below. Foreign reverse state is a separate fail-closed native fault.
-| LD-12 | Full landing evidence qualification and archival audit, including independent terminal readback | Implementation and regression tests added; CI acceptance pending |
+| LD-12 | Full landing evidence qualification and archival audit, including independent terminal readback | IMPLEMENTED AND TEST PASSED |
 
 Software tests are not X-Plane acceptance. Real simulator landing dynamics and wheel layout remain unverified until repeat field evidence. Existing non-independent and degraded flight flare policy retained. No artificial forces, position writes or lowered sink acceptance threshold.
 
@@ -28,3 +28,7 @@ The `ld12-1` report records final approach, flare, bounce, full rollout and (whe
 The reviewer recomputes the nominal landing and rollout verdict from supplied observations, rather than trusting a stored PASS or stationary flag. It requires a continuous touchdown bracket, observed reverse and spoiler/brake response, no airborne reverse demand, no runway overrun, reverse stow and measured stopped/held evidence (or observed low-speed exit, stow and parking for arrival taxi), and a same-session native stop acknowledgement. Missing, stale, malformed, truncated, legacy or incomplete evidence cannot qualify. The older QA-01 touchdown limits are unchanged. Reverse-unavailable fallback remains operationally distinct from nominal reverse qualification. No commands, forces, control gains or real-world aircraft procedures are changed by LD-12.
 
 The report is offline evidence, not authenticated simulator provenance or real-world certification. The original Shenzhen field report predates LD-12 and is not eligible for a new PASS.
+
+## Software acceptance
+
+Verified source [caa8a44](https://github.com/hwspen7/XMC-FlightOps/commit/caa8a44a94fc2c45818d1651c6b14dcec3a099ae): [Quality Checks 49205270987](https://github.com/hwspen7/XMC-FlightOps/actions/runs/49205270987) SUCCESS. Web 145/145, server 342/342 (including LD-12 12/12), physics feedback 37/37, integrated qualification 8/8; total 532/532 excluding the independent Windows, Linux and macOS native suites, all of which passed. Release identity self-test, typecheck and production build passed. Previous code regressions retained. Code scope LD-01 through LD-12: 12/12 implemented and tested. Actual X-Plane landing and rollout acceptance remains UNVERIFIED; synthetic observations qualify the reviewer only, not measured aircraft behavior. Windows publication and exact installed version must be checked before field retest.
