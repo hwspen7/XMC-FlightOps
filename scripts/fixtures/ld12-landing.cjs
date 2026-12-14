@@ -40,7 +40,11 @@ function ld35Fixture(session=1){
 // Synthetic native wheel-force observations for reviewer tests only.
 function ld40Fixture(session=1){
  const evidence=ld35Fixture(session);
- for(const s of evidence.samples)s.wheelForceN=[s.wheels.nose?30000:0,s.wheels.left?200000:0,s.wheels.right?200000:0,0,0,0,0,0,0,0];
+ for(const s of evidence.samples){
+  s.wheelForceN=[s.wheels.nose?30000:0,s.wheels.left?200000:0,s.wheels.right?200000:0,0,0,0,0,0,0,0];
+  const {nose,left,right}=s.wheels;
+  s.wheelObservation={reason:'verified',source:'tire',raw:{radius:[.35,.56,.56,0,0,0,0,0,0,0],tireX:[0,-3,3,0,0,0,0,0,0,0],attachX:[0,-3,3,0,0,0,0,0,0,0],deploy:[1,1,1,0,0,0,0,0,0,0],ground:[Number(nose),Number(left),Number(right),0,0,0,0,0,0,0]}};
+ }
  return evidence;
 }
 module.exports={ld12Fixture,ld29Fixture,ld35Fixture,ld40Fixture};

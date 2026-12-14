@@ -10,3 +10,7 @@ Base: 0a79f3c33915166198c09bfb2cd13c2f93abfabe. Scope: native simulator observat
 - Current recorder/reviewer revision: flare-response-6. Synthetic fixture is explicitly not a native flight.
 
 Software verification must use exact-source CI and Windows native tests. Native landing quality still requires new X-Plane sessions. No release or merge authorized by this candidate.
+
+## Second audit pass
+
+Track native wheel identity across the attempt, independently corroborate raw geometry in current reports, and retain measured sample peaks within the first 0.3 s after each contact. Missing samples cannot be treated as a zero-force observation. Per-wheel recontact is flagged separately. These are observed peak samples, not an extrapolated physical maximum or a certified gear-load limit.

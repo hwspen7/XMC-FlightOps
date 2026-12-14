@@ -307,6 +307,7 @@ export class RoutePilot {
   private flareReference?:number;
   private noseContactLatched = false;
   private bothMainContactSeen = false;
+  private landingWheelLayout?:string;
   private flareThrust = 0;
   private flareElapsed = 0;
   private adaptiveLanding = false;
@@ -344,7 +345,7 @@ export class RoutePilot {
     this.terrainTime = 0;
     this.final = this.flare = false;this.adaptiveLanding=false;this.flareResponse=newFlareResponse();this.flareReference=undefined;
     this.bleedSeconds=0;this.flareElapsed=0;
-    this.noseContactLatched=false;this.bothMainContactSeen=false;this.contactElapsed=0;this.bounceTime=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
+    this.noseContactLatched=false;this.bothMainContactSeen=false;this.landingWheelLayout=undefined;this.contactElapsed=0;this.bounceTime=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
     this.pitchBias = this.speedBias = this.noProgress = 0;
   }
   constructor(
@@ -470,10 +471,19 @@ export class RoutePilot {
     // Native measured landing: never promote an absent or contradictory wheel
     // observation into ground authority. Legacy SDK-free plants retain their
     // explicitly unverified global-ground fallback.
-    const landingContact=this.airborne&&this.adaptiveLanding&&(this.final||this.touchdown)?landingContactObservation(t):undefined;
+    const nativeContact=this.adaptiveLanding||this.landingWheelLayout!==undefined||t.routeReverseReady!=null;
+    const landingContact=this.airborne&&nativeContact&&(this.final||this.touchdown)?landingContactObservation(t):undefined;
     if(landingContact&&(landingContact.status==='contradictory'||((p.ground||this.touchdown)&&landingContact.status==='unavailable'))){
       observeLandingDecision('rejected-contact',['Independent simulator wheel contact unavailable or contradictory']);
       throw Error('Measured simulator touchdown outside contact conditions.');
+    }
+    if(landingContact?.status==='verified'&&landingContact.wheels){
+      const l=landingContact.wheels.layout,key=[l.nose,l.left,l.right].join('/');
+      if(this.landingWheelLayout!==undefined&&this.landingWheelLayout!==key){
+        observeLandingDecision('rejected-contact',['Independent wheel layout changed during simulator landing']);
+        throw Error('Measured simulator wheel identity changed.');
+      }
+      this.landingWheelLayout=key;
     }
     let recoveryContact=false;
     if(this.recoveryContactStart!=null&&(!p.ground&&(agl>25||this.elapsed-this.recoveryContactStart>4)))this.recoveryContactStart=undefined;
@@ -502,7 +512,7 @@ export class RoutePilot {
         this.recoveryGroundSeconds+=dt;this.recoveryGroundSeen=true;
         observeLandingDecision('recovery-contact',[this.reason]);
       }else{
-        if(!this.touchdown&&this.adaptiveLanding){
+        if(!this.touchdown&&nativeContact){
           const wheels=gearContact(t);
           if(!wheels||!wheels.left&&!wheels.right||wheels.nose||arr.along>arrival.length*.45){
             observeLandingDecision('rejected-contact',['Measured main-wheel or touchdown-window evidence invalid']);

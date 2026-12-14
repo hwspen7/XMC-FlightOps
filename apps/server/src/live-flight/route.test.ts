@@ -1156,6 +1156,12 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
    expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');expect(pilot.finished).toBe(false);
   }
  });
+ it('LD-R36 rejects a changed independently verified wheel identity between native frames',()=>{
+  const {pilot,t}=nearContact();pilot.update(t,.05);
+  Object.assign(t,{wheelX1:2.84988,wheelX2:-2.84988,wheelAttachX1:2.84988,wheelAttachX2:-2.84988});
+  expect(()=>pilot.update(t,.05)).toThrow('Measured simulator wheel identity changed.');
+  expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');expect(pilot.finished).toBe(false);
+ });
  it('LD-R36/38 holds the derotation clock on a single main and rejects premature nose contact',()=>{
   const {pilot,t}=nearContact();pilot.update(t,.05);
   Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:0});

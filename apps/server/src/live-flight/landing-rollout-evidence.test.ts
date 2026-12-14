@@ -187,3 +187,16 @@ it('LD-R39/40 derives independent wheel impact brackets and rejects missing forc
  a[i+1].wheels={...a[i+1].wheels!,nose:true};nose.pitchRequest=.8;
  expect(qualifyRollout(r).failures).toContain('Measured landing pitch authority discontinuity');
 });
+
+
+it('LD-R36/39 rejects absent raw geometry and independently captures observed post-contact peaks',()=>{
+ const {ld40Fixture}=require('../../../../scripts/fixtures/ld12-landing.cjs') as {ld40Fixture:()=>LandingRolloutEvidence};
+ const r=fixture();r.flightQuality!.landingControlRevision='flare-response-6';r.flightQuality!.landingRolloutEvidence=ld40Fixture();
+ const a=r.flightQuality!.landingRolloutEvidence!.samples,i=a.findIndex(s=>s.stage==='Rollout'&&s.wheels?.nose);
+ a[i+1].wheelForceN![0]=47000;
+ expect(qualifyRollout(r).status).toBe('pass');
+ expect(r.flightQuality!.wheelContactLoads?.nose).toMatchObject({forceN:30000,peakAbsForceN:47000,samples:4});
+ a[i+1].wheelForceN![0]=null;expect(qualifyRollout(r).missing).toContain('Incomplete wheel impact sampling window: nose');
+ a[i+1].wheelForceN![0]=47000;delete a[i+1].wheelObservation;
+ expect(qualifyRollout(r).missing).toContain('Current landing raw wheel geometry unavailable');
+});

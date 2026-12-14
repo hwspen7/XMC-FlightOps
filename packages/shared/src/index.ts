@@ -702,7 +702,7 @@ export interface FlightQuality {
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
   landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6';
-  wheelContactLoads?:Partial<Record<'left'|'right'|'nose',{clock:number;bracketMs:number;forceN:number;normalG:number;pitchRateDegS:number}>>;
+  wheelContactLoads?:Partial<Record<'left'|'right'|'nose',{clock:number;bracketMs:number;forceN:number;normalG:number;pitchRateDegS:number;peakAbsForceN:number;peakNormalG:number;peakAbsPitchRateDegS:number;samples:number;observedSeconds:number}>>;
   landingRolloutEvidence?:LandingRolloutEvidence;
   landingTransitionEvidence?:LandingTransitionEvidence;
   landingRolloutQualification?:LandingQualification;
