@@ -1,4 +1,5 @@
 import { AircraftMonitor } from './aircraft-health';
+import { missionRoute } from './mission';
 import { screenGain } from './gain-screening';
 import { CoupledIdentifier } from './coupled-identification';
 import { ResponseIdentifier } from './response-identification';
@@ -74,8 +75,10 @@ function telemetry(): FlightTelemetry {
 
 // Simple longitudinal test plant with actuator lag. State evolves only from
 // pilot commands, with no access to targets or route progress.
-function fly(windInput: number|((seconds:number,x:number)=>number),loss=0,independent=false) {
-  const pilot = new RoutePilot(path, plan,false,independent);
+function fly(windInput: number|((seconds:number,x:number)=>number),loss=0,independent=false,generated=false) {
+  const destination=generated?80000:60000;
+  const planned=generated?missionRoute({origin:'AAAA',destination:'BBBB',departureRunway:'09',arrivalRunway:'09'},code=>code==='AAAA'?{...runway,name:'AAAA 09'}:{...runway,name:'BBBB 09',lon:destination/111195},1000):undefined;
+  const pilot = new RoutePilot(planned?.points??path,planned?.info.plan??plan,false,independent);
   let x = 55,
     v = 0,
     alt = 0,
@@ -116,8 +119,8 @@ function fly(windInput: number|((seconds:number,x:number)=>number),loss=0,indepe
     if (!Object.values(u).every(Number.isFinite)) throw Error('Invalid command');
     if (pilot.finished) {
       expect(x).toBeGreaterThan(touch);
-      expect(x).toBeLessThan(63500);
-      expect(touch).toBeGreaterThan(60000);
+      expect(x).toBeLessThan(destination+3500);
+      expect(touch).toBeGreaterThan(destination);
       expect(u.brakes).toBeGreaterThan(0);
       expect(u.throttle).toBe(0);
       expect([...stages]).toEqual(
@@ -1012,3 +1015,5 @@ describe('Simulator verification and interruptions', () => {
     expect(f.progress?.stage).toBe('Go-around');
   });
 });
+
+it('MIS-01 executes a newly generated archive-free mission against an independent closed-loop test plant',()=>{expect(fly(0,0,true,true)).toBeGreaterThan(0);});

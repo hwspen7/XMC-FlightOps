@@ -3,7 +3,7 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import type {LivePoint,RouteRunway,TerrainRoutePlan} from '@xplane/shared';
 import {delta,offset} from './route';
-import {shortest} from './trajectory';
+import {shortest,separationM} from './trajectory';
 type Tile={data:Buffer;side:number;name:string;sha256:string};
 const signed=(v:number,w:number,p:string,n:string)=>(v<0?n:p)+String(Math.abs(v)).padStart(w,'0');
 export const hgtName=(lat:number,lon:number)=>signed(lat,2,'N','S')+signed(lon,3,'E','W')+'.hgt';
@@ -49,7 +49,7 @@ export async function screenTerrain(points:readonly LivePoint[],departure:RouteR
  const segments:TerrainRoutePlan['segments']=[];let distance=0,minMarginM=Infinity;
  const mix=(a:LivePoint,b:LivePoint,f:number)=>({lat:a.lat+(b.lat-a.lat)*f,lon:shortest(a.lon+shortest(b.lon-a.lon)*f),mslM:a.mslM+(b.mslM-a.mslM)*f});
  for(let i=1;i<points.length;i++){
-  const a=points[i-1],b=points[i],len=delta(a,b).distance;
+  const a=points[i-1],b=points[i],len=separationM(a,b);
   if(!Number.isFinite(len)||len<=0||![a.mslM,b.mslM].every(Number.isFinite))throw Error('Invalid terrain route segment');
   const steps=Math.ceil(len/500);
   for(let k=0;k<steps;k++){

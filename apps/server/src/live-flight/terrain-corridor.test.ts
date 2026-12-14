@@ -38,3 +38,13 @@ describe('MIS-02 conservative local DEM coverage',()=>{
   expect(a.info.plan!.missionEvidence!.digest).toBe(missionDigest(a.points,a.info.plan!));
  });
 });
+
+it('screens a complete generated primary and alternate route, with exact continuous profile distances',async()=>{
+ const alt={...arr,name:'CCCC 09',lon:3.4};
+ const m=await prepareIndependentMission({...request,alternate:'CCCC',alternateRunway:'09',terrainMode:'required'},code=>code==='AAAA'?dep:code==='BBBB'?arr:alt,undefined,undefined,1000,()=>new HgtTerrain(async()=>tile()));
+ const p=m.info.plan!,e=p.missionEvidence!;
+ expect(p.terrain!.segments[0].fromM).toBe(0);
+ expect(p.terrain!.segments.at(-1)!.toM).toBeCloseTo(p.distanceM,3);
+ expect(e.alternateTerrain!.segments.at(-1)!.toM).toBeCloseTo(e.alternateRouteDistanceM!,3);
+ expect(e.digest).toBe(missionDigest(m.points,p));
+});

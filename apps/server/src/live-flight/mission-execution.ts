@@ -52,8 +52,18 @@ export function qualifyIndependentMission(r:FlightEvidence){
  if(!r?.completed||!r?.stopConfirmed||!Array.isArray(r.gaps)||r.gaps.length)missing.push('Completed continuous simulator outcome required');
  if(!e||e.plan.version!=='independent-mission-1'||!(/^[a-f0-9]{64}$/.test(e.plan.digest))||e.plan.source!=='local-scenery'||!valid(e.plan.routeDistanceM,70000,2700000)||!valid(e.plan.fixCount,5,1000))missing.push('Independent plan evidence missing');
  if(e?.verdict.status==='fail')failures.push('Measured corridor violation');else if(e?.verdict.status!=='pass')missing.push('Measured independent mission execution not qualified');
- if(!terrain||terrain.version!=='hgt-corridor-1'||!terrain.tiles.length||!terrain.segments.length||!valid(terrain.minMarginM,0,30000))missing.push('Terrain corridor coverage missing');
- if(e?.plan.alternateRouteDistanceM!==null&&e?.plan.alternateRouteDistanceM!==undefined&&!e.plan.alternateTerrain)missing.push('Alternate route terrain screening unavailable');
+ const complete=(t:typeof terrain,distance:number)=>{
+  if(!t||t.version!=='hgt-corridor-1'||t.source!=='local-hgt'||!Array.isArray(t.tiles)||!t.tiles.length||!Array.isArray(t.segments)||!t.segments.length||t.segments.length>6000||!valid(t.minMarginM,0,30000))return false;
+  if(t.tiles.some(v=>!/^([NS]\\d{2}[EW]\\d{3})\\.hgt$/.test(v.name)||!(/^[a-f0-9]{64}$/.test(v.sha256))||![1201,3601].includes(v.resolution))||new Set(t.tiles.map(v=>v.name)).size!==t.tiles.length)return false;
+  let end=0;
+  for(const s of t.segments){
+   if(![s.fromM,s.toM,s.terrainMaxM,s.plannedMinM,s.requiredClearanceM,s.halfWidthM,s.lat,s.lon,s.endLat,s.endLon].every(Number.isFinite)||Math.abs(s.fromM-end)>1e-5||s.toM<=s.fromM||s.toM-s.fromM>501||s.halfWidthM<=0||s.plannedMinM-s.terrainMaxM-s.requiredClearanceM< -1e-6)return false;
+   end=s.toM;
+  }
+  return Math.abs(end-distance)<=Math.max(1,distance*.0001);
+ };
+ if(!e||!complete(terrain,e.plan.routeDistanceM))missing.push('Terrain corridor coverage missing');
+ if(e?.plan.alternateRouteDistanceM!==null&&e?.plan.alternateRouteDistanceM!==undefined&&!complete(e.plan.alternateTerrain,e.plan.alternateRouteDistanceM))missing.push('Alternate route terrain screening unavailable');
  if(r?.flightQuality?.landingQualification?.status==='fail')failures.push('Landing qualification failed');else if(r?.flightQuality?.landingQualification?.status!=='pass')missing.push('Independent landing qualification unavailable');
  return {status:failures.length?'fail':missing.length?'unverified':'pass',missing,failures,scope:'Offline simulator mission evidence; no report authentication or actual aviation use'};
 }
