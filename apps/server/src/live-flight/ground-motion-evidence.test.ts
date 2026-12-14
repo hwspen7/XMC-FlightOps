@@ -5,7 +5,7 @@ function report(){
  const samples:GroundMotionSample[]=[];let clock=0,sequence=0;
  const row=(stage:string):GroundMotionSample=>({clock:clock+=.1,sequence:++sequence,stage,ground:1,active:1,hold:0,checks:stage==='Parked'||stage==='Verifying parking brake'?13:9,
  speedKt:stage==='Parked'||stage==='Verifying parking brake'?0:3,pitch:0,roll:0,heading:90,pitchRate:0,rollRate:0,yawRate:0,normalG:1,lateralM:0,yawRequest:0,pitchRequest:0,rollRequest:0,throttleRequest:0,brakeRequest:1,reverseRequest:0,rudder:0,pitchReadback:0,rollReadback:0,throttleReadback:0,brakeLeft:1,brakeRight:1,reverseDemand:0,reverseStowed:1,reverseLeft:0,reverseRight:0,reverseHandle:0,wheels:{layout:{nose:0,left:1,right:2},nose:true,left:true,right:true},tow:0,moment:0});
- for(const stage of ['Pushback','Taxi out','Line up','Rollout','Taxi in','Docking','Verifying parking brake','Parked']){if(stage==='Rollout')clock+=3600;for(let i=0;i<10;i++)samples.push(row(stage));}
+ for(const stage of ['Pushback','Taxi out','Line up','Rollout','Taxi in','Docking','Verifying parking brake','Parked']){if(stage==='Rollout')clock+=3600;for(let i=0;i<10;i++){const s=row(stage);if(stage==='Docking')s.speedKt=3*(1-(i+1)/10);samples.push(s);}}
  return {completed:true,parking:true,surfaceMode:'gate-to-gate',flightQuality:{phases:{},warnings:[],landingControlRevision:'flare-response-9',groundMotionEvidence:{revision:'ld-r46-50-1',samples,overflow:false}}} as FlightEvidence;
 }
 it('requires independent continuous outbound, inbound, and parking evidence for Gate-to-Gate',()=>{

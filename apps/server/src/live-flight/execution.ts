@@ -73,7 +73,7 @@ export class RouteExecution {
   private chosenExit?: SurfacePlan['inbound'];
   private exitChange?: string;
   private exitTime = 0;
-  private exitControlState:{speed?:number;decel:number;brake:number;throttle:number}={decel:0,brake:0,throttle:0};
+  private exitControlState:{speed?:number;decel:number;brake:number;throttle:number;spoiler?:number}={decel:0,brake:0,throttle:0};
   private exitUnavailable = false;
   private exitTaxiAuthority=false;
   private hadAP = false;
@@ -357,15 +357,16 @@ export class RouteExecution {
         if(!reverseStowed){this.inputs.brakes=Math.max(this.inputs.brakes,this.exitControlState.brake);this.exitTaxiAuthority=false;this.progress.inputs={...this.inputs};return target;}
       }
       if(!this.exitTaxiAuthority){
-        this.exitControlState.brake=this.inputs.brakes;this.exitControlState.throttle=0;this.exitControlState.speed=speed;this.exitTaxiAuthority=true;
+        this.exitControlState.brake=this.inputs.brakes;this.exitControlState.throttle=0;this.exitControlState.speed=speed;this.exitControlState.spoiler=this.inputs.spoiler;this.exitTaxiAuthority=true;
       }
       const command=exitControl(this.exitControlState,speed,gap,a.length-station,dt,p.actual.ground);
       this.inputs.brakes=command.brake;this.inputs.throttle=command.throttle;this.inputs.spoiler=command.spoiler;
-      if(native&&(!(t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio<=.05&&t.rightBrakeRatio<=.05)||!reverseStowed))this.inputs.throttle=0;
+      const spoilersStowed=!native||(t.speedbrakeRatio!=null&&Number.isFinite(t.speedbrakeRatio)&&t.speedbrakeRatio>=0&&t.speedbrakeRatio<=.05);
+      if(native&&(!(t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio>=0&&t.rightBrakeRatio>=0&&t.leftBrakeRatio<=.05&&t.rightBrakeRatio<=.05)||!reverseStowed||!spoilersStowed||((t.routeChecks??0)&4)!==0))this.inputs.throttle=0;
       if(this.inputs.brakes>1e-6)this.inputs.throttle=0;
       this.progress.inputs = { ...this.inputs };
       this.progress.stage = 'Rollout · taxi exit';
-      if (gap >= -5 && gap < 8 && speed <= 5 && reverseStowed&&fullSupport) {
+      if (gap >= -5 && gap < 8 && speed <= 5 && reverseStowed&&fullSupport&&spoilersStowed&&this.inputs.spoiler<=.05) {
         this.inbound = true;
         this.propulsion = false;
         this.driver = new SurfaceDriver(this.chosenExit, false,this.inputs);

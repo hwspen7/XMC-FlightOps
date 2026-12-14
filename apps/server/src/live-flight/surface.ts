@@ -424,7 +424,7 @@ export class SurfaceDriver {
       } else u.brakes = p.speedMps > 0.3 ? 0.6 : 0.02;
       this.moment = clip(22000 * err - 70000 * t.yawRateDegreesPerSecond!, -450000, 450000);
       this.pushBrake=groundSlew(this.pushBrake,u.brakes,.6,dt);u.brakes=this.pushBrake;
-      const brakesReleased=t.routeActive!==1||((t.routeChecks??0)&4)===0&&t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio<=.05&&t.rightBrakeRatio<=.05;
+      const brakesReleased=t.routeActive!==1||((t.routeChecks??0)&4)===0&&t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio>=0&&t.rightBrakeRatio>=0&&t.leftBrakeRatio<=.05&&t.rightBrakeRatio<=.05&&t.routeReverseReady===1&&t.routeReverseStowed===1&&t.routeReverseDemand===0;
       // Do not drive the simulated tug against a held wheel/parking brake.
       const towDemand=u.brakes>.05||!brakesReleased?0:this.tow;
       const momentDemand=u.brakes>.05||!brakesReleased?0:this.moment;
@@ -459,7 +459,8 @@ export class SurfaceDriver {
       // all the way into the gate's stopping region.
       if(last)speed=Math.min(speed,Math.sqrt(1.6*Math.max(0,d.distance-2)));
       // Use the actual native brake feedback before releasing taxi power.
-      const powerAllowed=t.routeActive!==1||(Number.isFinite(t.leftBrakeRatio)&&Number.isFinite(t.rightBrakeRatio)&&t.leftBrakeRatio!<=.05&&t.rightBrakeRatio!<=.05&&t.routeReverseReady===1&&t.routeReverseStowed===1&&t.routeReverseDemand===0&&t.routeReverseHandle!=null&&t.routeReverseHandle>=-.02&&t.routeReverseLeft!=null&&t.routeReverseLeft<=.02&&t.routeReverseRight!=null&&t.routeReverseRight<=.02);
+      const nativeStowed=t.routeReverseReady===1&&t.routeReverseStowed===1&&t.routeReverseDemand===0&&t.routeReverseHandle!=null&&t.routeReverseHandle>=-.02&&t.routeReverseHandle<=1.02&&t.routeReverseLeft!=null&&t.routeReverseLeft>=0&&t.routeReverseLeft<=.02&&t.routeReverseRight!=null&&t.routeReverseRight>=0&&t.routeReverseRight<=.02&&t.speedbrakeRatio!=null&&t.speedbrakeRatio>=0&&t.speedbrakeRatio<=.05;
+      const powerAllowed=t.routeActive!==1||(nativeStowed&&((t.routeChecks??0)&4)===0&&Number.isFinite(t.leftBrakeRatio)&&Number.isFinite(t.rightBrakeRatio)&&t.leftBrakeRatio!>=0&&t.rightBrakeRatio!>=0&&t.leftBrakeRatio!<=.05&&t.rightBrakeRatio!<=.05);
       const motion=taxiMotion(this.motion,{speed:p.speedMps,target:speed,headingError:angle,yawRate:t.yawRateDegreesPerSecond!,dt,stop,powerAllowed});
       this.speed=stop?0:motion.target;u.yaw=motion.yaw;u.throttle=motion.throttle;u.brakes=motion.brake;
       if (stop) {
@@ -472,7 +473,7 @@ export class SurfaceDriver {
         if (this.park && p.speedMps >= 0.35) throw Error('Aircraft moved after docking.');
         if (!this.outbound && this.stopped > 0.5) {
           this.park = true;
-          const readback=((t.routeChecks??0)&4)!==0&&(t.routeActive!==1||(t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio>=.95&&t.rightBrakeRatio>=.95&&t.throttleRatio!=null&&t.throttleRatio>=0&&t.throttleRatio<=.025&&((t.routeControlMatched??0)&112)===112));
+          const readback=((t.routeChecks??0)&4)!==0&&(t.routeActive!==1||(t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio>=.95&&t.rightBrakeRatio>=.95&&t.throttleRatio!=null&&t.throttleRatio>=0&&t.throttleRatio<=.025&&nativeStowed&&((t.routeControlMatched??0)&112)===112));
           this.brakeTime = readback ? this.brakeTime + dt : 0;
           this.stage = this.brakeTime >= 0.75 ? 'Parked' : 'Verifying parking brake';
           if (this.stopped > 6 && this.brakeTime < 0.75) throw Error('Parking brake did not remain set.');

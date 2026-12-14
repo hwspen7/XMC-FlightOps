@@ -122,10 +122,12 @@ export function flapExtensionAllowed(previous:number,demand:number,actual:number
  return ias<=Math.min(limit,advisory)-3?demand:previous;
 }
 
-export function exitControl(s:{speed?:number;decel:number;brake:number;throttle:number},speed:number,gap:number,runwayRemaining:number,dt:number,ground:boolean){
+export function exitControl(s:{speed?:number;decel:number;brake:number;throttle:number;spoiler?:number},speed:number,gap:number,runwayRemaining:number,dt:number,ground:boolean){
  if(![speed,gap,runwayRemaining,dt].every(Number.isFinite)||speed<0||dt<0)throw Error('Invalid simulator runway exit observation');
- if(!ground){s.speed=undefined;s.decel=0;s.brake=0;s.throttle=0;return {brake:0,throttle:0,spoiler:0};}
- if(dt<=0||dt>.2)return {brake:s.brake,throttle:s.throttle,spoiler:speed>=7?1:0};
+ if(!ground){s.speed=undefined;s.decel=0;s.brake=0;s.throttle=0;s.spoiler=0;return {brake:0,throttle:0,spoiler:0};}
+ if(dt<=0||dt>.2)return {brake:s.brake,throttle:s.throttle,spoiler:s.spoiler??0};
+ s.spoiler??=speed>=7?1:0;
+ s.spoiler=Math.max(0,Math.min(1,s.spoiler+Math.max(-1.2*dt,Math.min(1.2*dt,(speed>=7?1:0)-s.spoiler))));
  if(s.speed!==undefined)s.decel+=dt/(.7+dt)*(Math.max(-2,Math.min(8,(s.speed-speed)/dt))-s.decel);
  s.speed=speed;
  const reserve=Math.max(1,Math.min(gap-60,runwayRemaining-180));
@@ -133,9 +135,9 @@ export function exitControl(s:{speed?:number;decel:number;brake:number;throttle:
  const goal=Math.min(4.5,Math.max(0,required+.25));
  const demand=speed>=7?Math.max(.12,Math.min(1,goal/4.5+.1*(goal-s.decel))):Math.max(0,Math.min(1,(speed-4)*.3));
  s.brake=required>=4?1:Math.max(0,Math.min(1,s.brake+Math.max(-.65*dt,Math.min(.85*dt,demand-s.brake))));
- const power=speed<7&&s.brake<=1e-6&&gap>0?Math.max(0,Math.min(.2,(4-speed)*.06)):0;
+ const power=speed<7&&s.brake<=1e-6&&s.spoiler<=.05&&gap>0?Math.max(0,Math.min(.2,(4-speed)*.06)):0;
  s.throttle=s.brake>1e-6?0:Math.max(0,Math.min(.2,s.throttle+Math.max(-.4*dt,Math.min(.2*dt,power-s.throttle))));
- return {brake:s.brake,throttle:s.throttle,spoiler:speed>=7?1:0};
+ return {brake:s.brake,throttle:s.throttle,spoiler:s.spoiler};
 }
 
 export function verticalDisturbanceStep(s:{filtered?:number;seconds:number},dt:number,climb:number,expected:number,active:boolean){

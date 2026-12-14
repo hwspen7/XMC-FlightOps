@@ -1268,12 +1268,25 @@ it('LD-R48/50 holds native taxi power until actual wheel brakes and reverse are 
  const leg={nodes:[station(runway,0),station(runway,100)],heading:90,gate:'Test',via:[]};
  const d=new SurfaceDriver(leg,false,{...initialInputs(),brakes:.2});
  const p={...path[0],...leg.nodes[0],ground:true,speedMps:0,heading:90};
- const t={...telemetry(),routeActive:1,routeReverseReady:1,routeReverseStowed:1,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,leftBrakeRatio:1,rightBrakeRatio:1};
+ const t={...telemetry(),routeActive:1,routeReverseReady:1,routeReverseStowed:1,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,leftBrakeRatio:1,rightBrakeRatio:1,speedbrakeRatio:0};
  for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.4:i<3?.6:0,['wheelX'+i]:i===1?-3:i===2?3:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:i<3?1:0,['wheelGround'+i]:i<3?1:0});
  for(let i=0;i<30;i++){d.step(t,p,.1);expect(d.input.throttle).toBe(0);}
  t.leftBrakeRatio=t.rightBrakeRatio=0;
  for(let i=0;i<30;i++)d.step(t,p,.1);
  expect(d.input.throttle).toBeGreaterThan(0);expect(d.input.brakes).toBe(0);
- t.routeReverseStowed=0;d.step(t,p,.1);expect(d.input.throttle).toBe(0);
+ t.speedbrakeRatio=1;d.step(t,p,.1);expect(d.input.throttle).toBe(0);
+ t.speedbrakeRatio=0;t.routeChecks=13;d.step(t,p,.1);expect(d.input.throttle).toBe(0);
+ t.routeChecks=9;t.routeReverseStowed=0;d.step(t,p,.1);expect(d.input.throttle).toBe(0);
  expect(()=>d.step({...t,wheelGround2:0},p,.1)).toThrow(/wheel support/);
+});
+
+
+it('LD-R46/50 continuously retracts the exit spoiler and does not request propulsion before its command is stowed',()=>{
+ const s={decel:0,brake:0,throttle:0,spoiler:1};
+ for(let i=0;i<12;i++){
+  const old=s.spoiler,o=exitControl(s,3,150,900,.1,true);
+  expect(old-o.spoiler).toBeLessThanOrEqual(.12+1e-9);
+  if(o.spoiler>.05)expect(o.throttle).toBe(0);
+ }
+ expect(s.spoiler).toBe(0);expect(s.throttle).toBeGreaterThan(0);
 });
