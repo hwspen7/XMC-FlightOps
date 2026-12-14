@@ -208,3 +208,22 @@ describe('LD-R19–29 simulator field regression 1797225158921',()=>{
   expect(s.power).toBeGreaterThan(0);expect(s.command).toBeGreaterThan(0);
  });
 });
+
+
+describe('LD-R30–35 measured flare continuity audit',()=>{
+ const base={dt:.05,height:20,start:25,sink:-3,target:-2,pitch:3,rate:.2,g:1.05,ias:151,reference:150,power:.25,command:.3};
+ it('does not consume a zero-duration observation or corrupt the next derivative',()=>{
+  const a=newFlareResponse(),b=newFlareResponse();
+  measuredFlare(a,base);measuredFlare(b,base);
+  const prior={...a};
+  measuredFlare(a,{...base,dt:0,sink:-5,target:-.75,pitch:5,g:1.3});
+  expect(a).toEqual(prior);
+  const next={...base,sink:-2.9};
+  expect(measuredFlare(a,next)).toEqual(measuredFlare(b,next));expect(a).toEqual(b);
+ });
+ it('rejects nonfinite load feedback without changing initialized state',()=>{
+  const s=newFlareResponse();measuredFlare(s,base);const prior={...s};
+  for(const g of [NaN,Infinity,-Infinity])expect(()=>measuredFlare(s,{...base,g})).toThrow('Invalid measured simulator flare feedback');
+  expect(s).toEqual(prior);
+ });
+});

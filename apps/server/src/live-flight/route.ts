@@ -815,7 +815,11 @@ export class RoutePilot {
       const gamma=Math.atan2(p.climbMps,Math.max(50,gs))/rad;
       const aoa=clamp(t.angleOfAttackDegrees??p.pitch!-gamma,1,8);
       const flarePitch=clamp(aoa+Math.atan2(sink,Math.max(50,gs))/rad+1.4*(sink-p.climbMps),.5,8);
-      if(this.adaptiveLanding&&t.normalLoadG!=null&&Number.isFinite(t.normalLoadG)){
+      if(this.adaptiveLanding){
+        // A measured-feedback attempt must not silently switch to the legacy
+        // memoryless law on a missing load observation. Reject this simulator
+        // update explicitly; no new actuator command is produced by it.
+        if(t.normalLoadG==null||!Number.isFinite(t.normalLoadG))throw Error('Measured simulator flare load feedback unavailable.');
         flareFeedback=measuredFlare(this.flareResponse,{dt,height:agl,start:this.flareHeight,sink:p.climbMps,target:sink,pitch:p.pitch!,rate:t.pitchRateDegreesPerSecond!,g:t.normalLoadG,ias,reference,power:this.flareThrust,command:this.inputs.pitch});
       }
       pitch=flareFeedback?.pitch??(this.adaptiveLanding?adaptiveFlarePitch(sink,p.climbMps,gs,aoa):flarePitch);

@@ -104,6 +104,8 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
   }
   if(layout(s.wheels)&&s.wheels&&finite(s.clock)){
    const w=s.wheels,key=[w.layout.nose,w.layout.left,w.layout.right].join('/');
+   // A global ground bit is not independent wheel-contact evidence.
+   if(binary(s.ground)&&(s.ground===1)!==(w.nose||w.left||w.right))fail('Global ground state contradicts independent wheel contact');
    wheelLayout??=key;if(wheelLayout!==key)miss('Independent wheel layout changed during landing');
    if(w.left||w.right)mainClock??=s.clock;
    if(w.left&&w.right)bothClock??=s.clock;

@@ -140,3 +140,13 @@ it('LD-R19 and LD-R22 recompute resolved forward idle from native demand and raw
  const s=a.find(x=>x.stage==='Rollout'&&x.reverseDemand===.6)!;s.throttleReadback=.2;
  expect(qualifyRollout(r).failures).toContain('Resolved forward throttle contradicts native demand and raw throttle observation');
 });
+
+
+it('LD-R33 rejects contradictory global ground and independent wheel observations',()=>{
+ const a=fixture();const air=a.flightQuality!.landingRolloutEvidence!.samples.find(s=>s.stage==='Flare')!;
+ air.wheels={layout:{nose:0,left:1,right:2},nose:false,left:true,right:false};
+ expect(qualifyRollout(a).failures).toContain('Global ground state contradicts independent wheel contact');
+ const b=fixture();const contact=b.flightQuality!.landingRolloutEvidence!.samples.find(s=>s.stage==='Rollout')!;
+ contact.wheels={layout:{nose:0,left:1,right:2},nose:false,left:false,right:false};
+ expect(qualifyRollout(b).failures).toContain('Global ground state contradicts independent wheel contact');
+});

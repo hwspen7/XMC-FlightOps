@@ -310,6 +310,8 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
  if(!Object.values(t).every(Number.isFinite)||t.dt<0||t.dt>.2||t.start<=0)throw Error('Invalid measured simulator flare feedback');
  const c=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
  if(!s.initialized){Object.assign(s,{entryPitch:t.pitch,entryPower:t.power,entryCommand:t.command,pitch:t.pitch,power:t.power,command:t.command,lastSink:t.sink,accel:0,sinkBias:0,filteredError:t.target-t.sink,initialized:true});}
+ // Duplicate/zero-duration observations must not replace the derivative baseline.
+ if(t.dt===0)return {pitch:s.pitch,command:s.command,power:c(s.power,0,.55),accel:s.accel,sinkBias:s.sinkBias};
  const dt=t.dt, blend=c(1-t.height/t.start,0,1),err=t.target-t.sink;
  if(dt>0)s.accel+=dt/(.45+dt)*(c((t.sink-s.lastSink)/dt,-5,5)-s.accel);
  s.lastSink=t.sink;
