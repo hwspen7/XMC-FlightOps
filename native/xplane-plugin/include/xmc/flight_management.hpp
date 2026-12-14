@@ -109,8 +109,22 @@ public:
             if(XPLMCountFMSEntries()!=loaded_){
                 fault(1,audit_);disconnect(true);programmed_=false;director_=4;return false;
             }
-            if(const int mismatch=inspect(audit_,coupled());mismatch){
-                fault(2,audit_,mismatch);disconnect(true);programmed_=false;director_=4;return false;
+            // For pending AP engagement, validate the full plan while the
+            // direct controls are still held. Once coupled, the active fix
+            // and rotating audit both require exact vertical compatibility.
+            const auto check=[&](int i,bool strict){
+                if(const int mismatch=inspect(i,strict);mismatch){
+                    fault(2,i,mismatch);disconnect(true);programmed_=false;director_=4;return false;
+                }
+                return true;
+            };
+            if(!check(audit_,coupled()))return false;
+            if(o.engage && !coupled() && director_!=3){
+                for(int i=0;i<loaded_;++i)if(!check(i,false))return false;
+            }
+            if(coupled()){
+                const int leg=XPLMGetDestinationFMSEntry();
+                if(leg>=0 && leg<loaded_ && !check(leg,true))return false;
             }
             audit_=(audit_+1)%loaded_;
             return true;

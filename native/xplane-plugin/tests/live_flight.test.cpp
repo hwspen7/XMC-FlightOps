@@ -625,5 +625,38 @@ int main(int argc,char** argv){
     assert(f.physics() && f.operations().find("routeRelease=1|")!=std::string::npos);
     assert(values["sim/operation/override/override_joystick_roll"]==1);
     f.stop();
+    // Exercise the exact FMS management class with a seven-fix plan and
+    // zero-based fix four, as observed in the ZGGG-ZGSZ terminal report.
+    {
+        FlightManagement fm;fm.resolve();LiveFrame::Operations o{};o.count=7;o.mcp=true;
+        auto upload=[&]{
+            o.index=0;o.engage=false;o.knots=0;assert(fm.begin(o));
+            for(int i=0;i<7;++i){o.index=i;o.lat=20+i*.1;o.lon=110+i*.1;o.altitude=1000+i*2000;assert(fm.load(o,true));}
+            assert(fm.confirmed());o.index=4;o.knots=245;o.selected=9000;o.heading_true=90;
+        };
+        upload();fixes[4][2]=0;
+        assert(fm.sync_mcp(o,now+20s));
+        for(int i=0;i<21;++i)assert(fm.load(o,false));
+        assert(fm.confirmed());assert(fixes[4][2]==0);
+        auto info=fm.telemetry(true,false);
+        assert(info.find("|routeFmsAltitudeIndex=4|")!=std::string::npos);
+        assert(info.find("|routeFmsAltitudeExpected=9000|")!=std::string::npos);
+        assert(info.find("|routeFmsAltitudeActual=0|")!=std::string::npos);
+        assert(info.find("|routeFmsAltitudeDelta=-9000|")!=std::string::npos);
+        assert(info.find("|routeFmsAltitudeEvents=1|")!=std::string::npos);
+        fixes[4][2]=9000;for(int i=0;i<7;++i)assert(fm.load(o,false));
+        assert(fm.telemetry(true,false).find("|routeFmsAltitudeMismatchCount=0|")!=std::string::npos);
+        o.engage=true;assert(!fm.requestable(o,false)); // sticky vertical inhibition
+        upload();o.engage=true;assert(fm.load(o,false));assert(fm.requestable(o,false));
+        fm.guide(o,now+21s,false,false);assert(fm.coupled());
+        fixes[4][2]=10000;assert(!fm.load(o,false));assert(!fm.coupled());
+        info=fm.telemetry(false,false);assert(info.find("|routeFmsFaultFields=1|")!=std::string::npos);
+        assert(info.find("|routeFmsAltitudeDelta=1000|")!=std::string::npos);
+        upload();fixes[4][2]=0;fixes[4][0]+=.01f;o.engage=true;
+        assert(!fm.load(o,false));assert(fm.telemetry(false,false).find("|routeFmsFaultFields=2|")!=std::string::npos);
+        upload();fixes[4][2]=-100000;
+        assert(!fm.sync_mcp(o,now+22s));assert(fm.telemetry(false,false).find("|routeFmsFaultFields=1|")!=std::string::npos);
+        upload();--size_fms;assert(!fm.load(o,false));assert(fm.telemetry(false,false).find("|routeFmsFaultDetail=1|")!=std::string::npos);
+    }
     std::cout<<"Live Flight lifecycle passed\n";
 }
