@@ -32,6 +32,24 @@ describe('LD-12 independent landing/rollout reviewer',()=>{
   a.samples.find(s=>s.stage==='Rollout')!.reverseDemand=.5;
   expect(qualifyRollout(r).failures).toEqual(expect.arrayContaining(['Native reverse demand observed airborne','Native reverse demand without both main wheels in contact']));
  });
+ it('rejects measured airborne deployment and ground brake/spoiler conflicts even without a command',()=>{
+  const r=fixture(),a=r.flightQuality!.landingRolloutEvidence!;
+  const air=a.samples.find(s=>s.stage==='Flare')!;air.reverseLeft=.8;
+  const ground=a.samples.find(s=>s.stage==='Rollout')!;ground.mismatch=16;ground.matched=32767&~16;
+  expect(qualifyRollout(r).failures).toEqual(expect.arrayContaining(['Reverser deployment observed airborne','Native brake or spoiler readback mismatch observed']));
+ });
+ it('accepts observed arrival taxi exit and parking only with stowed reverse evidence',()=>{
+  const r=fixture();r.surfaceMode='runway-to-gate';r.parking=true;
+  const a=r.flightQuality!.landingRolloutEvidence!;
+  const i=a.samples.findIndex(s=>s.stage==='Rollout'&&s.speedKt!==null&&s.speedKt<=9);
+  expect(i).toBeGreaterThan(0);
+  a.samples.splice(i+1);
+  const last=a.samples.at(-1)!;
+  a.samples.push({...last,clock:last.clock!+.1,sequence:last.sequence!+1,stage:'Taxi in',speedKt:5,brakeRequest:0,brakeLeft:0,brakeRight:0});
+  expect(qualifyRollout(r).status).toBe('pass');
+  a.samples.at(-1)!.reverseStowed=0;
+  expect(qualifyRollout(r).missing).toContain('Arrival taxi reverse stow not independently verified');
+ });
  it('requires actual bilateral deployment and stow, not demand or a software stopped flag',()=>{
   const r=fixture(),a=r.flightQuality!.landingRolloutEvidence!;
   for(const s of a.samples){s.reverseLeft=0;s.reverseRight=0;}

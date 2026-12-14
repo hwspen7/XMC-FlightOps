@@ -71,7 +71,12 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
    if(mainClock!==undefined&&!w.left&&!w.right)fail('Recorded main-wheel contact lost after touchdown');
   }
   if(!mask(s.expected)||!mask(s.matched)||!mask(s.mismatch)||(s.matched&s.mismatch)!==0||((s.matched|s.mismatch)&~s.expected)!==0)miss('Invalid actuator readback masks');
-  if(s.ground===0&&finite(s.reverseDemand)&&s.reverseDemand>0)fail('Native reverse demand observed airborne');
+  if(s.reverseReady!==1||!between(s.reverseLeft,0,1)||!between(s.reverseRight,0,1)||!between(s.reverseDemand,0,1))miss('Independent reverse demand/deployment evidence unavailable');
+  if(s.ground===0){
+   if(finite(s.reverseDemand)&&s.reverseDemand>0)fail('Native reverse demand observed airborne');
+   if((finite(s.reverseLeft)&&s.reverseLeft>.02)||(finite(s.reverseRight)&&s.reverseRight>.02))fail('Reverser deployment observed airborne');
+  }
+  if(s.reverseState===5)fail('Native reverse actuator fault observed');
   if(s.ground===1&&finite(s.reverseDemand)&&s.reverseDemand>0&&layout(s.wheels)&&(!s.wheels!.left||!s.wheels!.right))fail('Native reverse demand without both main wheels in contact');
   if(s.stage==='Final approach'){approach++;if(previous?.stage===s.stage&&dt!==null&&dt>0&&dt<=.3)approachSeconds+=dt;}
   if(s.stage==='Flare'){flare++;if(previous?.stage===s.stage&&dt!==null&&dt>0&&dt<=.3)flareSeconds+=dt;}
@@ -83,7 +88,7 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
    if(!contact&&previous?.ground===0&&s.ground===1&&dt!==null&&dt>0&&dt<=.3){contact=s;preContact=previous;initialSpeed=s.speedKt??undefined;}
    if(!between(s.brakeLeft,0,1)||!between(s.brakeRight,0,1)||!between(s.spoilerReadback,0,1)||!between(s.brakeRequest,0,1)||!between(s.spoilerRequest,0,1))miss('Rollout brake/spoiler observation unavailable');
    if(!between(s.reverseReady,0,1)||s.reverseReady!==1||!between(s.reverseDemand,0,1)||!between(s.reverseState,0,5)||!Number.isInteger(s.reverseState)||!binary(s.reverseStowed)||!between(s.reverseLeft,0,1)||!between(s.reverseRight,0,1)||!between(s.reverseRequest,0,1))miss('Independent reverse demand/deployment evidence unavailable');
-   if(s.reverseState===5)fail('Native reverse actuator fault observed');
+   if(mask(s.mismatch)&&(s.mismatch&304)!==0)fail('Native brake or spoiler readback mismatch observed');
    if(s.reverseStowed===1&&((finite(s.reverseLeft)&&s.reverseLeft>.02)||(finite(s.reverseRight)&&s.reverseRight>.02)))fail('Reverse stow contradicts deployment readback');
    if(s.reverseDemand!=null&&s.reverseDemand>0&&s.reverseReady===1&&between(s.reverseLeft,.9,1)&&between(s.reverseRight,.9,1))reverseObserved=true;
    if(reverseObserved&&stowed(s))stowAfterReverse=true;
@@ -97,7 +102,7 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
    if(held&&finite(s.clock)){stoppedSince??=s.clock;stopDuration=s.clock-stoppedSince;}else{stoppedSince=undefined;stopDuration=0;}
   }else if(taxi(s.stage)){
    taxiObserved=true;
-   if(!stowed(s))miss('Arrival taxi reverse stow not independently verified');
+   if(!stowed(s)||s.reverseDemand!==0)miss('Arrival taxi reverse stow not independently verified');
   }
   previous=s;
  }
