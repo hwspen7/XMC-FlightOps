@@ -6,7 +6,7 @@ const zero=()=>({taxi:0,climb:0,cruise:0,descent:0,approach:0});
 const valid=(v:unknown,a:number,b:number):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=a&&v<=b;
 export function remainingFuelDistances(route:FlightRoute,remaining:number){
  const out={climb:0,cruise:0,descent:0,approach:0};
- const start=route.total-Math.max(0,Math.min(route.total,remaining));
+ const start=route.total-Math.max(0,Math.min(route.total,Number.isFinite(remaining)?remaining:route.total));
  for(let i=1;i<route.points.length;i++){
   const a=route.distances[i-1],b=route.distances[i],lo=Math.max(a,start);if(b<=lo)continue;
   // Cut at approach boundary rather than classifying an entire long leg as approach.

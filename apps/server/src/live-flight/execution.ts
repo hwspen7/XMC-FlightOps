@@ -359,6 +359,7 @@ export class RouteExecution {
       if(t.fuelWeightKg<=this.fuel)this.progress!.fuelUsed=this.fuel-t.fuelWeightKg;
     }
     this.progress!.fuelPlan=this.fuelPlanner.update(t,this.progress!,dt,this.flight.path.total,remainingFuelDistances(this.flight.path,this.progress!.remainingM));
+    if(this.flight.plan.missionEvidence&&this.progress!.actual.ground&&this.progress!.stage==='Preparing'&&this.progress!.fuelPlan.status==='below-plan')throw Error('Independent simulator mission: measured fuel is below the planned trip and reserve budget.');
     return target;
   }
 }

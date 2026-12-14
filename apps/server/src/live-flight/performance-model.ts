@@ -62,7 +62,9 @@ export class FuelPlanner{
  private previous?:{phase:Phase;flow:number};
  constructor(private readonly alternateDistanceM:number|null=null,private readonly departureTaxiMin=10,private readonly arrivalTaxiMin=8){}
  update(t:FlightTelemetry,p:RouteProgress,dt:number,totalM:number,phaseDistances?:FuelRequest['phaseDistances']):FuelPlan{
-  const phase=fuelPhase(p.stage),flow=sum(t.fuelFlowLeftKgS,t.fuelFlowRightKgS,5);
+  const phase=fuelPhase(p.stage),rawFlow=sum(t.fuelFlowLeftKgS,t.fuelFlowRightKgS,5);
+  const observedMass=value(t.grossWeightKg,42000,82000);
+  const flow=rawFlow===null||observedMass===null?null:phase==='taxi'?rawFlow:rawFlow/Math.sqrt(observedMass/65000);
   if(valid(dt,.001,.2)&&flow!==null){
    if(this.previous?.phase===phase){const s=this.stats[phase];s.seconds+=dt;s.integral+=(this.previous.flow+flow)*.5*dt;}
    this.previous={phase,flow};
@@ -70,7 +72,7 @@ export class FuelPlanner{
   const rates={...initialRates};let measured=false;const observedPhases:Phase[]=[];
   for(const k of phases){const s=this.stats[k];if(s.seconds>=30&&valid(s.integral/s.seconds,.01,10)){rates[k]=s.integral/s.seconds;measured=true;observedPhases.push(k);}}
   const mass=p.aircraftHealth?.performance.massKg??value(t.grossWeightKg,42000,82000)??65000;
-  const remaining=value(p.remainingM,0,1e7)??totalM;
+  const remaining=phaseDistances?Object.values(phaseDistances).reduce((a,b)=>a+b,0):value(p.remainingM,0,1e7)??totalM;
   const wind=valid(t.windSpeedKnots,0,100)&&valid(t.windFromTrueDegrees,0,360)&&valid(p.targetCourseTrue,0,360)?t.windSpeedKnots*Math.cos((t.windFromTrueDegrees-p.targetCourseTrue)*Math.PI/180):0;
   return planFuel({distanceM:remaining,availableKg:value(t.fuelWeightKg,0,30000),departureTaxiMin:p.actual.ground&&p.distanceM<100?this.departureTaxiMin:0,arrivalTaxiMin:p.stage==='Parked'?0:this.arrivalTaxiMin,alternateDistanceM:this.alternateDistanceM,massKg:mass,headwindKt:wind,phaseDistances,observedPhases,...(measured?{rates}:{})});
  }

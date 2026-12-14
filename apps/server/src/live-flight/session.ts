@@ -1,4 +1,4 @@
-import {prepareIndependentMission} from './mission-preparation';
+import {prepareIndependentMission,missionDigest} from './mission-preparation';
 import {localMissionRunways} from './surface';
 import {loadGainTrial, runtimeSource} from './gain-trial';
 import {settings} from '../configuration/settings';
@@ -217,6 +217,7 @@ export class LiveSession {
       return 'Select a B738 flight first.';
     const { plan, callsign, registration, hex } = leg.info;
     if (!plan) return leg.info.planError ?? 'Flight has no runway-to-runway plan.';
+    if(leg.info.plannedMission&&(!plan.missionEvidence||plan.missionEvidence.digest!==missionDigest(leg.points,plan)))return 'Independent mission geometry or terrain evidence changed; regenerate the mission.';
     const sim = this.bridge.status(),
       error = blocked(sim);
     if (error) return error;

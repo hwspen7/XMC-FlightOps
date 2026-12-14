@@ -5,6 +5,7 @@ import { WeatherAudit } from './weather-audit';
 import { SubsystemAudit } from './subsystem-audit';
 import { PerformanceRecorder } from './performance-model';
 import { FuelMissionAudit } from './fuel-mission';
+import { MissionExecutionAudit } from './mission-execution';
 import { RunwayAudit } from './runway-audit';
 import { CoupledIdentifier } from './coupled-identification';
 import { qualifyLanding } from './landing-qualification';
@@ -29,6 +30,7 @@ export class FlightAudit {
   private readonly subsystemAudit=new SubsystemAudit();
   private readonly performance=new PerformanceRecorder();
   private readonly fuelMission=new FuelMissionAudit();
+  private readonly missionAudit:MissionExecutionAudit|undefined;
   private readonly runwayAudit=new RunwayAudit();
   private readonly coupledIdentifier=new CoupledIdentifier();
   private qualityPrev: { clock:number; stage:string; rates:number[]; g:number|null; axes:number[]; air:boolean; sink:number|null } | undefined;
@@ -41,6 +43,7 @@ export class FlightAudit {
     started: number,
   ) {
     const { departure, arrival } = pilot.flight.plan;
+    this.missionAudit=pilot.flight.plan.missionEvidence?new MissionExecutionAudit(pilot.flight.plan.missionEvidence):undefined;
     this.report = {
       session: started,
       callsign,
@@ -88,6 +91,7 @@ export class FlightAudit {
     this.subsystemAudit.observe(t);
     quality.subsystemManagement=this.subsystemAudit.report;
     this.performance.observe(t,p);
+    this.missionAudit?.observe(t,p,this.pilot.flight.plan);
     this.runwayAudit.observe(t,p,this.pilot.flight.plan.departure,this.pilot.flight.plan.arrival);
     if(p.fuelPlan){
       this.fuelMission.observe(t,p,p.fuelPlan);
@@ -278,6 +282,7 @@ export class FlightAudit {
     r.message = message;
     r.ended = now;
     r.completed = this.pilot.finished;
+    if(this.missionAudit)r.missionExecution=this.missionAudit.finish(r.completed,r.surfaceMode==='gate-to-gate'||r.surfaceMode==='runway-to-gate',r.parking);
     if(this.pilot.flight.gainTrial)r.gainTrial=this.pilot.flight.gainTrial.report;
     const finalFault=this.pilot.flight.faultController.latest;
     if(finalFault&&r.flightQuality){const q=r.flightQuality;const f=q.faultControl??={latest:finalFault,samples:0,modeSeconds:{},events:[]};f.latest=finalFault;f.terminalClock=this.pilot.flight.latestFaultClock;f.modeSeconds={...this.pilot.flight.faultController.modeSeconds};if(this.pilot.flight.latestAirData){const v=this.pilot.flight.latestAirData;const a=q.airData??={samples:0,armedSamples:0,isolatedSamples:0,ambiguousSamples:0,latest:v,events:[]};a.latest=v;}if(this.pilot.flight.latestAuthority){const v=this.pilot.flight.latestAuthority;const a=q.controlAuthority??={latest:v,samples:0,events:[]};a.latest=v;}}

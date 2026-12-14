@@ -644,7 +644,12 @@ export interface FlightQuality {
   trim?:{samples:number;minRatio:number;maxRatio:number;verifiedWrites:number;fault:boolean};
   warnings:string[];
 }
+export interface MissionExecutionEvidence {
+ plan:MissionPlanEvidence; samples:number; airborneSamples:number; coveredM:number; maxDistanceM:number; continuityBreaks:number; missingProbeSamples:number; offCorridorSamples:number; lowTerrainSamples:number; replanDetected:boolean; stages:string[];
+ verdict:LandingQualification;
+}
 export interface FlightEvidence {
+ missionExecution?:MissionExecutionEvidence;
  sourceCommit?:string;
  gainTrial?:GainTrialEvidence;
   plannedMission?:boolean;
