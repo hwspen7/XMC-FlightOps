@@ -285,6 +285,7 @@ class RoutePilot {
     pitchDemand = { value: 0, rate: 0 };
     speedDemand = { value: 0, rate: 0 };
     verticalDemand = { value: 0, rate: 0 };
+    enroutePhase = { seconds: 0 };
     flareHeight = 15;
     flareEntrySink = -3.8;
     noseContactLatched = false;
@@ -709,7 +710,7 @@ class RoutePilot {
         const headwind = t.windSpeedKnots != null && Number.isFinite(t.windSpeedKnots) && t.windSpeedKnots >= 0 && t.windFromTrueDegrees != null && Number.isFinite(t.windFromTrueDegrees) ? t.windSpeedKnots * Math.cos((t.windFromTrueDegrees - course) * rad) : 0;
         const ratio = t.trueAirspeedKnots && t.trueAirspeedKnots > 70 ? clamp(ias / t.trueAirspeedKnots, 0.35, 1.15) : 1;
         const desired = (ahead.speedMps * kt + headwind) * ratio;
-        let targetKt = this.independentProfile ? (p.mslM < 3050 ? 230 : 280) * clamp(Math.sqrt(mass / 65000), .94, 1.06) : clamp(desired, 205, p.mslM < 3050 ? 250 : 315);
+        let targetKt = this.independentProfile ? (0, guidance_shaping_1.independentSpeedTarget)(p.mslM, mass) : clamp(desired, 205, p.mslM < 3050 ? 250 : 315);
         if ((t.machNumber ?? 0) > 0.01)
             targetKt = Math.min(targetKt, (ias * 0.79) / t.machNumber);
         if (approach)
@@ -923,11 +924,9 @@ class RoutePilot {
                                         ? 'Initial climb'
                                         : approach
                                             ? 'Approach'
-                                            : vs > 1.5
-                                                ? 'Climb'
-                                                : vs < -1.5
-                                                    ? 'Descent'
-                                                    : 'Cruise';
+                                            : this.independentProfile && !degraded
+                                                ? (0, guidance_shaping_1.enrouteStage)(this.enroutePhase, vs, slope, dt)
+                                                : vs > 1.5 ? 'Climb' : vs < -1.5 ? 'Descent' : 'Cruise';
         this.progress = {
             stage,
             missionProfile: this.independentProfile ? 'geometry-based' : 'historical-reference',

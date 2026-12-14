@@ -21,6 +21,8 @@ exports.verticalDisturbanceStep = verticalDisturbanceStep;
 exports.flareEntryHeight = flareEntryHeight;
 exports.flareSinkTarget = flareSinkTarget;
 exports.flarePower = flarePower;
+exports.independentSpeedTarget = independentSpeedTarget;
+exports.enrouteStage = enrouteStage;
 function smoothTarget(state, demand, dt, rate, accel, lag) {
     if (!Number.isFinite(dt) || dt <= 0 || dt > .3 || !Number.isFinite(demand))
         return state.value;
@@ -255,5 +257,43 @@ function flarePower(entry, elapsed, targetSink, actualSink, ias, reference) {
     const sinkSupport = Math.max(0, Math.min(.15, (targetSink - actualSink - 1.2) * .035));
     const speedSupport = Math.max(0, Math.min(.15, (reference - ias - 4) * .012));
     return Math.max(taper, Math.min(.35, sinkSupport + speedSupport));
+}
+// Independent simulator mission speed schedule: continuous rather than a
+// 50 kt command step at the modeled 3050 m transition.
+function independentSpeedTarget(altitudeM, massKg) {
+    if (!Number.isFinite(altitudeM) || !Number.isFinite(massKg) || massKg <= 0)
+        throw Error('Invalid simulator speed schedule input');
+    const fraction = Math.max(0, Math.min(1, (altitudeM - 3050) / 1500));
+    return (230 + 50 * fraction) * Math.max(.94, Math.min(1.06, Math.sqrt(massKg / 65000)));
+}
+// Dwell and asymmetric thresholds prevent transient energy management
+// from becoming a phase change; use profile slope as an independent input.
+function enrouteStage(state, vertical, slope, dt) {
+    if (![vertical, slope, dt].every(Number.isFinite) || dt < 0 || dt > .2) {
+        state.candidate = undefined;
+        state.seconds = 0;
+        return state.phase ?? 'Cruise';
+    }
+    const next = slope > .006 || vertical > 2 ? 'Climb' : slope < -.006 || vertical < -2 ? 'Descent' : 'Cruise';
+    if (!state.phase) {
+        state.phase = next;
+        return next;
+    }
+    if (next === state.phase) {
+        state.candidate = undefined;
+        state.seconds = 0;
+        return state.phase;
+    }
+    if (state.candidate !== next) {
+        state.candidate = next;
+        state.seconds = 0;
+    }
+    state.seconds += dt;
+    if (state.seconds >= 6 - 1e-8) {
+        state.phase = next;
+        state.candidate = undefined;
+        state.seconds = 0;
+    }
+    return state.phase;
 }
 //# sourceMappingURL=guidance-shaping.js.map
