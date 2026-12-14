@@ -844,7 +844,7 @@ export class RoutePilot {
       departureRoll && ias < rotation
         ? 0
         : this.adaptiveLanding && (this.flare||this.touchdown)
-          ? clamp(faultControl.pitchGain*landingPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.pitchBias,this.flare,this.touchdown&&p.ground),-.75,.8)
+          ? clamp(faultControl.pitchGain*landingPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.pitchBias,this.flare,this.touchdown&&p.ground===true),-.75,.8)
           : clamp(
             faultControl.pitchGain*(.065*gains.p*trial.pitchP*pitchError-.08*gains.d*trial.pitchD*t.pitchRateDegreesPerSecond!)+(this.touchdown?0:this.pitchBias),
             -0.75,
