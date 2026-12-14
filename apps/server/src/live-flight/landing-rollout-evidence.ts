@@ -3,6 +3,7 @@ import {gearContact,gearObservation,wheelForceObservation} from './gear-evidence
 import {qualifyLanding} from './landing-qualification';
 import {qualifyGroundMotion} from './ground-motion-evidence';
 import {runwayExitClearance} from './surface';
+import {delta} from './route';
 import {forwardThrottleObservation,nativeReverseFeedbackValid} from './guidance-shaping';
 
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
@@ -311,7 +312,7 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  if(exitOnly){const e=r.runwayExit,last=a.samples.at(-1),z=a.terminal;
   if(e?.guidanceRevision==='exit-profile-1'){
    const turn=a.samples.find(s=>s.exitGuidance?.phase==='turn-in');
-   if(!turn||!turn.exitGuidance||!between(turn.speedKt,0,5*1.94384449)||!between(turn.exitGuidance.gapM,-5,8)||!finite(turn.latitude)||!finite(turn.longitude)||!a.samples.some(s=>s.exitGuidance?.phase==='approach')||!a.samples.some(s=>s.exitGuidance?.phase==='surface')||last?.exitGuidance?.phase!=='vacated')miss('Continuous dynamic runway exit and measured turn-in evidence unavailable');
+   if(!turn||!turn.exitGuidance||!between(turn.speedKt,0,5*1.94384449)||!between(turn.exitGuidance.gapM,-5,8)||!finite(turn.latitude)||!finite(turn.longitude)||!e.path?.length||delta(e.path[0],{lat:turn.latitude,lon:turn.longitude}).distance>18||turn.exitGuidance.name!==e.exit||!a.samples.some(s=>s.exitGuidance?.phase==='approach')||!a.samples.some(s=>s.exitGuidance?.phase==='surface')||last?.exitGuidance?.phase!=='vacated')miss('Continuous dynamic runway exit and measured turn-in evidence unavailable');
   }
   if(!e?.position||!e.terminalPosition||!e.handoverRequested||!r.pilotHandoverConfirmed||!Array.isArray(e.path)||e.path.length<2||!finite(last?.latitude)||!finite(last?.longitude)||last.stage!=='Runway vacated'||!finite(z?.latitude)||!finite(z?.longitude)||runwayExitClearance(e.runways,{lat:last.latitude,lon:last.longitude})<0||runwayExitClearance(e.runways,{lat:z.latitude,lon:z.longitude})<0||runwayExitClearance(e.runways,e.position)<0||runwayExitClearance(e.runways,e.terminalPosition)<0)miss('Measured runway footprint clearance and unpaused pilot handover unavailable');
  }

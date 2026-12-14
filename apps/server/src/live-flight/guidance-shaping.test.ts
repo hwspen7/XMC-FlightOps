@@ -388,3 +388,12 @@ it('moderates early derotation on a long runway without losing emergency braking
  const s=newRolloutState(),e=newRolloutState(),base={ground:true,main:true,nose:false,noseStable:false,pitchRate:-4,speed:78,remaining:3100,dt:.1,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseLeft:0,reverseRight:0,brakesVerified:true,spoilerVerified:false,normal:true};
  for(let i=0;i<12;i++){const a=coordinatedRollout(s,{...base,speed:78-i*.2});expect(a.brake).toBeLessThanOrEqual(.10+1e-9);expect(a.spoiler).toBeLessThanOrEqual(.18+1e-9);expect(a.reverse).toBe(0);const b=coordinatedRollout(e,{...base,remaining:200});expect(b.brake).toBe(1);}
 });
+
+it('retains bounded energy in the latest measured secondary-sink sequence before touchdown',()=>{
+ const s=newFlareResponse(),rows=[[84.7,-930,-930,.78,162.9],[65,-942,-607,1.78,162.9],[47.3,-865,-391,4.89,162],[38,-558,-305,6.29,160.5],[36.9,-190,-296,5.56,159.7],[37.6,2,-301,4.25,159.1],[36.3,-20,-292,3.72,158.2],[34,-131,-273,3.73,157.1],[29.7,-242,-244,3.61,155.9],[22.2,-341,-201,3.77,154.8],[13.6,-411,-168,4.42,153.5],[5.7,-404,-151,4.92,152.5]];
+ const out=rows.map(([h,vs,target,pitch,ias])=>{
+  let q!:ReturnType<typeof measuredFlare>;for(let i=0;i<12;i++)q=measuredFlare(s,{dt:.1,height:h*.3048,start:84.7*.3048,sink:vs*.3048/60,target:target*.3048/60,pitch,rate:0,g:1,ias,reference:158,power:.252,command:.283});
+  return q;
+ });
+ expect(out[8].power).toBeGreaterThan(.20);expect(out.every(x=>x.power>=0&&x.power<=.55&&x.command<=.8&&x.command>=-.45)).toBe(true);
+});

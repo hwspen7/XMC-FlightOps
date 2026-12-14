@@ -328,10 +328,12 @@ export class RouteExecution {
       const stowed=!native||t.routeReverseReady===1&&t.routeReverseStowed===1&&t.routeReverseDemand===0&&nativeReverseFeedbackValid({state:t.routeReverseState,demand:t.routeReverseDemand,handle:t.routeReverseHandle,left:t.routeReverseLeft,right:t.routeReverseRight,stowed:true});
       const spoilerClear=!native||t.speedbrakeRatio!=null&&t.speedbrakeRatio>=0&&t.speedbrakeRatio<=.05;
       const brakeClear=!native||t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio>=0&&t.rightBrakeRatio>=0&&t.leftBrakeRatio<=.05&&t.rightBrakeRatio<=.05&&((t.routeChecks??0)&4)===0;
-      const emergency=q?.urgent===true||remaining<Math.max(40,speed*speed/4+20);
+      // Null instantaneous deceleration while coasting is not itself an overrun.
+      // At transfer speed retain all geometric/negative measured-margin guards.
+      const emergency=remaining<Math.max(180,speed*speed/4+180)||q?.urgent===true&&(speed>15||q.stopMarginM!==null&&q.stopMarginM<0);
       if(!choice||this.exitUnavailable){
         this.exitUnavailable=true;f.rolloutExitTravel=false;this.exitTravel=undefined;this.inputs.throttle=0;this.inputs.reverse=0;
-        if(full){this.inputs.brakes=1;this.inputs.spoiler=speed>5?1:0;}
+        if(stable||emergency&&full){this.inputs.brakes=1;this.inputs.spoiler=speed>5?1:0;}
         this.progress.stage='Rollout · stopping (no verified exit)';
         if(speed<.35&&full)throw Error('No reachable verified runway exit. Aircraft stopped on runway; pilot handover incomplete.');
         return target;

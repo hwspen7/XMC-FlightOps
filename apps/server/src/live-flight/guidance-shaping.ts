@@ -396,7 +396,11 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
  const speedDeficit=developingSink?Math.max(0,t.reference+1-projectedIas):Math.max(0,t.reference-t.ias);
  const support=c(.085*Math.max(0,projectedDeficit-.2,s.filteredError-.2)+.05*Math.max(0,-s.accel)+.014*speedDeficit+(err>.1?.35*s.sinkBias:0),0,.28);
  const nominal=c(s.entryPower,0,.55)*taper;
- const pGoal=Math.max(nominal,support);
+ // Protect energy earlier in the measured secondary descent instead of
+ // waiting until the sink error is large at only a few feet AGL. Preserve
+ // the existing cap and do not retain entry power during a float/overspeed.
+ const retention=t.height<=14&&t.ias<t.reference&&s.iasRate<-.25&&err>-.4&&t.sink<-.5?c(s.entryPower*c(.55+.10*speedDeficit,.55,1),0,.28):0;
+ const pGoal=Math.max(nominal,support,retention);
  s.power=c(pGoal,s.power-.12*dt,s.power+.35*dt);
  return {pitch:s.pitch,command:s.command,power:c(s.power,0,.55),accel:s.accel,sinkBias:s.sinkBias};
 }

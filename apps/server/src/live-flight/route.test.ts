@@ -1354,3 +1354,62 @@ it('only recognizes an unpaused same-session handover with independently measure
  expect(terminalStopped(r,sim)).toBe(true);expect(terminalStopped(r,{...sim,simPaused:true})).toBe(false);expect(terminalStopped(r,{...sim,telemetryFresh:false})).toBe(false);
  Object.assign(t,{latitudeDegrees:0});expect(terminalStopped(r,sim)).toBe(false);Object.assign(t,{latitudeDegrees:.002,routeChecks:17});expect(terminalStopped(r,sim)).toBe(false);
 });
+
+import {chooseRunwayExit,exitApproachTarget,newExitTravel,travelToExit} from './exit-guidance';
+it('uses measured reachability to reconsider a nearer exit without oscillating near commitment',()=>{
+ const r=plan.arrival,leg=(x:number)=>({gate:'E'+x,heading:0,nodes:[station(r,x),{lat:.002,lon:station(r,x).lon}],via:['E'+x]});
+ const near=leg(2100),far=leg(3000),legs=[near,far],at=station(r,1000);
+ const first=chooseRunwayExit(r,legs,at,72,null)!;
+ expect(first.leg).toBe(far);expect(first.decel).toBeNull();
+ const improved=chooseRunwayExit(r,legs,station(r,1250),55,3.4,far)!;
+ expect(improved.leg).toBe(near);
+ expect(chooseRunwayExit(r,legs,station(r,2040),4,null,near)?.leg).toBe(near);
+ expect(chooseRunwayExit(r,legs,station(r,3050),4,null,far)).toBeUndefined();
+ expect(exitApproachTarget(500,3)).toBe(11);
+ expect(exitApproachTarget(10,3)).toBe(3);
+});
+it('runs a closed-loop distance-dependent ground approach and tapers to the turn speed',()=>{
+ let gap=600,speed=4,peak=0,elapsed=0,brake=0,spoiler=1;
+ const s=newExitTravel({...initialInputs(),brakes:0,spoiler:1});
+ for(let i=0;i<2400&&gap>7;i++){
+  const o=travelToExit(s,{speed,gap,turnSpeed:3.2,dt:.1,powerAllowed:brake<=.05&&spoiler<=.05,remaining:gap+600,emergency:false});
+  expect(o.stop).toBe(false);expect(o.brake*o.throttle).toBe(0);
+  if(spoiler>.05||brake>.05)expect(o.throttle).toBe(0);
+  brake=o.brake;spoiler=o.spoiler;
+  speed=Math.max(0,speed+.1*(5*o.throttle-4*brake-.08-.02*speed));
+  gap-=speed*.1;peak=Math.max(peak,speed);elapsed+=.1;
+ }
+ expect(gap).toBeLessThanOrEqual(7);expect(peak).toBeGreaterThan(8);expect(speed).toBeLessThan(3.55);expect(elapsed).toBeLessThan(100);
+ const stop=travelToExit(s,{speed,gap,turnSpeed:3.2,dt:.1,powerAllowed:true,remaining:10,emergency:true});
+ expect(stop).toMatchObject({stop:true,brake:1,throttle:0});
+});
+it('keeps early landing commands intact before stable nose support, then reaches a clear taxiway and holds',()=>{
+ const a=plan.arrival,entry=station(a,2100),bend={lat:.0008,lon:entry.lon+.0008},end={lat:.0021,lon:bend.lon};
+ const leg={gate:'Exit E',heading:0,nodes:[entry,bend,end],via:['E']};
+ const pilot=new RoutePilot(path,plan),e=new RouteExecution(pilot,[],{inbound:leg,alternatives:[leg]},false,null,undefined,true,{runways:[a],exits:[leg]});
+ let speed=72,heading=90,lat=0,lon=station(a,1200).lon,stable=false,stage='Rollout',brake=0,power=0,spoiler=0,yawRate=0;
+ const t={...telemetry(),routeFeatures:4,routeActive:1,routeReverseReady:1,routeReverseStowed:1,routeReverseState:0,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,routeControlMatched:32767,routeControlExpected:32767,leftBrakeRatio:0,rightBrakeRatio:0,speedbrakeRatio:0,throttleRatio:0};
+ for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.4:i<3?.6:0,['wheelX'+i]:i===1?-3:i===2?3:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:1,['wheelGround'+i]:i===0?0:i<3?1:0});
+ const actual=()=>({...path[0],lat,lon,ground:true,speedMps:speed,heading,track:heading,pitch:0,roll:0});
+ Object.assign(pilot,{update:()=>{
+  const p=actual();Object.assign(pilot.inputs,{brakes:.10,spoiler:stable?0:.18,throttle:0,reverse:0});
+  Object.assign(pilot,{progress:{stage:'Rollout',actual:p,distanceM:pilot.path.total,remainingM:0,lateralM:0,verticalM:0,targetKt:0,targetBank:0,targetPitch:0,elapsed:0,inputs:{...pilot.inputs},rolloutControl:{decelMps2:2.2,targetDecelMps2:2,stopMarginM:1000,reverse:0,brake:.1,spoiler:.18,stopped:false,noseStable:stable,urgent:false}}});
+  return p;
+ }});
+ Object.assign(t,{latitudeDegrees:lat,longitudeDegrees:lon,groundSpeedKnots:speed*kt,indicatedAirspeedKnots:speed*kt,pitchRateDegreesPerSecond:-4});
+ e.update(t,.1);expect(e.inputs.brakes).toBe(.1);expect(e.inputs.spoiler).toBe(.18);expect(e.finished).toBe(false);
+ stable=true;speed=4;lon=station(a,1500).lon;Object.assign(t,{wheelGround0:1,pitchRateDegreesPerSecond:0});
+ const phases=new Set<string>();
+ for(let i=0;i<2600&&!e.finished;i++){
+  Object.assign(t,{latitudeDegrees:lat,longitudeDegrees:lon,groundSpeedKnots:speed*kt,indicatedAirspeedKnots:speed*kt,headingDegrees:heading,groundTrackTrue:heading,yawRateDegreesPerSecond:yawRate,leftBrakeRatio:brake,rightBrakeRatio:brake,speedbrakeRatio:spoiler,throttleRatio:power,routeChecks:e.ops?.park?13:9});
+  e.update(t,.1);stage=e.progress!.stage;phases.add(e.progress!.exitGuidance?.phase??stage);
+  const u=e.inputs;expect(u.brakes*u.throttle).toBe(0);expect(u.reverse??0).toBe(0);
+  power=u.throttle;brake=u.brakes;spoiler=u.spoiler;
+  speed=Math.max(0,speed+.1*(5*power-4*brake-.08-.02*speed));
+  yawRate+=.1/(.3+.1)*((speed>.2?u.yaw*20:0)-yawRate);heading=(heading+yawRate*.1+360)%360;
+  lat+=speed*.1*Math.cos(heading*Math.PI/180)/111195;
+  lon+=speed*.1*Math.sin(heading*Math.PI/180)/111195;
+ }
+ expect(e.finished).toBe(true);expect(stage).toBe('Runway vacated');for(const phase of ['approach','turn-in','surface','hold','vacated'])expect(phases.has(phase)).toBe(true);
+ expect(runwayExitClearance([a],{lat,lon})).toBeGreaterThan(0);expect(speed).toBeLessThan(.35);
+});

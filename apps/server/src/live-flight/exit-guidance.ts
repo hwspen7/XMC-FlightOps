@@ -22,8 +22,11 @@ export function chooseRunwayExit(runway:RouteRunway,legs:SurfaceLeg[],position:S
  // A committed nearby exit must not jump to a later node solely because
  // steady taxi speed provides no fresh deceleration estimate.
  const reachable=candidates.find(x=>x.margin>=15||speed<=x.turnSpeed+.4&&x.gap>=-5);
- const selected=current&&current.gap<=100&&(speed<=current.turnSpeed+.5||current.margin>=-5)?current:
-   reachable??current??candidates.at(-1);
+ let selected=current??reachable??candidates.at(-1);
+ if(current&&reachable&&reachable.leg!==current.leg){
+  if(current.margin< -20&&reachable.gap>current.gap)selected=reachable;
+  else if(current.gap>100&&reachable.gap+80<current.gap&&reachable.margin>60)selected=reachable;
+ }
  return selected?{...selected,decel,candidateCount:candidates.length}:undefined;
 }
 export function exitApproachTarget(gap:number,turnSpeed:number){
