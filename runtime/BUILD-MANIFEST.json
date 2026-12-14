@@ -1,7 +1,7 @@
 {
-  "sourceCommit": "6c3727608e0c4b5941d00c458b4f63631760b5fc",
-  "nativeSourceCommit": "6c3727608e0c4b5941d00c458b4f63631760b5fc",
-  "webSourceCommit": "6c3727608e0c4b5941d00c458b4f63631760b5fc",
+  "sourceCommit": "392cccfa147858d76bd6bd52562aa5e927528650",
+  "nativeSourceCommit": "392cccfa147858d76bd6bd52562aa5e927528650",
+  "webSourceCommit": "392cccfa147858d76bd6bd52562aa5e927528650",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "serverUpdate": "Strict landing evidence validation; full source-aligned runtime rebuild pending publication.",
@@ -194,9 +194,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/guidance-shaping.js",
-      "bytes": 37931,
-      "crc32": "fe8ac196",
-      "sha256": "c62e6c97af2f4e45baae7f846de051934d3ccd7f144d8a951221a8fed52afecc"
+      "bytes": 39989,
+      "crc32": "52e6cacb",
+      "sha256": "52dc5e387245c555a7ecbec5ad2781d267fa43a526d3d19f7f4644d5449c4a58"
     },
     {
       "path": "apps/server/dist/live-flight/handling-audit.js",
@@ -302,9 +302,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 74151,
-      "crc32": "a0abd0b4",
-      "sha256": "65b1d4338787ea00eb163919adbbdbed5ce3bb211168bbd191a0267329bd5dac"
+      "bytes": 76635,
+      "crc32": "7328d844",
+      "sha256": "fdac775236b8ec52a6537355a0042f848b10eb504c9d5033494078c04a94c0ac"
     },
     {
       "path": "apps/server/dist/live-flight/runtime-file-identity.js",
@@ -445,22 +445,22 @@
       "sha256": "c0fb0596d09fbf174c0860c4f27ba66b5d61b56bccaf91a892b7e24eec4d05de"
     },
     {
+      "path": "apps/web/dist/assets/EngineeringReview-BmNFizBM.js",
+      "bytes": 16985,
+      "crc32": "587c14f2",
+      "sha256": "4d2d30cb3d8af9d53c99e181280a6af7b8cf690bce2be60ebd3410fb89d02115"
+    },
+    {
       "path": "apps/web/dist/assets/EngineeringReview-CnvyCNTW.css",
       "bytes": 1964,
       "crc32": "199067f0",
       "sha256": "fac495129c4029196e1622ad6211960a03387532367d2ec8e4869debd31bd481"
     },
     {
-      "path": "apps/web/dist/assets/EngineeringReview-DvwJ77x4.js",
-      "bytes": 16985,
-      "crc32": "d437030d",
-      "sha256": "b22afaa4609a6419b268c45051e9834d0caec1c1e70218e2b8b1eb0e5d31f44b"
-    },
-    {
-      "path": "apps/web/dist/assets/FlightStudies-CnUcm-EP.js",
+      "path": "apps/web/dist/assets/FlightStudies-BklOFbtk.js",
       "bytes": 69170,
-      "crc32": "758e86f8",
-      "sha256": "0e0b1696d7f1219b264ca231a28efd5843697bcaf4a80a6eb4b22c23c73c4b7e"
+      "crc32": "97649445",
+      "sha256": "a112ba41d725d91cd3aeb60a56d207884c03807beb93472103e0cfda9508780a"
     },
     {
       "path": "apps/web/dist/assets/FlightStudies-LEdN6vrQ.css",
@@ -475,22 +475,22 @@
       "sha256": "25bd0917a84600a98388a4effcf743b420819a874cf840ae61d1c0fb118462e5"
     },
     {
-      "path": "apps/web/dist/assets/index-DcmYP8w7.js",
-      "bytes": 579173,
-      "crc32": "7ce6fa08",
-      "sha256": "711d593f95b6132794df63db3ac06b97c1dbd76b6ab57f13c21d8758d501c2d5"
+      "path": "apps/web/dist/assets/index-Cd9wvZn_.js",
+      "bytes": 579641,
+      "crc32": "6bd1b4a2",
+      "sha256": "2da03220b0adb73295a4411f8c59699b38a15a104a2ce2e9ee43b43ce88ff53a"
     },
     {
-      "path": "apps/web/dist/assets/routeComparison-DJXiBlhQ.js",
+      "path": "apps/web/dist/assets/routeComparison-D-zWbHMO.js",
       "bytes": 3055,
-      "crc32": "63247295",
-      "sha256": "f7de18e17f3a84dedeb396123063e0adb1d07ff6d7977543bc4325d02d7ba920"
+      "crc32": "e95b86ed",
+      "sha256": "4f2a621d88ab1b6fb7fc2b1801ce811635ef06b5d2fda6bf20ab678bd9017e0c"
     },
     {
       "path": "apps/web/dist/index.html",
       "bytes": 635,
-      "crc32": "219fb08c",
-      "sha256": "30d40c9f327a39f14e9111645f86432edc4288c1825e0b911c716593ce90ff83"
+      "crc32": "bde98671",
+      "sha256": "b739f57fa0a48b06de086de505bea1d10174324ae23dae70d93f9905ed88df0f"
     },
     {
       "path": "flight-analytics.png",
@@ -537,14 +537,14 @@
     {
       "path": "plugin/64/win.xpl",
       "bytes": 263680,
-      "crc32": "a760b93e",
-      "sha256": "0479bf681f581429abcbeb5f1128a4bff5b88acf158cae1bcde9b11c9ed76ea1"
+      "crc32": "15db6581",
+      "sha256": "7c48965796ffc43fd05263d4883925874babfb30af873eedd7435f54d57e7d5b"
     },
     {
       "path": "plugin/BUILD-REVISION.txt",
       "bytes": 41,
-      "crc32": "f57297b8",
-      "sha256": "48d1ff0c18ccaa5b5b6d81870873ab03aaec720990c439e0bbdd631c5cbbff75"
+      "crc32": "94246c7d",
+      "sha256": "f1d190d83308f9623aa10057baed6dce1b2b9435c365e9900247e974e725035f"
     },
     {
       "path": "plugin/FEEDBACK-PROTOCOL.txt",
@@ -608,5 +608,5 @@
     }
   ],
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverSourceCommit": "6c3727608e0c4b5941d00c458b4f63631760b5fc"
+  "serverSourceCommit": "392cccfa147858d76bd6bd52562aa5e927528650"
 }

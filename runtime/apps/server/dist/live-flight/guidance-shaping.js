@@ -41,6 +41,8 @@ exports.flareTimeExceeded = flareTimeExceeded;
 exports.boundedBias = boundedBias;
 exports.normalContactPitch = normalContactPitch;
 exports.normalDerotationTarget = normalDerotationTarget;
+exports.normalFlareTimeExceeded = normalFlareTimeExceeded;
+exports.recoveryPitchDemand = recoveryPitchDemand;
 const ground_motion_1 = require("./ground-motion");
 function smoothTarget(state, demand, dt, rate, accel, lag) {
     if (!Number.isFinite(dt) || dt <= 0 || dt > .3 || !Number.isFinite(demand))
@@ -549,7 +551,12 @@ function measuredFlare(s, t) {
     s.filteredError += dt / (.45 + dt) * (err - s.filteredError);
     // A fixed entry-referenced floor prevents the observed AoA/sink positive
     // feedback loop from removing pitch demand after a transient arrest.
-    const base = c(s.entryPitch + 3.8 * Math.min(1, blend * 2.5), .5, 6.3);
+    const floor = c(s.entryPitch + 3.8 * Math.min(1, blend * 2.5), .5, 6.3);
+    // Relief is conditional on measured excess lift and sufficient energy.
+    // Do not retain the entry-referenced floor during an arrested descent.
+    // Restore the original sink-deficit response as soon as descent resumes.
+    const floatRelief = t.normalLanding && t.height > 3 && t.ias >= t.reference - 1 && s.iasRate > -2.5 && err < -.35 && s.filteredError < -.15 ? c(.55 * (-err - .35) + .25 * Math.max(0, s.accel), 0, 1.2) : 0;
+    const base = Math.max(.5, floor - floatRelief);
     // Native X-Plane already calculates ground effect. Use only the measured
     // load residual and vertical acceleration; never add a second lift model.
     // Bound the contribution of a single load excursion to the feedback term.
@@ -568,7 +575,7 @@ function measuredFlare(s, t) {
     // erase it while the measured deficit persists. Unwind after sink arrest.
     // Anticipate developing downward acceleration instead of waiting for sink error.
     const projectedDeficit = Math.max(0, err, err - .65 * Math.min(0, s.accel));
-    const desired = c(s.entryCommand + .13 * (s.pitch - t.pitch) - .12 * t.rate + .12 * projectedDeficit - .035 * s.accel + s.sinkBias, -.45, .8);
+    const desired = c(s.entryCommand + .13 * (s.pitch - t.pitch) - .12 * t.rate + .12 * projectedDeficit - .035 * s.accel + s.sinkBias - .08 * floatRelief, -.45, .8);
     s.command = c(desired, s.command - .45 * dt, s.command + .9 * dt);
     // Do not cut the captured energy solely on elapsed flare time. The
     // height-based taper retains modest support while downward acceleration
@@ -580,7 +587,7 @@ function measuredFlare(s, t) {
     const projectedIas = t.ias + 1.5 * Math.min(0, s.iasRate);
     const speedDeficit = developingSink ? Math.max(0, t.reference + 1 - projectedIas) : Math.max(0, t.reference - t.ias);
     const support = c(.085 * Math.max(0, projectedDeficit - .2, s.filteredError - .2) + .05 * Math.max(0, -s.accel) + .014 * speedDeficit + (err > .1 ? .35 * s.sinkBias : 0), 0, .28);
-    const nominal = c(s.entryPower, 0, .55) * taper;
+    const nominal = c(s.entryPower, 0, .55) * taper * (1 - .2 * floatRelief / 1.2);
     // Protect energy earlier in the measured secondary descent instead of
     // waiting until the sink error is large at only a few feet AGL. Preserve
     // the existing cap and do not retain entry power during a float/overspeed.
@@ -646,5 +653,26 @@ function normalDerotationTarget(contactPitch, elapsed, nose) {
         throw Error('Invalid normal contact attitude');
     const x = Math.max(0, Math.min(1, (elapsed - .60) / 4.0));
     return nose ? 0 : Math.max(0, Math.min(8, contactPitch)) * (1 - x * x * (3 - 2 * x));
+}
+// Simulator-only terminal contact grace. Unlike a forecast deadline, the
+// hard attempt age cannot be renewed by successive favorable predictions.
+// A late exception requires actual low height, downward motion, a short
+// valid contact projection and positive stopping reserve. Other approach
+// gates (alignment, runway end, gear, energy, terrain) remain independent.
+function normalFlareTimeExceeded(elapsed, w, height, sink) {
+    if (![elapsed, height, sink].every(Number.isFinite) || elapsed < 0 || height < 0 || elapsed > 18)
+        return true;
+    if (!flareTimeExceeded(elapsed, w))
+        return false;
+    return !(height <= 3.5 && sink < -.3 && w.status === 'within-window' && w.seconds !== null && w.seconds > 0 && w.seconds <= 3 && w.reserveM !== null && w.reserveM > 0);
+}
+// Preserve the pre-recovery command through a bounded near-ground transition,
+// rather than discarding its steady-state contribution when resetting bias.
+function recoveryPitchDemand(nominal, entry, target, actual, rate, elapsed) {
+    if (![nominal, entry, target, actual, rate, elapsed].every(Number.isFinite) || elapsed < 0)
+        throw Error('Invalid simulator recovery pitch feedback');
+    const c = (v, a, b) => Math.max(a, Math.min(b, v));
+    const retain = c(entry, 0, .8) * Math.max(0, 1 - elapsed / 4);
+    return c(Math.max(nominal, retain + .10 * (target - actual) - .12 * rate), -.75, .8);
 }
 //# sourceMappingURL=guidance-shaping.js.map
