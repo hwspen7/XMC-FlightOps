@@ -484,7 +484,7 @@ export class RouteExecution {
   update(t: FlightTelemetry, dt: number) {
     const target = this.next(t, requireControlDt(dt));
     if(this.flight.reverseAttempt>0)this.inputs.reverseAttempt=this.flight.reverseAttempt;
-    if(this.manualHandover&&this.progress)this.inputs.lights=normalLightMask(this.progress.stage,this.progress.actual.ground,t.aglFeet??Infinity,t.groundSpeedKnots??Infinity);
+    if(this.manualHandover&&this.progress)this.inputs.lights=normalLightMask(this.progress.stage,this.progress.actual.ground===true,t.aglFeet??Infinity,t.groundSpeedKnots??Infinity);
     if(this.progress){
       this.progress.inputs={...this.inputs};
       const q=this.progress.rolloutControl;
