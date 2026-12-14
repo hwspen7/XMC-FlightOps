@@ -6,11 +6,11 @@ All 19 gates below are P0. Code acceptance is separate from actual simulator qua
 
 | ID | Gap | Priority | Code acceptance | Required closure evidence | Simulator verdict |
 | --- | --- | --- | --- | --- | --- |
-| FC-01 | Hard landing and flare control | P0 | IN PROGRESS — surrogate landing tests | Independent simulator landing matrix; measured pre-contact sink, attitude, wheel order, no bounce | UNVERIFIED |
-| FC-02 | Measured control gain calibration | P0 | OPEN — calibration workflow | Independent identification, candidate comparison and closed-loop qualification | UNVERIFIED |
-| FC-03 | Complex-weather control quality | P0 | IN PROGRESS — disturbance rejection | Distinct wind matrix sessions and disturbed-flight evidence | UNVERIFIED |
+| FC-01 | Hard landing and flare control | P0 | IMPLEMENTED AND TEST PASSED | Independent simulator landing matrix; measured pre-contact sink, attitude, wheel order, no bounce | UNVERIFIED |
+| FC-02 | Measured control gain calibration | P0 | IMPLEMENTED AND TEST PASSED | Independent identification, candidate comparison and closed-loop qualification | UNVERIFIED |
+| FC-03 | Complex-weather control quality | P0 | IMPLEMENTED AND TEST PASSED | Distinct wind matrix sessions and disturbed-flight evidence | UNVERIFIED |
 | FC-04 | Attitude continuity and control smoothness | P0 | IMPLEMENTED AND TEST PASSED | Continuous measured attitude, rates, actuator slew and phase-transition evidence; predefined limits | UNVERIFIED |
-| SYS-01 | Active aircraft subsystem management | P0 | IN PROGRESS — subsystem management | Supported subsystem command/readback and unavailable-state handling across phases | UNVERIFIED |
+| SYS-01 | Active aircraft subsystem management | P0 | IMPLEMENTED AND TEST PASSED | Supported subsystem command/readback and unavailable-state handling across phases | UNVERIFIED |
 | SYS-02 | Actuator command readback | P0 | IMPLEMENTED AND TEST PASSED | Timestamped command/readback, mismatch and unavailable-state verification | UNVERIFIED |
 | SYS-03 | Fault retention during telemetry loss | P0 | IMPLEMENTED AND TEST PASSED | Confirmed fault persists across unknown/stale telemetry; simulator loss/recovery evidence | UNVERIFIED |
 | FTC-01 | Sensor redundancy and fault isolation | P0 | IN PROGRESS — three-source IAS isolation | Independent fault injection, isolation correctness and false-positive evidence | UNVERIFIED |
@@ -65,4 +65,18 @@ Verified source: [622e05d](https://github.com/hwspen7/XMC-FlightOps/commit/622e0
 
 Additional completed components (not full gate closure): phase fuel planning and alternate input, archive-independent route generation, directed same-cycle local airway graph, enroute MORA/altitude checks. Terminal procedure/terrain clearance is explicitly unverified. [Additional runway-model tests](https://github.com/hwspen7/XMC-FlightOps/actions/runs/49180538334) passed full Quality Checks at source [3b215c2](https://github.com/hwspen7/XMC-FlightOps/commit/3b215c2a513f396fe3422fd097197a61b1aa0d8e) (web 145/145, server 225/225, calibration 7/7, all three native platform jobs); publication for that test-only revision was not yet confirmed at this record.
 
-Code gates accepted: 8/19. Actual simulator gates accepted: 0/19. All actual simulator verdicts remain UNVERIFIED. FC-01/02/03, SYS-01, FTC-01/02/03, PERF-04, MIS-01/02 and QA-02 are not accepted as complete software gates. No surrogate or fixture data is accepted as actual X-Plane calibration.
+### Flight control and active systems software qualification
+
+Verified source: [169edeec](https://github.com/hwspen7/XMC-FlightOps/commit/169edeec3d310d059c26739817a1794e0b95682a). [Quality Checks 49182082930](https://github.com/hwspen7/XMC-FlightOps/actions/runs/49182082930) completed successfully: web 145/145, server 255/255, physics-feedback 36/36 (436/436 total, excluding native tests); Linux, macOS and Windows native jobs passed. Release identity self-test passed. [Windows runtime publication 49182082946](https://github.com/hwspen7/XMC-FlightOps/actions/runs/49182082946) was in progress at the time of this record; publication is not asserted by this source-test result.
+
+| Gate | Accepted software scope and test evidence | Code acceptance |
+| --- | --- | --- |
+| FC-01 | Adaptive flare entry, measured sink feedback and flare energy compensation integrated in route control; pre-contact touchdown checks, variable-wind synthetic route tests and same-build landing matrix; flare evidence revision 3. Existing landing limits retained. | IMPLEMENTED AND TEST PASSED |
+| FC-02 | Six-state identification, independent session candidate screening and held-out validation, explicitly opted-in build-bound clean-enroute simulator gain trial with bounded ramp, baseline fallback, latched abort and independent baseline/candidate report review. No automatic gain promotion. Coupled-screening 6/6 and gain-trial 5/5. Actual fitted gains and simulator outcomes still require measured reports. | IMPLEMENTED AND TEST PASSED |
+| FC-03 | Signed wind-vector monitoring, disturbance detection, recovery and automatic go-around integration, continuous evidence and distinct-session same-build weather matrix. Weather audit 5/5 plus route integration disturbance tests. | IMPLEMENTED AND TEST PASSED |
+| FC-04 | Phase-aware attitude and rate/acceleration audit, actual measured joystick/rudder/throttle slew, verified direct-control ownership, missing readback handling and AP exclusion. Handling audit 7/7. | IMPLEMENTED AND TEST PASSED |
+| SYS-01 | Normal automatic startup for supported battery, generator, hydraulic and fuel pump, pitot heat, bleed and pack switches; measured icing activates supported wing/cowl heat. Twenty native switch channels, independent request/readback masks, unavailable and inhibited states, incident-mode write exclusion and confirmed-mismatch departure interlock. Subsystem audit 4/4 plus native and route integration tests. Does not claim physical subsystem output or universal emergency automation. | IMPLEMENTED AND TEST PASSED |
+
+Route integration suite 62/62; guidance shaping 6/6. All listed suite counts are included in the server total. Actual X-Plane landing, gain-trial, wind and subsystem evidence must still be collected on the same published runtime; no synthetic fixture is treated as an actual simulator observation.
+
+Code gates accepted: 12/19. Actual simulator gates accepted: 0/19. All actual simulator verdicts remain UNVERIFIED. FTC-01/02/03, PERF-04, MIS-01/02 and QA-02 are not accepted as complete software gates.
