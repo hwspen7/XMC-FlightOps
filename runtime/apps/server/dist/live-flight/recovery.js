@@ -271,7 +271,7 @@ class NormalRecoveryMonitor {
         const ranked = attempt >= 2 ? normalRecoveryChoice(t, p, departure, arrival, this.runways, this.visited, this.preferred) : [];
         const best = ranked[0];
         if (!best) {
-            this.decisions.push({ attempt, at, action: 'Retry', reason: attempt < 2 ? 'First recovery: retry original runway' : 'No locally verified fuel-compatible untried runway candidate', from: arrival.name, selected: arrival.name, candidates: [] });
+            this.decisions.push({ attempt, at, action: 'Retry', reason: attempt < 2 ? 'First recovery: retry original runway with failure-adapted approach' : 'No locally verified fuel-compatible untried runway candidate; use bounded failure-adapted approach', from: arrival.name, selected: arrival.name, candidates: [] });
             return;
         }
         flight.redirectAfterRecovery(best.runway, best.points);

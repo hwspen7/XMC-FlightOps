@@ -5,6 +5,7 @@ exports.recordLandingRollout = recordLandingRollout;
 exports.captureLandingTerminal = captureLandingTerminal;
 exports.qualifyRollout = qualifyRollout;
 exports.qualifyLandingReport = qualifyLandingReport;
+const landing_attempts_1 = require("./landing-attempts");
 const gear_evidence_1 = require("./gear-evidence");
 const landing_qualification_1 = require("./landing-qualification");
 const ground_motion_evidence_1 = require("./ground-motion-evidence");
@@ -99,12 +100,18 @@ function qualifyRollout(r) {
     }
     const all = r.flightQuality?.landingRolloutEvidence;
     let a = all;
-    if (all && r.normalRecovery && r.normalRecovery.attempts > 0 && Array.isArray(all.samples)) {
-        const n = r.normalRecovery.attempts;
-        if (!all.samples.every(s => Number.isInteger(s.attempt) && s.attempt >= 0 && s.attempt <= n) || all.samples.some((s, i) => i > 0 && s.attempt < all.samples[i - 1].attempt))
-            miss('Landing attempt identity unavailable or regressed');
-        else {
-            a = { ...all, samples: all.samples.filter(s => s.attempt === n) };
+    if (all && Array.isArray(all.samples)) {
+        if (all.overflow !== false || all.samples.length > CAP)
+            miss('Landing/rollout observation buffer incomplete');
+        const attempts = (0, landing_attempts_1.partitionLandingAttempts)(all.samples, transition, r.normalRecovery?.attempts);
+        attempts.failures.forEach(fail);
+        attempts.missing.forEach(miss);
+        if (r.flightQuality)
+            r.flightQuality.landingAttemptAudit = { attempts: attempts.segments.map((s, i) => ({ attempt: i, samples: s.length, firstClock: s[0]?.clock ?? null, lastClock: s.at(-1)?.clock ?? null, outcome: i < attempts.segments.length - 1 ? 'abandoned' : 'terminal' })), goArounds: attempts.boundaryCount };
+        if (attempts.segments.length > 1) {
+            a = { ...all, samples: attempts.segments.at(-1) };
+            // This landing-only verdict cannot attest the full circuit or a changed
+            // independent route. Keep that limitation explicit rather than inventing PASS.
             miss('Repeated recovery flight requires separate full mission qualification');
         }
     }
