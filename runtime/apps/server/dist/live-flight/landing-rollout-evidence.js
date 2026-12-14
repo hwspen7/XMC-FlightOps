@@ -8,6 +8,7 @@ exports.qualifyLandingReport = qualifyLandingReport;
 const gear_evidence_1 = require("./gear-evidence");
 const landing_qualification_1 = require("./landing-qualification");
 const ground_motion_evidence_1 = require("./ground-motion-evidence");
+const surface_1 = require("./surface");
 const guidance_shaping_1 = require("./guidance-shaping");
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const n = (v) => finite(v) ? v : null;
@@ -15,7 +16,7 @@ const between = (v, a, b) => finite(v) && v >= a && v <= b;
 const mask = (v) => between(v, 0, 32767) && Number.isInteger(v);
 const binary = (v) => v === 0 || v === 1;
 const landing = (s) => ['Final approach', 'Flare', 'Landing bounce'].includes(s) || s.startsWith('Rollout');
-const taxi = (s) => ['Taxi in', 'Docking', 'Verifying parking brake', 'Parked'].includes(s);
+const taxi = (s) => ['Taxi in', 'Docking', 'Verifying parking brake', 'Parked', 'Runway exit', 'Exit hold', 'Runway vacated'].includes(s);
 const scope = 'X-Plane project landing and rollout evidence only; supplied observations are not authenticated provenance or flightworthiness.';
 const CAP = 60000;
 const TRANSITION_CAP = 12000;
@@ -43,7 +44,7 @@ function recordLandingRollout(q, t, p, remaining, reverseAck) {
     }
     const observation = (0, gear_evidence_1.gearObservation)(t);
     a.samples.push({
-        clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), stage: p.stage, ground: n(t.onGround), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), wheels: observation.contact, wheelObservation: { reason: observation.reason, source: observation.source, raw: observation.raw },
+        latitude: n(t.latitudeDegrees), longitude: n(t.longitudeDegrees), clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), stage: p.stage, ground: n(t.onGround), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), wheels: observation.contact, wheelObservation: { reason: observation.reason, source: observation.source, raw: observation.raw },
         speedKt: n(t.groundSpeedKnots), sinkFpm: n(t.verticalSpeedFpm), pitchDeg: n(t.pitchDegrees), bankDeg: n(t.rollDegrees), pitchRate: n(t.pitchRateDegreesPerSecond), normalG: n(t.normalLoadG),
         wheelForceN: (0, gear_evidence_1.wheelForceObservation)(t),
         flareContext: { aglFt: n(t.aglFeet), iasKt: n(t.indicatedAirspeedKnots), massKg: n(t.grossWeightKg), cgMac: n(t.cgPercentMac), flapRatio: n(t.flapDeployRatio), density: n(t.airDensity), aoaDeg: n(t.angleOfAttackDegrees), targetIasKt: n(p.targetKt), referenceKt: n(p.flareReferenceKt) },
@@ -62,7 +63,7 @@ function captureLandingTerminal(r, sim) {
     if (!a)
         return;
     const t = sim.telemetry;
-    const terminal = { session: n(sim.livePlugin?.session), fresh: sim.telemetryFresh === true, state: sim.livePlugin?.state ?? null, paused: sim.simPaused === true,
+    const terminal = { latitude: n(t.latitudeDegrees), longitude: n(t.longitudeDegrees), session: n(sim.livePlugin?.session), fresh: sim.telemetryFresh === true, state: sim.livePlugin?.state ?? null, paused: sim.simPaused === true,
         active: n(t.routeActive), checks: n(t.routeChecks), fault: n(t.routeFault), ground: n(t.onGround), speedKt: n(t.groundSpeedKnots), ap: n(t.autopilotServosOn), autothrottle: n(t.autothrottleOn),
         reverseHandle: n(t.routeReverseHandle), reverseReady: n(t.routeReverseReady), reverseStowed: n(t.routeReverseStowed), reverseLeft: n(t.routeReverseLeft), reverseRight: n(t.routeReverseRight), wheels: (0, gear_evidence_1.gearContact)(t) ?? null };
     a.terminal = terminal;
@@ -433,11 +434,11 @@ function qualifyRollout(r) {
                 miss('Arrival taxi wheel contact evidence unavailable');
             if (mask(s.mismatch) && (s.mismatch & 304) !== 0)
                 fail('Native brake or spoiler readback mismatch observed');
-            const parking = (s.stage === 'Verifying parking brake' || s.stage === 'Parked') && mask(s.checks) && (s.checks & 4) === 4 && s.ground === 1 && allWheels(s.wheels) && stowed(s) && s.reverseDemand === 0 && between(s.speedKt, 0, .35 * 1.94384449) && between(s.throttleReadback, 0, .025);
+            const parking = (s.stage === 'Verifying parking brake' || s.stage === 'Parked' || s.stage === 'Exit hold' || s.stage === 'Runway vacated') && mask(s.checks) && (s.checks & 4) === 4 && s.ground === 1 && allWheels(s.wheels) && stowed(s) && s.reverseDemand === 0 && between(s.speedKt, 0, .35 * 1.94384449) && between(s.throttleReadback, 0, .025);
             if (parking && finite(s.clock)) {
                 parkingSince ??= s.clock;
                 parkingDuration = s.clock - parkingSince;
-                parkedObserved = s.stage === 'Parked';
+                parkedObserved = s.stage === 'Parked' || s.stage === 'Runway vacated';
             }
             else {
                 parkingSince = undefined;
@@ -502,7 +503,13 @@ function qualifyRollout(r) {
         miss('Independent brake and spoiler readbacks required');
     if (!finite(initialSpeed) || !finite(lastRoll?.speedKt) || initialSpeed - lastRoll.speedKt < 10)
         miss('Measured rollout speed reduction unavailable');
-    const inbound = r.surfaceMode === 'gate-to-gate' || r.surfaceMode === 'runway-to-gate';
+    const exitOnly = r.surfaceMode === 'runway-to-exit';
+    const inbound = exitOnly || r.surfaceMode === 'gate-to-gate' || r.surfaceMode === 'runway-to-gate';
+    if (exitOnly) {
+        const e = r.runwayExit, last = a.samples.at(-1), z = a.terminal;
+        if (!e?.position || !e.terminalPosition || !e.handoverRequested || !r.pilotHandoverConfirmed || !Array.isArray(e.path) || e.path.length < 2 || !finite(last?.latitude) || !finite(last?.longitude) || last.stage !== 'Runway vacated' || !finite(z?.latitude) || !finite(z?.longitude) || (0, surface_1.runwayExitClearance)(e.runways, { lat: last.latitude, lon: last.longitude }) < 0 || (0, surface_1.runwayExitClearance)(e.runways, { lat: z.latitude, lon: z.longitude }) < 0 || (0, surface_1.runwayExitClearance)(e.runways, e.position) < 0 || (0, surface_1.runwayExitClearance)(e.runways, e.terminalPosition) < 0)
+            miss('Measured runway footprint clearance and unpaused pilot handover unavailable');
+    }
     if (inbound) {
         if (!taxiObserved || r.parking !== true || !lastRoll || !between(lastRoll.speedKt, 0, 5 * 1.94384449) || !stowed(lastRoll))
             miss('Low-speed runway exit and arrival parking evidence incomplete');
@@ -514,7 +521,7 @@ function qualifyRollout(r) {
     if (!inbound && (!lastRoll || !stowed(lastRoll) || stopDuration < 1.8))
         miss('Continuous stationary wheel/brake/stow dwell unavailable');
     const z = a.terminal;
-    if (!z || z.session !== r.session || z.fresh !== true || z.paused !== true || z.state !== 'stopped' || z.active !== 0 || !mask(z.checks) || (z.checks & 25) !== 17 || z.ap !== 0 || z.autothrottle !== 0 || z.fault !== 0 || z.ground !== 1 || !between(z.speedKt, 0, 2) || !allWheels(z.wheels) || !stowed(z))
+    if (!z || z.session !== r.session || z.fresh !== true || z.paused !== !exitOnly || z.state !== 'stopped' || z.active !== 0 || !mask(z.checks) || (z.checks & 25) !== 17 || z.ap !== 0 || z.autothrottle !== 0 || z.fault !== 0 || z.ground !== 1 || !between(z.speedKt, 0, 2) || !allWheels(z.wheels) || !stowed(z))
         miss('Independent same-session terminal stop, wheel and reverse stow evidence incomplete');
     if (strictReverse && (!z || !between(z.reverseHandle, -.02, .025)))
         miss('Terminal signed reverse handle idle unavailable');

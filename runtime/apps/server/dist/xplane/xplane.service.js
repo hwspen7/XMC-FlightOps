@@ -96,9 +96,9 @@ let XPlaneService = XPlaneService_1 = class XPlaneService {
             receivedFields, subscribedFields: telemetry_1.TELEMETRY_DEFINITIONS.length,
         };
     }
-    liveFrame(session, at, target, route) {
+    liveFrame(session, at, target, route, handover = false) {
         if (settings_1.settings.transport === 'native')
-            this.native.liveFrame(session, at, target, route);
+            this.native.liveFrame(session, at, target, route, handover);
     }
     activate() {
         if (this.active || !settings_1.settings.outputEnabled)

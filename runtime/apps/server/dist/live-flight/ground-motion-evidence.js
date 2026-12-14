@@ -6,7 +6,7 @@ const gear_evidence_1 = require("./gear-evidence");
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const n = (v) => finite(v) ? v : null;
 const between = (v, lo, hi) => finite(v) && v >= lo && v <= hi;
-const surface = (s) => ['Pushback', 'Taxi out', 'Line up', 'Taxi in', 'Docking', 'Verifying parking brake', 'Parked'].includes(s);
+const surface = (s) => ['Pushback', 'Taxi out', 'Line up', 'Taxi in', 'Docking', 'Verifying parking brake', 'Parked', 'Runway exit', 'Exit hold', 'Runway vacated'].includes(s);
 const stageKey = (s) => s.startsWith('Rollout') ? 'Rollout' : s;
 const CAP = 90000;
 const scope = 'Simulator ground motion, command continuity and raw gate-to-gate evidence; project screening, not aircraft certification.';
@@ -35,7 +35,7 @@ function qualifyGroundMotion(r) {
         return result();
     }
     const metrics = {};
-    const order = ['Pushback', 'Taxi out', 'Line up', 'Rollout', 'Taxi in', 'Docking', 'Verifying parking brake', 'Parked'];
+    const order = ['Pushback', 'Taxi out', 'Line up', 'Rollout', 'Taxi in', 'Docking', 'Verifying parking brake', 'Parked', 'Runway exit', 'Exit hold', 'Runway vacated'];
     let previous, rank = -1, wheelKey, acceleration, parkedSince, parkedClock;
     let lastSource, lastAck, lastSeq, lastClock;
     for (const s of a.samples) {
@@ -133,28 +133,31 @@ function qualifyGroundMotion(r) {
             else
                 acceleration = undefined;
         }
-        const parking = s.stage === 'Verifying parking brake' || s.stage === 'Parked';
+        const parking = ['Verifying parking brake', 'Parked', 'Exit hold', 'Runway vacated'].includes(s.stage);
         if (parking && between(s.speedKt, 0, .35 * 1.94384449) && s.throttleRequest === 0 && s.brakeRequest >= .95 && s.brakeLeft >= .95 && s.brakeRight >= .95 && between(s.throttleReadback, 0, .025) && ((s.checks ?? 0) & 4) !== 0) {
             parkedSince ??= s.clock;
-            if (s.stage === 'Parked')
+            if (s.stage === 'Parked' || s.stage === 'Runway vacated')
                 parkedClock = s.clock;
         }
         else if (parking) {
             parkedSince = undefined;
             parkedClock = undefined;
-            if (s.stage === 'Parked')
+            if (s.stage === 'Parked' || s.stage === 'Runway vacated')
                 fail('Movement or released brakes after parking');
         }
         previous = s;
     }
     q.groundMotionMetrics = metrics;
     const out = r.surfaceMode === 'gate-to-gate' || r.surfaceMode === 'gate-to-runway', inbound = r.surfaceMode === 'gate-to-gate' || r.surfaceMode === 'runway-to-gate';
-    for (const name of [...(out ? ['Pushback', 'Taxi out', 'Line up'] : []), 'Rollout', ...(inbound ? ['Taxi in', 'Docking'] : [])]) {
+    const exit = r.surfaceMode === 'runway-to-exit';
+    for (const name of [...(out ? ['Pushback', 'Taxi out', 'Line up'] : []), 'Rollout', ...(inbound ? ['Taxi in', 'Docking'] : []), ...(exit ? ['Runway exit', 'Exit hold'] : [])]) {
         if (!metrics[name] || metrics[name].samples < 2 || metrics[name].seconds < .1 - 1e-9)
             miss(name + ': independent ground motion coverage insufficient');
     }
-    if (inbound && (r.parking !== true || parkedSince === undefined || parkedClock === undefined || parkedClock - parkedSince < .5 - 1e-9))
+    if ((inbound || exit) && (r.parking !== true || parkedSince === undefined || parkedClock === undefined || parkedClock - parkedSince < .5 - 1e-9))
         miss('Continuous ground parking hold unavailable');
+    if (exit && a.samples.some(s => !['Rollout', 'Runway exit', 'Exit hold', 'Runway vacated'].includes(s.stage)))
+        fail('Unexpected gate/tug phase in runway-exit mission');
     return result();
 }
 //# sourceMappingURL=ground-motion-evidence.js.map

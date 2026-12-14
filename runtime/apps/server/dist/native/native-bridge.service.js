@@ -188,7 +188,7 @@ let NativeBridgeService = NativeBridgeService_1 = class NativeBridgeService {
             subscribedFields: native_protocol_1.NATIVE_FIELDS.length,
         };
     }
-    liveFrame(session, at, target, route) {
+    liveFrame(session, at, target, route, handover = false) {
         if (!settings_1.settings.outputEnabled || !this.started)
             return;
         if (route && target) {
@@ -197,7 +197,7 @@ let NativeBridgeService = NativeBridgeService_1 = class NativeBridgeService {
             return;
         }
         const fields = target ? ['LIVE', session, at, target.lat, target.lon, target.mslM,
-            target.speedMps, target.climbMps, target.track] : ['LSTOP', session];
+            target.speedMps, target.climbMps, target.track] : [handover ? 'LRELEASE' : 'LSTOP', session];
         if (target && this.livePlugin?.replay && target.heading != null) {
             fields[0] = 'PATH';
             fields.push(target.heading, target.pitch ?? 0, target.roll ?? 0, target.rate ?? 1, target.terrain ?? 0);

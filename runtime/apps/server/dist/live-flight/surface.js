@@ -7,6 +7,9 @@ exports.addSurface = addSurface;
 exports.addRunwaySceneryCoverage = addRunwaySceneryCoverage;
 exports.groundPlan = groundPlan;
 exports.routeSceneryTiles = routeSceneryTiles;
+exports.runwayExitClearance = runwayExitClearance;
+exports.planRunwayExits = planRunwayExits;
+exports.addRunwayExit = addRunwayExit;
 const node_fs_1 = require("node:fs");
 const promises_1 = require("node:fs/promises");
 const node_path_1 = require("node:path");
@@ -596,5 +599,119 @@ function routeSceneryTiles(points) {
         }
     }
     return { tiles: [...tiles.values()], invalidPoints };
+}
+// Simulator-only conservative geometric buffer; not an ATC clearance or
+// surveyed runway holding-position boundary.
+function runwayExitClearance(runways, p) {
+    if (!Array.isArray(runways) || !runways.length || !valid(p))
+        return -Infinity;
+    return Math.min(...runways.map(r => {
+        if (!r || !valid(r) || ![r.course, r.length, r.width].every(Number.isFinite) || r.length <= 0 || r.width <= 0)
+            return -Infinity;
+        const q = (0, route_1.offset)(r, p, r.course);
+        return Math.hypot(Math.max(0, -q.along, q.along - r.length), Math.max(0, Math.abs(q.lateral) - r.width / 2)) - 100;
+    }));
+}
+function planRunwayExits(text, r) {
+    const rows = text.split(/\r?\n/).map(x => x.trim().split(/\s+/)), nodes = new Map(), graph = new Map(), runwayNodes = new Set();
+    const runways = [];
+    for (const a of rows) {
+        if (a[0] === '100') {
+            const from = { lat: +a[9], lon: +a[10] }, to = { lat: +a[18], lon: +a[19] }, w = +a[1], d = (0, route_1.delta)(from, to);
+            if (!valid(from) || !valid(to) || !Number.isFinite(w) || w <= 0 || d.distance < 100)
+                throw Error('Invalid airport runway footprint');
+            runways.push({ ...from, name: a[8] + ' / ' + a[17], course: d.course, length: d.distance, width: w, elevation: r.elevation });
+        }
+        if (a[0] === '1201') {
+            const q = { lat: +a[1], lon: +a[2] };
+            if (valid(q) && a[4])
+                nodes.set(a[4], q);
+        }
+        if (a[0] !== '1202')
+            continue;
+        if (a[4] === 'runway') {
+            runwayNodes.add(a[1]);
+            runwayNodes.add(a[2]);
+            continue;
+        }
+        if (!/^taxiway(?:_[c-f])?$/i.test(a[4]) || !['oneway', 'twoway'].includes(a[3]))
+            continue;
+        const edge = (x, y) => { const e = graph.get(x) ?? []; e.push({ to: y, via: a.slice(5).join(' ') }); graph.set(x, e); };
+        edge(a[1], a[2]);
+        if (a[3] === 'twoway')
+            edge(a[2], a[1]);
+    }
+    if (!runways.length || !nodes.size || nodes.size > 30000)
+        throw Error('Local runway/taxi graph unavailable');
+    const exits = [];
+    for (const id of runwayNodes) {
+        const start = nodes.get(id);
+        if (!start)
+            continue;
+        const d = (0, route_1.offset)(r, start, r.course);
+        if (Math.abs(d.lateral) > Math.min(13, r.width * .3) || d.along < 600 || d.along > r.length - 40)
+            continue;
+        const pending = [{ id, path: [id], via: [], cost: 0 }], seen = new Set();
+        while (pending.length && seen.size < 400) {
+            pending.sort((a, b) => a.cost - b.cost);
+            const q = pending.shift();
+            if (seen.has(q.id))
+                continue;
+            seen.add(q.id);
+            const point = nodes.get(q.id);
+            if (q.path.length >= 2 && runwayExitClearance(runways, point) >= 12) {
+                const points = q.path.map(x => nodes.get(x));
+                exits.push({ gate: q.via[0] || 'Runway exit', via: q.via, heading: (0, route_1.delta)(points.at(-2), point).course, nodes: points });
+                break;
+            }
+            for (const e of graph.get(q.id) ?? []) {
+                const next = nodes.get(e.to);
+                if (!next || runwayNodes.has(e.to) || seen.has(e.to))
+                    continue;
+                const leg = (0, route_1.delta)(point, next), cost = q.cost + leg.distance;
+                if (leg.distance < 2 || leg.distance > 350 || cost > 650)
+                    continue;
+                const before = q.path.length === 1 ? r.course : (0, route_1.delta)(nodes.get(q.path.at(-2)), point).course;
+                if (Math.abs((0, trajectory_1.shortest)(leg.course - before)) > 110)
+                    continue;
+                let crosses = false;
+                for (const other of runways) {
+                    const same = Math.abs((0, trajectory_1.shortest)(other.course - r.course)) < 3 || Math.abs((0, trajectory_1.shortest)(other.course - r.course)) > 177;
+                    const on = (0, route_1.offset)(other, start, other.course);
+                    if (same && Math.abs(on.lateral) < other.width / 2 && on.along >= -5 && on.along <= other.length + 5)
+                        continue;
+                    for (let k = 0; k <= Math.ceil(leg.distance / 5); k++) {
+                        const z = (0, route_1.station)({ ...r, ...point, course: leg.course }, Math.min(leg.distance, k * 5)), o = (0, route_1.offset)(other, z, other.course);
+                        if (o.along >= -30 && o.along <= other.length + 30 && Math.abs(o.lateral) <= other.width / 2 + 30)
+                            crosses = true;
+                    }
+                }
+                if (!crosses)
+                    pending.push({ id: e.to, path: [...q.path, e.to], via: [...q.via, e.via], cost });
+            }
+        }
+    }
+    exits.sort((a, b) => (0, route_1.offset)(r, a.nodes[0], r.course).along - (0, route_1.offset)(r, b.nodes[0], r.course).along);
+    if (!exits.length)
+        throw Error('No locally verified directed runway exit to a clear taxiway point');
+    return { runways, exits: exits.slice(0, 32) };
+}
+async function addRunwayExit(info) {
+    if (!info.plan)
+        return;
+    const root = process.env.XMC_SIM_ROOT;
+    if (!root) {
+        info.runwayExitError = 'Local airport scenery unavailable';
+        return;
+    }
+    try {
+        if (!roots.has(root))
+            roots.set(root, scenery(root));
+        const r = info.plan.arrival;
+        info.runwayExit = planRunwayExits(await airport(r.name.split(' ')[0], await roots.get(root)), r);
+    }
+    catch (e) {
+        info.runwayExitError = e instanceof Error ? e.message : 'Runway exit data unavailable';
+    }
 }
 //# sourceMappingURL=surface.js.map

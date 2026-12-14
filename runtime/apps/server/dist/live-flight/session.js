@@ -54,6 +54,11 @@ class LiveSession {
         r.pauseReleaseConfirmed = (0, evidence_1.pauseAndReleaseObserved)(r, sim);
         r.reverseStowConfirmed = sim.livePlugin?.session === r.session ? (0, evidence_1.reverseStowObserved)(sim) : undefined;
         if ((0, evidence_1.stopped)(r, sim)) {
+            if (r.surfaceMode === 'runway-to-exit' && r.runwayExit?.handoverRequested) {
+                r.completed = true;
+                r.pilotHandoverConfirmed = true;
+                r.message = 'Runway vacated · Pilot control restored (simulator running).';
+            }
             r.stopConfirmed = true;
             if (r.feedbackDiagnostics) {
                 r.feedbackDiagnostics.nativeLinkEnd = sim.nativeLinkDiagnostics;
@@ -70,8 +75,14 @@ class LiveSession {
         }
         else if (Date.now() - r.ended < 3500)
             return;
-        else
+        else {
+            if (r.surfaceMode === 'runway-to-exit' && r.runwayExit?.handoverRequested) {
+                r.completed = false;
+                r.pilotHandoverConfirmed = false;
+                r.message = 'Runway exit handover unconfirmed.';
+            }
             r.gaps.push(r.pauseReleaseConfirmed ? (r.reverseStowConfirmed === false ? 'Pause and input release verified; reverser stow unconfirmed' : 'Pause and input release verified; full terminal stop unconfirmed') : 'Pause or input release unconfirmed');
+        }
         if (r.incident) {
             r.incident.release = !!r.stopConfirmed && sim.telemetry.incidentDirty === 0 && sim.telemetry.incidentApplied === 0;
             if (!r.incident.release)
@@ -79,6 +90,8 @@ class LiveSession {
         }
         if (r.runtimeIdentity)
             r.runtimeIdentity.end = (0, runtime_file_identity_1.runtimeFileIdentity)(settings_1.settings.projectRoot, process.env.XMC_SIM_ROOT);
+        if (r.runwayExit && sim.telemetryFresh && sim.livePlugin?.session === r.session && Number.isFinite(sim.telemetry.latitudeDegrees) && Number.isFinite(sim.telemetry.longitudeDegrees))
+            r.runwayExit.terminalPosition = { lat: sim.telemetry.latitudeDegrees, lon: sim.telemetry.longitudeDegrees };
         (0, landing_rollout_evidence_1.captureLandingTerminal)(r, sim);
         if (r.flightQuality) {
             r.flightQuality.landingQualification = (0, landing_rollout_evidence_1.qualifyLandingReport)(r);
@@ -138,6 +151,8 @@ class LiveSession {
                     continue;
                 info.fms = (0, execution_1.buildFms)(new route_1.FlightRoute(points, info.plan, false, !info.scenarioId));
                 await (0, surface_2.addRunwaySceneryCoverage)(info, points);
+                if (!info.scenarioId)
+                    await (0, surface_2.addRunwayExit)(info);
             }
             this.archives.set(client, legs);
             return legs.map((l) => l.info);
@@ -302,7 +317,12 @@ class LiveSession {
         const run = newRun(client, selected, sim);
         run.source = selected;
         run.playback = { leg, path: leg.points, at: selected.at, rate: 1, paused: false, weather };
-        const execution = new execution_1.RouteExecution(pilot, fms ? (0, execution_1.buildFms)(pilot.path) : [], undefined, cockpitSync, leg.info.missionAlternate?.distanceM ?? null, leg.info.missionAlternate?.phaseDistances);
+        const exitOnly = !scenario && !trial;
+        const exitPlan = exitOnly ? leg.info.runwayExit : undefined;
+        const exits = exitPlan?.exits;
+        if (exitOnly && !exits?.length && (leg.info.plannedMission || process.env.XMC_SIM_ROOT))
+            return leg.info.runwayExitError ?? 'No verified local runway exit; regenerate the route with compatible airport scenery.';
+        const execution = new execution_1.RouteExecution(pilot, fms ? (0, execution_1.buildFms)(pilot.path) : [], exits?.length ? { inbound: exits[0], alternatives: exits } : undefined, cockpitSync, leg.info.missionAlternate?.distanceM ?? null, leg.info.missionAlternate?.phaseDistances, exitOnly, exitPlan);
         const { start, ops } = execution;
         run.route = {
             pilot: execution,
@@ -437,7 +457,7 @@ class LiveSession {
             message: run?.warning ?? this.message,
         };
     }
-    stop(message, emergency = false) {
+    stop(message, emergency = false, handover = false) {
         const run = this.run;
         if (!run)
             return;
@@ -449,7 +469,10 @@ class LiveSession {
         if (run.session) {
             for (let i = 0; i < 2; i++) {
                 try {
-                    this.bridge.liveFrame(run.session, Date.now(), null);
+                    if (handover)
+                        this.bridge.liveFrame(run.session, Date.now(), null, undefined, true);
+                    else
+                        this.bridge.liveFrame(run.session, Date.now(), null);
                 }
                 catch (e) {
                     stopError = String(e);
@@ -476,6 +499,8 @@ class LiveSession {
                 if (!report.gaps.includes('Flight interrupted'))
                     report.gaps.push('Flight interrupted');
             }
+            if (handover)
+                report.completed = false; // actual native acknowledgement is the completion gate
             report.message = message;
             report.session = run.session || run.started;
             if (stopError) {
@@ -752,8 +777,21 @@ class LiveSession {
                         return this.stop(e.message);
                     }
                     command.inputs = { ...pilot.inputs };
-                    if (pilot.finished)
+                    if (pilot.finished) {
+                        if (pilot.exitOnly) {
+                            const r = run.route.audit.report;
+                            if (!r.runwayExit || !pilot.progress || !pilot.exitPlan || (0, surface_2.runwayExitClearance)(pilot.exitPlan.runways, pilot.progress.actual) < 0) {
+                                pilot.finished = false;
+                                return this.stop('Runway clearance not verified.');
+                            }
+                            r.runwayExit.position = { lat: pilot.progress.actual.lat, lon: pilot.progress.actual.lon };
+                            r.runwayExit.exit = pilot.selectedRunwayExit;
+                            r.runwayExit.path = pilot.selectedExitPath;
+                            r.runwayExit.handoverRequested = true;
+                            return this.stop('Runway vacated. Pilot handover requested.', false, true);
+                        }
                         return this.stop('Route complete. Aircraft stopped on runway. Reload before resuming.');
+                    }
                 }
             }
             playback.at = target.at;

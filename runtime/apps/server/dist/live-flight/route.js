@@ -1142,7 +1142,7 @@ class RoutePilot {
             ? 0
             : this.adaptiveLanding && (this.flare || this.touchdown)
                 ? clamp(faultControl.pitchGain * (this.touchdown ? (0, guidance_shaping_2.contactPitchCommand)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.contactCommand, this.contactElapsed, this.noseContactLatched, this.noseRecovery) : flareFeedback?.command ?? (0, guidance_shaping_2.landingPitchCommand)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.pitchBias, this.flare, false)), -.75, .8)
-                : clamp(faultControl.pitchGain * (.065 * gains.p * trial.pitchP * pitchError - .08 * gains.d * trial.pitchD * t.pitchRateDegreesPerSecond) + (this.touchdown ? 0 : this.pitchBias), -0.75, 0.8), this.adaptiveLanding && (this.flare || this.touchdown) ? 0.85 : 0.6);
+                : clamp(faultControl.pitchGain * (.065 * gains.p * trial.pitchP * pitchError - .08 * gains.d * trial.pitchD * t.pitchRateDegreesPerSecond) + (this.touchdown ? 0 : this.pitchBias), -0.75, 0.8), this.adaptiveLanding && (this.flare || this.touchdown) ? (this.touchdown ? .60 : .85) : 0.6);
         // Reduce low-speed ground steering sensitivity without changing the
         // existing airborne/yaw envelope or runway-boundary rejection.
         if (this.touchdown && p.ground) {
