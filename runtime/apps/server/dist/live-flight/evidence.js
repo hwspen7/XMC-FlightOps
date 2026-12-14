@@ -60,7 +60,7 @@ class FlightAudit {
             ground: !!pilot.surface,
             surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
             parking: false,
-            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-3', ftcRevision: 'observed-ftc-1' },
+            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-4', ftcRevision: 'observed-ftc-1' },
             fmsExpected: pilot.fms.length,
             verified: false,
             nativeRequested: pilot.flight.managed,
@@ -287,14 +287,17 @@ class FlightAudit {
                                 this.wheelMainClock = undefined;
                             }
                             if (!before.nose && contact.nose) {
-                                if (m.noseContactSeconds == null)
+                                if (m.noseContactSeconds == null) {
                                     m.noseContactSeconds = clock;
-                                if (this.wheelMainClock != null && main && !m.noseFirst) {
-                                    quality.derotationSeconds = clock - this.wheelMainClock;
-                                    quality.derotationSource = 'wheel contact';
+                                    if (this.wheelMainClock != null && m.mainContactSeconds != null && main && !m.noseFirst) {
+                                        quality.derotationSeconds = clock - m.mainContactSeconds;
+                                        quality.derotationSource = 'wheel contact';
+                                    }
+                                    else if (!main)
+                                        m.noseFirst = true;
                                 }
-                                else if (!main)
-                                    m.noseFirst = true;
+                                else
+                                    m.noseRecontacts = (m.noseRecontacts ?? 0) + 1;
                             }
                         }
                         else if (dt !== 0) {

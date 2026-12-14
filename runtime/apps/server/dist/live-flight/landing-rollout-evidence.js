@@ -7,6 +7,7 @@ exports.qualifyRollout = qualifyRollout;
 exports.qualifyLandingReport = qualifyLandingReport;
 const gear_evidence_1 = require("./gear-evidence");
 const landing_qualification_1 = require("./landing-qualification");
+const guidance_shaping_1 = require("./guidance-shaping");
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const n = (v) => finite(v) ? v : null;
 const between = (v, a, b) => finite(v) && v >= a && v <= b;
@@ -47,6 +48,7 @@ function recordLandingRollout(q, t, p, remaining) {
         brakeRequest: n(p.inputs.brakes), brakeLeft: n(t.leftBrakeRatio), brakeRight: n(t.rightBrakeRatio), spoilerRequest: n(p.inputs.spoiler), spoilerReadback: n(t.speedbrakeRatio),
         expected: n(t.routeControlExpected), matched: n(t.routeControlMatched), mismatch: n(t.routeControlMismatch),
         reverseRequest: n(p.inputs.reverse), reverseDemand: n(t.routeReverseDemand), reverseReady: n(t.routeReverseReady), reverseState: n(t.routeReverseState), reverseStowed: n(t.routeReverseStowed), reverseLeft: n(t.routeReverseLeft), reverseRight: n(t.routeReverseRight),
+        forwardThrottleReadback: n(p.rolloutControl?.forwardReadback), reversePhase: p.rolloutControl?.reversePhase,
         targetSinkFpm: n(p.targetVerticalFpm), targetPitch: n(p.targetPitch), decelEstimateMps2: n(p.rolloutControl?.decelMps2), targetDecelMps2: n(p.rolloutControl?.targetDecelMps2), predictedStopMarginM: n(p.rolloutControl?.stopMarginM), runwayRemainingM: n(remaining)
     });
 }
@@ -93,7 +95,7 @@ function qualifyRollout(r) {
     if (a.overflow !== false || a.samples.length > CAP)
         miss('Landing/rollout observation buffer incomplete');
     let previous, contact, preContact, lastRoll;
-    let reverseObserved = false, brakesObserved = false, spoilerObserved = false, stowAfterReverse = false, stoppedSince, stopDuration = 0, initialSpeed;
+    let reverseObserved = false, reverseStarted = false, reverseWithdrawn = false, brakesObserved = false, spoilerObserved = false, stowAfterReverse = false, stoppedSince, stopDuration = 0, initialSpeed;
     let approach = 0, flare = 0, rollout = 0, taxiObserved = false;
     let approachSeconds = 0, flareSeconds = 0, rolloutSeconds = 0;
     let wheelLayout, mainClock, bothClock, noseClock;
@@ -206,6 +208,23 @@ function qualifyRollout(r) {
                 fail('Native brake or spoiler readback mismatch observed');
             if (s.reverseStowed === 1 && ((finite(s.reverseLeft) && s.reverseLeft > .02) || (finite(s.reverseRight) && s.reverseRight > .02)))
                 fail('Reverse stow contradicts deployment readback');
+            if (continuous && finite(s.reverseDemand)) {
+                if (s.reverseDemand > 0) {
+                    if (reverseWithdrawn)
+                        fail('Native reverse demand reactivated after withdrawal');
+                    reverseStarted = true;
+                }
+                else if (reverseStarted)
+                    reverseWithdrawn = true;
+            }
+            if (r.flightQuality?.landingControlRevision === 'flare-response-4' || s.reversePhase !== undefined) {
+                if (!['waiting', 'deploying', 'deployed', 'stowing', 'stowed', 'blocked'].includes(s.reversePhase ?? '') || s.forwardThrottleReadback === undefined)
+                    miss('Revised reverse lifecycle evidence unavailable');
+                else if (s.forwardThrottleReadback !== (0, guidance_shaping_1.forwardThrottleObservation)(s.throttleReadback, s.reverseState, s.reverseDemand))
+                    fail('Resolved forward throttle contradicts native demand and raw throttle observation');
+                if (s.reverseDemand != null && s.reverseDemand > 0 && s.forwardThrottleReadback !== 0)
+                    miss('Forward throttle idle not independently resolved during reverse');
+            }
             if (s.reverseDemand != null && s.reverseDemand > 0 && s.reverseReady === 1 && between(s.reverseLeft, .9, 1) && between(s.reverseRight, .9, 1))
                 reverseObserved = true;
             if (reverseObserved && stowed(s))

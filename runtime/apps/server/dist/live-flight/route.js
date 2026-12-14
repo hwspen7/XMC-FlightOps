@@ -997,7 +997,7 @@ class RoutePilot {
             const wheels = (0, gear_evidence_1.gearContact)(t), mask = t.routeControlMatched ?? 0;
             const forward = t.throttleRatio;
             rolloutControl = (0, guidance_shaping_1.coordinatedRollout)(this.coordinatedState, { ground: p.ground === true, main: !!wheels?.left && !!wheels?.right, nose: !!wheels?.nose, speed: gs, remaining: arrival.length - arr.along, dt,
-                forward: forward != null && Number.isFinite(forward) ? Math.max(0, forward) : 1, reverseReady: t.routeReverseReady === 1, reverseStowed: t.routeReverseStowed === 1 && t.routeReverseLeft != null && t.routeReverseRight != null && t.routeReverseLeft <= .02 && t.routeReverseRight <= .02,
+                forward: forward != null && Number.isFinite(forward) ? forward : null, reverseDemand: t.routeReverseDemand, reverseReady: t.routeReverseReady === 1, reverseStowed: t.routeReverseStowed === 1 && t.routeReverseLeft != null && t.routeReverseRight != null && t.routeReverseLeft <= .02 && t.routeReverseRight <= .02,
                 reverseState: t.routeReverseState ?? undefined, reverseLeft: t.routeReverseLeft, reverseRight: t.routeReverseRight, brakesVerified: (mask & 48) === 48 && t.leftBrakeRatio != null && t.rightBrakeRatio != null && t.leftBrakeRatio >= .95 && t.rightBrakeRatio >= .95,
                 spoilerVerified: (mask & 256) !== 0 && t.speedbrakeRatio != null && t.speedbrakeRatio >= .95, normal: !degraded });
             input.throttle = 0;

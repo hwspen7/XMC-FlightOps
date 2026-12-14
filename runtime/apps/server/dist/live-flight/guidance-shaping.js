@@ -30,6 +30,7 @@ exports.adaptiveFlarePitch = adaptiveFlarePitch;
 exports.adaptiveFlarePower = adaptiveFlarePower;
 exports.landingPitchCommand = landingPitchCommand;
 exports.derotationTarget = derotationTarget;
+exports.forwardThrottleObservation = forwardThrottleObservation;
 exports.coordinatedRollout = coordinatedRollout;
 exports.measuredFlare = measuredFlare;
 exports.contactPitchCommand = contactPitchCommand;
@@ -353,15 +354,26 @@ function derotationTarget(contactPitch, elapsed, nose) {
     const x = Math.max(0, Math.min(1, (elapsed - .35) / 3.5));
     return nose ? 0 : Math.max(0, Math.min(8, contactPitch)) * (1 - x * x * (3 - 2 * x));
 }
-const newRolloutState = () => ({ decel: 0, brake: 0, reverse: 0, spoiler: 0, contact: 0, groundSeconds: 0, stopSeconds: 0, weakSeconds: 0, reverseBlocked: false, reversePending: 0, stationaryUnverified: 0 });
+function forwardThrottleObservation(raw, state, demand) {
+    if (raw == null || !Number.isFinite(raw) || Math.abs(raw) > 1)
+        return null;
+    // Native state 1/2 requires a verified signed negative handle readback.
+    // The generic throttle channel reports its magnitude in these states.
+    if (state === 1 || state === 2)
+        return demand != null && Number.isFinite(demand) && demand > 0 && demand <= 1 && Math.abs(Math.abs(raw) - demand) <= .025 ? 0 : null;
+    if (raw < 0 || state === 5 || (demand != null && (!Number.isFinite(demand) || demand !== 0)))
+        return null;
+    return raw;
+}
+const newRolloutState = () => ({ decel: 0, brake: 0, reverse: 0, spoiler: 0, contact: 0, groundSeconds: 0, stopSeconds: 0, weakSeconds: 0, reverseBlocked: false, reversePending: 0, stationaryUnverified: 0, reversePhase: 'waiting', reverseAcknowledged: false, noseSeen: false, urgent: false });
 exports.newRolloutState = newRolloutState;
 function coordinatedRollout(s, t) {
     const { speed, remaining, dt } = t;
-    if (![speed, remaining, dt, t.forward].every(Number.isFinite) || speed < 0 || dt < 0 || dt > .2)
+    if (![speed, remaining, dt].every(Number.isFinite) || speed < 0 || dt < 0 || dt > .2)
         throw Error('Invalid simulator rollout observation');
     if (!t.ground) {
         Object.assign(s, (0, exports.newRolloutState)());
-        return { decelMps2: 0, targetDecelMps2: 0, stopMarginM: remaining, reverse: 0, brake: 0, spoiler: 0, stopped: false };
+        return { decelMps2: 0, targetDecelMps2: 0, stopMarginM: remaining, reverse: 0, brake: 0, spoiler: 0, stopped: false, reversePhase: s.reversePhase, forwardReadback: null };
     }
     const c = (v, a, b) => Math.max(a, Math.min(b, v));
     if (dt > 0 && s.speed !== undefined)
@@ -369,26 +381,65 @@ function coordinatedRollout(s, t) {
     s.speed = speed;
     s.contact = t.main ? s.contact + dt : 0;
     s.groundSeconds += dt;
-    const verified = t.reverseLeft != null && t.reverseRight != null && t.reverseLeft >= .9 && t.reverseRight >= .9;
-    if (s.reverse > .05 && !verified)
-        s.reversePending += dt;
-    else
-        s.reversePending = 0;
+    s.noseSeen ||= t.nose;
+    const forward = forwardThrottleObservation(t.forward, t.reverseState, t.reverseDemand);
+    const acknowledged = (t.reverseState === 1 || t.reverseState === 2) && forward === 0;
+    const verified = acknowledged && t.reverseLeft != null && t.reverseRight != null && t.reverseLeft >= .9 && t.reverseRight >= .9;
+    const active = s.reversePhase === 'deploying' || s.reversePhase === 'deployed';
+    if (active) {
+        s.reversePending = verified ? 0 : s.reversePending + dt;
+        s.reverseAcknowledged ||= acknowledged;
+    }
     if (t.reverseState === 5 || s.reversePending > 4)
         s.reverseBlocked = true;
-    const usable = t.reverseReady && t.main && s.contact >= .35 && t.normal && !s.reverseBlocked && t.forward <= .025 && t.spoilerVerified;
-    // A measured deceleration estimate is capped conservatively; never assume
-    // reverse or wheel friction from a requested actuator value.
+    // Measured deceleration only; never credit unobserved reverse or friction.
     const effective = c(s.decel, .25, 3.5), reserve = Math.max(0, remaining - 180 - speed * .8);
     const needed = speed * speed / (2 * Math.max(1, reserve));
     const margin = speed < .35 ? reserve : s.groundSeconds >= .6 && s.decel > .4 ? reserve - speed * speed / (2 * effective) : null;
-    const goal = c(needed + .35, 1.8, 4.5), urgent = needed >= 3.8 || s.groundSeconds >= 1.5 && (margin === null || margin < 0);
+    const goal = c(needed + .35, 1.8, 4.5);
+    const needsUrgent = needed >= 3.8 || s.groundSeconds >= 1.5 && (margin === null || margin < 0);
+    // Preserve the immediate emergency gate; require a positive release margin.
+    s.urgent = needsUrgent || (s.urgent && speed > 5 && (margin === null || margin < 100 || needed > 3.3));
+    const urgent = s.urgent;
     const slew = (old, next, rate) => c(next, old - rate * dt, old + rate * dt);
-    const demand = usable ? c((speed - 14) / 18, 0, 1) * .65 : 0;
-    s.reverse = !t.main || !usable ? 0 : slew(s.reverse, demand, .6);
-    s.spoiler = t.main && s.contact >= .15 ? slew(s.spoiler, speed > 5 ? 1 : 0, 2) : 0;
+    const eligible = t.reverseReady && t.main && s.contact >= .35 && t.normal && t.spoilerVerified;
+    const demand = c((speed - 14) / 18, 0, 1) * .65;
+    // One deployment cycle per continuous simulator rollout.
+    if (s.reversePhase === 'waiting' && s.reverseBlocked)
+        s.reversePhase = 'blocked';
+    if (s.reversePhase === 'waiting' && eligible && forward !== null && forward <= .025 && t.reverseStowed && demand > 0 && (s.noseSeen || urgent)) {
+        s.reversePhase = 'deploying';
+        s.reversePending = 0;
+    }
+    if (s.reversePhase === 'deploying' || s.reversePhase === 'deployed') {
+        const conflict = !eligible || forward === null || forward > .025 || t.reverseState === 3 || t.reverseState === 4 || (s.reverseAcknowledged && !acknowledged);
+        if (s.reverseBlocked || conflict) {
+            s.reverseBlocked = true;
+            s.reversePhase = 'stowing';
+            s.reverse = 0;
+        }
+        else if (demand <= 0) {
+            s.reversePhase = 'stowing';
+            s.reverse = 0;
+        }
+        else {
+            if (verified)
+                s.reversePhase = 'deployed';
+            s.reverse = slew(s.reverse, demand, .6);
+        }
+    }
+    if (s.reversePhase === 'stowing') {
+        s.reverse = 0;
+        if (t.reverseStowed && (t.reverseDemand ?? 0) === 0 && !acknowledged && t.reverseLeft != null && t.reverseRight != null && t.reverseLeft <= .02 && t.reverseRight <= .02 && forward !== null && forward <= .025)
+            s.reversePhase = s.reverseBlocked ? 'blocked' : 'stowed';
+    }
+    if (s.reversePhase === 'waiting' || s.reversePhase === 'stowed' || s.reversePhase === 'blocked')
+        s.reverse = 0;
+    // Shape initial contact only with adequate stopping reserve.
+    const gentle = !s.noseSeen && !urgent && needed < 2.3;
+    s.spoiler = t.main && s.contact >= .15 ? slew(s.spoiler, speed > 5 ? 1 : 0, gentle ? .8 : 2) : 0;
     const feed = goal / 5 + (goal - s.decel) * .17;
-    const brake = c(feed - (verified && t.spoilerVerified ? .15 : 0), 0, 1);
+    const brake = c(feed - (verified && t.spoilerVerified ? .15 : 0), 0, gentle ? .25 : 1);
     s.brake = speed < .35 || urgent ? 1 : slew(s.brake, brake, brake > s.brake ? .7 : .55);
     if (s.brake > .9 && speed > 5 && s.decel < .4 && s.groundSeconds > 3)
         s.weakSeconds += dt;
@@ -396,32 +447,34 @@ function coordinatedRollout(s, t) {
         s.weakSeconds = 0;
     if (s.weakSeconds > 5)
         throw Error('Simulator rollout braking response insufficient');
-    const held = speed < .35 && t.main && t.nose && t.reverseStowed && s.reverse === 0 && s.brake >= .95 && t.brakesVerified && t.forward <= .025;
+    const held = speed < .35 && t.main && t.nose && t.reverseStowed && s.reverse === 0 && s.brake >= .95 && t.brakesVerified && forward !== null && forward <= .025;
     s.stopSeconds = held ? s.stopSeconds + dt : 0;
     s.stationaryUnverified = speed < .35 && !held ? s.stationaryUnverified + dt : 0;
     if (s.stationaryUnverified > 8)
         throw Error('Simulator stopped, but wheel/brake or reverser stow evidence unavailable');
-    return { decelMps2: s.decel, targetDecelMps2: goal, stopMarginM: margin, reverse: s.reverse, brake: s.brake, spoiler: s.spoiler, stopped: s.stopSeconds >= 2 };
+    return { decelMps2: s.decel, targetDecelMps2: goal, stopMarginM: margin, reverse: s.reverse, brake: s.brake, spoiler: s.spoiler, stopped: s.stopSeconds >= 2, reversePhase: s.reversePhase, forwardReadback: forward };
 }
-const newFlareResponse = () => ({ entryPitch: 0, entryPower: 0, entryCommand: 0, pitch: 0, power: 0, command: 0, lastSink: 0, accel: 0, sinkBias: 0, initialized: false });
+const newFlareResponse = () => ({ entryPitch: 0, entryPower: 0, entryCommand: 0, pitch: 0, power: 0, command: 0, lastSink: 0, accel: 0, sinkBias: 0, filteredError: 0, initialized: false });
 exports.newFlareResponse = newFlareResponse;
 function measuredFlare(s, t) {
     if (!Object.values(t).every(Number.isFinite) || t.dt < 0 || t.dt > .2 || t.start <= 0)
         throw Error('Invalid measured simulator flare feedback');
     const c = (x, a, b) => Math.max(a, Math.min(b, x));
     if (!s.initialized) {
-        Object.assign(s, { entryPitch: t.pitch, entryPower: t.power, entryCommand: t.command, pitch: t.pitch, power: t.power, command: t.command, lastSink: t.sink, accel: 0, sinkBias: 0, initialized: true });
+        Object.assign(s, { entryPitch: t.pitch, entryPower: t.power, entryCommand: t.command, pitch: t.pitch, power: t.power, command: t.command, lastSink: t.sink, accel: 0, sinkBias: 0, filteredError: t.target - t.sink, initialized: true });
     }
     const dt = t.dt, blend = c(1 - t.height / t.start, 0, 1), err = t.target - t.sink;
     if (dt > 0)
         s.accel += dt / (.45 + dt) * (c((t.sink - s.lastSink) / dt, -5, 5) - s.accel);
     s.lastSink = t.sink;
+    s.filteredError += dt / (.45 + dt) * (err - s.filteredError);
     // A fixed entry-referenced floor prevents the observed AoA/sink positive
     // feedback loop from removing pitch demand after a transient arrest.
     const base = c(s.entryPitch + 3.8 * Math.min(1, blend * 2.5), .5, 6.3);
-    const target = c(base + 1.15 * err - .38 * s.accel + .8 * (1 - t.g), .5, 8);
+    const target = c(base + 1.15 * (.65 * err + .35 * s.filteredError) - .38 * s.accel + .8 * (1 - t.g), .5, 8);
     const pitchGoal = Math.max(base, target);
-    s.pitch = c(pitchGoal, s.pitch - 1.1 * dt, s.pitch + 4.0 * dt);
+    const release = blend > .45 && (s.filteredError > .1 || s.accel < -.15) ? .55 : 1.1;
+    s.pitch = c(pitchGoal, s.pitch - release * dt, s.pitch + 4.0 * dt);
     // Compensate persistent measured sink deficit only in the late flare.
     // Reset on a new attempt, unwind on overshoot, and never integrate into saturation.
     if (blend <= .45 || err <= .1)
@@ -436,7 +489,7 @@ function measuredFlare(s, t) {
     // height-based taper retains modest support while downward acceleration
     // or underspeed is observed, with a bounded low-height idle transition.
     const taper = c(t.height / Math.max(1, s.entryPower > 0 ? t.start * .55 : t.start), 0, 1);
-    const support = c(.075 * Math.max(0, err - .2) + .05 * Math.max(0, -s.accel) + .012 * Math.max(0, t.reference - t.ias) + (err > .1 ? .35 * s.sinkBias : 0), 0, .28);
+    const support = c(.075 * Math.max(0, err - .2, s.filteredError - .2) + .05 * Math.max(0, -s.accel) + .012 * Math.max(0, t.reference - t.ias) + (err > .1 ? .35 * s.sinkBias : 0), 0, .28);
     const nominal = c(s.entryPower, 0, .55) * taper;
     const pGoal = Math.max(nominal, support);
     s.power = c(pGoal, s.power - .12 * dt, s.power + .35 * dt);
@@ -445,8 +498,8 @@ function measuredFlare(s, t) {
 function contactPitchCommand(target, actual, rate, entry, elapsed, nose) {
     if (![target, actual, rate, entry, elapsed].every(Number.isFinite))
         throw Error('Invalid simulator contact feedback');
-    const hold = nose ? 0 : Math.max(0, Math.min(.8, entry)) * Math.max(0, 1 - elapsed / 3);
-    return Math.max(-.3, Math.min(.8, hold + .13 * (target - actual) - .19 * rate));
+    const hold = nose ? 0 : Math.max(0, Math.min(.8, entry)) * Math.max(0, 1 - elapsed / 4);
+    return Math.max(-.3, Math.min(.8, hold + .13 * (target - actual) - (nose ? .19 : .22) * rate));
 }
 // X-Plane geometry-only prediction. Never use as a certified landing or
 // takeoff-performance calculation. Keep the existing runway and stopping
