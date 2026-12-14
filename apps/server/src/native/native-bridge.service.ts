@@ -168,14 +168,14 @@ export class NativeBridgeService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  liveFrame(session: number, at: number, target: import('@xplane/shared').LivePoint | null, route?:import('@xplane/shared').RouteCommand) {
+  liveFrame(session: number, at: number, target: import('@xplane/shared').LivePoint | null, route?:import('@xplane/shared').RouteCommand,handover=false) {
     if (!settings.outputEnabled || !this.started) return;
     if (route && target) {
       if(this.lastReport.routeCapability) this.send(encodeRoute(settings.nativeToken,session,at,route,target.weather));
       return;
     }
     const fields = target ? ['LIVE', session, at, target.lat, target.lon, target.mslM,
-      target.speedMps, target.climbMps, target.track] : ['LSTOP', session];
+      target.speedMps, target.climbMps, target.track] : [handover?'LRELEASE':'LSTOP', session];
     if (target && this.livePlugin?.replay && target.heading!=null) {
       fields[0]='PATH';
       fields.push(target.heading,target.pitch??0,target.roll??0,target.rate??1,target.terrain??0);

@@ -44,7 +44,7 @@ export function PhysicsPanel({
   return (
     <div className="xlf-physics">
       <h2>Physics flight</h2>
-      <p>Runway-to-runway · automatic takeoff to full stop on the arrival runway.</p>
+      <p>Runway-to-exit · automatic landing, runway clearance and pilot handover.</p>
       {!plan ? (
         <p>{leg.planError ?? 'No matching runway pair.'}</p>
       ) : (
@@ -60,6 +60,7 @@ export function PhysicsPanel({
               </div>
             ))}
           </div>
+          <p>{leg.runwayExit?.exits.length?leg.runwayExit.exits.length+' local runway exits available':leg.runwayExitError??'Runway exit not verified; protection stop only.'}</p>
           <p>Autonomous · 1× · View only. MCP targets follow XMC guidance. Engines running, AP and A/T off at launch.</p>
           <div className="xlf-options">
             <label>
@@ -303,7 +304,7 @@ export function FlightResult({ report: r }: { report: FlightEvidence }) {
       {!!landing?.missing.length&&<p>{landing.missing.join(' · ')}</p>}
       <p>LD-12 rollout evidence · {r.flightQuality?.landingRolloutQualification?.status.toUpperCase()??'UNVERIFIED'} · {r.flightQuality?.landingRolloutEvidence?.samples.length??0} recorded observations · terminal snapshot {r.flightQuality?.landingRolloutEvidence?.terminal?'present':'pending or unavailable'}</p>
       {r.incident&&<IncidentStatus report={r.incident}/>}
-      <b>{r.stopConfirmed ? 'Terminal stop confirmed' : r.pauseReleaseConfirmed ? 'Pause and control release verified · terminal stop incomplete' : 'Pause or release unconfirmed'}</b>
+      <b>{r.pilotHandoverConfirmed ? 'Runway vacated · Pilot control restored' : r.stopConfirmed ? 'Terminal stop confirmed' : r.pauseReleaseConfirmed ? 'Pause and control release verified · terminal stop incomplete' : 'Pause or release unconfirmed'}</b>
       {r.reverseStowConfirmed!=null&&<p>Independent reverser stow · {r.reverseStowConfirmed?'verified':'unconfirmed'}</p>}
       <details>
         <summary>

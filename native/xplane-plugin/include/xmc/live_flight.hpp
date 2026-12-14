@@ -25,7 +25,7 @@ public:
     unsigned systems_applied() const { return cockpit_.applied(); }
     void accept(const Command&, bool armed, std::uint64_t utc_ms, Clock::time_point now);
     void tick(Clock::time_point now);
-    void stop(bool failed = false);
+    void stop(bool failed = false, bool handover = false);
     std::uint64_t applied_at() const { return owned_ ? applied_ : 0; }
     bool active() const { return placing_ || owned_; }
     std::string telemetry() const;

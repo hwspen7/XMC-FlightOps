@@ -45,5 +45,8 @@ int main() {
     assert(!parse_command(fly+"|REV|1.1",token));
     assert(!parse_command(fly+"|REV|nan",token));
     assert(!parse_command("XMC1|A_ValidPrivateToken123|ARM|REV|0.5",token));
+    assert(parse_command("XMC1|A_ValidPrivateToken123|LRELEASE|100",token)->operation==Operation::LiveRelease);
+    assert(!parse_command("XMC1|A_ValidPrivateToken123|LRELEASE|0",token));
+    assert(!parse_command("XMC1|A_ValidPrivateToken123|LRELEASE|100|extra",token));
     std::cout << "Protocol tests passed\n";
 }

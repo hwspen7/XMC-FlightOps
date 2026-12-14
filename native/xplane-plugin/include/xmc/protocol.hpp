@@ -5,7 +5,7 @@
 #include <string_view>
 
 namespace xmc {
-enum class Operation { Arm, Control, Disarm, Suspend, Resume, Throttle, Rudder, Brakes, Reverse, Action, Live, LiveStop };
+enum class Operation { Arm, Control, Disarm, Suspend, Resume, Throttle, Rudder, Brakes, Reverse, Action, Live, LiveStop, LiveRelease };
 struct LiveFrame {
     FailureMap slots=default_failures;
     unsigned incident_allowed{}, incident_mask{};

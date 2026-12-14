@@ -2,6 +2,7 @@ import type {FlightEvidence,FlightQuality,FlightTelemetry,LandingQualification,L
 import {gearContact,gearObservation,wheelForceObservation} from './gear-evidence';
 import {qualifyLanding} from './landing-qualification';
 import {qualifyGroundMotion} from './ground-motion-evidence';
+import {runwayExitClearance} from './surface';
 import {forwardThrottleObservation,nativeReverseFeedbackValid} from './guidance-shaping';
 
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
@@ -10,7 +11,7 @@ const between=(v:unknown,a:number,b:number):v is number=>finite(v)&&v>=a&&v<=b;
 const mask=(v:unknown):v is number=>between(v,0,32767)&&Number.isInteger(v);
 const binary=(v:unknown)=>v===0||v===1;
 const landing=(s:string)=>['Final approach','Flare','Landing bounce'].includes(s)||s.startsWith('Rollout');
-const taxi=(s:string)=>['Taxi in','Docking','Verifying parking brake','Parked'].includes(s);
+const taxi=(s:string)=>['Taxi in','Docking','Verifying parking brake','Parked','Runway exit','Exit hold','Runway vacated'].includes(s);
 const scope='X-Plane project landing and rollout evidence only; supplied observations are not authenticated provenance or flightworthiness.';
 const CAP=60000;
 const TRANSITION_CAP=12000;
@@ -259,8 +260,8 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
    if(!stowed(s)||s.reverseDemand!==0)miss('Arrival taxi reverse stow not independently verified');
    if(!layout(s.wheels)||!allWheels(s.wheels))miss('Arrival taxi wheel contact evidence unavailable');
    if(mask(s.mismatch)&&(s.mismatch&304)!==0)fail('Native brake or spoiler readback mismatch observed');
-   const parking=(s.stage==='Verifying parking brake'||s.stage==='Parked')&&mask(s.checks)&&(s.checks&4)===4&&s.ground===1&&allWheels(s.wheels)&&stowed(s)&&s.reverseDemand===0&&between(s.speedKt,0,.35*1.94384449)&&between(s.throttleReadback,0,.025);
-   if(parking&&finite(s.clock)){parkingSince??=s.clock;parkingDuration=s.clock-parkingSince;parkedObserved=s.stage==='Parked';}
+   const parking=(s.stage==='Verifying parking brake'||s.stage==='Parked'||s.stage==='Exit hold'||s.stage==='Runway vacated')&&mask(s.checks)&&(s.checks&4)===4&&s.ground===1&&allWheels(s.wheels)&&stowed(s)&&s.reverseDemand===0&&between(s.speedKt,0,.35*1.94384449)&&between(s.throttleReadback,0,.025);
+   if(parking&&finite(s.clock)){parkingSince??=s.clock;parkingDuration=s.clock-parkingSince;parkedObserved=s.stage==='Parked'||s.stage==='Runway vacated';}
    else {parkingSince=undefined;parkingDuration=0;parkedObserved=false;}
   }
   previous=s;
@@ -301,13 +302,15 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  if(!stowAfterReverse)miss('Post-deployment reverser stow not observed');
  if(!brakesObserved||!spoilerObserved)miss('Independent brake and spoiler readbacks required');
  if(!finite(initialSpeed)||!finite(lastRoll?.speedKt)||initialSpeed-lastRoll.speedKt<10)miss('Measured rollout speed reduction unavailable');
- const inbound=r.surfaceMode==='gate-to-gate'||r.surfaceMode==='runway-to-gate';
+ const exitOnly=r.surfaceMode==='runway-to-exit';
+ const inbound=exitOnly||r.surfaceMode==='gate-to-gate'||r.surfaceMode==='runway-to-gate';
+ if(exitOnly){const e=r.runwayExit;if(!e?.position||!e.terminalPosition||!e.handoverRequested||!r.pilotHandoverConfirmed||runwayExitClearance(e.runways,e.position)<0||runwayExitClearance(e.runways,e.terminalPosition)<0)miss('Measured runway footprint clearance and unpaused pilot handover unavailable');}
  if(inbound){if(!taxiObserved||r.parking!==true||!lastRoll||!between(lastRoll.speedKt,0,5*1.94384449)||!stowed(lastRoll))miss('Low-speed runway exit and arrival parking evidence incomplete');
   if(!parkedObserved||parkingDuration<.5-1e-6)miss('Continuous measured parking brake dwell unavailable');}
  else if(taxiObserved)fail('Arrival taxi recorded for runway-only arrival');
  if(!inbound&&(!lastRoll||!stowed(lastRoll)||stopDuration<1.8))miss('Continuous stationary wheel/brake/stow dwell unavailable');
  const z=a.terminal;
- if(!z||z.session!==r.session||z.fresh!==true||z.paused!==true||z.state!=='stopped'||z.active!==0||!mask(z.checks)||(z.checks&25)!==17||z.ap!==0||z.autothrottle!==0||z.fault!==0||z.ground!==1||!between(z.speedKt,0,2)||!allWheels(z.wheels)||!stowed(z))miss('Independent same-session terminal stop, wheel and reverse stow evidence incomplete');
+ if(!z||z.session!==r.session||z.fresh!==true||z.paused!==!exitOnly||z.state!=='stopped'||z.active!==0||!mask(z.checks)||(z.checks&25)!==17||z.ap!==0||z.autothrottle!==0||z.fault!==0||z.ground!==1||!between(z.speedKt,0,2)||!allWheels(z.wheels)||!stowed(z))miss('Independent same-session terminal stop, wheel and reverse stow evidence incomplete');
  if(strictReverse&&(!z||!between(z.reverseHandle,-.02,.025)))miss('Terminal signed reverse handle idle unavailable');
  if(z&&layout(z.wheels)&&wheelLayout!==[z.wheels!.layout.nose,z.wheels!.layout.left,z.wheels!.layout.right].join('/'))miss('Terminal wheel layout differs from landing observations');
  return result();
@@ -320,7 +323,7 @@ export function qualifyLandingReport(r:FlightEvidence):LandingQualification {
  // Runtime UI and offline reviewer use the same raw evidence rules, never
  // accept the cached verdict as input. Keep the two sub-verdicts distinguishable.
  q.landingRolloutQualification=roll;
- const ground=(['flare-response-9','flare-response-10','flare-response-11'].includes(q.landingControlRevision??''))&&r.surfaceMode&&r.surfaceMode!=='runway-to-runway'?qualifyGroundMotion(r):undefined;
+ const ground=(['flare-response-9','flare-response-10','flare-response-11'].includes(q.landingControlRevision??''))&&r.surfaceMode&&r.surfaceMode!=='runway-to-runway'&&r.surfaceMode!=='runway-to-exit'?qualifyGroundMotion(r):undefined;
  if(ground)q.groundMotionQualification=ground;
  const failures=[...new Set([...base.failures,...roll.failures,...(ground?.failures??[])])],missing=[...new Set([...base.missing,...roll.missing,...(ground?.missing??[])])];
  return {status:failures.length?'fail':missing.length?'unverified':'pass',failures,missing,scope};

@@ -97,8 +97,8 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
     const bool ops=mcp || ((count==30 || count==42) && parts[2]=="OPS");
     const bool physics=ops || ((count==18 || count==30) && parts[2]=="FLY");
     if ((allowed || reverse_field || attempt_field) && !physics) return std::nullopt;
-    if (physics || pose || (count == 11 && parts[2] == "LIVE") || (count == 4 && parts[2] == "LSTOP")) {
-        Command cmd{count == 4 ? Operation::LiveStop : Operation::Live};
+    if (physics || pose || (count == 11 && parts[2] == "LIVE") || (count == 4 && (parts[2] == "LSTOP" || parts[2] == "LRELEASE"))) {
+        Command cmd{count == 4 ? (parts[2]=="LRELEASE"?Operation::LiveRelease:Operation::LiveStop) : Operation::Live};
         auto& f = cmd.live;
         if (!parse_sequence(parts[3], f.session) || !f.session || f.session > 9999999999999ULL) return std::nullopt;
         if (count == 4) return cmd;

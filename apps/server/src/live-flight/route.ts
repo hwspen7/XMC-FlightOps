@@ -1023,7 +1023,7 @@ export class RoutePilot {
             -0.75,
             0.8,
           ),
-      this.adaptiveLanding&&(this.flare||this.touchdown)?0.85:0.6,
+      this.adaptiveLanding&&(this.flare||this.touchdown)?(this.touchdown?.60:.85):0.6,
     );
     // Reduce low-speed ground steering sensitivity without changing the
     // existing airborne/yaw envelope or runway-boundary rejection.

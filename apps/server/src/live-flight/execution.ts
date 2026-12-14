@@ -10,11 +10,12 @@ import type {
   RouteProgress,
   RouteRunway,
   FuelPhaseDistances,
+  RunwayExitPlan,
 } from '@xplane/shared';
 import { FlightRoute, RoutePilot, measured, delta, offset, station, initialInputs } from './route';
 import { FuelPlanner } from './performance-model';
 import { remainingFuelDistances } from './fuel-mission';
-import { SurfaceDriver } from './surface';
+import { SurfaceDriver, runwayExitClearance } from './surface';
 import { shortest } from './trajectory';
 
 // Split the most poorly represented segment first. Include vertical error so
@@ -94,6 +95,8 @@ export class RouteExecution {
     readonly cockpitSync = false,
     alternateDistanceM:number|null=null,
     alternatePhaseDistances?:FuelPhaseDistances,
+    readonly exitOnly=false,
+    readonly exitPlan?:RunwayExitPlan,
   ) {
     this.fuelPlanner=new FuelPlanner(alternateDistanceM,surface?.outbound?10:0,surface?.inbound?8:0,alternatePhaseDistances);
     const r = flight.plan.departure;
@@ -205,7 +208,8 @@ export class RouteExecution {
         o.moment = d.moment;
         o.park = d.park;
         this.finished = d.done && this.inbound;
-        return this.onGround(actual, d.stage, goal, delta(d.leg.nodes[d.index - 1], goal).course);
+        if(this.finished&&this.exitOnly&&(!this.exitPlan||runwayExitClearance(this.exitPlan.runways,actual)<0)){this.finished=false;throw Error('Aircraft has not cleared the local runway footprint buffer.');}
+        return this.onGround(actual, this.exitOnly?(d.done?'Runway vacated':d.stage==='Parked'||d.stage==='Verifying parking brake'?'Exit hold':'Runway exit'):d.stage, goal, delta(d.leg.nodes[d.index - 1], goal).course);
       }
     }
     const target = f.update(t, dt);
@@ -310,11 +314,11 @@ export class RouteExecution {
         speed = p.actual.speedMps;
       const station = offset(a, p.actual, a.course).along;
       const distanceTo = (leg: SurfacePlan['inbound']) => offset(a, leg.nodes[0], a.course).along - station;
-      this.chosenExit ??= this.surface.inbound;
+      this.chosenExit ??= this.exitOnly?(this.surface.alternatives??[this.surface.inbound]).find(x=>distanceTo(x)>Math.max(35,speed*speed/7+40))??this.surface.inbound:this.surface.inbound;
       let gap = distanceTo(this.chosenExit);
       // Reserve wheel braking distance and a turn-in margin before committing.
       const measured=p.rolloutControl?.decelMps2;
-      const effective=measured!=null&&Number.isFinite(measured)&&measured>.4?clip(measured*.8,.5,4):4;
+      const effective=measured!=null&&Number.isFinite(measured)&&measured>.4?clip(measured*.8,.5,4):2.0;
       const braking = Math.max(0, (speed * speed - 16) / (2*effective)) + (speed > 8 ? 20 : 0);
       if ((gap < -10 || (speed > 8 && gap < braking)) && this.surface.alternatives) {
         const later = this.surface.alternatives.filter(
@@ -323,7 +327,7 @@ export class RouteExecution {
         if (later) {
           this.chosenExit = later;
           gap = distanceTo(later);
-          this.exitChange = 'Later exit · ' + (later.via[0] || 'unnamed') + ' → ' + later.gate;
+          this.exitChange = 'Later exit · ' + (later.via[0] || 'unnamed');
         }
       }
       this.progress.brakingMargin = gap - braking;
@@ -338,7 +342,7 @@ export class RouteExecution {
         this.inputs.reverse=0;
         this.progress.inputs={...this.inputs};
         this.progress.stage='Rollout · stopping (no verified exit)';
-        if (speed<0.35) throw Error('No reachable verified runway exit. Aircraft stopped; arrival taxi incomplete.');
+        if (speed<0.35) throw Error('No reachable verified runway exit. Aircraft stopped on runway; pilot handover incomplete.');
         return target;
       }
       // The taxi driver must never inherit a reverse request. Hold idle
@@ -348,7 +352,8 @@ export class RouteExecution {
       const wheels=native?gearContact(t):undefined;
       const fullSupport=!native||!!wheels?.nose&&!!wheels.left&&!!wheels.right;
       if(p.rolloutControl||native){
-        if(speed>7||!fullSupport){ // preserve reverse, with an independent exit-distance braking floor
+        if(!fullSupport){this.exitTaxiAuthority=false;return target;}
+        if(speed>7){ // preserve reverse, with an independent exit-distance braking floor
           const exit=exitControl(this.exitControlState,speed,gap,a.length-station,dt,true);
           this.inputs.brakes=Math.max(this.inputs.brakes,exit.brake);this.inputs.throttle=0;
           this.exitTaxiAuthority=false;
@@ -372,9 +377,12 @@ export class RouteExecution {
         this.propulsion = false;
         this.driver = new SurfaceDriver(this.chosenExit, false,this.inputs);
       }
-    } else this.finished = f.finished;
+    } else {this.finished = f.finished;
+      if(this.exitOnly&&f.finished){this.finished=false;throw Error('No verified runway exit available. Aircraft stopped; handover incomplete.');}
+    }
     return target;
   }
+  get selectedRunwayExit(){return this.chosenExit?.via[0]||this.chosenExit?.gate;}
   get gate() {
     return this.chosenExit?.gate ?? this.surface?.inbound?.gate;
   }

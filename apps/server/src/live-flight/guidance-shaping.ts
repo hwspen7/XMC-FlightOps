@@ -298,7 +298,7 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  const needed=speed*speed/(2*Math.max(1,reserve));
  const margin=stoppingMargin(s,speed,remaining);
  const goal=c(needed+.35,1.8,4.5);
- const needsUrgent=needed>=3.8||s.groundSeconds>=1.5&&(margin===null||margin<0);
+ const needsUrgent=needed>=3.8||s.groundSeconds>=2.5&&(margin===null||margin<0);
  // Preserve the immediate emergency gate; require a positive release margin.
  s.urgent=needsUrgent||(s.urgent&&speed>5&&(margin===null||margin<100||needed>3.3));
  const urgent=s.urgent;
@@ -403,8 +403,8 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
 export function contactPitchCommand(target:number,actual:number,rate:number,entry:number,elapsed:number,nose:boolean,recovering=false){
  if(![target,actual,rate,entry,elapsed].every(Number.isFinite)||elapsed<0||Math.abs(entry)>1)throw Error('Invalid simulator contact feedback');
  if(nose||recovering){const groundTarget=Math.max(-.25,Math.min(.35,target));return Math.max(-.25,Math.min(.45,.16*(groundTarget-actual)-.23*rate));}
- const hold=Math.max(0,Math.min(.8,entry))*Math.max(0,1-elapsed/4);
- return Math.max(-.3,Math.min(.8,hold+.13*(target-actual)-.22*rate));
+ const hold=Math.max(0,Math.min(.8,entry))*Math.max(0,1-elapsed/5);
+ return Math.max(-.3,Math.min(.8,hold+.13*(target-actual)-.25*rate));
 }
 
 

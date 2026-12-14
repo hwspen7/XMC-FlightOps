@@ -13,6 +13,7 @@ import { recordLandingRollout, qualifyLandingReport, recordLandingTransition } f
 import {recordGroundMotion} from './ground-motion-evidence';
 import { ResponseIdentifier } from './response-identification';
 import { gearContact } from './gear-evidence';
+import { runwayExitClearance } from './surface';
 import { mkdir, writeFile } from 'node:fs/promises';
 import {mkdirSync,writeFileSync,renameSync} from 'node:fs';
 import { settings } from '../configuration/settings';
@@ -58,7 +59,8 @@ export class FlightAudit {
       message: '',
       completed: false,
       ground: !!pilot.surface,
-      surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
+      runwayExit:pilot.exitOnly&&pilot.exitPlan?{runways:pilot.exitPlan.runways}:undefined,
+      surfaceMode: pilot.exitOnly?'runway-to-exit':pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
       parking: false,
       flightQuality: {phases:{},warnings:[],controllerEvidenceVersion:'adaptive-7-nonlinear-1',landingControlRevision:'flare-response-11',ftcRevision:'observed-ftc-1'},
       fmsExpected: pilot.fms.length,
@@ -278,7 +280,7 @@ export class FlightAudit {
       r.maxTaxiSpeedKt = Math.max(r.maxTaxiSpeedKt ?? 0, t.groundSpeedKnots ?? 0);
       r.arrivalGate = p.gate ?? r.arrivalGate;
     }
-    if (p.stage === 'Parked' && t.onGround === 1 && (t.routeChecks ?? 0) & 4) r.parking = true;
+    if ((p.stage === 'Parked'||p.stage==='Runway vacated') && t.onGround === 1 && (t.routeChecks ?? 0) & 4) r.parking = true;
     if (!p.actual.ground && p.clearanceM != null) {
       r.terrainSamples++;
       if ((t.aglFeet ?? 0) > 200) r.minProjectedM = Math.min(r.minProjectedM ?? Infinity, p.clearanceM);
@@ -363,6 +365,10 @@ export function reverseStowObserved(sim:SimulatorStatus):boolean|undefined{
 }
 export function stopped(r: FlightEvidence, sim: SimulatorStatus) {
   const t=sim.telemetry;
+  if(r.surfaceMode==='runway-to-exit'&&r.runwayExit?.handoverRequested){
+    const w=gearContact(t),q=r.runwayExit;
+    return sim.telemetryFresh&&sim.livePlugin?.session===r.session&&sim.livePlugin.state==='stopped'&&sim.simPaused===false&&t.routeActive===0&&((t.routeChecks??0)&25)===17&&t.autopilotServosOn===0&&t.autothrottleOn===0&&t.routeFault===0&&t.onGround===1&&Number.isFinite(t.groundSpeedKnots)&&t.groundSpeedKnots!>=0&&t.groundSpeedKnots!<2&&!!w?.nose&&w.left&&w.right&&reverseStowObserved(sim)===true&&!!q.position&&runwayExitClearance(q.runways,q.position)>=0&&runwayExitClearance(q.runways,{lat:t.latitudeDegrees??NaN,lon:t.longitudeDegrees??NaN})>=0;
+  }
   if(!pauseAndReleaseObserved(r,sim)||(t.routeReverseReady===1&&t.routeReverseStowed!==1))return false;
   if(!r.completed)return true;
   if(r.flightQuality?.landingControlRevision==='flare-response-11'&&t.routeReverseReady===1){

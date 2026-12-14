@@ -150,6 +150,10 @@ void LiveFlight::enter_hold() {
 }
 void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock::time_point now) {
     const auto& f = cmd.live;
+    if (cmd.operation == Operation::LiveRelease) {
+        if(active()&&f.session==frame_.session&&frame_.physics&&owned_&&player()==player_&&!XPLMGetDatai(paused_)&&route_.stationary_hold_ready())stop(false,true);
+        return;
+    }
     if (cmd.operation == Operation::LiveStop) {
         if (f.session == frame_.session) stop();
         // Remember a stop that overtook its first position packet.
@@ -383,9 +387,9 @@ bool LiveFlight::apply(double dt) {
     if (frame_.cockpit) cockpit_.apply(frame_);
     return true;
 }
-void LiveFlight::stop(bool failed) {
+void LiveFlight::stop(bool failed, bool handover) {
     if (!active()) return;
-    if (!XPLMGetDatai(paused_)) XPLMCommandOnce(pause_);
+    if (!handover && !XPLMGetDatai(paused_)) XPLMCommandOnce(pause_);
     weather_.restore();
     if(environment_set_ && system_time_) XPLMSetDatai(system_time_,saved_system_time_);
     environment_set_=false;
