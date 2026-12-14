@@ -307,6 +307,7 @@ export class RoutePilot {
   private flareReference?:number;
   private noseContactLatched = false;
   private bothMainContactSeen = false;
+  private previousBilateralMain = false;
   private landingWheelLayout?:string;
   private flareThrust = 0;
   private flareElapsed = 0;
@@ -346,7 +347,7 @@ export class RoutePilot {
     this.terrainTime = 0;
     this.final = this.flare = false;this.adaptiveLanding=false;this.flareResponse=newFlareResponse();this.flareReference=undefined;
     this.bleedSeconds=0;this.flareElapsed=0;
-    this.noseContactLatched=false;this.bothMainContactSeen=false;this.landingWheelLayout=undefined;this.contactElapsed=0;this.bounceTime=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
+    this.noseContactLatched=false;this.bothMainContactSeen=false;this.previousBilateralMain=false;this.landingWheelLayout=undefined;this.contactElapsed=0;this.bounceTime=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
     this.pitchBias = this.speedBias = this.noProgress = 0;
   }
   constructor(
@@ -423,7 +424,11 @@ export class RoutePilot {
       clean = t.speedVsKnots;
     const refSpeed = vs0 && vs0 > 85 && vs0 < 140 ? 1.29 * vs0 : 143;
     const rotateSpeed = clean && clean > 100 && clean < 165 ? 1.1 * clean : 144;
-    const reference = clamp(refSpeed * Math.sqrt(mass / 65000), 127, 158);
+    const scheduledReference = clamp(refSpeed * Math.sqrt(mass / 65000), 127, 158);
+    // Use the same captured reference for the measured flare and its outer
+    // speed/energy checks. Do not let an isolated mass sample reschedule one
+    // side of the controller while the other side remains fixed.
+    const reference = this.flare&&!this.touchdown&&this.flareReference!==undefined?flareAttemptReference(scheduledReference,this.flareReference):scheduledReference;
     const rotation = clamp(rotateSpeed * Math.sqrt(mass / 65000), 128, 161);
     const engines = t.engineRunningLeft === 1 && t.engineRunningRight === 1;
     const gearDown = [t.gearDeploy0Ratio, t.gearDeploy1Ratio, t.gearDeploy2Ratio].every((v) => v! > 0.95);
@@ -520,7 +525,7 @@ export class RoutePilot {
             throw Error('Measured simulator touchdown outside contact conditions.');
           }
         }
-        if(!this.touchdown){this.noseContactLatched=false;this.bothMainContactSeen=false;this.contactPitch=clamp(p.pitch!,0,8);this.contactElapsed=0;this.contactCommand=this.inputs.pitch;
+        if(!this.touchdown){this.noseContactLatched=false;this.bothMainContactSeen=false;this.previousBilateralMain=false;this.contactPitch=clamp(p.pitch!,0,8);this.contactElapsed=0;this.contactCommand=this.inputs.pitch;
           // Preserve the last shaped pitch target across the authority handoff;
           // the existing bounded target and actuator slew handle the transition.
           observeLandingDecision('touchdown',[]);
@@ -530,6 +535,7 @@ export class RoutePilot {
     }
     if (this.touchdown && !p.ground) {
       if(nativeContact&&this.noseContactLatched){observeLandingDecision('rejected-contact',['Airborne after verified nose contact']);throw Error('Measured simulator settled wheel support lost.');}
+      this.previousBilateralMain=false;
       this.bounceTime += dt;
 
     } else if(!nativeContact||!this.touchdown) this.bounceTime = 0;
@@ -701,12 +707,19 @@ export class RoutePilot {
           observeLandingDecision('rejected-contact',['Previously verified nose or bilateral main support lost']);
           throw Error('Measured simulator settled wheel support lost.');
         }
-        if(wheels?.nose&&(!this.bothMainContactSeen||!both)){
+        if(wheels?.nose&&(!this.bothMainContactSeen||!this.previousBilateralMain||!both)){
           observeLandingDecision('rejected-contact',['Nose contact without preceding verified bilateral main support']);
           throw Error('Measured simulator nose contact outside contact conditions.');
         }
-        if(both){this.bothMainContactSeen=true;this.contactElapsed+=dt;}
-        if(wheels?.nose&&both)this.noseContactLatched=true;
+        if(both&&dt>0){
+          if(this.previousBilateralMain)this.contactElapsed+=dt;
+          this.bothMainContactSeen=true;
+        }
+        // Count only intervals bracketed by verified bilateral support, not
+        // the interval ending at first contact or recontact after a bounce.
+        if(dt>0)this.previousBilateralMain=both;
+        else if(!both)this.previousBilateralMain=false;
+        if(wheels?.nose&&both&&dt>0)this.noseContactLatched=true;
       }else{
         this.contactElapsed+=dt;
         if(wheels?.nose&&(wheels.left||wheels.right))this.noseContactLatched=true;

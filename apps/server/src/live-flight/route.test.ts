@@ -1090,7 +1090,7 @@ describe('LD-06–11 coordinated simulator rollout',()=>{
 
 it('LD-06–11 drives the actual RoutePilot and encoder from independent wheel and brake observations',()=>{
  const pilot=new RoutePilot(path,plan,false,true);
- Object.assign(pilot,{rolling:true,airborne:true,final:true,flare:true,touchdown:true,bothMainContactSeen:true,noseContactLatched:true});
+ Object.assign(pilot,{rolling:true,airborne:true,final:true,flare:true,touchdown:true,bothMainContactSeen:true,previousBilateralMain:true,noseContactLatched:true});
  const t={...telemetry(),longitudeDegrees:(60000+220)/111195,groundSpeedKnots:130,indicatedAirspeedKnots:130,onGround:1,
   flapDeployRatio:.875,throttleRatio:0,routeReverseReady:1,routeReverseState:0,routeReverseStowed:1,
   routeReverseLeft:0,routeReverseRight:0,routeControlMatched:32767,leftBrakeRatio:1,rightBrakeRatio:1,speedbrakeRatio:1};
@@ -1195,18 +1195,19 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:0});pilot.update(t,.05);
   expect(Math.abs(pilot.inputs.pitch-prior)).toBeLessThanOrEqual(.85*.05+1e-9);
   const state=pilot as unknown as {contactElapsed:number;bothMainContactSeen:boolean;noseContactLatched:boolean};
-  Object.assign(t,{wheelGround2:1});pilot.update(t,.05);expect(state.contactElapsed).toBeCloseTo(.05);
+  Object.assign(t,{wheelGround2:1});pilot.update(t,.05);expect(state.contactElapsed).toBe(0);
+  pilot.update(t,.05);expect(state.contactElapsed).toBeCloseTo(.05);
   Object.assign(t,{wheelGround0:1});pilot.update(t,.05);expect(state.noseContactLatched).toBe(true);
  });
  it('LD-R37 does not erase the measured bounce budget on a brief recontact',()=>{
   const {pilot,t}=nearContact();pilot.update(t,.05);
   Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});pilot.update(t,.05);
   const state=pilot as unknown as {bounceTime:number;contactElapsed:number};
-  const contactTime=state.contactElapsed;
+  pilot.update(t,.05);const contactTime=state.contactElapsed;expect(contactTime).toBeCloseTo(.05);
   Object.assign(t,{onGround:0,aglFeet:3,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:0});
   pilot.update(t,.1);pilot.update(t,.1);expect(state.bounceTime).toBeCloseTo(.2);expect(state.contactElapsed).toBe(contactTime);
   expect(pilot.progress?.stage).toBe('Landing bounce');expect(pilot.inputs.brakes).toBe(0);expect(pilot.inputs.spoiler).toBe(0);
-  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});pilot.update(t,.05);expect(state.bounceTime).toBeCloseTo(.2);
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});pilot.update(t,.05);expect(state.bounceTime).toBeCloseTo(.2);expect(state.contactElapsed).toBe(contactTime);
   Object.assign(t,{onGround:0,aglFeet:3,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:0});pilot.update(t,.1);
   expect(state.bounceTime).toBeCloseTo(.3);expect(pilot.finished).toBe(false);
  });
