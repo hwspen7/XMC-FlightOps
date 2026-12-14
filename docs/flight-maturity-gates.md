@@ -13,9 +13,9 @@ All 19 gates below are P0. Code acceptance is separate from actual simulator qua
 | SYS-01 | Active aircraft subsystem management | P0 | IMPLEMENTED AND TEST PASSED | Supported subsystem command/readback and unavailable-state handling across phases | UNVERIFIED |
 | SYS-02 | Actuator command readback | P0 | IMPLEMENTED AND TEST PASSED | Timestamped command/readback, mismatch and unavailable-state verification | UNVERIFIED |
 | SYS-03 | Fault retention during telemetry loss | P0 | IMPLEMENTED AND TEST PASSED | Confirmed fault persists across unknown/stale telemetry; simulator loss/recovery evidence | UNVERIFIED |
-| FTC-01 | Sensor redundancy and fault isolation | P0 | IN PROGRESS — three-source IAS isolation | Independent fault injection, isolation correctness and false-positive evidence | UNVERIFIED |
-| FTC-02 | Residual control authority identification | P0 | OPEN — authority identification | Measured available authority under each supported simulator failure | UNVERIFIED |
-| FTC-03 | Fault-tolerant control-law reconfiguration | P0 | IN PROGRESS — isolated IAS fallback | Independent degraded-mode transition and outcome evidence per supported failure | UNVERIFIED |
+| FTC-01 | Sensor redundancy and fault isolation | P0 | IMPLEMENTED AND TEST PASSED | Independent fault injection, isolation correctness and false-positive evidence | UNVERIFIED |
+| FTC-02 | Residual control authority identification | P0 | IMPLEMENTED AND TEST PASSED | Measured available authority under each supported simulator failure | UNVERIFIED |
+| FTC-03 | Fault-tolerant control-law reconfiguration | P0 | IMPLEMENTED AND TEST PASSED | Independent degraded-mode transition and outcome evidence per supported failure | UNVERIFIED |
 | PERF-01 | Mass data continuity | P0 | IMPLEMENTED AND TEST PASSED | Measured mass continuity, validity and simulator cross-check | UNVERIFIED |
 | PERF-02 | Center-of-gravity performance model | P0 | IMPLEMENTED AND TEST PASSED | Simulator-calibrated CG observations and independent validation | UNVERIFIED |
 | PERF-03 | Thrust performance model | P0 | IMPLEMENTED AND TEST PASSED | Measured thrust response across tested simulator conditions and validation | UNVERIFIED |
@@ -79,4 +79,14 @@ Verified source: [169edeec](https://github.com/hwspen7/XMC-FlightOps/commit/169e
 
 Route integration suite 62/62; guidance shaping 6/6. All listed suite counts are included in the server total. Actual X-Plane landing, gain-trial, wind and subsystem evidence must still be collected on the same published runtime; no synthetic fixture is treated as an actual simulator observation.
 
-Code gates accepted: 12/19. Actual simulator gates accepted: 0/19. All actual simulator verdicts remain UNVERIFIED. FTC-01/02/03, PERF-04, MIS-01/02 and QA-02 are not accepted as complete software gates.
+### Fault-tolerant control software qualification
+
+Verified source: [aa4a435](https://github.com/hwspen7/XMC-FlightOps/commit/aa4a4357c876ab31dcdd1e3b20319405d06933cd). [Quality Checks](https://github.com/hwspen7/XMC-FlightOps/actions/runs/49183989446) succeeded on all jobs.
+
+| Gate | Accepted software scope | Code acceptance |
+| --- | --- | --- |
+| FTC-01 | Temporal three-source IAS and barometric altitude voting, dual attitude disagreement monitoring, common-mode veto, latched isolation and recovery; native readback and sensor tests. | IMPLEMENTED AND TEST PASSED |
+| FTC-02 | Local passive surface and angular response identification, independent baseline windows, held-out fits and explicit unknown/reduced/lost states; no extrapolated authority. | IMPLEMENTED AND TEST PASSED |
+| FTC-03 | Bounded measured-response gain changes, degraded guidance envelope, AP release, integrator inhibition, terminal stop and independent incident outcome review for representative supported cases. Not arbitrary effector substitution or all failure selectors. | IMPLEMENTED AND TEST PASSED |
+
+Code gates accepted: 15/19. Actual simulator gates accepted: 0/19. Actual simulator verdicts remain UNVERIFIED. PERF-04, MIS-01/02 and QA-02 remain open.
