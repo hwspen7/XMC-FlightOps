@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import type {FlightQuality,FlightEvidence,FlightTelemetry,RouteProgress,SimulatorStatus,LandingRolloutEvidence} from '@xplane/shared';
-import {recordLandingRollout,captureLandingTerminal,qualifyLandingReport,qualifyRollout} from './landing-rollout-evidence';
+import {recordLandingRollout,captureLandingTerminal,qualifyLandingReport,qualifyRollout,recordLandingTransition} from './landing-rollout-evidence';
 
 // SDK-free fixture, shared with the built-runtime reviewer tests.
 const {ld12Fixture}=require('../../../../scripts/fixtures/ld12-landing.cjs') as {ld12Fixture:(session?:number)=>LandingRolloutEvidence};
@@ -111,4 +111,13 @@ describe('LD-12 independent landing/rollout reviewer',()=>{
   expect(q.landingRolloutEvidence?.terminal).toMatchObject({session:2,paused:true});
   expect(qualifyRollout(r).status).not.toBe('pass');
  });
+});
+
+
+it('LD-R17 retains the rejected native frame independently of the previous successful progress and cannot pass a rejected flight',()=>{
+ const r=fixture(),q=r.flightQuality!;
+ const t={routeSimTimeSec:768.987854,nativeSampleSequence:24669,onGround:1,groundSpeedKnots:153.9319,aglFeet:2,verticalSpeedFpm:-398,pitchDegrees:4.1,normalLoadG:1.1} as FlightTelemetry;
+ recordLandingTransition(q,t,'Go-around','Unexpected ground contact during go-around; recovery conditions unverified.',null,true);
+ expect(q.landingTransitionEvidence?.rejected).toMatchObject({clock:768.987854,ground:1,speedKt:153.9319,stage:'Go-around'});
+ expect(qualifyRollout(r).failures).toContain('Controller rejected a measured flight update');
 });

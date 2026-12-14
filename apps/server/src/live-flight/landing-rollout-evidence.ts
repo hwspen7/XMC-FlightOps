@@ -1,4 +1,4 @@
-import type {FlightEvidence,FlightQuality,FlightTelemetry,LandingQualification,LandingRolloutSample,LandingRolloutTerminal,RouteProgress,SimulatorStatus,IndexedSignal} from '@xplane/shared';
+import type {FlightEvidence,FlightQuality,FlightTelemetry,LandingQualification,LandingRolloutSample,LandingRolloutTerminal,RouteProgress,SimulatorStatus,IndexedSignal,LandingTransitionDecision,LandingTransitionFrame} from '@xplane/shared';
 import {gearContact,gearObservation} from './gear-evidence';
 import {qualifyLanding} from './landing-qualification';
 
@@ -11,6 +11,15 @@ const landing=(s:string)=>['Final approach','Flare','Landing bounce'].includes(s
 const taxi=(s:string)=>['Taxi in','Docking','Verifying parking brake','Parked'].includes(s);
 const scope='X-Plane project landing and rollout evidence only; supplied observations are not authenticated provenance or flightworthiness.';
 const CAP=60000;
+const TRANSITION_CAP=12000;
+export function recordLandingTransition(q:FlightQuality,t:FlightTelemetry,stage:string,reason:string|null,decision:LandingTransitionDecision|null,rejected=false){
+ const e=q.landingTransitionEvidence??={revision:'ld-r12-18-1',samples:[],overflow:false};
+ const frame:LandingTransitionFrame={clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),stage,reason,decision:decision?{...decision,reasons:[...decision.reasons]}:null,
+  ground:n(t.onGround),aglFt:n(t.aglFeet),sinkFpm:n(t.verticalSpeedFpm),speedKt:n(t.groundSpeedKnots),pitchDeg:n(t.pitchDegrees),bankDeg:n(t.rollDegrees),normalG:n(t.normalLoadG),latitude:n(t.latitudeDegrees),longitude:n(t.longitudeDegrees),pitchRate:n(t.pitchRateDegreesPerSecond),pitchReadback:n(t.simJoystickPitchRatio),throttleReadback:n(t.throttleRatio),spoilerReadback:n(t.speedbrakeRatio),brakeLeft:n(t.leftBrakeRatio),brakeRight:n(t.rightBrakeRatio),reverseDemand:n(t.routeReverseDemand),reverseStowed:n(t.routeReverseStowed),wheels:gearContact(t)??null};
+ if(rejected){e.rejected=frame;return;}
+ if(e.samples.length>=TRANSITION_CAP){e.overflow=true;return;}
+ e.samples.push(frame);
+}
 
 export function recordLandingRollout(q:FlightQuality,t:FlightTelemetry,p:RouteProgress,remaining:number|null){
  if(!landing(p.stage)&&!(q.landingRolloutEvidence&&taxi(p.stage)))return;
@@ -47,6 +56,12 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  const result=():LandingQualification=>({status:failures.size?'fail':missing.size?'unverified':'pass',failures:[...failures],missing:[...missing],scope});
  if(r.completed!==true)miss('Flight did not complete');
  if(r.stopConfirmed!==true)miss('Native stop/release acknowledgement unavailable');
+ const transition=r.flightQuality?.landingTransitionEvidence;
+ if(transition){
+  if(transition.overflow||transition.samples.length>TRANSITION_CAP)miss('Landing transition observations incomplete');
+  if(transition.rejected)fail('Controller rejected a measured flight update');
+  if(transition.samples.some(s=>s.decision?.outcome==='recovery-contact'))miss('Go-around ground transition requires separate simulator recovery qualification');
+ }
  const a=r.flightQuality?.landingRolloutEvidence;
  if(!a||a.revision!=='ld12-1'||!Array.isArray(a.samples)||a.samples.length===0){miss('LD-12 full landing/rollout observations unavailable');return result();}
  if(a.overflow!==false||a.samples.length>CAP)miss('Landing/rollout observation buffer incomplete');

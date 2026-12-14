@@ -632,6 +632,7 @@ export class LiveSession {
             else if(sim.telemetry.routeSceneryStatus===0) report.sceneryMissingSamples=(report.sceneryMissingSamples??0)+1;
             }
           } catch (e) {
+            run.route.audit.recordRejectedUpdate(sim.telemetry,(e as Error).message);
             if(run.route.scenario&&pilot.progress&&pilot.flight.faultController.latest.mode==='stop-required')run.route.scenario.observeTerminal(sim.telemetry,pilot.progress,clock!);
             return this.stop((e as Error).message);
           }

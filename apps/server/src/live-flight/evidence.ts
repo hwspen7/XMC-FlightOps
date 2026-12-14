@@ -9,7 +9,7 @@ import { FuelMissionAudit } from './fuel-mission';
 import { MissionExecutionAudit } from './mission-execution';
 import { RunwayAudit } from './runway-audit';
 import { CoupledIdentifier } from './coupled-identification';
-import { recordLandingRollout, qualifyLandingReport } from './landing-rollout-evidence';
+import { recordLandingRollout, qualifyLandingReport, recordLandingTransition } from './landing-rollout-evidence';
 import { ResponseIdentifier } from './response-identification';
 import { gearContact } from './gear-evidence';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -113,6 +113,7 @@ export class FlightAudit {
     const clock=t.routeSimTimeSec, air=!p.actual.ground;
     const arrival=this.pilot.flight.plan.arrival;
     recordLandingRollout(quality,t,p,p.stage.startsWith('Rollout')?arrival.length-offset(arrival,p.actual,arrival.course).along:null);
+    if(p.landingDecision&&(!p.stage.startsWith('Rollout')||p.landingDecision.outcome==='touchdown'))recordLandingTransition(quality,t,p.stage,p.recovery??null,p.landingDecision);
     if(clock!=null&&Number.isFinite(clock)&&(['Final approach','Flare','Landing bounce'].includes(p.stage)||p.stage.startsWith('Rollout'))&&(air||this.contactClock==null||clock-this.contactClock<=6)){
       const trace=quality.landingTrace??=[];
       const last=trace.at(-1);
@@ -290,6 +291,9 @@ export class FlightAudit {
       }
     }
     this.previous = { at: now, air: !p.actual.ground, sink: t.verticalSpeedFpm!, native };
+  }
+  recordRejectedUpdate(t:FlightTelemetry,reason:string){
+    recordLandingTransition(this.report.flightQuality!,t,this.pilot.progress?.stage??'Unknown',reason,this.pilot.flight.latestLandingDecision??null,true);
   }
   end(now: number, message: string) {
     const r = this.report;

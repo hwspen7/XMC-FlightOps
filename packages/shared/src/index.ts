@@ -664,6 +664,15 @@ export interface LandingRolloutSample {
  reverseRequest:number|null;reverseDemand:number|null;reverseReady:number|null;reverseState:number|null;reverseStowed:number|null;reverseLeft:number|null;reverseRight:number|null;
  targetSinkFpm:number|null;targetPitch:number|null;decelEstimateMps2:number|null;targetDecelMps2:number|null;predictedStopMarginM:number|null;runwayRemainingM:number|null;
 }
+export interface LandingTransitionDecision {
+ clock:number|null;alongM:number;lateralM:number;runwayLengthM:number;aglM:number;sinkMps:number;speedMps:number;flareSeconds:number;
+ projectedContactM:number|null;projectedReserveM:number|null;contactSeconds:number|null;window:'within-window'|'outside-window'|'unverified';
+ outcome:'continue'|'go-around'|'recovering'|'recovery-contact'|'recovery-airborne'|'touchdown'|'rejected-contact';reasons:string[];
+}
+export interface LandingTransitionFrame {
+ clock:number|null;sequence:number|null;stage:string;reason:string|null;decision:LandingTransitionDecision|null;ground:number|null;aglFt:number|null;sinkFpm:number|null;speedKt:number|null;pitchDeg:number|null;bankDeg:number|null;normalG:number|null;latitude:number|null;longitude:number|null;pitchRate:number|null;pitchReadback:number|null;throttleReadback:number|null;spoilerReadback:number|null;brakeLeft:number|null;brakeRight:number|null;reverseDemand:number|null;reverseStowed:number|null;wheels:LandingRolloutSample['wheels'];
+}
+export interface LandingTransitionEvidence {revision:'ld-r12-18-1';samples:LandingTransitionFrame[];overflow:boolean;rejected?:LandingTransitionFrame;}
 export interface LandingRolloutTerminal {
  session:number|null;fresh:boolean;state:string|null;paused:boolean;active:number|null;checks:number|null;fault:number|null;ground:number|null;speedKt:number|null;
  ap:number|null;autothrottle:number|null;reverseReady:number|null;reverseStowed:number|null;reverseLeft:number|null;reverseRight:number|null;
@@ -689,6 +698,7 @@ export interface FlightQuality {
  controlReadback?:ControlReadbackEvidence;
   landingControlRevision?:'flare-response-3';
   landingRolloutEvidence?:LandingRolloutEvidence;
+  landingTransitionEvidence?:LandingTransitionEvidence;
   landingRolloutQualification?:LandingQualification;
   rolloutAudit?:{samples:number;reverseRequestedSamples:number;bothDeployedSamples:number;reverseInhibitedSamples:number;minStopMarginM:number|null;peakDecelMps2:number;stationaryVerified:boolean;lastReverseState:number|null;lastReverseStowed:number|null};
   landingTrace?:{clock:number;stage:string;aglFt:number|null;sinkFpm:number|null;iasKt:number|null;pitchDeg:number|null;pitchRate:number|null;angleOfAttack:number|null;targetPitch:number|null;targetSinkFpm:number|null;pitchCommand:number|null;pitchReadback:number|null;throttleCommand:number|null;throttleReadback:number|null;normalG:number|null;ground:boolean}[];
@@ -905,6 +915,7 @@ export interface RouteProgress {
   guidance?:string;
   attempts?:number;
   recovery?:string;
+  landingDecision?:LandingTransitionDecision;
   maxThrust?:number;
   response?:number;
   gate?:string;

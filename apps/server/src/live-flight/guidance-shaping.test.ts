@@ -129,3 +129,25 @@ describe('LD-R field-observation regressions',()=>{
   t.wheelX1=0;t.wheelX2=0;delete t.wheelGround2;expect(gearObservation(t as import('@xplane/shared').FlightTelemetry).contact).toBeNull();
  });
 });
+
+
+import {flareContactWindow,flareTimeExceeded} from './guidance-shaping';
+describe('LD-R12–16 field-observed flare window and residual response',()=>{
+ it('uses a bounded measured contact prediction instead of a timer-only decision',()=>{
+  const w=flareContactWindow({height:5.357709*.3048,sink:-397.8728*.3048/60,speed:154.6858/1.94384449,along:500,length:3500});
+  expect(w.status).toBe('within-window');expect(w.seconds).toBeLessThan(1);expect(flareTimeExceeded(12.01,w)).toBe(false);
+  const float=flareContactWindow({height:12*.3048,sink:-90*.3048/60,speed:79,along:500,length:3500});
+  expect(flareTimeExceeded(12.01,float)).toBe(true);
+  const late=flareContactWindow({height:5,sink:-1,speed:79,along:1500,length:3500});
+  expect(late.status).toBe('outside-window');expect(flareTimeExceeded(12.01,late)).toBe(true);
+  expect(flareContactWindow({height:1,sink:NaN,speed:79,along:500,length:3500}).status).toBe('unverified');
+ });
+ it('accumulates bounded late sink-deficit correction and unwinds after arrest',()=>{
+  const s=newFlareResponse(),sample={dt:.05,height:5.357709*.3048,start:85.116*.3048,sink:-397.8728*.3048/60,target:-150.7363*.3048/60,pitch:4.060939,rate:-.1429878,g:1.011678,ias:153.654,reference:158,power:.252,command:.403};
+  const a=measuredFlare(s,sample);
+  for(let i=0;i<60;i++)measuredFlare(s,sample);
+  expect(s.sinkBias).toBeGreaterThan(0);expect(s.sinkBias).toBeLessThanOrEqual(.12);expect(s.command).toBeGreaterThanOrEqual(a.command);expect(s.command).toBeLessThanOrEqual(.8);
+  for(let i=0;i<40;i++)measuredFlare(s,{...sample,sink:-.5});
+  expect(s.sinkBias).toBe(0);
+ });
+});

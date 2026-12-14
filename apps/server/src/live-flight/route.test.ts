@@ -1110,3 +1110,57 @@ it('LD-R09 labels the initial stop margin unobserved without suppressing emergen
  expect(coordinatedRollout(s,{...input,remaining:100}).brake).toBe(1);
  expect(coordinatedRollout(s,{...input,speed:0,remaining:2000}).stopMarginM).toBe(1820);
 });
+
+
+// Session 1797221382071 observed a 12-second flare watchdog immediately before
+// measured bilateral main-wheel contact. Report omitted exact runway station;
+// the synthetic station below is deliberately inside the existing envelope.
+describe('LD-R12–18 simulator recovery transition regression',()=>{
+ function nearContact(along=500){
+  const pilot=new RoutePilot(path,plan,false,true);
+  Object.assign(pilot,{rolling:true,airborne:true,final:true,flare:true,adaptiveLanding:true,flareHeight:85.116*.3048,flareElapsed:12.01,flareEntrySink:-929.652*.3048/60,pitchDemand:{value:6.039,rate:0},verticalDemand:{value:-.765,rate:0}});
+  Object.assign(pilot.path,{distance:pilot.path.total,index:pilot.path.distances.length-2});
+  Object.assign(pilot.inputs,{pitch:.703,throttle:.135,gear:1,flap:.875});
+  const t:FlightTelemetry={...telemetry(),longitudeDegrees:(60000+along)/111195,groundSpeedKnots:154.6858,indicatedAirspeedKnots:153.654,trueAirspeedKnots:153.654,
+    altitudeFeet:25,aglFeet:5.357709,verticalSpeedFpm:-397.8728,pitchDegrees:4.060939,pitchRateDegreesPerSecond:-.1429878,rollDegrees:.1229221,onGround:0,flapDeployRatio:.875,grossWeightKg:76954.34,
+    normalLoadG:1.011678,angleOfAttackDegrees:6.243152,simJoystickPitchRatio:.701006,throttleRatio:.13462,routeReverseReady:1,routeReverseStowed:1,routeReverseState:0,routeReverseLeft:0,routeReverseRight:0,routeControlMatched:32767,leftBrakeRatio:0,rightBrakeRatio:0,speedbrakeRatio:0};
+  for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.347472:i<3?.56388:0,['wheelX'+i]:i===1?-2.84988:i===2?2.84988:0,['wheelAttachX'+i]:i===1?-2.84988:i===2?2.84988:0,['wheelDeploy'+i]:1,['wheelGround'+i]:0});
+  return {pilot,t};
+ }
+ it('does not turn a valid imminent touchdown into a go-around solely at 12 seconds',()=>{
+  const {pilot,t}=nearContact();pilot.update(t,.05);
+  expect(pilot.progress?.stage).toBe('Flare');expect(pilot.progress?.landingDecision?.window).toBe('within-window');
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});
+  expect(()=>pilot.update(t,.05)).not.toThrow();expect(pilot.progress?.stage).toBe('Rollout');expect(pilot.finished).toBe(false);
+ });
+ it('retains stopping reserve and watchdog rejection for an excessive float',()=>{
+  const {pilot,t}=nearContact(1450);
+  Object.assign(t,{aglFeet:12,verticalSpeedFpm:-90});
+  pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Go-around');expect(pilot.progress?.landingDecision?.outcome).toBe('go-around');
+  expect(pilot.progress?.recovery).toMatch(/Flare watchdog|Projected touchdown/);
+ });
+ it('handles immediate observed bilateral contact during a commanded go-around without declaring touchdown',()=>{
+  const {pilot,t}=nearContact();expect(pilot.goAround()).toBe(true);pilot.update(t,.05);
+  expect(pilot.progress?.stage).toBe('Go-around');expect(pilot.progress?.landingDecision?.reasons).toEqual(['Console request']);
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});
+  expect(()=>pilot.update(t,.05)).not.toThrow();
+  expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-contact');
+  expect(pilot.progress?.stage).toBe('Go-around');expect(pilot.finished).toBe(false);
+  expect(pilot.inputs).toMatchObject({brakes:0,spoiler:0,gear:1});expect(pilot.inputs.reverse??0).toBe(0);
+  Object.assign(t,{onGround:0,aglFeet:5,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:100});
+  pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-airborne');
+ });
+ it('never disguises unverified or off-runway recovery contact as valid',()=>{
+  for(const bad of ['one-wheel','outside','reverse','expired','nose']){
+   const {pilot,t}=nearContact();pilot.goAround();pilot.update(t,.05);
+   Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});
+   if(bad==='one-wheel')Object.assign(t,{wheelGround2:0});
+   if(bad==='outside')t.longitudeDegrees=(60000+3600)/111195;
+   if(bad==='reverse')t.routeReverseLeft=.5;
+   if(bad==='expired')Object.assign(pilot,{recoveryContactStart:-100});
+   if(bad==='nose')Object.assign(t,{wheelGround0:1});
+   expect(()=>pilot.update(t,.05)).toThrow(/Unexpected ground contact/);
+   expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');
+  }
+ });
+});
