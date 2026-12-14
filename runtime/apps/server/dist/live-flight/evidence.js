@@ -445,6 +445,10 @@ class FlightAudit {
                 quality.warnings.push('No continuous touchdown quality bracket');
             if (quality.touchdown && Math.abs(quality.touchdown.sinkFpm) > 360)
                 quality.warnings.push('Touchdown sink exceeded project target (360 fpm)');
+            if (quality.touchdown?.normalG != null && quality.touchdown.normalG > 1.5)
+                quality.warnings.push('Touchdown normal load exceeded project target (1.5 G)');
+            if ((quality.phases.Rollout?.maxPitchRate ?? 0) > 5)
+                quality.warnings.push('Rollout pitch rate exceeded project target (5 deg/s)');
             if (quality.touchdown && Math.abs(quality.touchdown.bankDeg) > 5)
                 quality.warnings.push('Touchdown bank exceeded project target (5 deg)');
             if (quality.touchdown && quality.derotationSource !== 'wheel contact')

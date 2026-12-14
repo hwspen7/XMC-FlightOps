@@ -18,6 +18,7 @@ function qualifyLanding(q, completed) {
     if (touchdown) {
         limit(touchdown.sinkFpm, x => x >= -360 && x <= 0, 'Touchdown vertical speed outside project band [-360,0] fpm');
         limit(touchdown.pitchDeg, x => x >= 0 && x <= 8, 'Touchdown pitch outside project band [0,8] deg');
+        limit(touchdown.normalG, x => x > 0 && x <= 1.5, 'Touchdown normal load exceeds project limit 1.5 G');
         limit(touchdown.bankDeg, x => Math.abs(x) <= 5, 'Touchdown bank exceeds project target 5 deg');
         limit(touchdown.headingErrorDeg, x => Math.abs(x) <= 8, 'Touchdown heading error exceeds project target 8 deg');
     }
@@ -54,6 +55,11 @@ function qualifyLanding(q, completed) {
         else if (p.continuityBreaks !== 0)
             missing.push(stage + ' sampling gaps');
     }
+    const rollout = q.phases.Rollout;
+    if (rollout && Number.isFinite(rollout.maxPitchRate) && rollout.maxPitchRate > 5)
+        failures.push('Rollout pitch rate exceeds project limit 5 deg/s');
+    if (rollout?.maxNormalG != null && Number.isFinite(rollout.maxNormalG) && rollout.maxNormalG > 1.5)
+        failures.push('Rollout normal load exceeds project limit 1.5 G');
     if ((q.phases['Landing bounce']?.samples ?? 0) > 0)
         failures.push('Airborne interval after touchdown observed');
     if (q.bounceRecovery)
