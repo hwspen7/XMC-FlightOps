@@ -1,3 +1,5 @@
+import { requireControlDt } from './feedback';
+import { boundedBias } from './guidance-shaping';
 import { AircraftMonitor } from './aircraft-health';
 import { AirDataVoter } from './air-data';
 import { AuthorityIdentifier } from './control-authority';
@@ -349,6 +351,7 @@ export class RoutePilot {
     this.bleedSeconds=0;this.flareElapsed=0;
     this.noseContactLatched=false;this.bothMainContactSeen=false;this.previousBilateralMain=false;this.landingWheelLayout=undefined;this.contactElapsed=0;this.bounceTime=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
     this.pitchBias = this.speedBias = this.noProgress = 0;
+    this.lastSpeed=undefined;this.acceleration=0;
   }
   constructor(
     path: LivePoint[],
@@ -377,7 +380,7 @@ export class RoutePilot {
   update(t: FlightTelemetry, dt: number): LivePoint {
     const { departure, arrival } = this.plan;
     const route = this.path;
-    dt = Number.isFinite(dt)?clamp(dt, 0, 0.2):0;
+    dt = requireControlDt(dt);
     this.latestLandingDecision=undefined;
     if(typeof t.routeSimTimeSec==='number'&&Number.isFinite(t.routeSimTimeSec))this.latestFaultClock=t.routeSimTimeSec;
     const airData=this.airDataVoter.observe(t,dt);
@@ -901,9 +904,9 @@ export class RoutePilot {
     }else pitch=smoothTarget(this.pitchDemand,pitch,dt,this.touchdown?(this.adaptiveLanding?1.6:2.5):this.flare?5:7,20,.25);
     const pitchError = pitch - p.pitch!;
     if (!faultControl.freezeIntegrators && !managed && this.airborne && !this.touchdown && !this.flare && envelope.high===0 && energy.low===0)
-      this.pitchBias = clamp(this.pitchBias + (Math.abs(this.inputs.pitch)<.70?pitchError:0)*dt*.007, -0.38, 0.38);
+      this.pitchBias = boundedBias(this.pitchBias,pitchError,dt,.007,.38,this.inputs.pitch,-.70,.70);
     if (!faultControl.freezeIntegrators && !managed && this.airborne && !initial && !this.flare && !this.touchdown && envelope.high===0 && energy.low===0)
-      this.speedBias = clamp(this.speedBias + (this.inputs.throttle>.025 && this.inputs.throttle<.975?clamp(speedError,-12,12):0)*dt*.0012, -0.28, 0.28);
+      this.speedBias = boundedBias(this.speedBias,clamp(speedError,-12,12),dt,.0012,.28,this.inputs.throttle,.025,.975);
     const power = clamp(
       0.52 +
         (vs * 0.025 + speedError * 0.022) / Math.sqrt(this.response) -

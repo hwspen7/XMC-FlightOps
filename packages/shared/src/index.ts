@@ -690,7 +690,7 @@ export interface LandingRolloutTerminal {
  wheels:LandingRolloutSample['wheels'];
 }
 export interface LandingRolloutEvidence {
- revision:'ld12-1';samples:LandingRolloutSample[];overflow:boolean;terminal?:LandingRolloutTerminal;
+ revision:'ld12-1'|'ld12-2';samples:LandingRolloutSample[];overflow:boolean;terminal?:LandingRolloutTerminal;
 }
 export interface GroundMotionSample {
  clock:number|null;sequence:number|null;stage:string;ground:number|null;active:number|null;hold:number|null;checks:number|null;

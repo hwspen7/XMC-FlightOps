@@ -10,7 +10,7 @@ import {IncidentRun} from './incidents';
 import { FlightAudit, stopped, saveEvidence, saveInterruptedEvidence } from './evidence';
 import { landingCompletionMessage } from './landing-qualification';
 import { captureLandingTerminal, qualifyLandingReport } from './landing-rollout-evidence';
-import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, flightClockStep, reverseFrameIssue } from './feedback';
+import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, controllerClockStep, nativeFrameIdentityIssue, reverseFrameIssue } from './feedback';
 import { playerProfile, type FlightEvidence } from '@xplane/shared';
 import { onlineSearch, onlineTrack, type ProviderResult } from './flight-provider';
 import { RoutePilot, onRunway, initialInputs, measured, FlightRoute, delta } from './route';
@@ -602,6 +602,7 @@ export class LiveSession {
         const activeReverse=(command.inputs.reverse??0)>0||(sim.telemetry.routeReverseDemand??0)>0||reversePhase==='deploying'||reversePhase==='deployed'||reversePhase==='stowing'||sim.telemetry.routeReverseState===4;
         const problem = (issued != null && issued < run.lastApplied ? 'Regressed command acknowledgement' :
           feedbackIssue(sim.telemetry, now, age, run.sent, run.lastStamp))||
+          nativeFrameIdentityIssue(sim.telemetry,run.lastStamp,run.lastReverseSource,safeCommand&&!!run.recoverySince)||
           (activeReverse?reverseFrameIssue(sim.telemetry,run.lastStamp,run.lastReverseSource,issued==null?undefined:run.sentReverse.get(issued)):'');
         if (!run.lastFeedback && !run.feedbackStarted) run.feedbackStarted = now;
         if (run.recoveryDeadline && now >= run.recoveryDeadline)
@@ -626,7 +627,7 @@ export class LiveSession {
           target = run.target ?? target;
         } else {
           try {
-            const stamp = sim.telemetry.nativeSampleSequence ?? issued!;
+            const stamp = sim.telemetry.nativeSampleSequence!;
             if (run.lastStamp === stamp) {
               if (!safeCommand || run.recoverySince || now - run.lastSent < 100) return;
               diag.stationaryKeepalives = (diag.stationaryKeepalives ?? 0) + 1;
@@ -635,8 +636,11 @@ export class LiveSession {
             const recovering = !!run.recoverySince;
             const gap = run.lastFeedback ? now - run.lastFeedback : 0;
             if (safeCommand && (recovering || gap > 300)) pilot.flight.resetPreparation();
-            const resetClock = recovering || gap > 300 || !run.lastFeedback;
-            const dt = flightClockStep(clock, run.lastSimTime, resetClock);
+            const resetClock = !run.lastFeedback || (safeCommand && (recovering || gap > 300));
+            const dt = controllerClockStep(clock, run.lastSimTime, resetClock);
+            // A new UDP packet does not imply that simulator physics advanced.
+            // Never run a second phase transition on the same physics instant.
+            if(run.lastSimTime!==null && clock===run.lastSimTime)return;
             if (!resetClock && run.lastSimTime != null && clock! - run.lastSimTime > 0.2) diag.clockClampedSteps = (diag.clockClampedSteps ?? 0) + 1;
             run.lastSimTime = clock!;
             diag.simulatedSeconds = (diag.simulatedSeconds ?? 0) + dt;

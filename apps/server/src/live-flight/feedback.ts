@@ -72,3 +72,36 @@ export function reverseFrameIssue(t:FlightTelemetry,lastSequence:number,lastSour
  if((t.routeReverseDemand??0)>0&&(!Number.isFinite(t.routeReverseDemand)||sent.reverse<=0||Math.abs(t.routeReverseDemand!-sent.reverse)>.025))return 'Native reverse demand acknowledgement mismatch';
  return '';
 }
+
+/** All physics phases require independent native capture identity. A server
+ * acknowledgement is not a substitute for a native observation. */
+export function nativeFrameIdentityIssue(t:FlightTelemetry,lastSequence:number,lastSource:number|null,stationaryResync=false):string {
+  const sequence=t.nativeSampleSequence,source=t.nativeSampleTimeUs;
+  if(typeof sequence!=='number'||typeof source!=='number'||!Number.isSafeInteger(sequence)||!Number.isSafeInteger(source)||sequence<0||source<0)
+    return 'Native physics source identity unavailable';
+  if(sequence<lastSequence)return 'Native physics sequence regressed';
+  if(lastSource!==null){
+    if(sequence===lastSequence)return source===lastSource?'':'Native physics duplicate sequence changed source time';
+    if(source<=lastSource)return 'Native physics source clock regressed';
+    if(source-lastSource>450000&&!stationaryResync)return 'Native physics source clock discontinuity';
+  }
+  return '';
+}
+
+/** A derivative observation must use its own physical interval. Do not
+ * manufacture intermediate samples or silently compress an excessive gap.
+ * A stationary preparation lease may rebase without accruing dwell. */
+export function controllerClockStep(current:number|null|undefined,previous:number|null,stationaryRebase:boolean):number {
+  if(current==null||!Number.isFinite(current)||current<0)throw Error('Simulator flight clock unavailable.');
+  if(previous!==null&&(!Number.isFinite(previous)||previous<0||current<previous))throw Error('Simulator flight clock reset during route.');
+  if(previous===null||stationaryRebase)return 0;
+  const dt=current-previous;
+  // The simulator clock is exposed through a float DataRef.
+  if(dt>.2005)throw Error('Simulator control interval exceeds observed controller limit.');
+  return Math.min(.2,dt);
+}
+
+export function requireControlDt(dt:number):number {
+  if(!Number.isFinite(dt)||dt<0||dt>.2)throw Error('Invalid simulator controller time step.');
+  return dt;
+}

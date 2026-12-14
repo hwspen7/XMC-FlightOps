@@ -25,7 +25,7 @@ export function recordLandingTransition(q:FlightQuality,t:FlightTelemetry,stage:
 
 export function recordLandingRollout(q:FlightQuality,t:FlightTelemetry,p:RouteProgress,remaining:number|null,reverseAck?:{reverse:number;attempt:number}){
  if(!landing(p.stage)&&!(q.landingRolloutEvidence&&taxi(p.stage)))return;
- const a=q.landingRolloutEvidence??={revision:'ld12-1',samples:[],overflow:false};
+ const a=q.landingRolloutEvidence??={revision:'ld12-2',samples:[],overflow:false};
  if(a.samples.length>=CAP){a.overflow=true;return;}
  const observation=gearObservation(t);
  a.samples.push({
@@ -73,8 +73,9 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
   }
  }
  const a=r.flightQuality?.landingRolloutEvidence;
- if(!a||a.revision!=='ld12-1'||!Array.isArray(a.samples)||a.samples.length===0){miss('LD-12 full landing/rollout observations unavailable');return result();}
+ if(!a||(a.revision!=='ld12-1'&&a.revision!=='ld12-2')||!Array.isArray(a.samples)||a.samples.length===0){miss('LD-12 full landing/rollout observations unavailable');return result();}
  if(a.overflow!==false||a.samples.length>CAP)miss('Landing/rollout observation buffer incomplete');
+ let lastPhysicalSource:number|undefined,lastPhysicalAck:number|undefined;
  let previous:LandingRolloutSample|undefined,contact:LandingRolloutSample|undefined,preContact:LandingRolloutSample|undefined,lastRoll:LandingRolloutSample|undefined;
  let reverseObserved=false,reverseStarted=false,reverseWithdrawn=false,brakesObserved=false,spoilerObserved=false,stowAfterReverse=false,stoppedSince:number|undefined,stopDuration=0,initialSpeed:number|undefined;
  let approach=0,flare=0,rollout=0,taxiObserved=false;
@@ -97,6 +98,14 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  for(const s of a.samples.slice(0,CAP)){
   if(!s||typeof s.stage!=='string'||(!landing(s.stage)&&!taxi(s.stage))){miss('Malformed landing observation');continue;}
   if(!finite(s.clock)||s.clock<0||!finite(s.sequence)||!Number.isInteger(s.sequence)||s.sequence<0||s.active!==1||s.hold!==0||!binary(s.ground)){miss('Invalid or inactive landing observation');}
+  if(a.revision==='ld12-2'){
+   const src=s.reverseSource,source=src?.sourceUs,ack=src?.issuedMs;
+   if(!finite(source)||!Number.isSafeInteger(source)||source<0||!finite(ack)||!Number.isSafeInteger(ack)||ack<0||!finite(s.sequence)||!Number.isSafeInteger(s.sequence))miss('Independent native capture identity unavailable');
+   else{
+    if(lastPhysicalSource!==undefined&&(source<=lastPhysicalSource||source-lastPhysicalSource>450000)||lastPhysicalAck!==undefined&&ack<lastPhysicalAck)fail('Native landing observation source or acknowledgement continuity contradicted');
+    lastPhysicalSource=source;lastPhysicalAck=ack;
+   }
+  }
   const dt=finite(s.clock)&&finite(previous?.clock)?s.clock-previous.clock:null;
   const continuous=!!previous&&dt!==null&&dt>0&&dt<=.3&&finite(s.sequence)&&finite(previous.sequence)&&s.sequence>previous.sequence;
   if(previous&&!continuous){miss('Landing/rollout observation continuity break');stoppedSince=parkingSince=undefined;stopDuration=parkingDuration=0;}

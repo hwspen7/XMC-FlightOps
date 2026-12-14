@@ -1,3 +1,4 @@
+import { requireControlDt } from './feedback';
 import { exitControl, nativeReverseFeedbackValid } from './guidance-shaping';
 import { gearContact } from './gear-evidence';
 import type {
@@ -378,7 +379,7 @@ export class RouteExecution {
     return this.chosenExit?.gate ?? this.surface?.inbound?.gate;
   }
   update(t: FlightTelemetry, dt: number) {
-    const target = this.next(t, clip(dt, 0, 0.2));
+    const target = this.next(t, requireControlDt(dt));
     if(this.flight.reverseAttempt===1)this.inputs.reverseAttempt=1;
     if(this.progress){
       this.progress.inputs={...this.inputs};
