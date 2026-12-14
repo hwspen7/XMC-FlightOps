@@ -9,9 +9,9 @@ const CAP=90000;
 const scope='Simulator ground motion, command continuity and raw gate-to-gate evidence; project screening, not aircraft certification.';
 export function recordGroundMotion(q:FlightQuality,t:FlightTelemetry,p:RouteProgress,ops?:RouteOperations){
  if(!surface(p.stage)&&!p.stage.startsWith('Rollout'))return;
- const a=q.groundMotionEvidence??={revision:'ld-r46-50-1',samples:[],overflow:false};
+ const a=q.groundMotionEvidence??={revision:'ground-motion-2',samples:[],overflow:false};
  if(a.samples.length>=CAP){a.overflow=true;return;}
- a.samples.push({clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),stage:stageKey(p.stage),ground:n(t.onGround),active:n(t.routeActive),hold:n(t.routeHold),checks:n(t.routeChecks),speedKt:n(t.groundSpeedKnots),
+ a.samples.push({clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),sourceUs:n(t.nativeSampleTimeUs),issuedMs:n(t.nativePathIssuedMs),stage:stageKey(p.stage),ground:n(t.onGround),active:n(t.routeActive),hold:n(t.routeHold),checks:n(t.routeChecks),speedKt:n(t.groundSpeedKnots),
   pitch:n(t.pitchDegrees),roll:n(t.rollDegrees),heading:n(t.headingDegrees),pitchRate:n(t.pitchRateDegreesPerSecond),rollRate:n(t.rollRateDegreesPerSecond),yawRate:n(t.yawRateDegreesPerSecond),normalG:n(t.normalLoadG),lateralM:n(p.lateralM),
   yawRequest:n(p.inputs.yaw),pitchRequest:n(p.inputs.pitch),rollRequest:n(p.inputs.roll),throttleRequest:n(p.inputs.throttle),brakeRequest:n(p.inputs.brakes),reverseRequest:n(p.inputs.reverse??0),
   rudder:n(t.rudderRatio),pitchReadback:n(t.simJoystickPitchRatio),rollReadback:n(t.simJoystickRollRatio),throttleReadback:n(t.throttleRatio),brakeLeft:n(t.leftBrakeRatio),brakeRight:n(t.rightBrakeRatio),reverseDemand:n(t.routeReverseDemand),reverseStowed:n(t.routeReverseStowed),reverseLeft:n(t.routeReverseLeft),reverseRight:n(t.routeReverseRight),reverseHandle:n(t.routeReverseHandle),
@@ -22,15 +22,25 @@ export function qualifyGroundMotion(r:FlightEvidence):LandingQualification{
  const result=():LandingQualification=>({status:failures.size?'fail':missing.size?'unverified':'pass',failures:[...failures],missing:[...missing],scope});
  if(!r.completed)miss('Gate-to-gate or surface route incomplete');
  const q=r.flightQuality,a=q?.groundMotionEvidence;
- if(!a||a.revision!=='ld-r46-50-1'||!Array.isArray(a.samples)||a.samples.length===0||a.overflow!==false||a.samples.length>CAP){miss('Independent ground motion observations incomplete');return result();}
+ if(!a||!['ld-r46-50-1','ground-motion-2'].includes(a.revision)||!Array.isArray(a.samples)||a.samples.length===0||a.overflow!==false||a.samples.length>CAP){miss('Independent ground motion observations incomplete');return result();}
  const metrics:NonNullable<FlightQuality['groundMotionMetrics']>={};
  const order=['Pushback','Taxi out','Line up','Rollout','Taxi in','Docking','Verifying parking brake','Parked'];
  let previous:GroundMotionSample|undefined,rank=-1,wheelKey:string|undefined,acceleration:number|undefined,parkedSince:number|undefined,parkedClock:number|undefined;
+ let lastSource:number|undefined,lastAck:number|undefined,lastSeq:number|undefined,lastClock:number|undefined;
  for(const s of a.samples){
   if(!s||!order.includes(s.stage)){miss('Malformed ground motion observation');previous=undefined;continue;}
   const k=order.indexOf(s.stage);if(k<rank)fail('Ground motion stages regressed');rank=Math.max(rank,k);
   const values=[s.clock,s.sequence,s.speedKt,s.pitch,s.roll,s.heading,s.pitchRate,s.rollRate,s.yawRate,s.normalG,s.lateralM,s.yawRequest,s.pitchRequest,s.rollRequest,s.throttleRequest,s.brakeRequest,s.reverseRequest,s.rudder,s.pitchReadback,s.rollReadback,s.throttleReadback,s.brakeLeft,s.brakeRight,s.reverseDemand,s.reverseStowed,s.reverseLeft,s.reverseRight,s.reverseHandle,s.tow,s.moment];
   if(!values.every(finite)||!between(s.speedKt,0,600)||!Number.isSafeInteger(s.sequence)||!between(s.yawRequest,-1,1)||!between(s.pitchRequest,-1,1)||!between(s.rollRequest,-1,1)||!between(s.throttleRequest,0,1)||!between(s.brakeRequest,0,1)||!between(s.reverseRequest,0,1)||!between(s.brakeLeft,0,1)||!between(s.brakeRight,0,1)||!between(s.rudder,-1,1)||!between(s.pitchReadback,-1,1)||!between(s.rollReadback,-1,1)||!between(s.reverseLeft,0,1)||!between(s.reverseRight,0,1)||!between(s.reverseHandle,-1.02,1.02)||!between(s.reverseDemand,0,1)||!between(s.normalG,0,3)||s.active!==1||s.hold!==0||s.ground!==1||!finite(s.checks)||!Number.isInteger(s.checks)||(s.checks&9)!==9){miss('Raw ground motion and control readbacks unavailable');previous=undefined;acceleration=undefined;continue;}
+  if(a.revision==='ground-motion-2'){
+   const source=s.sourceUs,ack=s.issuedMs,seq=s.sequence,clock=s.clock;
+   const flightGap=previous?.stage==='Line up'&&s.stage==='Rollout';
+   if(!finite(source)||!Number.isSafeInteger(source)||source<0||!finite(ack)||!Number.isSafeInteger(ack)||ack<0||!finite(seq)||seq<0||!finite(clock)||clock<0)miss('Independent ground capture identity unavailable');
+   else {
+    if((lastSource!==undefined&&(source<=lastSource||(!flightGap&&source-lastSource>450000)))||(lastAck!==undefined&&ack<lastAck)||(lastSeq!==undefined&&seq<=lastSeq)||(lastClock!==undefined&&clock<=lastClock))fail('Native ground capture or acknowledgement continuity contradicted');
+    lastSource=source;lastAck=ack;lastSeq=seq;lastClock=clock;
+   }
+  }
   const w=s.wheels,ids=w?[w.layout?.nose,w.layout?.left,w.layout?.right]:[];
   if(!w||ids.length!==3||ids.some(i=>!Number.isInteger(i)||i<0||i>=10)||new Set(ids).size!==3||[w.nose,w.left,w.right].some(x=>typeof x!=='boolean'))miss('Independent ground wheel geometry unavailable');
   else{const key=ids.join('/');if(wheelKey&&wheelKey!==key)fail('Ground wheel identity changed');wheelKey=key;if(s.stage!=='Rollout'&&(!w.nose||!w.left||!w.right))fail('Ground surface wheel support lost');}

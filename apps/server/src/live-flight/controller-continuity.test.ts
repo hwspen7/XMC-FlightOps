@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import type {FlightTelemetry} from '@xplane/shared';
-import {nativeFrameIdentityIssue,controllerClockStep,requireControlDt} from './feedback';
+import {nativeFrameIdentityIssue,controllerClockStep,requireControlDt,stationaryLease} from './feedback';
 import {boundedBias,smoothTarget} from './guidance-shaping';
 const frame=(seq:number,source:number)=>({nativeSampleSequence:seq,nativeSampleTimeUs:source} as FlightTelemetry);
 describe('Native feedback clock and controller continuity',()=>{
@@ -48,4 +48,10 @@ describe('Native feedback clock and controller continuity',()=>{
    expect(Math.abs(state.value-old)).toBeLessThanOrEqual(5*dt+1e-9);
   }
  });
+});
+
+it('only permits clock rebasing for independently observed stationary ownership',()=>{
+ const t={routeActive:1,routeCapability:2,routeFault:0,routeChecks:9,onGround:1,groundSpeedKnots:0,autopilotServosOn:0,autothrottleOn:0} as FlightTelemetry;
+ expect(stationaryLease(t,true)).toBe(true);expect(stationaryLease(t,false)).toBe(false);
+ for(const patch of [{onGround:0},{groundSpeedKnots:4},{groundSpeedKnots:NaN},{groundSpeedKnots:null},{routeChecks:17},{routeActive:0},{routeFault:9},{autopilotServosOn:1},{autothrottleOn:1}])expect(stationaryLease({...t,...patch},true)).toBe(false);
 });

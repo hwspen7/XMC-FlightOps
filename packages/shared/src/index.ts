@@ -693,13 +693,14 @@ export interface LandingRolloutEvidence {
  revision:'ld12-1'|'ld12-2';samples:LandingRolloutSample[];overflow:boolean;terminal?:LandingRolloutTerminal;
 }
 export interface GroundMotionSample {
+ sourceUs?:number|null;issuedMs?:number|null;
  clock:number|null;sequence:number|null;stage:string;ground:number|null;active:number|null;hold:number|null;checks:number|null;
  speedKt:number|null;pitch:number|null;roll:number|null;heading:number|null;pitchRate:number|null;rollRate:number|null;yawRate:number|null;normalG:number|null;lateralM:number|null;
  yawRequest:number|null;pitchRequest:number|null;rollRequest:number|null;throttleRequest:number|null;brakeRequest:number|null;reverseRequest:number|null;
  rudder:number|null;pitchReadback:number|null;rollReadback:number|null;throttleReadback:number|null;brakeLeft:number|null;brakeRight:number|null;reverseDemand:number|null;reverseStowed:number|null;reverseLeft:number|null;reverseRight:number|null;reverseHandle:number|null;
  wheels:LandingRolloutSample['wheels'];tow:number|null;moment:number|null;
 }
-export interface GroundMotionEvidence {revision:'ld-r46-50-1';samples:GroundMotionSample[];overflow:boolean;}
+export interface GroundMotionEvidence {revision:'ld-r46-50-1'|'ground-motion-2';samples:GroundMotionSample[];overflow:boolean;}
 export interface FlightQuality {
  healthContinuity?:HealthContinuityEvidence;
  fuelMission?:FuelMissionEvidence;

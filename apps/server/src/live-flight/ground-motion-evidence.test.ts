@@ -27,3 +27,13 @@ it('does not treat a missing in-segment frame interval or parking creep as succe
  a[4].clock=a[3].clock;expect(qualifyGroundMotion(r).missing).toContain('Ground motion observation continuity break');
  a.at(-1)!.speedKt=3;expect(qualifyGroundMotion(r).failures).toContain('Movement or released brakes after parking');
 });
+
+it('requires current ground capture and acknowledgement identity even across the airborne gap',()=>{
+ const r=report(),e=r.flightQuality!.groundMotionEvidence!;e.revision='ground-motion-2';
+ for(const s of e.samples){s.sourceUs=Math.round(s.clock!*1e6);s.issuedMs=Math.round(s.clock!*1000);}
+ expect(qualifyGroundMotion(r).status).toBe('pass');
+ const a=e.samples,i=a.findIndex(s=>s.stage==='Rollout');
+ a[i].sourceUs=a[i-1].sourceUs;expect(qualifyGroundMotion(r).failures).toContain('Native ground capture or acknowledgement continuity contradicted');
+ a[i].sourceUs=Math.round(a[i].clock!*1e6);a[i].issuedMs=null;expect(qualifyGroundMotion(r).missing).toContain('Independent ground capture identity unavailable');
+ a[i].issuedMs=Math.round(a[i].clock!*1000);a[i+1].issuedMs=0;expect(qualifyGroundMotion(r).failures).toContain('Native ground capture or acknowledgement continuity contradicted');
+});
