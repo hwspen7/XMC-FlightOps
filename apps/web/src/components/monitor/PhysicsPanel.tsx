@@ -29,7 +29,7 @@ export function PhysicsPanel({
   const t = sim.telemetry,
     plan = leg.plan;
   const initialize = t.routeCapability === 2 && setup;
-  const issue = (autoDiversion&&weatherEnabled?"Switch to simulator weather before starting.":"") || (leg.scenarioId&&leg.scenarioId!==record.id?'Load the new case route or reselect its record.':'') || incidentIssue(incident,t) || (incident&&!armed?"Arm the selected scenario before starting.":"") || (
+  const issue = (!incident&&leg.plannedMission&&!leg.runwayExit?.exits.length?(leg.runwayExitError??'No verified local runway exit. Regenerate the mission.'): '') || (autoDiversion&&weatherEnabled?"Switch to simulator weather before starting.":"") || (leg.scenarioId&&leg.scenarioId!==record.id?'Load the new case route or reselect its record.':'') || incidentIssue(incident,t) || (incident&&!armed?"Arm the selected scenario before starting.":"") || (
     t.routeChecks == null
       ? 'Update the simulator plugin to enable flight verification.'
       : (t.routeChecks & 25) !== 17
@@ -60,7 +60,7 @@ export function PhysicsPanel({
               </div>
             ))}
           </div>
-          <p>{leg.runwayExit?.exits.length?leg.runwayExit.exits.length+' local runway exits available':leg.runwayExitError??'Runway exit not verified; protection stop only.'}</p>
+          <p>{leg.runwayExit?.exits.length?leg.runwayExit.exits.length+' local runway exits available':leg.runwayExitError??'Runway exit not verified.'}</p>
           <p>Autonomous · 1× · View only. MCP targets follow XMC guidance. Engines running, AP and A/T off at launch.</p>
           <div className="xlf-options">
             <label>

@@ -37,3 +37,12 @@ it('requires current ground capture and acknowledgement identity even across the
  a[i].sourceUs=Math.round(a[i].clock!*1e6);a[i].issuedMs=null;expect(qualifyGroundMotion(r).missing).toContain('Independent ground capture identity unavailable');
  a[i].issuedMs=Math.round(a[i].clock!*1000);a[i+1].issuedMs=0;expect(qualifyGroundMotion(r).failures).toContain('Native ground capture or acknowledgement continuity contradicted');
 });
+
+it('requires continuous runway exit steering and stationary handover hold, without gate or tug phases',()=>{
+ const r=report();r.surfaceMode='runway-to-exit';const e=r.flightQuality!.groundMotionEvidence!;e.revision='ground-motion-2';
+ e.samples=e.samples.filter(s=>!['Pushback','Taxi out','Line up'].includes(s.stage));
+ for(const s of e.samples){s.stage=s.stage==='Taxi in'||s.stage==='Docking'?'Runway exit':s.stage==='Verifying parking brake'?'Exit hold':s.stage==='Parked'?'Runway vacated':s.stage;s.sourceUs=Math.round(s.clock!*1e6);s.issuedMs=Math.round(s.clock!*1000);}
+ expect(qualifyGroundMotion(r).status).toBe('pass');
+ const a=e.samples.find(s=>s.stage==='Runway exit')!;a.yawRate=21;expect(qualifyGroundMotion(r).failures).toContain('Runway exit: excessive measured ground body rate');
+ a.yawRate=0;e.samples.at(-1)!.checks=9;expect(qualifyGroundMotion(r).missing).toContain('Continuous ground parking hold unavailable');
+});

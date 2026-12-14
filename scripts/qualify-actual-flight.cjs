@@ -11,10 +11,11 @@ function review(r,qualifyLanding=defaultQualifier()){
  const q=r?.flightQuality,d=r?.feedbackDiagnostics;
  if(q?.landingControlRevision!=='flare-response-11')missing.push('Current landing-control revision unavailable');
  if(q?.landingRolloutEvidence?.revision!=='ld12-2')missing.push('Current full native capture continuity evidence unavailable');
- if(['gate-to-gate','gate-to-runway','runway-to-gate'].includes(r?.surfaceMode)&&q?.groundMotionEvidence?.revision!=='ground-motion-2')missing.push('Current independent ground capture continuity evidence unavailable');
+ if(['gate-to-gate','gate-to-runway','runway-to-gate','runway-to-exit'].includes(r?.surfaceMode)&&q?.groundMotionEvidence?.revision!=='ground-motion-2')missing.push('Current independent ground capture continuity evidence unavailable');
  if(!Number.isFinite(r?.session)||r.session<=0)missing.push('Distinct session identity unavailable');
  requireTrue(r?.completed,'Flight completion');
  requireTrue(r?.stopConfirmed,'Verified simulator stop');
+ if(r?.surfaceMode==='runway-to-exit')requireTrue(r.pilotHandoverConfirmed,'Verified unpaused pilot handover');
  if(!Array.isArray(r?.gaps))missing.push('Route evidence gaps unavailable');else if(r.gaps.length)failures.push(...r.gaps.map(x=>'Route evidence: '+x));
  if(!Number.isFinite(r?.terrainSamples)||r.terrainSamples<=0)missing.push('Airborne scenery probes');
  if(['gate-to-gate','runway-to-gate'].includes(r?.surfaceMode))requireTrue(r.parking,'Arrival parking');

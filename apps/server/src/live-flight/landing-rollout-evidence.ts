@@ -325,7 +325,7 @@ export function qualifyLandingReport(r:FlightEvidence):LandingQualification {
  // Runtime UI and offline reviewer use the same raw evidence rules, never
  // accept the cached verdict as input. Keep the two sub-verdicts distinguishable.
  q.landingRolloutQualification=roll;
- const ground=(['flare-response-9','flare-response-10','flare-response-11'].includes(q.landingControlRevision??''))&&r.surfaceMode&&r.surfaceMode!=='runway-to-runway'&&r.surfaceMode!=='runway-to-exit'?qualifyGroundMotion(r):undefined;
+ const ground=(['flare-response-9','flare-response-10','flare-response-11'].includes(q.landingControlRevision??''))&&r.surfaceMode&&r.surfaceMode!=='runway-to-runway'?qualifyGroundMotion(r):undefined;
  if(ground)q.groundMotionQualification=ground;
  const failures=[...new Set([...base.failures,...roll.failures,...(ground?.failures??[])])],missing=[...new Set([...base.missing,...roll.missing,...(ground?.missing??[])])];
  return {status:failures.length?'fail':missing.length?'unverified':'pass',failures,missing,scope};

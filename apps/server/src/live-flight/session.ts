@@ -297,6 +297,7 @@ export class LiveSession {
     const exitOnly=!scenario&&!trial;
     const exitPlan=exitOnly?leg.info.runwayExit:undefined;
     const exits=exitPlan?.exits;
+    if(exitOnly&&!exits?.length&&(leg.info.plannedMission||process.env.XMC_SIM_ROOT))return leg.info.runwayExitError??'No verified local runway exit; regenerate the route with compatible airport scenery.';
     const execution = new RouteExecution(
       pilot,
       fms ? buildFms(pilot.path) : [],

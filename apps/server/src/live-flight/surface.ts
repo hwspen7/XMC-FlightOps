@@ -539,7 +539,7 @@ export function planRunwayExits(text:string,r:RouteRunway):import('@xplane/share
   if(a[0]==='1201'){const q={lat:+a[1],lon:+a[2]};if(valid(q)&&a[4])nodes.set(a[4],q);}
   if(a[0]!=='1202')continue;
   if(a[4]==='runway'){runwayNodes.add(a[1]);runwayNodes.add(a[2]);continue;}
-  if(!/^taxiway(?:_[d-f])?$/i.test(a[4])||!['oneway','twoway'].includes(a[3]))continue;
+  if(!/^taxiway(?:_[c-f])?$/i.test(a[4])||!['oneway','twoway'].includes(a[3]))continue;
   const edge=(x:string,y:string)=>{const e=graph.get(x)??[];e.push({to:y,via:a.slice(5).join(' ')});graph.set(x,e);};
   edge(a[1],a[2]);if(a[3]==='twoway')edge(a[2],a[1]);
  }
