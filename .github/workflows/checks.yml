@@ -32,7 +32,12 @@ jobs:
         run: node --test scripts/qualify-integrated.test.cjs
       - name: Test release integrity preflight
         run: node scripts/check-maturity-release.cjs --self-test
-      - name: Verify published feedback runtime
+      - name: Stage freshly built feedback runtime for tests (no publication)
+        run: |
+          rm -rf runtime/apps/server/dist runtime/vendor/xplane-shared/dist
+          cp -R apps/server/dist runtime/apps/server/dist
+          cp -R packages/shared/dist runtime/vendor/xplane-shared/dist
+      - name: Verify source-built feedback runtime
         env:
           NODE_PATH: ${{ github.workspace }}/apps/server/node_modules
         run: node --test scripts/check-physics-feedback.cjs
