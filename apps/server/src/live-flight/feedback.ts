@@ -107,3 +107,17 @@ export function requireControlDt(dt:number):number {
   if(!Number.isFinite(dt)||dt<0||dt>.2)throw Error('Invalid simulator controller time step.');
   return dt;
 }
+
+
+// A genuinely older datagram may be discarded without advancing the
+// controller, refreshing the native lease or treating it as a valid sample.
+// Inconsistent identities, unknown ACKs, active reverse and lost ownership
+// are not eligible. The wall and source budgets cannot renew on repeats.
+export function discardReorderedFrame(t:FlightTelemetry,x:{now:number;age:number|null|undefined;lastFeedback:number;lastSequence:number;lastSource:number|null;lastApplied:number;sent:ReadonlyMap<number,unknown>;activeReverse:boolean}){
+ const {now,age,lastFeedback,lastSequence,lastSource,lastApplied,sent,activeReverse}=x;
+ const seq=t.nativeSampleSequence,source=t.nativeSampleTimeUs,ack=t.nativePathIssuedMs;
+ if(activeReverse||t.routeActive!==1||!t.routeCapability||t.routeFault!==0||t.routeHold!==0||t.routeDirector===1||t.routeDirector===2||((t.routeChecks??0)&25)!==9||t.autopilotServosOn!==0||t.autothrottleOn!==0)return false;
+ if(age==null||!Number.isFinite(age)||age<0||age>150||!Number.isFinite(now)||!Number.isFinite(lastFeedback)||lastFeedback<=0||now<lastFeedback||now-lastFeedback>=180)return false;
+ if(!Number.isSafeInteger(lastSequence)||lastSource===null||!Number.isSafeInteger(lastSource)||!Number.isSafeInteger(lastApplied)||seq==null||source==null||ack==null||!Number.isSafeInteger(seq)||!Number.isSafeInteger(source)||!Number.isSafeInteger(ack))return false;
+ return seq>=0&&seq<lastSequence&&source>=0&&source<lastSource&&lastSource-source<=150000&&ack>=0&&ack<=lastApplied&&ack<=now&&now-ack<=450&&sent.has(ack);
+}

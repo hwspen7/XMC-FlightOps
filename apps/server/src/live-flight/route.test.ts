@@ -1483,3 +1483,30 @@ it('distinguishes paused automatic interruption from actual stationary or moving
  expect(terminalMotionObserved(r,{...sim,telemetryFresh:false})).toEqual({state:'unverified',groundSpeedKt:null,paused:null});
  expect(terminalMotionObserved(r,{...sim,telemetry:{...sim.telemetry,groundSpeedKnots:-1}}).state).toBe('unverified');
 });
+
+import {assessApproach,newApproachGuard} from './approach-guard';
+import {discardReorderedFrame} from './feedback';
+it('distinguishes temporary approach deviations from persistent, severe and late conditions',()=>{
+ const t={hard:[],moderate:['Speed'],height:110,distance:1300,flaring:false,dt:.1};
+ const s=newApproachGuard();
+ for(let i=0;i<5;i++)expect(assessApproach(s,t).mode).toBe('correcting');
+ for(let i=0;i<10;i++)assessApproach(s,{...t,moderate:[]});
+ expect(s.seconds).toBe(0);
+ for(let i=0;i<12;i++)expect(assessApproach(s,t).mode).toBe('correcting');
+ expect(assessApproach(s,t).mode).toBe('go-around');
+ for(const patch of [{hard:['Terrain']},{height:40},{distance:600},{flaring:true}])expect(assessApproach(newApproachGuard(),{...t,...patch}).mode).toBe('go-around');
+ const alternate=newApproachGuard();
+ for(let i=0;i<8;i++)assessApproach(alternate,t);
+ assessApproach(alternate,{...t,moderate:[]});
+ for(let i=0;i<6;i++)assessApproach(alternate,{...t,moderate:['Vertical path']});
+ expect(assessApproach(alternate,t).mode).toBe('go-around');
+ const duplicate=newApproachGuard();for(let i=0;i<100;i++)expect(assessApproach(duplicate,{...t,dt:0}).mode).toBe('correcting');
+ expect(duplicate.seconds).toBe(0);
+});
+it('discards only bounded older simulator datagrams without forgiving identity or ownership failures',()=>{
+ const t={...telemetry(),routeActive:1,routeCapability:2,routeFault:0,routeHold:0,routeChecks:9,routeDirector:0,autopilotServosOn:0,autothrottleOn:0,nativeSampleSequence:19,nativeSampleTimeUs:950000,nativePathIssuedMs:980};
+ const x={now:1100,age:30,lastFeedback:1050,lastSequence:20,lastSource:1000000,lastApplied:1000,sent:new Map([[980,{}],[1000,{}]]),activeReverse:false};
+ expect(discardReorderedFrame(t,x)).toBe(true);
+ for(const patch of [{nativeSampleSequence:20},{nativeSampleTimeUs:1000001},{nativeSampleTimeUs:800000},{nativePathIssuedMs:981},{nativePathIssuedMs:1001},{routeFault:1},{routeChecks:17},{routeDirector:1},{routeHold:1}])expect(discardReorderedFrame({...t,...patch},x)).toBe(false);
+ for(const patch of [{now:1230},{age:151},{activeReverse:true},{lastSource:null}])expect(discardReorderedFrame(t,{...x,...patch})).toBe(false);
+});

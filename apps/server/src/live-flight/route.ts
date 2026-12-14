@@ -1,4 +1,5 @@
 import { requireControlDt } from './feedback';
+import {assessApproach,newApproachGuard} from './approach-guard';
 import { boundedBias } from './guidance-shaping';
 import { AircraftMonitor } from './aircraft-health';
 import { AirDataVoter } from './air-data';
@@ -291,6 +292,7 @@ export class RoutePilot {
   private availableThrust = 0;
   private response = 1;
   private bleedSeconds = 0;
+  private approachGuard=newApproachGuard();
   private side = 1;
   private missedFrom?: Position;
   private terrainTime = 0;
@@ -362,7 +364,7 @@ export class RoutePilot {
     this.missedFrom = p;
     this.terrainTime = 0;
     this.final = this.flare = false;this.adaptiveLanding=false;this.flareResponse=newFlareResponse();this.flareReference=undefined;
-    this.bleedSeconds=0;this.flareElapsed=0;
+    this.bleedSeconds=0;this.flareElapsed=0;this.approachGuard=newApproachGuard();
     this.noseContactLatched=false;this.noseStableSeconds=this.noseRecoverySeconds=0;this.noseRecovery=false;this.nosePreviousVerified=false;this.mainUnstableSeconds=this.mainStableSeconds=0;this.bothMainContactSeen=false;this.previousBilateralMain=false;this.landingWheelLayout=undefined;this.contactElapsed=0;this.bounceTime=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
     this.pitchBias = this.speedBias = this.noProgress = 0;
     this.lastSpeed=undefined;this.acceleration=0;
@@ -677,24 +679,32 @@ export class RoutePilot {
       }
       if(this.flare && (ias<reference-24 || ias>reference+40 || p.climbMps < -10))checks.push('Flare energy / sink margin');
       const unsafe = !!checks.length;
+      const hard=[...checks],moderate:string[]=[];
       if (dist > 350 && dist < 1800) {
-        if (ias < reference - 16 || ias > reference + 30) checks.push('Speed');
-        if (p.climbMps < -9) checks.push('Sink rate');
-        if (Math.abs(p.mslM - arrival.elevation - 15 - dist * 0.0524) > 80) checks.push('Vertical path');
+        const verticalError=Math.abs(p.mslM-arrival.elevation-15-dist*.0524);
+        if(ias<reference-16||ias>reference+30){checks.push('Speed');(ias<reference-24||ias>reference+40?hard:moderate).push('Speed');}
+        if(p.climbMps< -9){checks.push('Sink rate');(p.climbMps< -10?hard:moderate).push('Sink rate');}
+        if(verticalError>80){checks.push('Vertical path');(verticalError>100?hard:moderate).push('Vertical path');}
       }
-      if(this.flare)observeLandingDecision('continue',checks);
-      const unstable = checks.length > 0;
-      this.bleedSeconds = unstable ? this.bleedSeconds + dt : 0;
-      if (
-        this.requested ||
-        Math.abs(arr.lateral) > corridor ||
-        arr.along > arrival.length * 0.45 ||
-        unsafe ||
-        this.bleedSeconds > 2
-      ) {
-        const reason=this.requested?'Console request':checks.length?checks.join(', '):'Final approach corridor';
-        observeLandingDecision('go-around',[reason]);
-        this.retry(reason,p);
+      if(this.manualHandover){
+        if(Math.abs(arr.lateral)>corridor||arr.along>arrival.length*.45)hard.push('Final approach corridor');
+        if(this.requested)hard.push('Console request');
+        // Treat severe configuration, terrain, wind-loss and flare checks
+        // as hard guards. Moderate tracking deviations can correct themselves
+        // only in the explicitly bounded, higher approach region.
+        const guard=assessApproach(this.approachGuard,{hard,moderate,height:agl,distance:dist,flaring:this.flare,dt});
+        if(this.flare||guard.mode!=='stable'){
+          observeLandingDecision(guard.mode==='go-around'?'go-around':'continue',guard.reasons);
+          if(this.latestLandingDecision)this.latestLandingDecision.approachGuard=guard;
+        }
+        if(guard.mode==='go-around')this.retry(this.requested?'Console request':guard.reasons.join(', '),p);
+      }else{
+        if(this.flare)observeLandingDecision('continue',checks);
+        this.bleedSeconds = checks.length ? this.bleedSeconds + dt : 0;
+        if(this.requested||Math.abs(arr.lateral)>corridor||arr.along>arrival.length*.45||unsafe||this.bleedSeconds>2){
+          const reason=this.requested?'Console request':checks.length?checks.join(', '):'Final approach corridor';
+          observeLandingDecision('go-around',[reason]);this.retry(reason,p);
+        }
       }
     }
     // A single simulated circuit uses runway-relative geometry. No position

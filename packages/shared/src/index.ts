@@ -315,6 +315,7 @@ export interface NativeLinkDiagnostics {
   lastRejectAt: number | null;
 }
 export interface PhysicsFeedbackDiagnostics {
+  discardedReorderedFrames?:number;
   dispatchFailure?:{message:string;stage:string|null;initialize:boolean;inputs:PilotInputs;ops:{engage:boolean;park:boolean;tow:number;moment:number}|null};
   peakHeartbeatAgeMs: number;
   peakAckAgeMs: number;
@@ -683,6 +684,7 @@ export interface LandingTransitionDecision {
  clock:number|null;alongM:number;lateralM:number;runwayLengthM:number;aglM:number;sinkMps:number;speedMps:number;flareSeconds:number;
  projectedContactM:number|null;projectedReserveM:number|null;contactSeconds:number|null;window:'within-window'|'outside-window'|'unverified';
  outcome:'continue'|'go-around'|'recovering'|'recovery-contact'|'recovery-airborne'|'touchdown'|'rejected-contact';reasons:string[];
+ approachGuard?:{revision:'approach-observation-1';mode:'stable'|'correcting'|'settling'|'go-around';seconds:number;limitSeconds:number;reasons:string[]};
 }
 export interface LandingTransitionFrame {
  clock:number|null;sequence:number|null;stage:string;reason:string|null;decision:LandingTransitionDecision|null;ground:number|null;aglFt:number|null;sinkFpm:number|null;speedKt:number|null;pitchDeg:number|null;bankDeg:number|null;normalG:number|null;latitude:number|null;longitude:number|null;pitchRate:number|null;pitchReadback:number|null;throttleReadback:number|null;spoilerReadback:number|null;brakeLeft:number|null;brakeRight:number|null;reverseDemand:number|null;reverseStowed:number|null;wheels:LandingRolloutSample['wheels'];
