@@ -200,7 +200,13 @@ describe('Historical replay', () => {
     const [l] = await session.history(owner, { file });
     const tick = (ms: number) => {
       vi.advanceTimersByTime(ms);
-      if (sim.telemetry.routeSimTimeSec != null) sim.telemetry.routeSimTimeSec += ms/1000;
+      if (sim.telemetry.routeSimTimeSec != null) {
+        sim.telemetry.routeSimTimeSec += ms/1000;
+        // Physical test snapshots model the current native capture protocol;
+        // acknowledgement timestamps alone are deliberately insufficient.
+        sim.telemetry.nativeSampleSequence=(sim.telemetry.nativeSampleSequence??0)+1;
+        sim.telemetry.nativeSampleTimeUs=(sim.telemetry.nativeSampleTimeUs??0)+ms*1000;
+      }
       session.tick();
     };
     return { session, liveFrame, sim, owner, tick, request: { id: l.id, at: l.start, rate: 1 } };
