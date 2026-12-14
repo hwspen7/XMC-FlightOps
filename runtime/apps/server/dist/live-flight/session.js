@@ -12,6 +12,7 @@ const case_route_1 = require("./case-route");
 const incidents_1 = require("./incidents");
 const evidence_1 = require("./evidence");
 const landing_qualification_1 = require("./landing-qualification");
+const landing_rollout_evidence_1 = require("./landing-rollout-evidence");
 const feedback_1 = require("./feedback");
 const shared_1 = require("@xplane/shared");
 const flight_provider_1 = require("./flight-provider");
@@ -76,6 +77,13 @@ class LiveSession {
         }
         if (r.runtimeIdentity)
             r.runtimeIdentity.end = (0, runtime_file_identity_1.runtimeFileIdentity)(settings_1.settings.projectRoot, process.env.XMC_SIM_ROOT);
+        (0, landing_rollout_evidence_1.captureLandingTerminal)(r, sim);
+        if (r.flightQuality) {
+            r.flightQuality.landingQualification = (0, landing_rollout_evidence_1.qualifyLandingReport)(r);
+            r.message = (0, landing_qualification_1.landingCompletionMessage)(r.message.replace(/ Landing quality: (PASS|FAIL|UNVERIFIED)\.$/, ''), r.completed, r.flightQuality.landingQualification);
+            if (this.last === r && !this.run)
+                this.message = r.message;
+        }
         this.pendingStop = undefined;
         void (0, evidence_1.saveEvidence)(r).catch(() => {
             r.gaps.push('Automatic save failed. Download this report.');

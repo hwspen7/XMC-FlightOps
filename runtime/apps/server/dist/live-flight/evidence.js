@@ -14,7 +14,7 @@ const fuel_mission_1 = require("./fuel-mission");
 const mission_execution_1 = require("./mission-execution");
 const runway_audit_1 = require("./runway-audit");
 const coupled_identification_1 = require("./coupled-identification");
-const landing_qualification_1 = require("./landing-qualification");
+const landing_rollout_evidence_1 = require("./landing-rollout-evidence");
 const response_identification_1 = require("./response-identification");
 const gear_evidence_1 = require("./gear-evidence");
 const promises_1 = require("node:fs/promises");
@@ -118,6 +118,8 @@ class FlightAudit {
             a.lastReverseStowed = t.routeReverseStowed ?? null;
         }
         const clock = t.routeSimTimeSec, air = !p.actual.ground;
+        const arrival = this.pilot.flight.plan.arrival;
+        (0, landing_rollout_evidence_1.recordLandingRollout)(quality, t, p, p.stage.startsWith('Rollout') ? arrival.length - (0, route_1.offset)(arrival, p.actual, arrival.course).along : null);
         if (clock != null && Number.isFinite(clock) && (['Final approach', 'Flare', 'Landing bounce'].includes(p.stage) || p.stage.startsWith('Rollout')) && (air || this.contactClock == null || clock - this.contactClock <= 6)) {
             const trace = quality.landingTrace ??= [];
             const last = trace.at(-1);
@@ -455,7 +457,7 @@ class FlightAudit {
             quality.runwayPerformance = this.runwayAudit.report;
             quality.weatherQuality = this.weatherAudit.finish(r.completed);
             quality.handling = this.handling.finish(r.completed);
-            quality.landingQualification = (0, landing_qualification_1.qualifyLanding)(quality, r.completed);
+            quality.landingQualification = (0, landing_rollout_evidence_1.qualifyLandingReport)(r);
             if (!quality.touchdown)
                 quality.warnings.push('No continuous touchdown quality bracket');
             if (quality.touchdown && Math.abs(quality.touchdown.sinkFpm) > 360)
