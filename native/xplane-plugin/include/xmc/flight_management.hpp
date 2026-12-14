@@ -20,6 +20,8 @@ class FlightManagement {
     bool ready_{}, tug_{}, programmed_{}, mcp_ready_{};
     int mcp_status_{};
     int leg_sync_{}; // 0 not requested, 1 matched, 2 pending/unavailable
+    int leg_request_=-1;
+    Clock::time_point leg_write_{};
     XPLMDataRef hdg_{},vsi_{},true_heading_{},mag_heading_{};
     Clock::time_point requested_{};
     XPLMCommandRef gpss_{};
@@ -62,7 +64,7 @@ public:
     }
     bool begin(const LiveFrame::Operations& o) {
         loaded_=director_=reason_=audit_=0;
-        programmed_=false; mcp_status_=leg_sync_=0;
+        programmed_=false; mcp_status_=leg_sync_=0;leg_request_=-1;leg_write_={};
         return (!o.mcp || mcp_ready_) && !o.engage && !o.index && !o.tow && !o.moment && !o.park;
     }
     bool load(const LiveFrame::Operations& o,bool stationary){
@@ -100,7 +102,7 @@ public:
         return true;
     }
     // Targets are real writable selector values, never fabricated PFD mode or servo status.
-    bool sync_mcp(const LiveFrame::Operations& o) {
+    bool sync_mcp(const LiveFrame::Operations& o,Clock::time_point now) {
         if(!o.mcp) return true;
         if(!mcp_ready_) return false;
         if(o.knots<100) {mcp_status_=0; return true;} // transfer/setup has no guidance yet
@@ -120,12 +122,13 @@ public:
         // Do not steal active-leg authority from the native autopilot.
         if(programmed_ && !coupled() && !o.engage && o.index>0 && o.index<loaded_) {
             if(!matches(o.index)) return false;
-            if(XPLMGetDestinationFMSEntry()!=o.index) {
+            if(XPLMGetDestinationFMSEntry()!=o.index && (leg_request_!=o.index || now-leg_write_>=std::chrono::milliseconds(250))) {
+                leg_request_=o.index;leg_write_=now;
                 XPLMSetDestinationFMSEntry(o.index);
                 XPLMSetDisplayedFMSEntry(o.index);
             }
             leg_sync_=XPLMGetDestinationFMSEntry()==o.index?1:2;
-        }
+        }else {leg_sync_=0;leg_request_=-1;}
         // A selector can be inhibited by native avionics in a captured mode;
         // report actual readback rather than claiming success or interrupting safe feedback.
         return true;

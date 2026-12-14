@@ -301,6 +301,8 @@ export interface PhysicsFeedbackDiagnostics {
   finalNativeFault?: string;
   finalNativeControlFault?: string;
   fmsLegPendingSamples?: number;
+  fmsLegPendingSeconds?: number;
+  maxFmsLegPendingSeconds?: number;
   peakNativeLoopGapMs?: number;
   peakNativeCommandGapMs?: number;
   peakNativeLoopWorkUs?: number;

@@ -28,6 +28,7 @@ double& position(std::string name) {return values["sim/flightmodel/position/"+na
 std::array<std::array<float,3>,100> fixes{};
 int size_fms=0,destination=-1;
 bool defer_fms_destination=false;
+int destination_writes=0;
 int XPLMCountFMSEntries(){return size_fms;}
 int XPLMGetDestinationFMSEntry(){return destination;}
 void XPLMClearFMSEntry(int i){assert(i==size_fms-1);--size_fms;}
@@ -37,7 +38,7 @@ void XPLMSetFMSEntryLatLon(int i,float lat,float lon,int altitude){
 void XPLMGetFMSEntryInfo(int i,int*,char*,int*,int* alt,float* lat,float* lon){
     *alt=int(fixes[i][2]);*lat=fixes[i][0];*lon=fixes[i][1];
 }
-void XPLMSetDestinationFMSEntry(int i){if(!defer_fms_destination)destination=i;}
+void XPLMSetDestinationFMSEntry(int i){++destination_writes;if(!defer_fms_destination)destination=i;}
 void XPLMSetDisplayedFMSEntry(int){}
 int init_flight(const char* json){
     initialized=json; assert(std::strstr(json,"lle_ground_start") && std::strstr(json,".acf"));
@@ -495,17 +496,23 @@ int main(int argc,char** argv){
         c.live.ops.index=1;defer_fms_destination=true;c.live.issued+=50;
         m.accept(c,false,c.live.issued,now+16200ms);m.tick(now+16200ms);
         assert(m.active() && destination==2 && m.operations().find("|routeFmsLegSync=2|")!=std::string::npos);
+        const int writes_before_retry=destination_writes;
+        for(int k=1;k<=4;k++){
+            c.live.issued+=50;
+            m.accept(c,false,c.live.issued,now+16200ms+k*50ms);m.tick(now+16200ms+k*50ms);
+            assert(m.active() && destination_writes==writes_before_retry);
+        }
         defer_fms_destination=false;c.live.issued+=50;
-        m.accept(c,false,c.live.issued,now+16250ms);m.tick(now+16250ms);
+        m.accept(c,false,c.live.issued,now+16450ms);m.tick(now+16450ms);
         assert(m.active() && destination==1 && m.operations().find("|routeFmsLegSync=1|")!=std::string::npos);
         c.live.pilot.flap=.375;c.live.issued+=50;
         values["sim/time/total_flight_time_sec"]+=.05;
-        m.accept(c,false,c.live.issued,now+16300ms);m.tick(now+16300ms);
+        m.accept(c,false,c.live.issued,now+16500ms);m.tick(now+16500ms);
         assert(values["sim/cockpit2/controls/elevator_trim"]==trimmed);
         // An actual FMS entry change is still a hard failure and the
         // terminal diagnostic must survive input release.
         fixes[1][2]+=1000;c.live.issued+=50;
-        m.accept(c,false,c.live.issued,now+16350ms);m.tick(now+16350ms);
+        m.accept(c,false,c.live.issued,now+16550ms);m.tick(now+16550ms);
         assert(!m.active() && paused && (m.operations().find("|routeControlFault=3|")!=std::string::npos || m.operations().find("|routeControlFault=2|")!=std::string::npos));
         assert(values["sim/time/use_system_time"]==1);paused=0;
         values["sim/flightmodel/failures/onground_any"]=1;

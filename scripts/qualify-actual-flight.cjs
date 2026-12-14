@@ -19,6 +19,7 @@ function review(r,qualifyLanding=defaultQualifier()){
  if(!d)missing.push('Native feedback evidence');
  else{
   for(const k of ['finalSimRateSet','finalGroundRateSet']){if(d[k]==null)missing.push(k);else if(d[k]!==1)failures.push(k+' not 1');}
+  if(Number.isFinite(d.maxFmsLegPendingSeconds)&&d.maxFmsLegPendingSeconds>2)failures.push('Sustained FMS active-leg display disagreement');
   if(d.finalNativeFault==null)missing.push('Final native fault state');else if(d.finalNativeFault!=='none')failures.push('Native fault: '+d.finalNativeFault);
  }
  if(!q||!q.phases||!Array.isArray(q.warnings))missing.push('Flight quality evidence');

@@ -521,7 +521,6 @@ export class LiveSession {
       if (plugin?.session === run.session && plugin.state === 'tracking') {
         const issued = sim.telemetry.nativePathIssuedMs;
         const diag = run.feedbackDiagnostics;
-        if(sim.telemetry.routeFmsLegSync===2)diag.fmsLegPendingSamples=(diag.fmsLegPendingSamples??0)+1;
         const age = sim.lastHeartbeatAgeMs;
         const clock = sim.telemetry.routeSimTimeSec;
         if (sim.telemetry.routeClockReady !== 1 || sim.telemetry.routeSimRateSet !== 1 || sim.telemetry.routeGroundRateSet !== 1)
@@ -589,6 +588,11 @@ export class LiveSession {
             if (!resetClock && run.lastSimTime != null && clock! - run.lastSimTime > 0.2) diag.clockClampedSteps = (diag.clockClampedSteps ?? 0) + 1;
             run.lastSimTime = clock!;
             diag.simulatedSeconds = (diag.simulatedSeconds ?? 0) + dt;
+            if(sim.telemetry.routeFmsLegSync===2){
+              diag.fmsLegPendingSamples=(diag.fmsLegPendingSamples??0)+1;
+              diag.fmsLegPendingSeconds=(diag.fmsLegPendingSeconds??0)+dt;
+            }else diag.fmsLegPendingSeconds=0;
+            diag.maxFmsLegPendingSeconds=Math.max(diag.maxFmsLegPendingSeconds??0,diag.fmsLegPendingSeconds??0);
             target = pilot.update(sim.telemetry, dt);
             if(run.route.scenario){
               const {scenario,recovery,audit}=run.route;

@@ -221,7 +221,7 @@ public:
         const bool ground=XPLMGetDatai(ground_)!=0;
         const auto speed=XPLMGetDataf(speed_);
         if(!flight_.load(f.ops,ground && speed<2.1f && p.brakes==1 && p.throttle==0))return reject_apply(2);
-        if(!flight_.sync_mcp(f.ops))return reject_apply(3);
+        if(!flight_.sync_mcp(f.ops,now))return reject_apply(3);
         const bool was_coupled=flight_.coupled();
         std::array<double,4> before{};
         if(was_coupled){

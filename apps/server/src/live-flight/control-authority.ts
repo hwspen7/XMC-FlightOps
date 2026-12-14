@@ -1,8 +1,8 @@
 import type {FlightTelemetry,AuthorityAxis,AxisAuthority,ControlAuthority} from '@xplane/shared';
 const axes=['pitch','roll','yaw'] as const;
 const valid=(v:unknown,a:number,b:number):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=a&&v<=b;
-type Row={clock:number;u:number;surface:number[];rate:number;angle:number;accel:number};
-type Sample={clock:number;regime:string;u:number[];surfaces:number[][];rates:number[];angles:number[];trim:number;ias:number;mass:number};
+type Row={healthy:boolean;clock:number;u:number;surface:number[];rate:number;angle:number;accel:number};
+type Sample={eligible:boolean[];healthy:boolean;clock:number;regime:string;u:number[];surfaces:number[][];rates:number[];angles:number[];trim:number;ias:number;mass:number};
 type Fit={surface:number[];angular:number;count:number};
 type Bin={base?:Fit;candidate?:Fit;candidateClock?:number;rows:Row[];state:AxisAuthority;lastFit:number;degraded:number;recovery:number};
 const unknown=(regime:string|null,reason:string):AxisAuthority=>({status:'unknown',regime,ratio:null,surfaceRatio:null,angularRatio:null,baselineSamples:0,samples:0,confidence:'unverified',reason});
@@ -47,14 +47,16 @@ function fit(rows:Row[],baseline?:Fit):Fit|null{
  if(angular===null)return null;
  return {surface:surface as number[],angular,count:rows.length};
 }
-function sample(t:FlightTelemetry):Sample|null{
+function sample(t:FlightTelemetry,healthy:boolean):Sample|null{
  const u=[t.simJoystickPitchRatio,t.simJoystickRollRatio,t.rudderRatio],rates=[t.pitchRateDegreesPerSecond,t.rollRateDegreesPerSecond,t.yawRateDegreesPerSecond],angles=[t.pitchDegrees,t.rollDegrees,t.sideslipDegrees],gear=[t.gearDeploy0Ratio,t.gearDeploy1Ratio,t.gearDeploy2Ratio];
  const surfaces=[[t.elevatorLeftDeg,t.elevatorRightDeg],[t.aileronLeftDeg,t.aileronRightDeg],[t.rudderDeflectionDeg]];
- if(t.routeActive!==1||t.routeHold===1||((t.routeChecks??0)&8)===0||t.autopilotServosOn!==0||t.autothrottleOn!==0||t.routeDirector===1||t.routeDirector===2||t.routeTrimState===2||t.onGround!==0||!valid(t.aglFeet,500,60000)||!valid(t.routeSimTimeSec,0,1e9)||!valid(t.indicatedAirspeedKnots,120,350)||!valid(t.grossWeightKg,42000,82000)||!valid(t.elevatorTrimRatio,-1,1)||!valid(t.flapDeployRatio,0,1)||!u.every(v=>valid(v,-.85,.85))||!rates.every(v=>valid(v,-30,30))||!angles.every(v=>valid(v,-45,45))||!gear.every(v=>valid(v,0,1))||!surfaces.flat().every(v=>valid(v,-90,90)))return null;
+ if(t.routeActive!==1||t.routeHold===1||((t.routeChecks??0)&8)===0||t.autopilotServosOn!==0||t.autothrottleOn!==0||t.routeDirector===1||t.routeDirector===2||t.onGround!==0||!valid(t.aglFeet,500,60000)||!valid(t.routeSimTimeSec,0,1e9)||!valid(t.indicatedAirspeedKnots,120,350)||!valid(t.grossWeightKg,42000,82000)||!valid(t.elevatorTrimRatio,-1,1)||!valid(t.flapDeployRatio,0,1)||!gear.every(v=>valid(v,0,1)))return null;
  const config=t.flapDeployRatio<.04&&gear.every(v=>v!<.05)?'clean':t.flapDeployRatio>=.6&&gear.every(v=>v!>.95)?'landing':null;
  if(!config)return null;
  const ias=t.indicatedAirspeedKnots,mass=t.grossWeightKg;
- return {clock:t.routeSimTimeSec,regime:config+'/'+Math.floor(ias/20)+'/'+Math.floor(mass/5000),u:u as number[],rates:rates as number[],angles:angles as number[],surfaces:surfaces as number[][],trim:t.elevatorTrimRatio,ias,mass};
+ const eligible=axes.map((_,i)=>valid(u[i],-.85,.85)&&valid(rates[i],-30,30)&&valid(angles[i],-45,45)&&surfaces[i].every(v=>valid(v,-90,90))&&(i!==0||t.routeTrimState!==2));
+ if(!eligible.some(Boolean))return null;
+ return {eligible,healthy:healthy&&t.incidentApplied===0,clock:t.routeSimTimeSec,regime:config+'/'+Math.floor(ias/20)+'/'+Math.floor(mass/5000),u:u as number[],rates:rates as number[],angles:angles as number[],surfaces:surfaces as number[][],trim:t.elevatorTrimRatio,ias,mass};
 }
 export class AuthorityIdentifier{
  private bins=new Map<string,Bin>();
@@ -65,7 +67,7 @@ export class AuthorityIdentifier{
  // A failure selector is not a measurement. It may only block learning of a
  // new nominal reference; observed surface/body response determines the result.
  observe(t:FlightTelemetry,healthy:boolean):ControlAuthority{
-  const s=sample(t),p=this.previous;
+  const s=sample(t,healthy),p=this.previous;
   if(!s){this.rejected++;this.previous=undefined;for(const b of this.bins.values()){b.rows=[];b.degraded=b.recovery=0;}return this.unavailable('No valid direct-control surface/body samples');}
   if(p&&s.clock===p.clock)return this.current;
   this.previous=s;
@@ -81,9 +83,13 @@ export class AuthorityIdentifier{
    const axis=axes[i],key=s.regime+'/'+axis;
    let b=this.bins.get(key);
    if(!b){if(this.bins.size>=192)continue;b={rows:[],state:unknown(s.regime,'Insufficient local excitation'),lastFit:-Infinity,degraded:0,recovery:0};this.bins.set(key,b);}
+   if(!s.eligible[i]||!p.eligible[i]){
+    b.rows=[];b.degraded=b.recovery=0;b.state={...unknown(s.regime,i===0&&t.routeTrimState===2?'Active pitch trim; pitch fit deferred':'Axis-specific observation unavailable'),baselineSamples:b.base?.count??0};
+    const old=this.latched.get(axis);if(old)this.latched.set(axis,{...old,confidence:'unverified',reason:b.state.reason});continue;
+   }
    const accel=(s.rates[i]-p.rates[i])/dt;
    if(Math.abs(accel)>120){b.rows=[];b.degraded=b.recovery=0;const old=this.latched.get(axis);if(old)this.latched.set(axis,{...old,confidence:'unverified',reason:'Angular transient outside local fit envelope'});continue;}
-   b.rows.push({clock:s.clock,u:(s.u[i]+p.u[i])/2,surface:s.surfaces[i].map((v,j)=>(v+p.surfaces[i][j])/2),rate:(s.rates[i]+p.rates[i])/2,angle:(s.angles[i]+p.angles[i])/2,accel});
+   b.rows.push({healthy:s.healthy&&p.healthy,clock:s.clock,u:(s.u[i]+p.u[i])/2,surface:s.surfaces[i].map((v,j)=>(v+p.surfaces[i][j])/2),rate:(s.rates[i]+p.rates[i])/2,angle:(s.angles[i]+p.angles[i])/2,accel});
    if(b.rows.length>300)b.rows.shift();
    if(b.rows.length>=180&&s.clock-b.lastFit>=3){
     b.lastFit=s.clock;const f=fit(b.rows,b.base);
@@ -93,7 +99,7 @@ export class AuthorityIdentifier{
       b.state={...unknown(s.regime,spread(train)<.035||spread(test)<.025?'Insufficient independent input excitation':'Surface or angular holdout fit not validated'),baselineSamples:b.base?.count??0,samples:b.rows.length};
      }}
     else if(!b.base){
-     if(healthy&&t.incidentApplied===0&&f.surface.every(v=>Math.abs(v)>=2)&&f.angular>=3){
+     if(b.rows.every(r=>r.healthy)&&f.surface.every(v=>Math.abs(v)>=2)&&f.angular>=3){
       if(b.candidate&&b.candidateClock!==undefined&&b.rows[0].clock>b.candidateClock&&f.surface.every((v,j)=>Math.abs(v/b.candidate!.surface[j]-1)<=.25)&&Math.abs(f.angular/b.candidate.angular-1)<=.25){
        b.base={surface:f.surface.map((v,j)=>(v+b.candidate!.surface[j])/2),angular:(f.angular+b.candidate.angular)/2,count:f.count+b.candidate.count};
       }else if(!b.candidate||b.candidateClock===undefined||b.rows[0].clock>b.candidateClock){b.candidate=f;b.candidateClock=s.clock;b.state={...unknown(s.regime,'One qualified fit; independent second window required'),samples:f.count};}
