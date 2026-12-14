@@ -385,7 +385,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-8');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-9');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -839,7 +839,7 @@ describe('Simulator verification and interruptions', () => {
   });
   it('keeps departure and arrival taxi independently selectable and starts runway-to-gate on runway', () => {
     const inbound = {gate:'Arrival',heading:90,nodes:[station(plan.arrival,1400),station(plan.arrival,1455)],via:['Alpha']};
-    const outbound = {gate:'Departure',heading:90,nodes:[station(plan.departure,-100),station(plan.departure,55)],via:['Bravo']};
+    const outbound = {gate:'Departure',heading:90,nodes:[station(plan.departure,-100),station(plan.departure,-55),station(plan.departure,55)],via:['Bravo']};
     const e = new RouteExecution(new RoutePilot(path,plan),[],{inbound});
     expect(e.start.lon).toBeCloseTo(station(plan.departure,55).lon,8);
     expect(e.gate).toBe('Arrival');
@@ -892,7 +892,7 @@ describe('Simulator verification and interruptions', () => {
       nodes: [station(a, x), station(a, x + 55)],
       via: ['Alpha'],
     });
-    const surface = { inbound: inbound(1400), outbound: inbound(0), alternatives: [inbound(2190)] };
+    const surface = { inbound: inbound(1400), outbound: {...inbound(0),nodes:[station(plan.departure,-100),station(plan.departure,-55),station(plan.departure,55)]}, alternatives: [inbound(2190)] };
     const f = new RoutePilot(path, plan);
     // Enter the rollout transition with an already completed outbound taxi.
     const e = new RouteExecution(f, [], surface);
@@ -1261,4 +1261,19 @@ it('LD-R50 seeds arrival taxi with preceding commands and holds parking against 
  for(let i=0;i<28;i++)d.step({...telemetry(),routeChecks:13},parked,.1);
  expect(d.done).toBe(true);expect(d.input.throttle).toBe(0);expect(d.input.brakes).toBe(1);
  expect(()=>d.step(telemetry(),{...parked,speedMps:.4},.1)).toThrow(/moved after docking/);
+});
+
+
+it('LD-R48/50 holds native taxi power until actual wheel brakes and reverse are released',()=>{
+ const leg={nodes:[station(runway,0),station(runway,100)],heading:90,gate:'Test',via:[]};
+ const d=new SurfaceDriver(leg,false,{...initialInputs(),brakes:.2});
+ const p={...path[0],...leg.nodes[0],ground:true,speedMps:0,heading:90};
+ const t={...telemetry(),routeActive:1,routeReverseReady:1,routeReverseStowed:1,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,leftBrakeRatio:1,rightBrakeRatio:1};
+ for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.4:i<3?.6:0,['wheelX'+i]:i===1?-3:i===2?3:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:i<3?1:0,['wheelGround'+i]:i<3?1:0});
+ for(let i=0;i<30;i++){d.step(t,p,.1);expect(d.input.throttle).toBe(0);}
+ t.leftBrakeRatio=t.rightBrakeRatio=0;
+ for(let i=0;i<30;i++)d.step(t,p,.1);
+ expect(d.input.throttle).toBeGreaterThan(0);expect(d.input.brakes).toBe(0);
+ t.routeReverseStowed=0;d.step(t,p,.1);expect(d.input.throttle).toBe(0);
+ expect(()=>d.step({...t,wheelGround2:0},p,.1)).toThrow(/wheel support/);
 });

@@ -365,7 +365,7 @@ export class RouteExecution {
       if(this.inputs.brakes>1e-6)this.inputs.throttle=0;
       this.progress.inputs = { ...this.inputs };
       this.progress.stage = 'Rollout · taxi exit';
-      if (gap >= -5 && gap < 8 && speed <= 5 && reverseStowed) {
+      if (gap >= -5 && gap < 8 && speed <= 5 && reverseStowed&&fullSupport) {
         this.inbound = true;
         this.propulsion = false;
         this.driver = new SurfaceDriver(this.chosenExit, false,this.inputs);
@@ -379,7 +379,11 @@ export class RouteExecution {
   update(t: FlightTelemetry, dt: number) {
     const target = this.next(t, clip(dt, 0, 0.2));
     if(this.flight.reverseAttempt===1)this.inputs.reverseAttempt=1;
-    if(this.progress)this.progress.inputs={...this.inputs};
+    if(this.progress){
+      this.progress.inputs={...this.inputs};
+      const q=this.progress.rolloutControl;
+      if(q)this.progress.rolloutControl={...q,reverse:this.inputs.reverse??0,brake:this.inputs.brakes,spoiler:this.inputs.spoiler,stopped:q.stopped&&this.inputs.throttle===0&&this.inputs.brakes>=.95};
+    }
     this.progress!.clearanceM = t.routeClearance ?? undefined;
     this.progress!.exitChange = this.exitChange;
     if (this.driver) {

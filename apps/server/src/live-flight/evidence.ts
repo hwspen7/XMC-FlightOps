@@ -10,6 +10,7 @@ import { MissionExecutionAudit } from './mission-execution';
 import { RunwayAudit } from './runway-audit';
 import { CoupledIdentifier } from './coupled-identification';
 import { recordLandingRollout, qualifyLandingReport, recordLandingTransition } from './landing-rollout-evidence';
+import {recordGroundMotion} from './ground-motion-evidence';
 import { ResponseIdentifier } from './response-identification';
 import { gearContact } from './gear-evidence';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -59,7 +60,7 @@ export class FlightAudit {
       ground: !!pilot.surface,
       surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
       parking: false,
-      flightQuality: {phases:{},warnings:[],controllerEvidenceVersion:'adaptive-7-nonlinear-1',landingControlRevision:'flare-response-8',ftcRevision:'observed-ftc-1'},
+      flightQuality: {phases:{},warnings:[],controllerEvidenceVersion:'adaptive-7-nonlinear-1',landingControlRevision:'flare-response-9',ftcRevision:'observed-ftc-1'},
       fmsExpected: pilot.fms.length,
       verified: false,
       nativeRequested: pilot.flight.managed,
@@ -114,6 +115,7 @@ export class FlightAudit {
     const clock=t.routeSimTimeSec, air=!p.actual.ground;
     const arrival=this.pilot.flight.plan.arrival;
     recordLandingRollout(quality,t,p,p.stage.startsWith('Rollout')?arrival.length-offset(arrival,p.actual,arrival.course).along:null,reverseAck);
+    recordGroundMotion(quality,t,p,this.pilot.ops);
     if(p.landingDecision&&(!p.stage.startsWith('Rollout')||p.landingDecision.outcome==='touchdown'))recordLandingTransition(quality,t,p.stage,p.recovery??null,p.landingDecision);
     if(clock!=null&&Number.isFinite(clock)&&(['Final approach','Flare','Landing bounce'].includes(p.stage)||p.stage.startsWith('Rollout'))&&(air||this.contactClock==null||clock-this.contactClock<=6)){
       const trace=quality.landingTrace??=[];

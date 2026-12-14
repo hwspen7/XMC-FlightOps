@@ -692,6 +692,14 @@ export interface LandingRolloutTerminal {
 export interface LandingRolloutEvidence {
  revision:'ld12-1';samples:LandingRolloutSample[];overflow:boolean;terminal?:LandingRolloutTerminal;
 }
+export interface GroundMotionSample {
+ clock:number|null;sequence:number|null;stage:string;ground:number|null;active:number|null;hold:number|null;checks:number|null;
+ speedKt:number|null;pitch:number|null;roll:number|null;heading:number|null;pitchRate:number|null;rollRate:number|null;yawRate:number|null;normalG:number|null;lateralM:number|null;
+ yawRequest:number|null;pitchRequest:number|null;rollRequest:number|null;throttleRequest:number|null;brakeRequest:number|null;reverseRequest:number|null;
+ rudder:number|null;pitchReadback:number|null;rollReadback:number|null;throttleReadback:number|null;brakeLeft:number|null;brakeRight:number|null;reverseDemand:number|null;reverseStowed:number|null;reverseLeft:number|null;reverseRight:number|null;reverseHandle:number|null;
+ wheels:LandingRolloutSample['wheels'];tow:number|null;moment:number|null;
+}
+export interface GroundMotionEvidence {revision:'ld-r46-50-1';samples:GroundMotionSample[];overflow:boolean;}
 export interface FlightQuality {
  healthContinuity?:HealthContinuityEvidence;
  fuelMission?:FuelMissionEvidence;
@@ -707,7 +715,10 @@ export interface FlightQuality {
   handling?:HandlingEvidence;
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
-  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8';
+  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9';
+  groundMotionEvidence?:GroundMotionEvidence;
+  groundMotionQualification?:LandingQualification;
+  groundMotionMetrics?:Record<string,{samples:number;seconds:number;maxPitchRate:number;maxRollRate:number;maxYawRate:number;maxNormalJerk:number;maxSpeedAcceleration:number;maxFilteredLongitudinalJerk:number;maxYawCommandSlew:number;maxBrakeCommandSlew:number;maxThrottleCommandSlew:number;maxCrossTrackM:number}>;
   reverseThrustEvidence?:{samples:number;observedSeconds:number;peakDifferenceN:number;peakRelativeDifference:number;source:string};
   wheelContactLoads?:Partial<Record<'left'|'right'|'nose',{clock:number;bracketMs:number;forceN:number;normalG:number;pitchRateDegS:number;peakAbsForceN:number;peakNormalG:number;peakAbsPitchRateDegS:number;samples:number;observedSeconds:number}>>;
   landingRolloutEvidence?:LandingRolloutEvidence;

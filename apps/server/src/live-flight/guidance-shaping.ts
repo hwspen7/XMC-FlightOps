@@ -123,6 +123,7 @@ export function flapExtensionAllowed(previous:number,demand:number,actual:number
 }
 
 export function exitControl(s:{speed?:number;decel:number;brake:number;throttle:number},speed:number,gap:number,runwayRemaining:number,dt:number,ground:boolean){
+ if(![speed,gap,runwayRemaining,dt].every(Number.isFinite)||speed<0||dt<0)throw Error('Invalid simulator runway exit observation');
  if(!ground){s.speed=undefined;s.decel=0;s.brake=0;s.throttle=0;return {brake:0,throttle:0,spoiler:0};}
  if(dt<=0||dt>.2)return {brake:s.brake,throttle:s.throttle,spoiler:speed>=7?1:0};
  if(s.speed!==undefined)s.decel+=dt/(.7+dt)*(Math.max(-2,Math.min(8,(s.speed-speed)/dt))-s.decel);

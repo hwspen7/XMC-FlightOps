@@ -319,6 +319,9 @@ export class SurfaceDriver {
   private pushing: boolean;
   private stopped = 0;
   private turning = false;
+  private turnBest=Infinity;
+  private turnSeconds=0;
+  private pushBrake=0;
   readonly input: PilotInputs = initialInputs();
   tow = 0;
   moment = 0;
@@ -407,17 +410,27 @@ export class SurfaceDriver {
       if (d.distance < 4) this.turning = true;
       const heading = this.turning ? delta(goal, points[2]).course : shortest(d.course + 180);
       const err = shortest(heading - p.heading!);
+      if(this.turning){
+        this.turnSeconds+=dt;
+        if(Math.abs(err)<this.turnBest-.5){this.turnBest=Math.abs(err);this.wait=0;}
+        if(this.turnSeconds>55)throw Error('Simulator pushback turn timed out.');
+      }
       if (!this.turning) {
         const desired = clip((d.distance - 2) * 0.26, 0.4, 1.65);
         this.speed = -desired;
-        const signed = p.speedMps * Math.cos((shortest(t.groundTrackTrue! - p.heading!) * Math.PI) / 180);
+        const signed = p.speedMps<.1?0:p.speedMps * Math.cos((shortest(t.groundTrackTrue! - p.heading!) * Math.PI) / 180);
         this.tow = clip((desired + signed) * 0.45 * (t.grossWeightKg ?? 65000) + 13000, -30000, 60000);
         u.brakes = clip((p.speedMps - desired) * 0.6, 0, 0.5);
       } else u.brakes = p.speedMps > 0.3 ? 0.6 : 0.02;
       this.moment = clip(22000 * err - 70000 * t.yawRateDegreesPerSecond!, -450000, 450000);
-      this.towCommand=groundSlew(this.towCommand,this.tow,65000,dt);this.momentCommand=groundSlew(this.momentCommand,this.moment,350000,dt);
+      this.pushBrake=groundSlew(this.pushBrake,u.brakes,.6,dt);u.brakes=this.pushBrake;
+      const brakesReleased=t.routeActive!==1||((t.routeChecks??0)&4)===0&&t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio<=.05&&t.rightBrakeRatio<=.05;
+      // Do not drive the simulated tug against a held wheel/parking brake.
+      const towDemand=u.brakes>.05||!brakesReleased?0:this.tow;
+      const momentDemand=u.brakes>.05||!brakesReleased?0:this.moment;
+      this.towCommand=groundSlew(this.towCommand,towDemand,65000,dt);this.momentCommand=groundSlew(this.momentCommand,momentDemand,350000,dt);
+      if(!brakesReleased||u.brakes>.05)this.towCommand=this.momentCommand=0;
       this.tow=this.towCommand;this.moment=this.momentCommand;
-      if(this.tow>0&&u.brakes>.05)this.tow=this.towCommand=0;
       if (this.turning && Math.abs(err) < 7 && p.speedMps < 0.5&&Math.abs(this.tow)<100&&Math.abs(this.moment)<35000) {
         this.pushing = false;
         this.index++;
@@ -441,6 +454,10 @@ export class SurfaceDriver {
         speed = Math.min(speed, Math.sqrt(limit * limit + 1.4 * Math.max(0, d.distance - 13)));
       }
       const stop=last&&(d.distance<3||this.stoppedAtGoal);
+      // The endpoint taper must account for the current measured speed, not
+      // just the target speed. This avoids carrying the earlier cruise target
+      // all the way into the gate's stopping region.
+      if(last)speed=Math.min(speed,Math.sqrt(1.6*Math.max(0,d.distance-2)));
       // Use the actual native brake feedback before releasing taxi power.
       const powerAllowed=t.routeActive!==1||(Number.isFinite(t.leftBrakeRatio)&&Number.isFinite(t.rightBrakeRatio)&&t.leftBrakeRatio!<=.05&&t.rightBrakeRatio!<=.05&&t.routeReverseReady===1&&t.routeReverseStowed===1&&t.routeReverseDemand===0&&t.routeReverseHandle!=null&&t.routeReverseHandle>=-.02&&t.routeReverseLeft!=null&&t.routeReverseLeft<=.02&&t.routeReverseRight!=null&&t.routeReverseRight<=.02);
       const motion=taxiMotion(this.motion,{speed:p.speedMps,target:speed,headingError:angle,yawRate:t.yawRateDegreesPerSecond!,dt,stop,powerAllowed});

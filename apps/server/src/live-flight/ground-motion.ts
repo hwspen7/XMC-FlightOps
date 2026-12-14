@@ -56,7 +56,8 @@ export function observeStop(s:StopObservation,speed:number,dt:number){
  s.speed=speed;
 }
 export function stoppingMargin(s:StopObservation,speed:number,remaining:number){
- if(speed<.35)return Math.max(0,remaining-180);
+ if(!Number.isFinite(speed)||speed<0||!Number.isFinite(remaining))throw Error('Invalid simulator stopping margin observation');
+ if(speed<.35)return remaining-180;
  // Do not extrapolate an isolated peak or claim a positive margin when
  // there is no measured deceleration. No friction coefficient is invented.
  if((s.measuredSeconds??0)<.5||s.decel<=.4)return null;

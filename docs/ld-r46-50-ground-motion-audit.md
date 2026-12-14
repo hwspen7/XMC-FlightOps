@@ -8,3 +8,7 @@ Base 80bda76a59f86f80b906db42cd379399f2bc8dc9. Windows native X-Plane 12 only. S
 - R49: segment cross-track steering, heading wrapping and speed-dependent steering authority; retain runway/path limits.
 - R50: seed taxi commands from previous authority; retain terminal hold and require native parking brake/idle readback. Preserve the original emergency braking gate.
 - Surface oscillation: slew pushback force/moment, do not reset steering and speed state per frame. Native physical jitter requires fresh gate-to-gate telemetry.
+
+## Second audit pass
+
+Raw ground-motion evidence now includes pushback, taxi-out, line-up, rollout, taxi-in, docking and parking. It independently recomputes observed attitude/body rates, load jerk, longitudinal acceleration/filtered jerk, steering/brake/power command slew, wheel support and parking dwell. Project screening thresholds are explicit, not certified airframe limits. Gate-to-gate evidence cannot qualify from a completion flag or a cached verdict. Current landing revision flare-response-9 retains the prior reverse evidence requirements. Pushback force is interlocked with native brake readback; no added pose override. Synthetic fixtures exercise the verifier, not actual airframe dynamics.
