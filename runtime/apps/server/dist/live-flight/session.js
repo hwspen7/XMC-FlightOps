@@ -647,8 +647,11 @@ class LiveSession {
                     diag.peakAckAgeMs = Math.max(diag.peakAckAgeMs, now - issued);
                 if (run.lastFeedback)
                     diag.maxFeedbackGapMs = Math.max(diag.maxFeedbackGapMs, now - run.lastFeedback);
-                const problem = issued != null && issued < run.lastApplied ? 'Regressed command acknowledgement' :
-                    (0, feedback_1.feedbackIssue)(sim.telemetry, now, age, run.sent, run.lastStamp);
+                const reversePhase = pilot.progress?.rolloutControl?.reversePhase;
+                const activeReverse = (command.inputs.reverse ?? 0) > 0 || (sim.telemetry.routeReverseDemand ?? 0) > 0 || reversePhase === 'deploying' || reversePhase === 'deployed' || reversePhase === 'stowing' || sim.telemetry.routeReverseState === 4;
+                const problem = (issued != null && issued < run.lastApplied ? 'Regressed command acknowledgement' :
+                    (0, feedback_1.feedbackIssue)(sim.telemetry, now, age, run.sent, run.lastStamp)) ||
+                    (activeReverse ? (0, feedback_1.reverseFrameIssue)(sim.telemetry, run.lastStamp, run.lastReverseSource, issued == null ? undefined : run.sentReverse.get(issued)) : '');
                 if (!run.lastFeedback && !run.feedbackStarted)
                     run.feedbackStarted = now;
                 if (run.recoveryDeadline && now >= run.recoveryDeadline)
@@ -715,6 +718,8 @@ class LiveSession {
                                 audit.report.arrival = pilot.flight.plan.arrival.name;
                             }
                             run.lastStamp = stamp;
+                            if (sim.telemetry.nativeSampleTimeUs != null)
+                                run.lastReverseSource = sim.telemetry.nativeSampleTimeUs;
                             run.lastApplied = issued;
                             run.lastFeedback = now;
                             if (recovering) {
@@ -730,7 +735,7 @@ class LiveSession {
                                 if (sim.telemetry.routeMcpStatus === 15)
                                     diag.mcpVerifiedSamples = (diag.mcpVerifiedSamples ?? 0) + 1;
                             }
-                            run.route.audit.record(sim.telemetry, pilot.progress, now, issued);
+                            run.route.audit.record(sim.telemetry, pilot.progress, now, issued, run.sentReverse.get(issued));
                             const report = run.route.audit.report;
                             if (sim.telemetry.routeEnvironmentSet === 1)
                                 report.environmentVerified = true;
@@ -815,8 +820,13 @@ class LiveSession {
         run.sent.set(now, target);
         if (run.sent.size > 100)
             run.sent.delete(run.sent.keys().next().value);
-        if (run.route)
+        if (run.route) {
+            const inputs = run.route.command.inputs;
+            run.sentReverse.set(now, { reverse: inputs.reverse ?? 0, attempt: inputs.reverseAttempt ?? 0 });
+            if (run.sentReverse.size > 100)
+                run.sentReverse.delete(run.sentReverse.keys().next().value);
             this.bridge.liveFrame(run.session, now, target, run.route.command);
+        }
         else
             this.bridge.liveFrame(run.session, now, target);
     }
@@ -829,6 +839,8 @@ function newRun(owner, selected, sim) {
         sent: new Map(),
         endTime: 0,
         lastStamp: -1,
+        lastReverseSource: null,
+        sentReverse: new Map(),
         lastFeedback: 0,
         lastSimTime: null,
         feedbackStarted: 0,

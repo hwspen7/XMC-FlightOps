@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.RouteExecution = void 0;
 exports.buildFms = buildFms;
 const guidance_shaping_1 = require("./guidance-shaping");
+const gear_evidence_1 = require("./gear-evidence");
 const route_1 = require("./route");
 const performance_model_1 = require("./performance-model");
 const fuel_mission_1 = require("./fuel-mission");
@@ -66,6 +67,7 @@ class RouteExecution {
     exitTime = 0;
     exitControlState = { decel: 0, brake: 0, throttle: 0 };
     exitUnavailable = false;
+    exitTaxiAuthority = false;
     hadAP = false;
     inbound = false;
     propulsion = false;
@@ -176,6 +178,7 @@ class RouteExecution {
             if (this.driver?.done) {
                 if (this.inbound)
                     throw Error('Surface run already complete.');
+                Object.assign(f.inputs, this.driver.input, { throttle: 0, brakes: 1, reverse: 0 });
                 this.driver = undefined;
             }
             const d = this.driver;
@@ -308,6 +311,7 @@ class RouteExecution {
         }
         if (p.stage === 'Landing bounce') {
             this.exitControlState = { decel: 0, brake: 0, throttle: 0 };
+            this.exitTaxiAuthority = false;
             this.finished = false;
             return target;
         }
@@ -318,9 +322,11 @@ class RouteExecution {
             this.chosenExit ??= this.surface.inbound;
             let gap = distanceTo(this.chosenExit);
             // Reserve wheel braking distance and a turn-in margin before committing.
-            const braking = Math.max(0, (speed * speed - 16) / 8) + (speed > 8 ? 20 : 0);
+            const measured = p.rolloutControl?.decelMps2;
+            const effective = measured != null && Number.isFinite(measured) && measured > .4 ? clip(measured * .8, .5, 4) : 4;
+            const braking = Math.max(0, (speed * speed - 16) / (2 * effective)) + (speed > 8 ? 20 : 0);
             if ((gap < -10 || (speed > 8 && gap < braking)) && this.surface.alternatives) {
-                const later = this.surface.alternatives.find((leg) => distanceTo(leg) > Math.max(gap + 20, braking + 30));
+                const later = this.surface.alternatives.filter((leg) => distanceTo(leg) > Math.max(gap + 20, braking + 30)).sort((a, b) => distanceTo(a) - distanceTo(b))[0];
                 if (later) {
                     this.chosenExit = later;
                     gap = distanceTo(later);
@@ -348,12 +354,16 @@ class RouteExecution {
             }
             // The taxi driver must never inherit a reverse request. Hold idle
             // until the native deployment readback confirms both doors stowed.
-            const reverseStowed = t.routeReverseReady !== 1 || t.routeReverseStowed === 1;
-            if (p.rolloutControl) {
-                if (speed > 7) { // preserve reverse, with an independent exit-distance braking floor
+            const native = t.routeActive === 1 || t.routeReverseHandle !== undefined;
+            const reverseStowed = native ? t.routeReverseReady === 1 && t.routeReverseStowed === 1 && t.routeReverseDemand === 0 && (0, guidance_shaping_1.nativeReverseFeedbackValid)({ state: t.routeReverseState, demand: t.routeReverseDemand, handle: t.routeReverseHandle, left: t.routeReverseLeft, right: t.routeReverseRight, stowed: true }) : t.routeReverseReady !== 1 || t.routeReverseStowed === 1;
+            const wheels = native ? (0, gear_evidence_1.gearContact)(t) : undefined;
+            const fullSupport = !native || !!wheels?.nose && !!wheels.left && !!wheels.right;
+            if (p.rolloutControl || native) {
+                if (speed > 7 || !fullSupport) { // preserve reverse, with an independent exit-distance braking floor
                     const exit = (0, guidance_shaping_1.exitControl)(this.exitControlState, speed, gap, a.length - station, dt, true);
                     this.inputs.brakes = Math.max(this.inputs.brakes, exit.brake);
                     this.inputs.throttle = 0;
+                    this.exitTaxiAuthority = false;
                     this.progress.inputs = { ...this.inputs };
                     this.progress.stage = 'Rollout · taxi exit';
                     return target;
@@ -361,20 +371,34 @@ class RouteExecution {
                 this.inputs.reverse = 0;
                 this.inputs.throttle = 0;
                 if (!reverseStowed) {
+                    this.inputs.brakes = Math.max(this.inputs.brakes, this.exitControlState.brake);
+                    this.exitTaxiAuthority = false;
                     this.progress.inputs = { ...this.inputs };
                     return target;
                 }
+            }
+            if (!this.exitTaxiAuthority) {
+                this.exitControlState.brake = this.inputs.brakes;
+                this.exitControlState.throttle = 0;
+                this.exitControlState.speed = speed;
+                this.exitControlState.spoiler = this.inputs.spoiler;
+                this.exitTaxiAuthority = true;
             }
             const command = (0, guidance_shaping_1.exitControl)(this.exitControlState, speed, gap, a.length - station, dt, p.actual.ground);
             this.inputs.brakes = command.brake;
             this.inputs.throttle = command.throttle;
             this.inputs.spoiler = command.spoiler;
+            const spoilersStowed = !native || (t.speedbrakeRatio != null && Number.isFinite(t.speedbrakeRatio) && t.speedbrakeRatio >= 0 && t.speedbrakeRatio <= .05);
+            if (native && (!(t.leftBrakeRatio != null && t.rightBrakeRatio != null && t.leftBrakeRatio >= 0 && t.rightBrakeRatio >= 0 && t.leftBrakeRatio <= .05 && t.rightBrakeRatio <= .05) || !reverseStowed || !spoilersStowed || ((t.routeChecks ?? 0) & 4) !== 0))
+                this.inputs.throttle = 0;
+            if (this.inputs.brakes > 1e-6)
+                this.inputs.throttle = 0;
             this.progress.inputs = { ...this.inputs };
             this.progress.stage = 'Rollout · taxi exit';
-            if (gap >= -5 && gap < 8 && speed <= 5 && reverseStowed) {
+            if (gap >= -5 && gap < 8 && speed <= 5 && reverseStowed && fullSupport && spoilersStowed && this.inputs.spoiler <= .05) {
                 this.inbound = true;
                 this.propulsion = false;
-                this.driver = new surface_1.SurfaceDriver(this.chosenExit, false);
+                this.driver = new surface_1.SurfaceDriver(this.chosenExit, false, this.inputs);
             }
         }
         else
@@ -386,6 +410,14 @@ class RouteExecution {
     }
     update(t, dt) {
         const target = this.next(t, clip(dt, 0, 0.2));
+        if (this.flight.reverseAttempt === 1)
+            this.inputs.reverseAttempt = 1;
+        if (this.progress) {
+            this.progress.inputs = { ...this.inputs };
+            const q = this.progress.rolloutControl;
+            if (q)
+                this.progress.rolloutControl = { ...q, reverse: this.inputs.reverse ?? 0, brake: this.inputs.brakes, spoiler: this.inputs.spoiler, stopped: q.stopped && this.inputs.throttle === 0 && this.inputs.brakes >= .95 };
+        }
         this.progress.clearanceM = t.routeClearance ?? undefined;
         this.progress.exitChange = this.exitChange;
         if (this.driver) {

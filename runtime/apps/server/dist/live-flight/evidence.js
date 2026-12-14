@@ -16,6 +16,7 @@ const mission_execution_1 = require("./mission-execution");
 const runway_audit_1 = require("./runway-audit");
 const coupled_identification_1 = require("./coupled-identification");
 const landing_rollout_evidence_1 = require("./landing-rollout-evidence");
+const ground_motion_evidence_1 = require("./ground-motion-evidence");
 const response_identification_1 = require("./response-identification");
 const gear_evidence_1 = require("./gear-evidence");
 const promises_1 = require("node:fs/promises");
@@ -60,7 +61,7 @@ class FlightAudit {
             ground: !!pilot.surface,
             surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
             parking: false,
-            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-4', ftcRevision: 'observed-ftc-1' },
+            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-10', ftcRevision: 'observed-ftc-1' },
             fmsExpected: pilot.fms.length,
             verified: false,
             nativeRequested: pilot.flight.managed,
@@ -78,7 +79,7 @@ class FlightAudit {
         if (!this.report.gaps.includes(reason))
             this.report.gaps.push(reason);
     }
-    record(t, p, now, issued) {
+    record(t, p, now, issued, reverseAck) {
         const r = this.report, prev = this.previous;
         const native = p.guidance === 'Native autopilot' &&
             t.routeDirector === 2 &&
@@ -122,7 +123,8 @@ class FlightAudit {
         }
         const clock = t.routeSimTimeSec, air = !p.actual.ground;
         const arrival = this.pilot.flight.plan.arrival;
-        (0, landing_rollout_evidence_1.recordLandingRollout)(quality, t, p, p.stage.startsWith('Rollout') ? arrival.length - (0, route_1.offset)(arrival, p.actual, arrival.course).along : null);
+        (0, landing_rollout_evidence_1.recordLandingRollout)(quality, t, p, p.stage.startsWith('Rollout') ? arrival.length - (0, route_1.offset)(arrival, p.actual, arrival.course).along : null, reverseAck);
+        (0, ground_motion_evidence_1.recordGroundMotion)(quality, t, p, this.pilot.ops);
         if (p.landingDecision && (!p.stage.startsWith('Rollout') || p.landingDecision.outcome === 'touchdown'))
             (0, landing_rollout_evidence_1.recordLandingTransition)(quality, t, p.stage, p.recovery ?? null, p.landingDecision);
         if (clock != null && Number.isFinite(clock) && (['Final approach', 'Flare', 'Landing bounce'].includes(p.stage) || p.stage.startsWith('Rollout')) && (air || this.contactClock == null || clock - this.contactClock <= 6)) {

@@ -6,6 +6,7 @@ exports.recoveryMode = recoveryMode;
 exports.nativeFaultName = nativeFaultName;
 exports.nativeControlFaultName = nativeControlFaultName;
 exports.flightClockStep = flightClockStep;
+exports.reverseFrameIssue = reverseFrameIssue;
 function feedbackIssue(t, now, age, sent, lastStamp) {
     if (t.routeActive !== 1)
         return 'Native physics state not active';
@@ -69,7 +70,7 @@ function nativeFaultName(code) {
     return ['none', 'aircraft-or-automation-changed', 'path-override-conflict', 'initialization-timeout', 'initial-command-timeout', 'input-acquisition-failed', 'simulator-paused', 'command-watchdog-expired', 'weather-application-failed', 'control-application-failed', 'start-rejected', 'runway-initialization-failed', 'session-command-conflict', 'simulator-clock-lock-failed', 'historical-environment-initialization-failed', 'incident-write-or-readback-failed'][code] ?? 'unknown';
 }
 function nativeControlFaultName(code) {
-    return code == null ? 'unavailable' : ['none', 'input-ownership-conflict', 'fms-load-or-integrity', 'mcp-or-fms-entry-integrity', 'input-reacquisition', 'post-handoff-ownership-conflict', 'ground-tow', 'parking-interlock', 'external-tug', 'handoff-clock', 'foreign-reverse-state'][code] ?? 'unknown';
+    return code == null ? 'unavailable' : ['none', 'input-ownership-conflict', 'fms-load-or-integrity', 'mcp-or-fms-entry-integrity', 'input-reacquisition', 'post-handoff-ownership-conflict', 'ground-tow', 'parking-interlock', 'external-tug', 'handoff-clock', 'foreign-reverse-state', 'reverse-stow-timeout', 'reverse-attempt-unverified'][code] ?? 'unknown';
 }
 function flightClockStep(current, previous, reset) {
     if (current == null || !Number.isFinite(current) || current < 0)
@@ -79,5 +80,22 @@ function flightClockStep(current, previous, reset) {
     if (previous == null || reset)
         return 0;
     return Math.min(0.2, current - previous);
+}
+/** Independent native clock and command acknowledgement for active reverse. */
+function reverseFrameIssue(t, lastSequence, lastSource, sent) {
+    const seq = t.nativeSampleSequence, source = t.nativeSampleTimeUs;
+    if (seq == null || source == null || !Number.isSafeInteger(seq) || !Number.isSafeInteger(source) || seq < 0 || source < 0)
+        return 'Native reverse source identity unavailable';
+    if (seq < lastSequence || (lastSource !== null && seq === lastSequence && source !== lastSource))
+        return 'Native reverse source identity regressed';
+    if (lastSource !== null && seq > lastSequence && (source <= lastSource || source - lastSource > 450000))
+        return 'Native reverse source clock discontinuity';
+    if (!sent)
+        return 'Native reverse acknowledgement has no matching request';
+    if (t.routeReverseAttempt !== sent.attempt)
+        return 'Native reverse attempt acknowledgement mismatch';
+    if ((t.routeReverseDemand ?? 0) > 0 && (!Number.isFinite(t.routeReverseDemand) || sent.reverse <= 0 || Math.abs(t.routeReverseDemand - sent.reverse) > .025))
+        return 'Native reverse demand acknowledgement mismatch';
+    return '';
 }
 //# sourceMappingURL=feedback.js.map

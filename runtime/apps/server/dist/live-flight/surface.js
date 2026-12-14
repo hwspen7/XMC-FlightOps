@@ -11,6 +11,8 @@ const promises_1 = require("node:fs/promises");
 const node_path_1 = require("node:path");
 const route_1 = require("./route");
 const trajectory_1 = require("./trajectory");
+const ground_motion_1 = require("./ground-motion");
+const gear_evidence_1 = require("./gear-evidence");
 // Keep byte offsets only. Parsing every taxiway in Global Airports would
 // consume the memory needed by the live sampling loop.
 async function indexAirports(file) {
@@ -357,6 +359,9 @@ class SurfaceDriver {
     pushing;
     stopped = 0;
     turning = false;
+    turnBest = Infinity;
+    turnSeconds = 0;
+    pushBrake = 0;
     input = (0, route_1.initialInputs)();
     tow = 0;
     moment = 0;
@@ -365,15 +370,38 @@ class SurfaceDriver {
     speed = 0;
     brakeTime = 0;
     stoppedAtGoal = false;
+    motion = (0, ground_motion_1.newTaxiMotion)();
+    towCommand = 0;
+    momentCommand = 0;
+    previousAxes = { roll: 0, pitch: 0 };
+    wheelLayout;
     stage = '';
-    constructor(leg, outbound) {
+    constructor(leg, outbound, seed) {
         this.leg = leg;
         this.outbound = outbound;
+        if (leg.nodes.length < (outbound ? 3 : 2) || leg.nodes.some(n => !Number.isFinite(n.lat) || !Number.isFinite(n.lon)))
+            throw Error('Invalid simulator surface path.');
         this.pushing = outbound;
+        if (seed) {
+            this.motion = (0, ground_motion_1.newTaxiMotion)(seed);
+            this.previousAxes = { roll: seed.roll, pitch: seed.pitch };
+            Object.assign(this.input, seed, { reverse: 0 });
+        }
     }
     step(t, p, dt) {
-        if (!p.ground || p.speedMps > 13)
+        if (!p.ground || ![p.speedMps, p.heading, t.yawRateDegreesPerSecond, dt].every(Number.isFinite) || p.speedMps < 0 || p.speedMps > 13 || dt < 0 || dt > .2)
             throw Error('Unexpected ground motion.');
+        if (t.routeActive === 1) {
+            const w = (0, gear_evidence_1.gearContact)(t);
+            if (t.onGround !== 1 || !w?.nose || !w.left || !w.right)
+                throw Error('Verified wheel support lost during simulator surface motion.');
+            const key = [w.layout.nose, w.layout.left, w.layout.right].join('/');
+            if (this.wheelLayout && this.wheelLayout !== key)
+                throw Error('Surface wheel identity changed.');
+            this.wheelLayout = key;
+        }
+        if (dt === 0 && !this.starting)
+            return this.leg.nodes[this.index];
         const points = this.leg.nodes, u = this.input;
         if (this.starting &&
             this.outbound &&
@@ -387,14 +415,19 @@ class SurfaceDriver {
         this.speed = 0;
         let goal = points[this.index], d = (0, route_1.delta)(p, goal);
         this.tow = this.moment = 0;
-        Object.assign(u, (0, route_1.initialInputs)(), { flap: 0, lights: 19 });
+        Object.assign(u, (0, route_1.initialInputs)(), { flap: 0, lights: 19, reverse: 0 });
+        this.previousAxes.roll = (0, ground_motion_1.groundSlew)(this.previousAxes.roll, 0, .5, dt);
+        this.previousAxes.pitch = (0, ground_motion_1.groundSlew)(this.previousAxes.pitch, 0, .5, dt);
+        u.roll = this.previousAxes.roll;
+        u.pitch = this.previousAxes.pitch;
         const next = points[this.index + 1];
         const turn = next
             ? Math.abs((0, trajectory_1.shortest)((0, route_1.delta)(goal, next).course - (0, route_1.delta)(points[this.index - 1], goal).course))
             : 0;
         // Steering radius depends on geometry even at low taxi speed.
         const lead = clip(17 * Math.tan((Math.min(90, turn) * Math.PI) / 360), 5, 17);
-        if (!this.pushing && next && d.distance < lead) {
+        const projection = (0, route_1.offset)(points[this.index - 1], p, (0, route_1.delta)(points[this.index - 1], goal).course);
+        if (!this.pushing && next && (d.distance < lead || projection.along >= (0, route_1.delta)(points[this.index - 1], goal).distance && Math.abs(projection.lateral) < 15)) {
             this.index++;
             this.best = Infinity;
             this.wait = 0;
@@ -423,32 +456,53 @@ class SurfaceDriver {
                 this.turning = true;
             const heading = this.turning ? (0, route_1.delta)(goal, points[2]).course : (0, trajectory_1.shortest)(d.course + 180);
             const err = (0, trajectory_1.shortest)(heading - p.heading);
+            if (this.turning) {
+                this.turnSeconds += dt;
+                if (Math.abs(err) < this.turnBest - .5) {
+                    this.turnBest = Math.abs(err);
+                    this.wait = 0;
+                }
+                if (this.turnSeconds > 55)
+                    throw Error('Simulator pushback turn timed out.');
+            }
             if (!this.turning) {
                 const desired = clip((d.distance - 2) * 0.26, 0.4, 1.65);
                 this.speed = -desired;
-                const signed = p.speedMps * Math.cos(((0, trajectory_1.shortest)(t.groundTrackTrue - p.heading) * Math.PI) / 180);
+                const signed = p.speedMps < .1 ? 0 : p.speedMps * Math.cos(((0, trajectory_1.shortest)(t.groundTrackTrue - p.heading) * Math.PI) / 180);
                 this.tow = clip((desired + signed) * 0.45 * (t.grossWeightKg ?? 65000) + 13000, -30000, 60000);
                 u.brakes = clip((p.speedMps - desired) * 0.6, 0, 0.5);
             }
             else
                 u.brakes = p.speedMps > 0.3 ? 0.6 : 0.02;
             this.moment = clip(22000 * err - 70000 * t.yawRateDegreesPerSecond, -450000, 450000);
-            if (this.turning && Math.abs(err) < 7 && p.speedMps < 0.5) {
+            this.pushBrake = (0, ground_motion_1.groundSlew)(this.pushBrake, u.brakes, .6, dt);
+            u.brakes = this.pushBrake;
+            const brakesReleased = t.routeActive !== 1 || ((t.routeChecks ?? 0) & 4) === 0 && t.leftBrakeRatio != null && t.rightBrakeRatio != null && t.leftBrakeRatio >= 0 && t.rightBrakeRatio >= 0 && t.leftBrakeRatio <= .05 && t.rightBrakeRatio <= .05 && t.routeReverseReady === 1 && t.routeReverseStowed === 1 && t.routeReverseDemand === 0;
+            // Do not drive the simulated tug against a held wheel/parking brake.
+            const towDemand = u.brakes > .05 || !brakesReleased ? 0 : this.tow;
+            const momentDemand = u.brakes > .05 || !brakesReleased ? 0 : this.moment;
+            this.towCommand = (0, ground_motion_1.groundSlew)(this.towCommand, towDemand, 65000, dt);
+            this.momentCommand = (0, ground_motion_1.groundSlew)(this.momentCommand, momentDemand, 350000, dt);
+            if (!brakesReleased || u.brakes > .05)
+                this.towCommand = this.momentCommand = 0;
+            this.tow = this.towCommand;
+            this.moment = this.momentCommand;
+            if (this.turning && Math.abs(err) < 7 && p.speedMps < 0.5 && Math.abs(this.tow) < 100 && Math.abs(this.moment) < 35000) {
                 this.pushing = false;
                 this.index++;
                 this.wait = 0;
                 this.best = Infinity;
-                this.moment = 0;
+                this.moment = this.momentCommand = 0;
+                this.tow = this.towCommand = 0;
+                this.motion = (0, ground_motion_1.newTaxiMotion)(u);
             }
         }
         else {
             this.stage = this.outbound ? (last ? 'Line up' : 'Taxi out') : last ? 'Docking' : 'Taxi in';
             const axis = (0, route_1.delta)(points[this.index - 1], goal).course;
-            const aim = last && d.distance < 60
-                ? (this.outbound ? axis : this.leg.heading) -
-                    clip((0, route_1.offset)(goal, p, this.outbound ? axis : this.leg.heading).lateral * 1.8, -18, 18)
-                : d.course;
-            const angle = (0, trajectory_1.shortest)(aim - p.heading);
+            const approachAxis = last && d.distance < 60 ? (this.outbound ? axis : this.leg.heading) : axis;
+            const cross = (0, route_1.offset)(last && d.distance < 60 ? goal : points[this.index - 1], p, approachAxis).lateral;
+            const angle = (0, ground_motion_1.groundHeadingError)(approachAxis, p.heading, cross, p.speedMps, Math.max(12, p.speedMps * 3.5));
             let speed = last
                 ? clip((d.distance - 1) * 0.22, 0.85, 3.5)
                 : clip(6.5 - Math.abs(angle) * 0.08, 1.6, 6.5);
@@ -457,18 +511,26 @@ class SurfaceDriver {
                 const limit = clip(6.5 - upcoming * 0.045, 2, 6.5);
                 speed = Math.min(speed, Math.sqrt(limit * limit + 1.4 * Math.max(0, d.distance - 13)));
             }
-            this.speed = speed;
-            u.yaw = clip(angle * 0.035 - t.yawRateDegreesPerSecond * 0.055, -0.93, 0.93);
-            u.throttle = clip((speed - p.speedMps) * 0.065 + 0.035, 0, 0.25);
-            u.brakes = clip((p.speedMps - speed) * 0.25, 0, 0.8);
-            if (u.brakes > 0)
-                u.throttle = 0;
-            if (last && (d.distance < 3 || this.stoppedAtGoal)) {
+            const stop = last && (d.distance < 3 || this.stoppedAtGoal);
+            // The endpoint taper must account for the current measured speed, not
+            // just the target speed. This avoids carrying the earlier cruise target
+            // all the way into the gate's stopping region.
+            if (last)
+                speed = Math.min(speed, Math.sqrt(1.6 * Math.max(0, d.distance - 2)));
+            // Use the actual native brake feedback before releasing taxi power.
+            const nativeStowed = t.routeReverseReady === 1 && t.routeReverseStowed === 1 && t.routeReverseDemand === 0 && t.routeReverseHandle != null && t.routeReverseHandle >= -.02 && t.routeReverseHandle <= 1.02 && t.routeReverseLeft != null && t.routeReverseLeft >= 0 && t.routeReverseLeft <= .02 && t.routeReverseRight != null && t.routeReverseRight >= 0 && t.routeReverseRight <= .02 && t.speedbrakeRatio != null && t.speedbrakeRatio >= 0 && t.speedbrakeRatio <= .05;
+            const powerAllowed = t.routeActive !== 1 || (nativeStowed && ((t.routeChecks ?? 0) & 4) === 0 && Number.isFinite(t.leftBrakeRatio) && Number.isFinite(t.rightBrakeRatio) && t.leftBrakeRatio >= 0 && t.rightBrakeRatio >= 0 && t.leftBrakeRatio <= .05 && t.rightBrakeRatio <= .05);
+            const motion = (0, ground_motion_1.taxiMotion)(this.motion, { speed: p.speedMps, target: speed, headingError: angle, yawRate: t.yawRateDegreesPerSecond, dt, stop, powerAllowed });
+            this.speed = stop ? 0 : motion.target;
+            u.yaw = motion.yaw;
+            u.throttle = motion.throttle;
+            u.brakes = motion.brake;
+            if (stop) {
                 this.stoppedAtGoal = true;
                 this.speed = 0;
                 u.throttle = 0;
-                u.yaw = 0;
-                u.brakes = 1;
+                if (p.speedMps < .35)
+                    u.brakes = 1;
                 if (d.distance > 7)
                     throw Error('Missed surface stop.');
                 this.stopped = p.speedMps < 0.35 ? this.stopped + dt : 0;
@@ -476,7 +538,8 @@ class SurfaceDriver {
                     throw Error('Aircraft moved after docking.');
                 if (!this.outbound && this.stopped > 0.5) {
                     this.park = true;
-                    this.brakeTime = (t.routeChecks ?? 0) & 4 ? this.brakeTime + dt : 0;
+                    const readback = ((t.routeChecks ?? 0) & 4) !== 0 && (t.routeActive !== 1 || (t.leftBrakeRatio != null && t.rightBrakeRatio != null && t.leftBrakeRatio >= .95 && t.rightBrakeRatio >= .95 && t.throttleRatio != null && t.throttleRatio >= 0 && t.throttleRatio <= .025 && nativeStowed && ((t.routeControlMatched ?? 0) & 112) === 112));
+                    this.brakeTime = readback ? this.brakeTime + dt : 0;
                     this.stage = this.brakeTime >= 0.75 ? 'Parked' : 'Verifying parking brake';
                     if (this.stopped > 6 && this.brakeTime < 0.75)
                         throw Error('Parking brake did not remain set.');

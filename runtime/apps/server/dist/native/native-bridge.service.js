@@ -70,7 +70,7 @@ let NativeBridgeService = NativeBridgeService_1 = class NativeBridgeService {
             const sourceAt = decoded.values.nativeSampleTimeUs, prevSource = this.lastReport.nativeSampleTimeUs;
             const arrivalGap = this.lastTelemetryMono ? mono - this.lastTelemetryMono : 0;
             const sameStream = this.lastTelemetryMono > 0 && arrivalGap < 2000;
-            if (sameStream && seq != null && prevSeq != null && sourceAt != null && prevSource != null && (seq <= prevSeq || sourceAt <= prevSource)) {
+            if (sameStream && ((seq != null && prevSeq != null && seq <= prevSeq) || (sourceAt != null && prevSource != null && sourceAt <= prevSource))) {
                 this.link.outOfOrder++;
                 return;
             }

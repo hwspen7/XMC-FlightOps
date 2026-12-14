@@ -2,6 +2,8 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.gearObservation = gearObservation;
 exports.gearContact = gearContact;
+exports.landingContactObservation = landingContactObservation;
+exports.wheelForceObservation = wheelForceObservation;
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 function gearObservation(t) {
     const read = (key) => Array.from({ length: 10 }, (_, i) => { const v = t[(key + i)]; return finite(v) ? v : null; });
@@ -34,4 +36,17 @@ function gearObservation(t) {
     return { reason: 'verified', source: a ? 'tire' : 'attachment', raw, contact: { layout, nose: ground[layout.nose] === 1, left: ground[layout.left] === 1, right: ground[layout.right] === 1 } };
 }
 function gearContact(t) { return gearObservation(t).contact ?? undefined; }
+// Independent native contact evidence; never infer wheel state from altitude.
+function landingContactObservation(t) {
+    const wheels = gearContact(t);
+    if (!wheels || !(t.onGround === 0 || t.onGround === 1))
+        return { status: 'unavailable', wheels };
+    const any = wheels.nose || wheels.left || wheels.right;
+    if (any !== (t.onGround === 1))
+        return { status: 'contradictory', wheels };
+    return { status: 'verified', wheels };
+}
+function wheelForceObservation(t) {
+    return Array.from({ length: 10 }, (_, i) => { const v = t[('wheelForce' + i)]; return finite(v) ? v : null; });
+}
 //# sourceMappingURL=gear-evidence.js.map

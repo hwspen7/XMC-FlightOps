@@ -289,7 +289,11 @@ class RoutePilot {
     enroutePhase = { seconds: 0 };
     flareHeight = 15;
     flareEntrySink = -3.8;
+    flareReference;
     noseContactLatched = false;
+    bothMainContactSeen = false;
+    previousBilateralMain = false;
+    landingWheelLayout;
     flareThrust = 0;
     flareElapsed = 0;
     adaptiveLanding = false;
@@ -310,6 +314,7 @@ class RoutePilot {
         if (!this.rolling)
             this.readyTime = 0;
     }
+    get reverseAttempt() { return this.circuit >= 2 ? 1 : 0; }
     goAround() {
         if (this.loss === 3 || !this.final || this.touchdown || this.circuit || this.requested)
             return false;
@@ -333,10 +338,15 @@ class RoutePilot {
         this.final = this.flare = false;
         this.adaptiveLanding = false;
         this.flareResponse = (0, guidance_shaping_1.newFlareResponse)();
+        this.flareReference = undefined;
         this.bleedSeconds = 0;
         this.flareElapsed = 0;
         this.noseContactLatched = false;
+        this.bothMainContactSeen = false;
+        this.previousBilateralMain = false;
+        this.landingWheelLayout = undefined;
         this.contactElapsed = 0;
+        this.bounceTime = 0;
         this.windGuard = { iasRate: 0, windRate: 0, seconds: 0 };
         this.verticalDisturbance = { seconds: 0 };
         this.pitchBias = this.speedBias = this.noProgress = 0;
@@ -423,7 +433,11 @@ class RoutePilot {
         const vs0 = t.speedVsoKnots, clean = t.speedVsKnots;
         const refSpeed = vs0 && vs0 > 85 && vs0 < 140 ? 1.29 * vs0 : 143;
         const rotateSpeed = clean && clean > 100 && clean < 165 ? 1.1 * clean : 144;
-        const reference = clamp(refSpeed * Math.sqrt(mass / 65000), 127, 158);
+        const scheduledReference = clamp(refSpeed * Math.sqrt(mass / 65000), 127, 158);
+        // Use the same captured reference for the measured flare and its outer
+        // speed/energy checks. Do not let an isolated mass sample reschedule one
+        // side of the controller while the other side remains fixed.
+        const reference = this.flare && !this.touchdown && this.flareReference !== undefined ? (0, guidance_shaping_1.flareAttemptReference)(scheduledReference, this.flareReference) : scheduledReference;
         const rotation = clamp(rotateSpeed * Math.sqrt(mass / 65000), 128, 161);
         const engines = t.engineRunningLeft === 1 && t.engineRunningRight === 1;
         const gearDown = [t.gearDeploy0Ratio, t.gearDeploy1Ratio, t.gearDeploy2Ratio].every((v) => v > 0.95);
@@ -475,6 +489,23 @@ class RoutePilot {
         const observeLandingDecision = (outcome, reasons) => {
             this.latestLandingDecision = { clock: this.latestFaultClock ?? null, alongM: arr.along, lateralM: arr.lateral, runwayLengthM: arrival.length, aglM: agl, sinkMps: p.climbMps, speedMps: gs, flareSeconds: this.flareElapsed, projectedContactM: window.stationM, projectedReserveM: window.reserveM, contactSeconds: window.seconds, window: window.status, outcome, reasons: [...reasons] };
         };
+        // Native measured landing: never promote an absent or contradictory wheel
+        // observation into ground authority. Legacy SDK-free plants retain their
+        // explicitly unverified global-ground fallback.
+        const nativeContact = this.adaptiveLanding || this.landingWheelLayout !== undefined || t.routeActive === 1 || t.routeReverseReady != null;
+        const landingContact = this.airborne && nativeContact && (this.final || this.touchdown) ? (0, gear_evidence_1.landingContactObservation)(t) : undefined;
+        if (landingContact && (landingContact.status === 'contradictory' || ((p.ground || this.touchdown || this.flare) && landingContact.status === 'unavailable'))) {
+            observeLandingDecision('rejected-contact', ['Independent simulator wheel contact unavailable or contradictory']);
+            throw Error('Measured simulator touchdown outside contact conditions.');
+        }
+        if (landingContact?.status === 'verified' && landingContact.wheels) {
+            const l = landingContact.wheels.layout, key = [l.nose, l.left, l.right].join('/');
+            if (this.landingWheelLayout !== undefined && this.landingWheelLayout !== key) {
+                observeLandingDecision('rejected-contact', ['Independent wheel layout changed during simulator landing']);
+                throw Error('Measured simulator wheel identity changed.');
+            }
+            this.landingWheelLayout = key;
+        }
         let recoveryContact = false;
         if (this.recoveryContactStart != null && (!p.ground && (agl > 25 || this.elapsed - this.recoveryContactStart > 4)))
             this.recoveryContactStart = undefined;
@@ -505,22 +536,36 @@ class RoutePilot {
                 observeLandingDecision('recovery-contact', [this.reason]);
             }
             else {
+                if (!this.touchdown && nativeContact) {
+                    const wheels = (0, gear_evidence_1.gearContact)(t);
+                    if (!wheels || !wheels.left && !wheels.right || wheels.nose || arr.along > arrival.length * .45) {
+                        observeLandingDecision('rejected-contact', ['Measured main-wheel or touchdown-window evidence invalid']);
+                        throw Error('Measured simulator touchdown outside contact conditions.');
+                    }
+                }
                 if (!this.touchdown) {
                     this.noseContactLatched = false;
+                    this.bothMainContactSeen = false;
+                    this.previousBilateralMain = false;
                     this.contactPitch = clamp(p.pitch, 0, 8);
                     this.contactElapsed = 0;
                     this.contactCommand = this.inputs.pitch;
-                    if (this.adaptiveLanding)
-                        this.pitchDemand = { value: this.contactPitch, rate: 0 };
+                    // Preserve the last shaped pitch target across the authority handoff;
+                    // the existing bounded target and actuator slew handle the transition.
                     observeLandingDecision('touchdown', []);
                 }
                 this.touchdown = true;
             }
         }
         if (this.touchdown && !p.ground) {
+            if (nativeContact && this.noseContactLatched) {
+                observeLandingDecision('rejected-contact', ['Airborne after verified nose contact']);
+                throw Error('Measured simulator settled wheel support lost.');
+            }
+            this.previousBilateralMain = false;
             this.bounceTime += dt;
         }
-        else
+        else if (!nativeContact || !this.touchdown)
             this.bounceTime = 0;
         if (this.recoveryGroundSeen && !p.ground) {
             observeLandingDecision('recovery-airborne', [this.reason]);
@@ -695,6 +740,12 @@ class RoutePilot {
         const adaptive = enhanced ? (0, guidance_shaping_1.adaptiveFlareEntry)(p.climbMps, gs, agl) : null;
         const flareEntry = adaptive?.height ?? (0, guidance_shaping_1.flareEntryHeight)(p.climbMps, agl);
         if (this.final && !this.touchdown && !this.flare && flareEntry !== null && agl < flareEntry && dist < (adaptive?.lookAhead ?? 350)) {
+            // A native independent attempt must not silently select the SDK-free
+            // fallback when the measured flare observations are missing.
+            if (t.routeActive === 1 && this.independentProfile && !degraded && !nativeActive && !enhanced)
+                throw Error('Measured simulator flare entry feedback unavailable.');
+            if (nativeContact && landingContact?.status !== 'verified')
+                throw Error('Independent simulator flare entry wheel evidence unavailable.');
             this.adaptiveLanding = enhanced;
             this.flare = true;
             this.flareResponse = (0, guidance_shaping_1.newFlareResponse)();
@@ -702,6 +753,7 @@ class RoutePilot {
             this.flareThrust = this.inputs.throttle;
             this.flareElapsed = 0;
             this.flareEntrySink = clamp(this.adaptiveLanding ? p.climbMps : this.verticalDemand.value, -7, -1.2);
+            this.flareReference = this.adaptiveLanding ? (0, guidance_shaping_1.flareAttemptReference)(reference) : undefined;
         }
         if (this.flare && !this.touchdown) {
             this.flareElapsed += dt;
@@ -709,10 +761,36 @@ class RoutePilot {
                 observeLandingDecision('continue', []);
         }
         if (this.touchdown && p.ground) {
-            this.contactElapsed += dt;
             const wheels = (0, gear_evidence_1.gearContact)(t);
-            if (wheels?.nose && (wheels.left || wheels.right))
-                this.noseContactLatched = true;
+            if (nativeContact) {
+                const both = !!wheels?.left && !!wheels?.right;
+                if (this.noseContactLatched && (!wheels?.nose || !both)) {
+                    observeLandingDecision('rejected-contact', ['Previously verified nose or bilateral main support lost']);
+                    throw Error('Measured simulator settled wheel support lost.');
+                }
+                if (wheels?.nose && (!this.bothMainContactSeen || !this.previousBilateralMain || !both)) {
+                    observeLandingDecision('rejected-contact', ['Nose contact without preceding verified bilateral main support']);
+                    throw Error('Measured simulator nose contact outside contact conditions.');
+                }
+                if (both && dt > 0) {
+                    if (this.previousBilateralMain)
+                        this.contactElapsed += dt;
+                    this.bothMainContactSeen = true;
+                }
+                // Count only intervals bracketed by verified bilateral support, not
+                // the interval ending at first contact or recontact after a bounce.
+                if (dt > 0)
+                    this.previousBilateralMain = both;
+                else if (!both)
+                    this.previousBilateralMain = false;
+                if (wheels?.nose && both && dt > 0)
+                    this.noseContactLatched = true;
+            }
+            else {
+                this.contactElapsed += dt;
+                if (wheels?.nose && (wheels.left || wheels.right))
+                    this.noseContactLatched = true;
+            }
         }
         const initial = !this.redirected && this.airborne && !this.final && s < 6000 && agl < 460;
         const look = clamp(gs * (this.final ? 6 : 12), 300, 4000);
@@ -883,12 +961,20 @@ class RoutePilot {
         if (this.flare && !this.touchdown) {
             // Shape the sink target once; do not attenuate the corrective pitch a second time.
             const sink = this.adaptiveLanding ? (0, guidance_shaping_1.adaptiveFlareSink)(agl, this.flareHeight, this.flareEntrySink) : (0, guidance_shaping_1.flareSinkTarget)(agl, this.flareHeight, this.flareEntrySink, p.climbMps);
-            vs = sink; // Report the actual blended flare vertical demand.
+            vs = sink; // Keep the controller state and reported target identical.
+            this.verticalDemand = { value: sink, rate: 0 };
             const gamma = Math.atan2(p.climbMps, Math.max(50, gs)) / rad;
             const aoa = clamp(t.angleOfAttackDegrees ?? p.pitch - gamma, 1, 8);
             const flarePitch = clamp(aoa + Math.atan2(sink, Math.max(50, gs)) / rad + 1.4 * (sink - p.climbMps), .5, 8);
-            if (this.adaptiveLanding && t.normalLoadG != null && Number.isFinite(t.normalLoadG)) {
-                flareFeedback = (0, guidance_shaping_1.measuredFlare)(this.flareResponse, { dt, height: agl, start: this.flareHeight, sink: p.climbMps, target: sink, pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, g: t.normalLoadG, ias, reference, power: this.flareThrust, command: this.inputs.pitch });
+            if (this.adaptiveLanding) {
+                // A measured-feedback attempt must not silently switch to the legacy
+                // memoryless law on a missing load observation. Reject this simulator
+                // update explicitly; no new actuator command is produced by it.
+                if (t.normalLoadG == null || !Number.isFinite(t.normalLoadG))
+                    throw Error('Measured simulator flare load feedback unavailable.');
+                const attemptReference = (0, guidance_shaping_1.flareAttemptReference)(reference, this.flareReference);
+                this.flareReference = attemptReference;
+                flareFeedback = (0, guidance_shaping_1.measuredFlare)(this.flareResponse, { dt, height: agl, start: this.flareHeight, sink: p.climbMps, target: sink, pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, g: t.normalLoadG, ias, reference: attemptReference, power: this.flareThrust, command: this.inputs.pitch });
             }
             pitch = flareFeedback?.pitch ?? (this.adaptiveLanding ? (0, guidance_shaping_1.adaptiveFlarePitch)(sink, p.climbMps, gs, aoa) : flarePitch);
         }
@@ -898,6 +984,13 @@ class RoutePilot {
             pitch = Math.min(pitch, glide ? pitchBase : clamp(7 + (ias - targetKt) * .18, -4, 11));
         if (departureRoll && ias < rotation)
             this.pitchDemand = { value: 0, rate: 0 };
+        else if (flareFeedback) {
+            // The measured law already slews its own target and uses it for the
+            // actuator request. Report that exact target instead of filtering a
+            // second copy which never participates in the actual pitch feedback.
+            this.pitchDemand = { value: flareFeedback.pitch, rate: 0 };
+            pitch = flareFeedback.pitch;
+        }
         else
             pitch = (0, guidance_shaping_1.smoothTarget)(this.pitchDemand, pitch, dt, this.touchdown ? (this.adaptiveLanding ? 1.6 : 2.5) : this.flare ? 5 : 7, 20, .25);
         const pitchError = pitch - p.pitch;
@@ -976,7 +1069,13 @@ class RoutePilot {
             : this.adaptiveLanding && (this.flare || this.touchdown)
                 ? clamp(faultControl.pitchGain * (this.touchdown ? (0, guidance_shaping_1.contactPitchCommand)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.contactCommand, this.contactElapsed, this.noseContactLatched) : flareFeedback?.command ?? (0, guidance_shaping_1.landingPitchCommand)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.pitchBias, this.flare, false)), -.75, .8)
                 : clamp(faultControl.pitchGain * (.065 * gains.p * trial.pitchP * pitchError - .08 * gains.d * trial.pitchD * t.pitchRateDegreesPerSecond) + (this.touchdown ? 0 : this.pitchBias), -0.75, 0.8), this.adaptiveLanding && (this.flare || this.touchdown) ? 0.85 : 0.6);
-        input.yaw = slew(input.yaw, clamp(rudder * faultControl.yawGain, -.72, .72), 1.6);
+        // Reduce low-speed ground steering sensitivity without changing the
+        // existing airborne/yaw envelope or runway-boundary rejection.
+        if (this.touchdown && p.ground) {
+            const limit = clamp(.22 + gs * .012, .22, .72);
+            rudder = clamp(rudder, -limit, limit);
+        }
+        input.yaw = slew(input.yaw, clamp(rudder * faultControl.yawGain, -.72, .72), this.touchdown && p.ground ? .65 : 1.6);
         input.throttle = glide ? 0 : slew(input.throttle, throttle, this.touchdown ? 1 : this.flare ? .45 : missed && this.circuit === 1 ? .55 : .25);
         input.brakes = !this.rolling
             ? 1
@@ -993,12 +1092,14 @@ class RoutePilot {
             input.throttle = clamp(t.throttleRatio, 0, 1);
         input.lights = agl < 3050 ? 15 : 7;
         let rolloutControl;
-        if (this.touchdown && t.routeReverseReady != null) {
+        // Once native landing feedback is selected, a missing reverse field must
+        // not reopen the legacy rollout path or retain a previous reverse request.
+        if (this.touchdown && (nativeContact || t.routeActive === 1)) {
             const wheels = (0, gear_evidence_1.gearContact)(t), mask = t.routeControlMatched ?? 0;
             const forward = t.throttleRatio;
             rolloutControl = (0, guidance_shaping_1.coordinatedRollout)(this.coordinatedState, { ground: p.ground === true, main: !!wheels?.left && !!wheels?.right, nose: !!wheels?.nose, speed: gs, remaining: arrival.length - arr.along, dt,
                 forward: forward != null && Number.isFinite(forward) ? forward : null, reverseDemand: t.routeReverseDemand, reverseReady: t.routeReverseReady === 1, reverseStowed: t.routeReverseStowed === 1 && t.routeReverseLeft != null && t.routeReverseRight != null && t.routeReverseLeft <= .02 && t.routeReverseRight <= .02,
-                reverseState: t.routeReverseState ?? undefined, reverseLeft: t.routeReverseLeft, reverseRight: t.routeReverseRight, brakesVerified: (mask & 48) === 48 && t.leftBrakeRatio != null && t.rightBrakeRatio != null && t.leftBrakeRatio >= .95 && t.rightBrakeRatio >= .95,
+                reverseState: t.routeReverseState ?? undefined, reverseLeft: t.routeReverseLeft, reverseRight: t.routeReverseRight, reverseHandle: t.routeReverseHandle, strictReverse: t.routeActive === 1 || t.routeReverseHandle !== undefined, brakesVerified: (mask & 48) === 48 && t.leftBrakeRatio != null && t.rightBrakeRatio != null && t.leftBrakeRatio >= .95 && t.rightBrakeRatio >= .95,
                 spoilerVerified: (mask & 256) !== 0 && t.speedbrakeRatio != null && t.speedbrakeRatio >= .95, normal: !degraded });
             input.throttle = 0;
             input.reverse = rolloutControl.reverse;
@@ -1011,7 +1112,8 @@ class RoutePilot {
         }
         if (!this.touchdown || !p.ground) {
             delete input.reverse;
-            this.coordinatedState = (0, guidance_shaping_1.newRolloutState)();
+            if (!this.touchdown)
+                this.coordinatedState = (0, guidance_shaping_1.newRolloutState)();
         }
         const stage = missed
             ? ['', 'Go-around', 'Crosswind', 'Downwind', 'Base', 'Final intercept'][this.circuit]
@@ -1057,6 +1159,7 @@ class RoutePilot {
             lateralM: lateral,
             verticalM: vertical,
             targetKt,
+            flareReferenceKt: this.flare && !this.touchdown ? this.flareReference : undefined,
             rolloutControl,
             speedCeilingKt: envelope.ceiling,
             energyPriority: departureRoll || this.touchdown ? 'normal' : energy.low > 0 ? 'low' : envelope.high > 0 ? 'high' : 'normal',

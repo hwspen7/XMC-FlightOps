@@ -7,6 +7,7 @@ exports.qualifyRollout = qualifyRollout;
 exports.qualifyLandingReport = qualifyLandingReport;
 const gear_evidence_1 = require("./gear-evidence");
 const landing_qualification_1 = require("./landing-qualification");
+const ground_motion_evidence_1 = require("./ground-motion-evidence");
 const guidance_shaping_1 = require("./guidance-shaping");
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const n = (v) => finite(v) ? v : null;
@@ -32,7 +33,7 @@ function recordLandingTransition(q, t, stage, reason, decision, rejected = false
     }
     e.samples.push(frame);
 }
-function recordLandingRollout(q, t, p, remaining) {
+function recordLandingRollout(q, t, p, remaining, reverseAck) {
     if (!landing(p.stage) && !(q.landingRolloutEvidence && taxi(p.stage)))
         return;
     const a = q.landingRolloutEvidence ??= { revision: 'ld12-1', samples: [], overflow: false };
@@ -44,10 +45,14 @@ function recordLandingRollout(q, t, p, remaining) {
     a.samples.push({
         clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), stage: p.stage, ground: n(t.onGround), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), wheels: observation.contact, wheelObservation: { reason: observation.reason, source: observation.source, raw: observation.raw },
         speedKt: n(t.groundSpeedKnots), sinkFpm: n(t.verticalSpeedFpm), pitchDeg: n(t.pitchDegrees), bankDeg: n(t.rollDegrees), pitchRate: n(t.pitchRateDegreesPerSecond), normalG: n(t.normalLoadG),
+        wheelForceN: (0, gear_evidence_1.wheelForceObservation)(t),
+        flareContext: { aglFt: n(t.aglFeet), iasKt: n(t.indicatedAirspeedKnots), massKg: n(t.grossWeightKg), cgMac: n(t.cgPercentMac), flapRatio: n(t.flapDeployRatio), density: n(t.airDensity), aoaDeg: n(t.angleOfAttackDegrees), targetIasKt: n(p.targetKt), referenceKt: n(p.flareReferenceKt) },
         pitchRequest: n(p.inputs.pitch), pitchReadback: n(t.simJoystickPitchRatio), throttleRequest: n(p.inputs.throttle), throttleReadback: n(t.throttleRatio),
         brakeRequest: n(p.inputs.brakes), brakeLeft: n(t.leftBrakeRatio), brakeRight: n(t.rightBrakeRatio), spoilerRequest: n(p.inputs.spoiler), spoilerReadback: n(t.speedbrakeRatio),
         expected: n(t.routeControlExpected), matched: n(t.routeControlMatched), mismatch: n(t.routeControlMismatch),
-        reverseRequest: n(p.inputs.reverse), reverseDemand: n(t.routeReverseDemand), reverseReady: n(t.routeReverseReady), reverseState: n(t.routeReverseState), reverseStowed: n(t.routeReverseStowed), reverseLeft: n(t.routeReverseLeft), reverseRight: n(t.routeReverseRight),
+        reverseSource: { sourceUs: n(t.nativeSampleTimeUs), issuedMs: n(t.nativePathIssuedMs), attempt: n(t.routeReverseAttempt), ackRequest: n(reverseAck?.reverse), ackAttempt: n(reverseAck?.attempt) },
+        engineThrustN: [n(t.engThrust0), n(t.engThrust1)],
+        reverseRequest: n(p.inputs.reverse), reverseHandle: n(t.routeReverseHandle), reverseDemand: n(t.routeReverseDemand), reverseReady: n(t.routeReverseReady), reverseState: n(t.routeReverseState), reverseStowed: n(t.routeReverseStowed), reverseLeft: n(t.routeReverseLeft), reverseRight: n(t.routeReverseRight),
         forwardThrottleReadback: n(p.rolloutControl?.forwardReadback), reversePhase: p.rolloutControl?.reversePhase,
         targetSinkFpm: n(p.targetVerticalFpm), targetPitch: n(p.targetPitch), decelEstimateMps2: n(p.rolloutControl?.decelMps2), targetDecelMps2: n(p.rolloutControl?.targetDecelMps2), predictedStopMarginM: n(p.rolloutControl?.stopMarginM), runwayRemainingM: n(remaining)
     });
@@ -59,7 +64,7 @@ function captureLandingTerminal(r, sim) {
     const t = sim.telemetry;
     const terminal = { session: n(sim.livePlugin?.session), fresh: sim.telemetryFresh === true, state: sim.livePlugin?.state ?? null, paused: sim.simPaused === true,
         active: n(t.routeActive), checks: n(t.routeChecks), fault: n(t.routeFault), ground: n(t.onGround), speedKt: n(t.groundSpeedKnots), ap: n(t.autopilotServosOn), autothrottle: n(t.autothrottleOn),
-        reverseReady: n(t.routeReverseReady), reverseStowed: n(t.routeReverseStowed), reverseLeft: n(t.routeReverseLeft), reverseRight: n(t.routeReverseRight), wheels: (0, gear_evidence_1.gearContact)(t) ?? null };
+        reverseHandle: n(t.routeReverseHandle), reverseReady: n(t.routeReverseReady), reverseStowed: n(t.routeReverseStowed), reverseLeft: n(t.routeReverseLeft), reverseRight: n(t.routeReverseRight), wheels: (0, gear_evidence_1.gearContact)(t) ?? null };
     a.terminal = terminal;
 }
 const layout = (w) => w && [w.layout?.nose, w.layout?.left, w.layout?.right].every(x => Number.isInteger(x) && x >= 0 && x < 10) && new Set([w.layout.nose, w.layout.left, w.layout.right]).size === 3 && [w.nose, w.left, w.right].every(x => typeof x === 'boolean');
@@ -100,6 +105,18 @@ function qualifyRollout(r) {
     let approachSeconds = 0, flareSeconds = 0, rolloutSeconds = 0;
     let wheelLayout, mainClock, bothClock, noseClock;
     let maxLoad = 0, maxPitchRate = 0, phaseRank = 0;
+    const deepLanding = r.flightQuality?.landingControlRevision === 'flare-response-10';
+    const deepReverse = deepLanding || r.flightQuality?.landingControlRevision === 'flare-response-8' || r.flightQuality?.landingControlRevision === 'flare-response-9';
+    let capturedFlareReference;
+    const impactCovered = { left: false, right: false, nose: false };
+    const strictReverse = deepReverse || r.flightQuality?.landingControlRevision === 'flare-response-7';
+    let thrustSamples = 0, thrustSeconds = 0, peakThrustDifferenceN = 0, peakRelativeDifference = 0, priorThrustPair = false;
+    let lastReverseSource, lastReverseIssued, lastReverseAttempt;
+    let serverPeak = 0, nativePeak = 0, serverReduced = false, nativeReduced = false;
+    const current = strictReverse || r.flightQuality?.landingControlRevision === 'flare-response-6';
+    let requestStarted = false, requestWithdrawn = false, bilateralSeconds = 0, maxBilateralSeconds = 0;
+    const lost = { left: false, right: false, nose: false };
+    const impact = {};
     let parkingSince, parkingDuration = 0, parkedObserved = false;
     for (const s of a.samples.slice(0, CAP)) {
         if (!s || typeof s.stage !== 'string' || (!landing(s.stage) && !taxi(s.stage))) {
@@ -128,8 +145,24 @@ function qualifyRollout(r) {
             fail('Arrival taxi without observed ground contact');
         if (!between(s.speedKt, 0, 600) || !finite(s.sinkFpm) || !finite(s.pitchDeg) || !finite(s.bankDeg) || !finite(s.pitchRate) || !finite(s.normalG) || !between(s.pitchReadback, -1, 1) || !finite(s.throttleReadback) || (landing(s.stage) && (!finite(s.targetSinkFpm) || !finite(s.targetPitch))))
             miss('Measured attitude, motion or control evidence unavailable');
+        if ((current || r.flightQuality?.landingControlRevision === 'flare-response-5') && s.stage === 'Flare') {
+            const f = s.flareContext;
+            if (!f || !between(f.aglFt, 0, 1000) || !between(f.iasKt, 0, 600) || !between(f.massKg, 42000, 82000) || !between(f.cgMac, -20, 80) || !between(f.flapRatio, 0, 1) || !between(f.density, .05, 2) || !between(f.aoaDeg, -90, 90) || !between(f.targetIasKt, 0, 600))
+                miss('Current flare configuration and native near-ground observations incomplete');
+            if (deepLanding) {
+                if (!f || !between(f.referenceKt, 1, 600))
+                    miss('Measured flare attempt reference unavailable');
+                else {
+                    capturedFlareReference ??= f.referenceKt;
+                    if (Math.abs(f.referenceKt - capturedFlareReference) > 1e-6)
+                        fail('Measured flare reference changed within attempt');
+                }
+            }
+        }
         if (s.stage !== 'Final approach' && !layout(s.wheels))
             miss('Independent wheel contact observations unavailable');
+        if (current && rank <= 3 && !s.wheelObservation)
+            miss('Current landing raw wheel geometry unavailable');
         if (s.wheelObservation) {
             const raw = s.wheelObservation.raw;
             if (!raw || ![raw.radius, raw.tireX, raw.attachX, raw.deploy, raw.ground].every(v => Array.isArray(v) && v.length === 10 && v.every(x => x === null || finite(x))))
@@ -145,8 +178,17 @@ function qualifyRollout(r) {
                     fail('Wheel contact summary contradicts raw wheel observations');
             }
         }
+        if (current && continuous && previous && rank <= 3 && phaseRank <= 3) {
+            if (!between(s.pitchRequest, -1, 1) || !between(previous.pitchRequest, -1, 1) || !between(s.pitchReadback, -1, 1) || !between(previous.pitchReadback, -1, 1))
+                miss('Contact authority pitch evidence unavailable');
+            else if (Math.max(Math.abs(s.pitchRequest - previous.pitchRequest), Math.abs(s.pitchReadback - previous.pitchReadback)) / dt > 2 + 1e-6)
+                fail('Measured landing pitch authority discontinuity');
+        }
         if (layout(s.wheels) && s.wheels && finite(s.clock)) {
             const w = s.wheels, key = [w.layout.nose, w.layout.left, w.layout.right].join('/');
+            // A global ground bit is not independent wheel-contact evidence.
+            if (binary(s.ground) && (s.ground === 1) !== (w.nose || w.left || w.right))
+                fail('Global ground state contradicts independent wheel contact');
             wheelLayout ??= key;
             if (wheelLayout !== key)
                 miss('Independent wheel layout changed during landing');
@@ -156,11 +198,55 @@ function qualifyRollout(r) {
                 bothClock ??= s.clock;
             if (w.nose) {
                 noseClock ??= s.clock;
-                if (mainClock === undefined || bothClock === undefined || noseClock <= mainClock)
+                if (mainClock === undefined || bothClock === undefined || noseClock <= mainClock || (deepLanding && noseClock <= bothClock))
                     fail('Recorded nose-first or simultaneous contact');
             }
             if (mainClock !== undefined && !w.left && !w.right)
                 fail('Recorded main-wheel contact lost after touchdown');
+            if (current) {
+                if (noseClock !== undefined && !w.nose)
+                    lost.nose = true;
+                if (lost.nose && w.nose)
+                    fail('Recorded nose-wheel recontact after liftoff');
+                if (w.nose && (!w.left || !w.right))
+                    fail('Recorded nose contact without bilateral main support');
+                if (continuous && previous && layout(previous.wheels) && previous.wheels && [previous.wheels.layout.nose, previous.wheels.layout.left, previous.wheels.layout.right].join('/') === key) {
+                    for (const axis of ['left', 'right', 'nose']) {
+                        const force = s.wheelForceN?.[w.layout[axis]];
+                        if (axis !== 'nose' && impact[axis] && !w[axis])
+                            lost[axis] = true;
+                        if (axis !== 'nose' && lost[axis] && w[axis])
+                            fail('Recorded individual main-wheel recontact: ' + axis);
+                        const validImpact = Array.isArray(s.wheelForceN) && s.wheelForceN.length === 10 && finite(force) && finite(s.normalG) && finite(s.pitchRate);
+                        if (deepLanding && impact[axis] && !impactCovered[axis] && s.clock - impact[axis].clock >= .3 - 1e-9) {
+                            if (validImpact && dt <= .15 + 1e-9 && impact[axis].observedSeconds >= .15 - 1e-9)
+                                impactCovered[axis] = true;
+                            else
+                                miss('Incomplete wheel impact sampling window: ' + axis);
+                        }
+                        if (!previous.wheels[axis] && w[axis] && !impact[axis]) {
+                            if (!validImpact || (deepLanding && dt > .15 + 1e-9))
+                                miss('Independent wheel impact observation unavailable: ' + axis);
+                            else
+                                impact[axis] = { clock: s.clock, bracketMs: dt * 1000, forceN: force, normalG: s.normalG, pitchRateDegS: s.pitchRate, peakAbsForceN: Math.abs(force), peakNormalG: s.normalG, peakAbsPitchRateDegS: Math.abs(s.pitchRate), samples: 1, observedSeconds: 0 };
+                        }
+                        else {
+                            const event = impact[axis];
+                            if (event && s.clock - event.clock <= .3 + 1e-9) {
+                                if (!validImpact || (deepLanding && dt > .15 + 1e-9))
+                                    miss('Incomplete wheel impact sampling window: ' + axis);
+                                else {
+                                    event.samples++;
+                                    event.observedSeconds = s.clock - event.clock;
+                                    event.peakAbsForceN = Math.max(event.peakAbsForceN, Math.abs(force));
+                                    event.peakNormalG = Math.max(event.peakNormalG, s.normalG);
+                                    event.peakAbsPitchRateDegS = Math.max(event.peakAbsPitchRateDegS, Math.abs(s.pitchRate));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         if (!mask(s.expected) || !mask(s.matched) || !mask(s.mismatch) || (s.matched & s.mismatch) !== 0 || ((s.matched | s.mismatch) & ~s.expected) !== 0)
             miss('Invalid actuator readback masks');
@@ -171,6 +257,82 @@ function qualifyRollout(r) {
                 fail('Native reverse demand observed airborne');
             if ((finite(s.reverseLeft) && s.reverseLeft > .02) || (finite(s.reverseRight) && s.reverseRight > .02))
                 fail('Reverser deployment observed airborne');
+        }
+        if (deepReverse) {
+            const src = s.reverseSource;
+            const integer = (v) => finite(v) && Number.isSafeInteger(v) && v >= 0;
+            if (!src || !integer(src.sourceUs) || !integer(src.issuedMs) || !binary(src.attempt) || !binary(src.ackAttempt) || !between(src.ackRequest, 0, 1))
+                miss('Current reverse source and acknowledged request unavailable');
+            else {
+                if ((lastReverseSource !== undefined && (src.sourceUs <= lastReverseSource || src.sourceUs - lastReverseSource > 450000)) || (lastReverseIssued !== undefined && src.issuedMs < lastReverseIssued) || (lastReverseAttempt !== undefined && src.attempt < lastReverseAttempt) || src.attempt !== src.ackAttempt)
+                    fail('Native reverse source or attempt continuity contradicted');
+                if ((s.reverseDemand ?? 0) > 0 && Math.abs(s.reverseDemand - src.ackRequest) > .025)
+                    fail('Native reverse demand contradicts acknowledged request');
+                lastReverseSource = src.sourceUs;
+                lastReverseIssued = src.issuedMs;
+                lastReverseAttempt = src.attempt;
+            }
+            const request = s.reverseRequest ?? 0, demand = s.reverseDemand ?? 0;
+            if (request < serverPeak - 1e-5)
+                serverReduced = true;
+            if (demand < nativePeak - 1e-5)
+                nativeReduced = true;
+            if (serverReduced && finite(previous?.reverseRequest) && request > previous.reverseRequest + 1e-5)
+                fail('Server reverse magnitude renewed after reduction');
+            if (nativeReduced && finite(previous?.reverseDemand) && demand > previous.reverseDemand + 1e-5)
+                fail('Native reverse magnitude renewed after reduction');
+            serverPeak = Math.max(serverPeak, request);
+            nativePeak = Math.max(nativePeak, demand);
+            const deployed = s.reverseState === 2 && between(s.reverseLeft, .9, 1) && between(s.reverseRight, .9, 1) && (s.reverseDemand ?? 0) > 0;
+            if (deployed) {
+                const pair = s.engineThrustN;
+                if (!pair || !Array.isArray(pair) || pair.length !== 2 || !finite(pair[0]) || !finite(pair[1])) {
+                    miss('Independent bilateral engine thrust observations unavailable');
+                    priorThrustPair = false;
+                }
+                else {
+                    const magnitude = Math.max(Math.abs(pair[0]), Math.abs(pair[1])), difference = Math.abs(pair[0] - pair[1]);
+                    if (magnitude === 0) {
+                        miss('Independent bilateral engine thrust observations unavailable');
+                        priorThrustPair = false;
+                    }
+                    else if (pair[0] === 0 || pair[1] === 0 || Math.sign(pair[0]) !== Math.sign(pair[1])) {
+                        fail('Observed bilateral engine thrust response inconsistent');
+                        priorThrustPair = false;
+                    }
+                    else {
+                        thrustSamples++;
+                        if (priorThrustPair && continuous)
+                            thrustSeconds += dt;
+                        priorThrustPair = true;
+                        peakThrustDifferenceN = Math.max(peakThrustDifferenceN, difference);
+                        peakRelativeDifference = Math.max(peakRelativeDifference, difference / magnitude);
+                    }
+                }
+            }
+            else
+                priorThrustPair = false;
+        }
+        if (strictReverse) {
+            if (!between(s.reverseHandle, -1.02, 1.02) || !between(s.reverseDemand, 0, 1) || !between(s.reverseLeft, 0, 1) || !between(s.reverseRight, 0, 1) || !between(s.reverseState, 0, 5) || !binary(s.reverseStowed))
+                miss('Signed native reverse lifecycle observation unavailable');
+            else if (!(0, guidance_shaping_1.nativeReverseFeedbackValid)({ state: s.reverseState, demand: s.reverseDemand, handle: s.reverseHandle, left: s.reverseLeft, right: s.reverseRight, stowed: s.reverseStowed === 1 }))
+                fail('Signed reverse handle or bilateral deployment contradicts native lifecycle');
+            if ((s.reverseRequest ?? 0) > 0) {
+                if (requestWithdrawn)
+                    fail('Server reverse request reactivated after withdrawal');
+                requestStarted = true;
+            }
+            else if (requestStarted)
+                requestWithdrawn = true;
+            if (((s.reverseRequest ?? 0) > 0 || (s.reverseDemand ?? 0) > 0) && (!finite(s.throttleRequest) || s.throttleRequest > .025))
+                fail('Forward throttle requested during reverse lifecycle');
+            const bilateral = s.reverseState === 2 && between(s.reverseDemand, .000001, 1) && between(s.reverseLeft, .9, 1) && between(s.reverseRight, .9, 1) && between(s.reverseHandle, -1.02, 0) && Math.abs(s.reverseHandle + s.reverseDemand) <= .025;
+            if (bilateral && continuous && previous?.reverseState === 2)
+                bilateralSeconds += dt;
+            else
+                bilateralSeconds = 0;
+            maxBilateralSeconds = Math.max(maxBilateralSeconds, bilateralSeconds);
         }
         if (s.reverseState === 5)
             fail('Native reverse actuator fault observed');
@@ -217,10 +379,10 @@ function qualifyRollout(r) {
                 else if (reverseStarted)
                     reverseWithdrawn = true;
             }
-            if (r.flightQuality?.landingControlRevision === 'flare-response-4' || s.reversePhase !== undefined) {
+            if (current || r.flightQuality?.landingControlRevision === 'flare-response-4' || r.flightQuality?.landingControlRevision === 'flare-response-5' || s.reversePhase !== undefined) {
                 if (!['waiting', 'deploying', 'deployed', 'stowing', 'stowed', 'blocked'].includes(s.reversePhase ?? '') || s.forwardThrottleReadback === undefined)
                     miss('Revised reverse lifecycle evidence unavailable');
-                else if (s.forwardThrottleReadback !== (0, guidance_shaping_1.forwardThrottleObservation)(s.throttleReadback, s.reverseState, s.reverseDemand))
+                else if (s.forwardThrottleReadback !== (0, guidance_shaping_1.forwardThrottleObservation)(s.throttleReadback, s.reverseState, s.reverseDemand, strictReverse ? s.reverseHandle ?? null : undefined))
                     fail('Resolved forward throttle contradicts native demand and raw throttle observation');
                 if (s.reverseDemand != null && s.reverseDemand > 0 && s.forwardThrottleReadback !== 0)
                     miss('Forward throttle idle not independently resolved during reverse');
@@ -299,12 +461,29 @@ function qualifyRollout(r) {
         else if (Math.abs(g.mainContactSeconds - mainClock) > .3 || Math.abs(g.bothMainContactSeconds - bothClock) > .3 || Math.abs(g.noseContactSeconds - noseClock) > .3 || Math.abs((r.flightQuality?.derotationSeconds ?? Infinity) - (noseClock - mainClock)) > .3)
             fail('Wheel contact summary contradicts recorded observations');
     }
+    if (current) {
+        r.flightQuality.wheelContactLoads = impact;
+        for (const axis of ['left', 'right', 'nose']) {
+            const event = impact[axis];
+            if (!event)
+                miss('Independent wheel impact observation unavailable: ' + axis);
+            else if (event.samples < 2 || event.observedSeconds < .1 - 1e-9 || (deepLanding && !impactCovered[axis]))
+                miss('Incomplete wheel impact sampling window: ' + axis);
+        }
+    }
     if (maxLoad > 1.5)
         fail('Recorded rollout normal load exceeds project target');
     if (maxPitchRate > 5)
         fail('Recorded rollout pitch rate exceeds project target');
     if (!reverseObserved)
         miss('Both reversers not observed deployed under native demand');
+    if (strictReverse && maxBilateralSeconds < .2 - 1e-6)
+        miss('Continuous verified bilateral reverse deployment unavailable');
+    if (deepReverse) {
+        r.flightQuality.reverseThrustEvidence = { samples: thrustSamples, observedSeconds: thrustSeconds, peakDifferenceN: peakThrustDifferenceN, peakRelativeDifference, source: 'raw per-engine thrust_n; direction and force symmetry require simulator validation' };
+        if (thrustSamples < 2 || thrustSeconds < .2 - 1e-6)
+            miss('Continuous independent bilateral engine thrust observations unavailable');
+    }
     if (!stowAfterReverse)
         miss('Post-deployment reverser stow not observed');
     if (!brakesObserved || !spoilerObserved)
@@ -325,6 +504,8 @@ function qualifyRollout(r) {
     const z = a.terminal;
     if (!z || z.session !== r.session || z.fresh !== true || z.paused !== true || z.state !== 'stopped' || z.active !== 0 || !mask(z.checks) || (z.checks & 25) !== 17 || z.ap !== 0 || z.autothrottle !== 0 || z.fault !== 0 || z.ground !== 1 || !between(z.speedKt, 0, 2) || !allWheels(z.wheels) || !stowed(z))
         miss('Independent same-session terminal stop, wheel and reverse stow evidence incomplete');
+    if (strictReverse && (!z || !between(z.reverseHandle, -.02, .025)))
+        miss('Terminal signed reverse handle idle unavailable');
     if (z && layout(z.wheels) && wheelLayout !== [z.wheels.layout.nose, z.wheels.layout.left, z.wheels.layout.right].join('/'))
         miss('Terminal wheel layout differs from landing observations');
     return result();
@@ -337,7 +518,10 @@ function qualifyLandingReport(r) {
     // Runtime UI and offline reviewer use the same raw evidence rules, never
     // accept the cached verdict as input. Keep the two sub-verdicts distinguishable.
     q.landingRolloutQualification = roll;
-    const failures = [...new Set([...base.failures, ...roll.failures])], missing = [...new Set([...base.missing, ...roll.missing])];
+    const ground = (q.landingControlRevision === 'flare-response-9' || q.landingControlRevision === 'flare-response-10') && r.surfaceMode && r.surfaceMode !== 'runway-to-runway' ? (0, ground_motion_evidence_1.qualifyGroundMotion)(r) : undefined;
+    if (ground)
+        q.groundMotionQualification = ground;
+    const failures = [...new Set([...base.failures, ...roll.failures, ...(ground?.failures ?? [])])], missing = [...new Set([...base.missing, ...roll.missing, ...(ground?.missing ?? [])])];
     return { status: failures.length ? 'fail' : missing.length ? 'unverified' : 'pass', failures, missing, scope };
 }
 //# sourceMappingURL=landing-rollout-evidence.js.map
