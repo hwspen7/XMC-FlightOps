@@ -191,3 +191,13 @@ export function recoveryAdaptation(reason:string,ias?:number,reference?:number){
  const constrain=eligible&&!lowObserved&&!categories.has('low-speed')&&!categories.has('unknown-speed')&&!categories.has('disturbance')&&!categories.has('configuration');
  return {categories:[...categories],action:constrain?'constrain' as const:'retain' as const,iasKt:measured?ias!:null,referenceKt:measured?reference!:null};
 }
+
+// Simulator fuel planning. Keep the existing 30 minute reserve and flow floor,
+// but budget the complete remaining path, including the initial turning legs.
+export function recoveryFuel(fuel:number|null|undefined,flow:number|null|undefined,distanceM:number){
+ if(fuel==null||flow==null||![fuel,flow,distanceM].every(Number.isFinite)||fuel<0||flow<=0||distanceM<0)
+  return {status:'unknown' as const,requiredKg:null,marginKg:null};
+ const requiredKg=Math.max(2,flow)*(1800+Math.max(600,distanceM/90+180));
+ if(!Number.isFinite(requiredKg))return {status:'unknown' as const,requiredKg:null,marginKg:null};
+ return {status:fuel>=requiredKg?'sufficient' as const:'low' as const,requiredKg,marginKg:fuel-requiredKg};
+}

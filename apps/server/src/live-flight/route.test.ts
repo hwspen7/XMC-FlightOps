@@ -1161,16 +1161,27 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   expect(pilot.progress?.stage).toBe('Flare');
   expect(pilot.recoveryCircuit).toBe(6);
  });
+ it('diagnoses an invalid recovery origin before navigation consumes it',()=>{
+  const {pilot,t}=nearContact();
+  Object.assign(pilot,{circuit:1,final:false,flare:false,attemptCount:1});
+  expect(()=>pilot.update(t,.05)).toThrow(/recovery origin/);
+ });
  it('does not advance two recovery legs in one accepted observation',()=>{
   const {pilot,t}=nearContact();pilot.manualHandover=true;
-  Object.assign(pilot,{circuit:1,circuitTime:1,final:false,flare:false,attemptCount:1,side:1});
+  expect(pilot.goAround()).toBe(true);
+  pilot.update(t,.05);
+  expect(pilot.recoveryCircuit).toBe(1);
+  expect(pilot.reverseAttempt).toBe(0);
   Object.assign(t,{latitudeDegrees:-9000/111195,longitudeDegrees:66000/111195,aglFeet:1500,altitudeFeet:1500,routeReverseDemand:0,regionRunwayFrictionCode:0});
   pilot.update(t,.05);
   expect(pilot.recoveryCircuit).toBe(2);expect(pilot.progress?.stage).toBe('Crosswind');
  });
  it('does not rearm a native recovery epoch from missing, active or contradictory reverse telemetry',()=>{
   const {pilot,t}=nearContact();pilot.manualHandover=true;
-  Object.assign(pilot,{circuit:1,circuitTime:1,final:false,flare:false,attemptCount:1,side:1,reverseEpoch:0});
+  expect(pilot.goAround()).toBe(true);
+  pilot.update(t,.05);
+  expect(pilot.recoveryCircuit).toBe(1);
+  expect(pilot.reverseAttempt).toBe(0);
   Object.assign(t,{latitudeDegrees:-9000/111195,longitudeDegrees:66000/111195,aglFeet:1500,altitudeFeet:1500,routeActive:1,routeReverseReady:1,routeReverseDemand:0,routeReverseAttempt:0,routeReverseHandle:0,routeReverseState:0,regionRunwayFrictionCode:0});
   for(const patch of [{routeReverseReady:null},{routeReverseReady:0},{routeReverseAttempt:1},{routeReverseState:5},{routeReverseHandle:null},{routeReverseLeft:.4},{routeReverseStowed:0},{routeReverseDemand:null},{wheelGround1:1}]){
    pilot.update({...t,...patch},.05);
