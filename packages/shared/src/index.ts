@@ -757,7 +757,7 @@ export interface FlightQuality {
   handling?:HandlingEvidence;
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
-  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9'|'flare-response-10'|'flare-response-11'|'flare-response-12'|'flare-response-13'|'flare-response-14';
+  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9'|'flare-response-10'|'flare-response-11'|'flare-response-12'|'flare-response-13'|'flare-response-14'|'flare-response-15';
   groundMotionEvidence?:GroundMotionEvidence;
   groundMotionQualification?:LandingQualification;
   groundMotionMetrics?:Record<string,{samples:number;seconds:number;maxPitchRate:number;maxRollRate:number;maxYawRate:number;maxNormalJerk:number;maxSpeedAcceleration:number;maxFilteredLongitudinalJerk:number;maxYawCommandSlew:number;maxBrakeCommandSlew:number;maxThrottleCommandSlew:number;maxCrossTrackM:number}>;
@@ -976,7 +976,9 @@ export interface AircraftHealth {
 }
 export interface ExitGuidanceEvidence {revision:'exit-profile-1';phase:'decelerating'|'approach'|'turn-in'|'surface'|'hold'|'vacated'|'protection';name:string;entry:SurfacePoint;gapM:number;stationM:number;remainingM:number;targetMps:number;turnMps:number;brakingMarginM:number|null;measuredDecelMps2:number|null;candidates:number}
 export interface FlareControllerEvidence {
- revision:'terminal-response-2';requestSynchronized:boolean;targetRateMps2:number|null;projectedErrorMps:number|null;verticalAccelMps2:number;sinkBias:number;terminalSupport:number;reserve:number;desiredPitchCommand:number|null;limitedPitchCommand:number;desiredPower:number|null;limitedPower:number;entryThrustN:number|null;measuredThrustN:number|null;
+ revision:'terminal-response-2'|'terminal-response-3';
+ runwayRoomSec?:number|null;landingDemand?:number;requiredAccelMps2?:number|null;observedAccelMps2?:number|null;
+ requestSynchronized:boolean;targetRateMps2:number|null;projectedErrorMps:number|null;verticalAccelMps2:number;sinkBias:number;terminalSupport:number;reserve:number;desiredPitchCommand:number|null;limitedPitchCommand:number;desiredPower:number|null;limitedPower:number;entryThrustN:number|null;measuredThrustN:number|null;
 }
 export interface RouteProgress {
   exitGuidance?:ExitGuidanceEvidence;

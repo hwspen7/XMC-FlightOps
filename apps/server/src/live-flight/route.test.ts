@@ -434,7 +434,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-14');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-15');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -1182,6 +1182,22 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.347472:i<3?.56388:0,['wheelX'+i]:i===1?-2.84988:i===2?2.84988:0,['wheelAttachX'+i]:i===1?-2.84988:i===2?2.84988:0,['wheelDeploy'+i]:1,['wheelGround'+i]:0});
   return {pilot,t};
  }
+ it('reports only the active airborne sink target and verified terminal support',()=>{
+  const {pilot,t}=nearContact(450);pilot.manualHandover=true;
+  Object.assign(pilot,{flareElapsed:6,contactTrend:{sink:-2,speed:80,observed:1,accel:0,speedRate:0}});
+  Object.assign(t,{regionRunwayFrictionCode:0,verticalSpeedFpm:-390,aglFeet:7});
+  pilot.update(t,.05);
+  const response=pilot.progress?.flareController;
+  expect(response?.revision).toBe('terminal-response-3');
+  expect(response?.runwayRoomSec).toBeGreaterThan(6);
+  expect(response?.landingDemand).toBeGreaterThan(0);
+  expect(pilot.progress?.targetVerticalFpm).toBeLessThan(0);
+  Object.assign(t,{onGround:1,aglFeet:1.4,wheelGround1:1,wheelGround2:1,verticalSpeedFpm:-220});
+  pilot.update(t,.05);
+  expect(pilot.progress?.stage).toBe('Rollout');
+  expect(pilot.progress?.flareController).toBeUndefined();
+  expect(pilot.progress?.targetVerticalFpm).toBe(0);
+ });
  it('keeps an unpaired distant projection unverified without bypassing a timely negative forecast or hard reserve',()=>{
   const {pilot,t}=nearContact(800);pilot.manualHandover=true;t.regionRunwayFrictionCode=0;
   Object.assign(pilot,{flareElapsed:3,contactTrend:{sink:-2,speed:80,accel:1.5,speedRate:0,observed:1}});

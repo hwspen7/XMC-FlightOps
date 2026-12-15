@@ -358,7 +358,7 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
 // instantaneous AoA is not a stable pitch reference during a changing sink.
 // Measured load/vertical acceleration damp the sink controller; preserve
 // elevator and energy authority through the transient, not just its entry.
-export type FlareResponse={entrySink?:number;entrySpeed?:number;entryPitch:number;entryPower:number;entryCommand:number;pitch:number;power:number;command:number;lastSink:number;lastIas:number;iasRate:number;accel:number;sinkBias:number;filteredError:number;secondarySeconds?:number;arrestMemory?:number;terminalSupport?:number;entryThrustN?:number;lastTarget?:number;targetRate?:number;projectedError?:number;reserve?:number;desiredCommand?:number;powerGoal?:number;requestSync?:boolean;initialized:boolean};
+export type FlareResponse={entrySink?:number;entrySpeed?:number;entryPitch:number;entryPower:number;entryCommand:number;pitch:number;power:number;command:number;lastSink:number;lastIas:number;iasRate:number;accel:number;sinkBias:number;filteredError:number;secondarySeconds?:number;arrestMemory?:number;terminalSupport?:number;landingDemand?:number;requiredAccel?:number;observedAccel?:number;entryThrustN?:number;lastTarget?:number;targetRate?:number;projectedError?:number;reserve?:number;desiredCommand?:number;powerGoal?:number;requestSync?:boolean;initialized:boolean};
 export const newFlareResponse=():FlareResponse=>({entryPitch:0,entryPower:0,entryCommand:0,pitch:0,power:0,command:0,lastSink:0,lastIas:0,iasRate:0,accel:0,sinkBias:0,filteredError:0,initialized:false});
 // Simulator-only late-flare reserve during a measured sink deficit.
 export function lateFlareSupport(height:number,error:number,filteredError:number,pitchRate:number,ias:number,iasRate:number,reference:number){
@@ -376,7 +376,7 @@ export function flareArrestReserve(height:number,sink:number,error:number,filter
  const c=(x:number)=>Math.max(0,Math.min(1,x));
  return c((14-height)/5)*c((-sink-1.27)/.9)*c((Math.min(error,filteredError)-.08)/.55)*c((.30-pitchRate)/.7)*c((reference+8-ias)/4);
 }
-export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:number;sink:number;target:number;pitch:number;rate:number;g:number;ias:number;reference:number;power:number;command:number;normalLanding?:boolean;tasKt?:number|null;thrustN?:number|null;previousRequest?:{pitch:number;power:number}}){
+export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:number;sink:number;target:number;pitch:number;rate:number;g:number;ias:number;reference:number;power:number;command:number;normalLanding?:boolean;tasKt?:number|null;thrustN?:number|null;runwayRoomSec?:number|null;previousRequest?:{pitch:number;power:number}}){
  if(![t.dt,t.height,t.start,t.sink,t.target,t.pitch,t.rate,t.g,t.ias,t.reference,t.power,t.command].every(Number.isFinite)||t.dt<0||t.dt>.2||t.start<=0||t.height<0||t.ias<0||t.reference<=0||t.power<0||t.power>1||Math.abs(t.command)>1)throw Error('Invalid measured simulator flare feedback');
  const c=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
  if(t.previousRequest&&(!Number.isFinite(t.previousRequest.pitch)||Math.abs(t.previousRequest.pitch)>1||!Number.isFinite(t.previousRequest.power)||t.previousRequest.power<0||t.previousRequest.power>1))throw Error('Invalid previous simulator flare request');
@@ -443,6 +443,27 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
  // conditions. In particular a high load must not leave instant reserve
  // active after the memory hold gate has closed.
  const reserveAllowed=t.normalLanding===true&&t.sink<-.75&&t.ias<t.reference+8&&t.rate<1.5&&t.g<1.15&&Math.min(err,s.filteredError)>-.35;
+ // Estimate how much upward acceleration is still needed to reach the
+ // comfort objective by ground level. Use load only to limit the credit
+ // given to a lagging vertical-speed derivative during unloading.
+ const down=Math.max(0,-t.sink);
+ const required=c((down*down-1.016**2)/(2*Math.max(.55,t.height)),0,1.5);
+ const observed=c(Math.min(s.accel,(t.g-1)*9.81),-1.5,1.5);
+ s.requiredAccel=required;s.observedAccel=observed;
+ const unloading=c((.85-t.rate)/.75,0,1);
+ // The simulator 200 fpm model objective (1.016 m/s) is a comfort
+ // reference only. Preserve the original go-around and qualification limits.
+ const room=t.runwayRoomSec;
+ const allowance=room!=null&&Number.isFinite(room)?c((room-3)/3,0,1):0;
+ const eligible=allowance>0&&sync&&reserveAllowed&&t.height<12&&down>1.016&&t.pitch<6.3&&t.g>.75;
+ const need=eligible?c((12-t.height)/5,0,1)*c((down-1.016)/.6,0,1)
+   *c((Math.min(err,s.filteredError)+.35)/.35,0,1)*c((t.reference+8-t.ias)/4,0,1)
+   *c((1.15-t.g)/.10,0,1)*c((6.3-t.pitch)/1.3,0,1)
+   *unloading*c((required-observed+.65)/.55,0,1):0;
+ const priorDemand=s.landingDemand??0;
+ // Require sustained demand. Loss of valid geometry or a hard exit clears
+ // the extra contribution immediately; actual commands remain rate limited.
+ s.landingDemand=eligible?Math.min(allowance,priorDemand+dt/(.20+dt)*(allowance*need-priorDemand)):0;
  const instantArrest=reserveAllowed?flareArrestReserve(t.height,t.sink,err,s.filteredError,t.rate,t.ias,t.reference):0;
  // Do not withdraw the acquired reserve just because the moving target catches
  // up with the descent. Retain bounded support through the terminal descent;
@@ -475,10 +496,13 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
  // reference. Use filtered acceleration and persistent error, never a single
  // downward sample. Remove this lead when the sink is recovering or climbing.
  const worsening=t.normalLanding&&t.height<12&&t.height>.3&&t.sink<-.75&&err>.1&&
-   s.accel<-.08&&s.filteredError>0&&t.ias<t.reference+3&&t.rate<2&&t.g<1.12;
+   s.accel<-.08&&s.filteredError>0&&t.ias<t.reference+3&&t.rate<1.5&&t.g<1.12&&reserveAllowed;
  s.secondarySeconds=worsening?Math.min(.6,(s.secondarySeconds??0)+dt):0;
  const lead=c((s.secondarySeconds-.15)/.35,0,1)*c(-s.accel*.65+err*.3,0,1);
- const desired=c(s.entryCommand+.13*(s.pitch-t.pitch)-.12*t.rate+.12*projectedDeficit-.035*s.accel+s.sinkBias-.08*floatRelief+responseLead+.055*lead+.035*reserve+.025*arrest+.06*terminalNeed*c(-t.rate/.6,0,1),-.45,.8);
+ const primary=c(s.entryCommand+.13*(s.pitch-t.pitch)-.12*t.rate+.12*projectedDeficit-.035*s.accel+s.sinkBias-.08*floatRelief+responseLead+.055*lead+.035*reserve+.025*arrest+.06*terminalNeed*c(-t.rate/.6,0,1),-.45,.8);
+ // Preserve half of the unused positive command range for changes in the
+ // primary feedback. Never hold a saturated request on comfort grounds.
+ const desired=primary+Math.min(.18,.5*(.8-primary))*s.landingDemand;
  s.desiredCommand=desired;
  s.command=c(desired,s.command-.45*dt,s.command+(sync?.85:.9)*dt);
  // Do not cut the captured energy solely on elapsed flare time. The
@@ -507,7 +531,10 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
  const measuredThrust=s.entryThrustN!==undefined&&t.thrustN!=null&&Number.isFinite(t.thrustN)&&t.thrustN>=0
    ?c((.85-t.thrustN/s.entryThrustN)/.35,0,1):null;
  const terminalPower=c(s.entryPower*(measuredThrust===null?.65:.55+.15*measuredThrust)*terminalNeed,0,.28);
- const pGoal=Math.max(nominal,support,retention,lateSupport,secondary,earlyReserve,terminalPower);
+ // Use the existing energy floor and captured power instead of summing
+ // multiple throttle corrections. Avoid holding energy during overspeed.
+ const arrestPower=Math.min(.28,s.entryPower*.8*s.landingDemand);
+ const pGoal=Math.max(nominal,support,retention,lateSupport,secondary,earlyReserve,terminalPower,arrestPower);
  s.powerGoal=pGoal;
  s.power=c(pGoal,s.power-.12*dt,s.power+.35*dt);
  return {pitch:s.pitch,command:s.command,power:c(s.power,0,.55),accel:s.accel,sinkBias:s.sinkBias};

@@ -4,6 +4,16 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 const canonical=(p,b)=>/\.(js|json|html|css|txt|md)$/.test(p)?Buffer.from(b.toString('utf8').replace(/\r\n/g,'\n')):b;
 const required=['apps/server/dist/main.js','apps/web/dist/index.html','vendor/xplane-shared/dist/index.js','plugin/64/win.xpl','plugin/BUILD-REVISION.txt','plugin/FEEDBACK-PROTOCOL.txt'];
+// The Windows packager hashes these two files with checkout newlines.
+// Accept a uniform LF checkout only if converting line endings reproduces
+// both the exact packaged byte count and SHA-256. Never rewrite local files.
+function matchesPackage(p,b,e,digest){
+ const matches=data=>data.length===e.bytes&&digest(data)===e.sha256;
+ if(matches(b))return true;
+ if(p!=='LICENSE'&&p!=='scripts/install-live-flight.cjs')return false;
+ if(!Buffer.isBuffer(b)||b.includes(13)||!b.includes(10))return false;
+ return matches(Buffer.from(b.toString('latin1').replace(/\n/g,'\r\n'),'latin1'));
+}
 function check(root,simRoot,io={read:fs.readFileSync,digest:hash,normalize:canonical}){
  const issues=[],result={status:'UNVERIFIED',issues,scope:'On-disk package and installed-file comparison; loaded plugin, CI and simulator provenance not authenticated'};
  const read=p=>io.read(path.join(root,p));
@@ -22,7 +32,7 @@ function check(root,simRoot,io={read:fs.readFileSync,digest:hash,normalize:canon
    if(typeof e.sha256!=='string'||!/^[a-f0-9]{64}$/.test(e.sha256)){issues.push('Missing SHA-256: '+p);continue;}
    try{
     const b=io.normalize(p,read(p));
-    if(b.length!==e.bytes||io.digest(b)!==e.sha256){issues.push('Package mismatch: '+p);continue;}
+    if(!matchesPackage(p,b,e,io.digest)){issues.push('Package mismatch: '+p);continue;}
     if(p==='plugin/64/win.xpl')plugin=e.sha256;
     if(p.startsWith('vendor/xplane-shared/dist/')){
      const installed=io.normalize(p,read('apps/server/node_modules/@xplane/shared/dist/'+p.slice('vendor/xplane-shared/dist/'.length)));
@@ -47,12 +57,25 @@ function selfTest(){
  const put=(p,v)=>{fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,v);};
  try{
   const values=Object.fromEntries(required.map(p=>[p,p.endsWith('BUILD-REVISION.txt')?rev:p.endsWith('FEEDBACK-PROTOCOL.txt')?'7':p]));
+  values.LICENSE='first\r\nsecond\r\n';
+  values['scripts/install-live-flight.cjs']='const a=1;\r\nconst b=2;\r\n';
   const files=Object.entries(values).map(([p,v])=>{put(path.join(root,p),v);return {path:p,bytes:Buffer.byteLength(v),sha256:hash(v)};});
   put(path.join(root,'apps/server/node_modules/@xplane/shared/dist/index.js'),values['vendor/xplane-shared/dist/index.js']);
   const installed=path.join(sim,'Resources/plugins/XPlaneMotionController/64/win.xpl');put(installed,values['plugin/64/win.xpl']);
   const m={sourceCommit:rev,serverSourceCommit:rev,webSourceCommit:rev,nativeSourceCommit:rev,feedbackProtocol:7,requiredFeedbackProtocol:7,files};
   put(path.join(root,'BUILD-MANIFEST.json'),JSON.stringify(m));
   assert.equal(check(root,sim).status,'MATCHED');
+  for(const p of ['LICENSE','scripts/install-live-flight.cjs']){
+   const file=path.join(root,p),lf=values[p].replace(/\r\n/g,'\n');
+   put(file,lf);
+   assert.equal(check(root,sim).status,'MATCHED');
+   assert.equal(fs.readFileSync(file,'utf8'),lf);
+   for(const bad of ['!'+lf.slice(1),lf.replace('\n','\r\n'),lf.slice(0,-1)]){
+    put(file,bad);assert.equal(check(root,sim).status,'UNVERIFIED');
+   }
+   put(file,lf);
+  }
+  assert.equal(matchesPackage('plugin/64/win.xpl',Buffer.from('x\n'),{bytes:3,sha256:hash('x\r\n')},hash),false);
   put(installed,'different');assert.equal(check(root,sim).status,'UNVERIFIED');
   put(installed,values['plugin/64/win.xpl']);put(path.join(root,'apps/web/dist/index.html'),'changed');assert.equal(check(root,sim).status,'UNVERIFIED');
   put(path.join(root,'apps/web/dist/index.html'),values['apps/web/dist/index.html']);assert.equal(check(root).status,'UNVERIFIED');

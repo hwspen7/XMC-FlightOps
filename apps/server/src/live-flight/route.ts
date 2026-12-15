@@ -1,6 +1,6 @@
 import { requireControlDt } from './feedback';
 import {assessApproach,newApproachGuard} from './approach-guard';
-import {terminalSchedule,normalFlareSink,retrySchedule,recoveryFuel,landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink,arrivalBudgetContext,assessContactForecast,retainApproachConstraint,assessLandingBudget,recoveryAdaptation} from './landing-planning';
+import {flareRoomSeconds,terminalSchedule,normalFlareSink,retrySchedule,recoveryFuel,landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink,arrivalBudgetContext,assessContactForecast,retainApproachConstraint,assessLandingBudget,recoveryAdaptation} from './landing-planning';
 import { boundedBias,nativeReverseFeedbackValid } from './guidance-shaping';
 import { AircraftMonitor } from './aircraft-health';
 import { AirDataVoter } from './air-data';
@@ -605,6 +605,8 @@ export class RoutePilot {
     const window=dynamic??flareContactWindow(landingGeometry);
     const watchdogWindow=dynamic?{...window,seconds:dynamic.watchdogSeconds}:window;
     const forecast=dynamic?assessContactForecast(dynamic,arrival.length,agl):undefined;
+    const room=this.manualHandover&&dynamic&&forecast?.mode==='within'&&!degraded&&faultControl.mode==='normal'
+      ?flareRoomSeconds(dynamic,arrival.length,gs):null;
     const decisionState:{recoveryInitiated:boolean;budget?:ReturnType<typeof assessLandingBudget>}={recoveryInitiated:false};
     const observeLandingDecision=(outcome:LandingTransitionDecision['outcome'],reasons:string[],approachGuard?:LandingTransitionDecision['approachGuard'])=>{
       if(outcome==='go-around')decisionState.recoveryInitiated=true;
@@ -1163,7 +1165,7 @@ export class RoutePilot {
         const attemptReference=flareAttemptReference(reference,this.flareReference);
         this.flareReference=attemptReference;
         flareFeedback=measuredFlare(this.flareResponse,{dt,height:agl,start:this.flareHeight,sink:p.climbMps,target:sink,pitch:p.pitch!,rate:t.pitchRateDegreesPerSecond!,g:t.normalLoadG,ias,reference:attemptReference,power:this.flareThrust,command:this.inputs.pitch,tasKt:t.trueAirspeedKnots,normalLanding:this.manualHandover?true:undefined,
-          previousRequest:this.manualHandover?{pitch:this.inputs.pitch,power:this.inputs.throttle}:undefined,
+          runwayRoomSec:room,previousRequest:this.manualHandover?{pitch:this.inputs.pitch,power:this.inputs.throttle}:undefined,
           thrustN:t.engineRunningLeft===1&&t.engineRunningRight===1&&t.engThrust0!=null&&t.engThrust1!=null&&Number.isFinite(t.engThrust0)&&Number.isFinite(t.engThrust1)&&t.engThrust0>=0&&t.engThrust1>=0?t.engThrust0+t.engThrust1:null});
       }
       pitch=flareFeedback?.pitch??(this.adaptiveLanding?adaptiveFlarePitch(sink,p.climbMps,gs,aoa):flarePitch);
@@ -1346,7 +1348,9 @@ export class RoutePilot {
       targetKt,
       flareReferenceKt:this.flare&&!this.touchdown?this.flareReference:undefined,
       flareController:flareFeedback&&this.manualHandover&&!this.touchdown?{
-        revision:'terminal-response-2',requestSynchronized:this.flareResponse.requestSync===true,
+        revision:'terminal-response-3',runwayRoomSec:room,landingDemand:this.flareResponse.landingDemand??0,
+        requiredAccelMps2:this.flareResponse.requiredAccel??null,observedAccelMps2:this.flareResponse.observedAccel??null,
+        requestSynchronized:this.flareResponse.requestSync===true,
         targetRateMps2:this.flareResponse.targetRate??null,projectedErrorMps:this.flareResponse.projectedError??null,
         verticalAccelMps2:flareFeedback.accel,sinkBias:flareFeedback.sinkBias,terminalSupport:this.flareResponse.terminalSupport??0,reserve:this.flareResponse.reserve??0,
         desiredPitchCommand:this.flareResponse.desiredCommand??null,limitedPitchCommand:flareFeedback.command,
@@ -1362,7 +1366,8 @@ export class RoutePilot {
       landingReserveM:this.final?actualReserveM:undefined,
       targetCourseTrue: ((course % 360) + 360) % 360,
       targetAltitudeFt: aimAltitude / 0.3048,
-      targetVerticalFpm: vs * 60 / 0.3048,
+      // The airborne path slope stops being a sink target at wheel contact.
+      targetVerticalFpm: this.touchdown&&p.ground?0:vs * 60 / 0.3048,
       targetBank: bank,
       targetPitch: pitch,
       actual: p,

@@ -148,6 +148,19 @@ export function assessContactForecast(w:ReturnType<typeof dynamicContact>,length
  return {mode,unsafe,uncertain,disagreement,nearGroundConflict};
 }
 
+// Additional room beyond BOTH predicted contact stations, after accounting
+// for the stopping model and the project touchdown zone. This is a limit on
+// discretionary flare support only, never a replacement for the hard guards.
+export function flareRoomSeconds(w:ReturnType<typeof dynamicContact>,length:number,speed:number){
+ if(!w.trendObserved||w.status!=='within-window'||w.stationM==null||w.trendStationM==null||
+    w.reserveM==null||w.trendReserveM==null||w.trendSpeedMps==null||w.seconds==null||w.trendSeconds==null||
+    ![length,speed,w.stationM,w.trendStationM,w.reserveM,w.trendReserveM,w.trendSpeedMps,w.seconds,w.trendSeconds].every(Number.isFinite)||
+    length<=0||speed<=0||w.trendSpeedMps<=0||Math.min(w.stationM,w.trendStationM,w.seconds,w.trendSeconds)<0||
+    Math.max(w.seconds,w.trendSeconds)>8)return null;
+ const zone=length*.45-Math.max(w.stationM,w.trendStationM);
+ return Math.max(0,Math.min(zone,w.reserveM,w.trendReserveM))/Math.max(speed,w.trendSpeedMps);
+}
+
 // A short-runway schedule cannot toggle back to its higher-energy mode
 // within one approach just because instantaneous speed crossed a boundary.
 export function retainApproachConstraint(plan:LandingPlan,latched:boolean){

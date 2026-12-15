@@ -1151,6 +1151,11 @@ it('preserves the terminal longitudinal response through all 157 observations of
   [766.173218,2.155924,-361.2668,-167.18462225768855,2.636674,0.7676824,1.006275,158.5264,5.232993671564669,0.16017262365661378,0.6978801511435407,22362],
   [766.237549,1.671201,-365.2823,-162.78984924377738,2.68856,0.8177842,1.013506,158.4672,5.315679593067613,0.1664429859462716,0.7043012030511805,23194.6]
  ];
+ // The two archived contact forecasts both leave over six seconds of
+ // margin during the late descent. Check the full-allowance case in parallel
+ // with the original unaugmented response, without inventing an impact.
+ const withRoom=newFlareResponse();
+ let issued={pitch:.18929348942833366,power:.2465401674119575};
  const state=newFlareResponse(),runtime=newFlareResponse();
  let previousClock=756.636108,previousRequest={pitch:.18929348942833366,power:.2465401674119575};
  for(let i=0;i<observed.length;i++){
@@ -1170,6 +1175,14 @@ it('preserves the terminal longitudinal response through all 157 observations of
    expect(o.pitch-before.pitch).toBeLessThanOrEqual(4*dt+1e-8);
   }
   const dispatched=measuredFlare(runtime,{dt,height:agl*.3048,start:observed[0][1]*.3048,sink:sink*.00508,target:target*.00508,pitch,rate,g,ias,reference:158,power:.2465401674119575,command:previousRequest.pitch,normalLanding:true,thrustN,previousRequest});
+  const supported=measuredFlare(withRoom,{dt,height:agl*.3048,start:observed[0][1]*.3048,sink:sink*.00508,target:target*.00508,
+    pitch,rate,g,ias,reference:158,power:.2465401674119575,command:issued.pitch,normalLanding:true,thrustN,previousRequest:issued,runwayRoomSec:8});
+  expect(supported.command).toBeLessThan(.8);
+  expect(supported.command-issued.pitch).toBeLessThanOrEqual(.85*dt+1e-8);
+  expect(issued.pitch-supported.command).toBeLessThanOrEqual(.45*dt+1e-8);
+  if(agl*.3048>=12)expect(supported).toEqual(dispatched);
+  if(i>=90&&i<=110)expect(supported.command-dispatched.command).toBeGreaterThan(.10);
+  issued={pitch:supported.command,power:supported.power};
   expect(dispatched.command-previousRequest.pitch).toBeLessThanOrEqual(.85*dt+1e-8);
   expect(previousRequest.pitch-dispatched.command).toBeLessThanOrEqual(.45*dt+1e-8);
   expect(dispatched.power-previousRequest.power).toBeLessThanOrEqual(.35*dt+1e-8);
@@ -1229,4 +1242,34 @@ describe('Terminal simulator request synchronization and reserve release',()=>{
    expect(copy.terminalSupport).toBe(0);
   }
  });
+});
+
+import {flareRoomSeconds} from './landing-planning';
+it('uses both contact stations and stopping margins and rejects missing or delayed forecasts',()=>{
+ const w=dynamicContact({height:4,sink:-2,speed:80,along:400,length:3500},{...newContactTrend(),observed:1},landingPlan(3500,77000,80,0,0));
+ expect(flareRoomSeconds(w,3500,80)).toBeGreaterThan(6);
+ expect(flareRoomSeconds({...w,trendReserveM:80},3500,80)).toBe(1);
+ expect(flareRoomSeconds({...w,stationM:1495},3500,80)).toBe(1);
+ expect(flareRoomSeconds({...w,trendStationM:1495,trendSpeedMps:100},3500,80)).toBe(.8);
+ for(const patch of [{trendObserved:false},{trendReserveM:null},{trendSeconds:9},{stationM:NaN},{trendSpeedMps:0},{seconds:-1}]){
+  expect(flareRoomSeconds({...w,...patch},3500,80)).toBeNull();
+ }
+});
+it('clears discretionary flare support on hard exits and cannot acquire it on a duplicate instant',()=>{
+ const base={dt:.05,height:5,start:26,sink:-2,target:-1.4,pitch:3,rate:-.35,g:.99,ias:160,reference:158,
+  power:.25,command:.3,normalLanding:true,previousRequest:{pitch:.44,power:.13},runwayRoomSec:8};
+ const state=newFlareResponse();
+ for(let i=0;i<16;i++)measuredFlare(state,base);
+ expect(state.landingDemand).toBeGreaterThan(.7);
+ const saved={...state};
+ measuredFlare(state,{...base,dt:0,runwayRoomSec:0});
+ expect(state).toEqual(saved);
+ for(const patch of [{runwayRoomSec:null},{runwayRoomSec:NaN},{runwayRoomSec:3},{sink:-.5},{g:1.16},{pitch:6.4},{ias:166},
+  {rate:1.6},{normalLanding:false},{previousRequest:undefined},{target:-2.6}]){
+  const copy={...state};
+  measuredFlare(copy,{...base,...patch});
+  expect(copy.landingDemand).toBe(0);
+ }
+ measuredFlare(state,{...base,runwayRoomSec:4.5});
+ expect(state.landingDemand).toBeLessThanOrEqual(.5);
 });
