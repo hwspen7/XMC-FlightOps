@@ -544,7 +544,8 @@ function measuredFlare(s, t) {
     if (t.dt === 0)
         return { pitch: s.initialized ? s.pitch : t.pitch, command: s.initialized ? s.command : t.command, power: c(s.initialized ? s.power : t.power, 0, .55), accel: s.accel, sinkBias: s.sinkBias };
     if (!s.initialized) {
-        Object.assign(s, { entryPitch: t.pitch, entryPower: t.power, entryCommand: t.command, pitch: t.pitch, power: t.power, command: t.command, lastSink: t.sink, lastIas: t.ias, iasRate: 0, accel: 0, sinkBias: 0, filteredError: t.target - t.sink, initialized: true });
+        const tas = t.tasKt != null && Number.isFinite(t.tasKt) && t.tasKt > 70 && t.ias / t.tasKt >= .35 && t.ias / t.tasKt <= 1.15 ? t.tasKt : t.ias;
+        Object.assign(s, { entrySink: t.sink, entrySpeed: Math.max(50, tas / 1.94384449), entryPitch: t.pitch, entryPower: t.power, entryCommand: t.command, pitch: t.pitch, power: t.power, command: t.command, lastSink: t.sink, lastIas: t.ias, iasRate: 0, accel: 0, sinkBias: 0, filteredError: t.target - t.sink, initialized: true });
     }
     const dt = t.dt, blend = c(1 - t.height / t.start, 0, 1), err = t.target - t.sink;
     if (dt > 0)
@@ -553,9 +554,17 @@ function measuredFlare(s, t) {
     s.iasRate += dt / (.7 + dt) * (c((t.ias - s.lastIas) / dt, -10, 10) - s.iasRate);
     s.lastIas = t.ias;
     s.filteredError += dt / (.45 + dt) * (err - s.filteredError);
-    // A fixed entry-referenced floor prevents the observed AoA/sink positive
-    // feedback loop from removing pitch demand after a transient arrest.
-    const floor = c(s.entryPitch + 3.8 * Math.min(1, blend * 2.5), .5, 6.3);
+    // In normal mode follow the change in flight-path angle required by
+    // the sink profile. A fixed 3.8-degree rise can command a climb even
+    // when the observed descent has already arrested. Keep the speed and
+    // attitude baseline fixed for the attempt, independent of instantaneous AoA.
+    const legacy = c(s.entryPitch + 3.8 * Math.min(1, blend * 2.5), .5, 6.3);
+    const speed = s.entrySpeed ?? Math.max(50, t.ias / 1.94384449);
+    const correction = (Math.atan2(t.target, speed) - Math.atan2(s.entrySink ?? t.sink, speed)) * 180 / Math.PI;
+    const nominalFloor = c(s.entryPitch + correction, .5, 6.3);
+    // Restore bounded support if a sustained late sink is still developing.
+    const supportWeight = c((12 - t.height) / 6, 0, 1) * c((Math.min(err, s.filteredError) - .4) / .8, 0, 1) * c((.45 - s.accel) / .45, 0, 1);
+    const floor = t.normalLanding ? nominalFloor + supportWeight * Math.max(0, legacy - nominalFloor) : legacy;
     // Relief is conditional on measured excess lift and sufficient energy.
     // Do not retain the entry-referenced floor during an arrested descent.
     // Restore the original sink-deficit response as soon as descent resumes.
@@ -566,7 +575,7 @@ function measuredFlare(s, t) {
     // Bound the contribution of a single load excursion to the feedback term.
     const loadResidual = c(1 - t.g, -1, 1);
     const target = c(base + 1.15 * (.65 * err + .35 * s.filteredError) - .38 * s.accel + .8 * loadResidual, .5, 8);
-    const pitchGoal = Math.max(base, target);
+    const pitchGoal = Math.max(t.normalLanding && err < 0 ? base - .5 : base, target);
     const release = blend > .45 && (s.filteredError > .1 || s.accel < -.15) ? .55 : 1.1;
     s.pitch = c(pitchGoal, s.pitch - release * dt, s.pitch + 4.0 * dt);
     // Compensate persistent measured sink deficit only in the late flare.

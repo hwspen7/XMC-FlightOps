@@ -7,6 +7,8 @@ exports.plannedReserve = plannedReserve;
 exports.updateContactTrend = updateContactTrend;
 exports.dynamicContact = dynamicContact;
 exports.approachAdaptation = approachAdaptation;
+exports.normalFlareSink = normalFlareSink;
+exports.terminalSchedule = terminalSchedule;
 exports.plannedFlareSink = plannedFlareSink;
 exports.arrivalBudgetContext = arrivalBudgetContext;
 exports.assessContactForecast = assessContactForecast;
@@ -120,6 +122,26 @@ function approachAdaptation(plan, reference, remaining, headwind, measuredIasTas
     const limited = budgetIasKt === null ? scheduled : Math.max(minimum, Math.min(scheduled, budgetIasKt - windAddition));
     const target = scheduled + weight * (limited - scheduled);
     return { targetKt: target, windAddition, gearDistanceM: 15000 + level * 3000 + retry * 1500, flareSinkBlend: Math.min(.35, level * .15 + retry * .05), budgetIasKt, budgetFeasible };
+}
+// Use the same linear height profile for normal flare and the planning
+// estimate. Integrating dh / |sink(h)| gives the nominal time to contact.
+// This estimate trims discretionary speed only. Guards always use live data.
+function normalFlareSink(height, start, entry, constrained = false) {
+    if (![height, start, entry].every(Number.isFinite) || start <= 0)
+        throw Error('Invalid normal simulator flare geometry');
+    const end = constrained ? -.95 : -.75;
+    return end + (c(entry, -7, -1.2) - end) * c(height / start, 0, 1);
+}
+function terminalSchedule(plan, length, reference, context) {
+    if (!plan.short || !context)
+        return plan;
+    const wind = c((context.headwind - 10) * .35, 0, 10);
+    const gs = ((reference + 1 + wind) / context.ratio - context.headwind) / 1.94384449;
+    if (!Number.isFinite(gs) || gs <= 0)
+        return plan;
+    const down = c(gs * Math.tan(3 * Math.PI / 180), 1.2, 7);
+    const station = 15.24 * gs * Math.log(down / .75) / (down - .75);
+    return { ...plan, speedBudgetMps: Math.min(plan.speedBudgetMps, stationSpeedBudget(length, Math.min(length * .45, station), plan.decel)) };
 }
 // Shape the late sink target without lowering its original near-contact floor.
 // Earlier in the flare, a less abrupt reduction is requested on a constrained

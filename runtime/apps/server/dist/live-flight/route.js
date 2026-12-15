@@ -315,6 +315,7 @@ class RoutePilot {
     enroutePhase = { seconds: 0 };
     flareHeight = 15;
     flareEntrySink = -3.8;
+    flareConstrained;
     flareReference;
     noseContactLatched = false;
     noseStableSeconds = 0;
@@ -436,6 +437,7 @@ class RoutePilot {
         this.adaptiveLanding = false;
         this.flareResponse = (0, guidance_shaping_2.newFlareResponse)();
         this.flareReference = undefined;
+        this.flareConstrained = undefined;
         this.bleedSeconds = 0;
         this.flareElapsed = 0;
         this.approachGuard = (0, approach_guard_1.newApproachGuard)();
@@ -1213,7 +1215,7 @@ class RoutePilot {
         const planningDistance = this.final ? Math.max(0, dist) : remaining;
         if (this.manualHandover && this.final && !missed && !this.touchdown && performance.short)
             this.approachConstraint = true;
-        const schedulePlan = this.manualHandover ? (0, landing_planning_1.retrySchedule)((0, landing_planning_1.retainApproachConstraint)(performance, this.approachConstraint), arrival.length, this.retryStation) : performance;
+        const schedulePlan = this.manualHandover ? (0, landing_planning_1.terminalSchedule)((0, landing_planning_1.retrySchedule)((0, landing_planning_1.retainApproachConstraint)(performance, this.approachConstraint), arrival.length, this.retryStation), arrival.length, reference, budgetContext) : performance;
         // Give a repeated tracking/configuration problem more settling distance.
         // Retain the reference and all independent wind / stopping constraints.
         const earlySetup = this.manualHandover && this.repeatedFailure && this.recoveryAdaptation?.categories.some(x => ['alignment', 'configuration', 'high-speed', 'vertical', 'runway'].includes(x));
@@ -1311,7 +1313,17 @@ class RoutePilot {
         let flareFeedback;
         if (this.flare && !this.touchdown) {
             // Shape the sink target once; do not attenuate the corrective pitch a second time.
-            const nominalSink = this.adaptiveLanding ? (0, guidance_shaping_2.adaptiveFlareSink)(agl, this.flareHeight, this.flareEntrySink) : (0, guidance_shaping_2.flareSinkTarget)(agl, this.flareHeight, this.flareEntrySink, p.climbMps);
+            // Capture once, and remove the constrained profile on lost energy.
+            // A fluctuating wind sample cannot repeatedly switch the sink target.
+            if (this.manualHandover && this.adaptiveLanding && dt > 0) {
+                this.flareConstrained ??= schedulePlan.short && performance.surfaceObserved && aircraftHealth.performance.massSource === 'measured' &&
+                    approachSchedule.budgetFeasible === false && ias >= reference;
+                if (ias < reference - 2 || p.climbMps < -1.83 && agl < 4)
+                    this.flareConstrained = false;
+            }
+            const nominalSink = !this.adaptiveLanding ? (0, guidance_shaping_2.flareSinkTarget)(agl, this.flareHeight, this.flareEntrySink, p.climbMps)
+                : this.manualHandover ? (0, landing_planning_1.normalFlareSink)(agl, this.flareHeight, this.flareEntrySink, this.flareConstrained)
+                    : (0, guidance_shaping_2.adaptiveFlareSink)(agl, this.flareHeight, this.flareEntrySink);
             const sink = this.manualHandover && this.adaptiveLanding ? (0, landing_planning_1.plannedFlareSink)(nominalSink, this.flareEntrySink, agl, this.flareHeight, approachSchedule.flareSinkBlend) : nominalSink;
             vs = sink; // Keep the controller state and reported target identical.
             this.verticalDemand = { value: sink, rate: 0 };
@@ -1326,7 +1338,7 @@ class RoutePilot {
                     throw Error('Measured simulator flare load feedback unavailable.');
                 const attemptReference = (0, guidance_shaping_2.flareAttemptReference)(reference, this.flareReference);
                 this.flareReference = attemptReference;
-                flareFeedback = (0, guidance_shaping_2.measuredFlare)(this.flareResponse, { dt, height: agl, start: this.flareHeight, sink: p.climbMps, target: sink, pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, g: t.normalLoadG, ias, reference: attemptReference, power: this.flareThrust, command: this.inputs.pitch, normalLanding: this.manualHandover ? true : undefined });
+                flareFeedback = (0, guidance_shaping_2.measuredFlare)(this.flareResponse, { dt, height: agl, start: this.flareHeight, sink: p.climbMps, target: sink, pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, g: t.normalLoadG, ias, reference: attemptReference, power: this.flareThrust, command: this.inputs.pitch, tasKt: t.trueAirspeedKnots, normalLanding: this.manualHandover ? true : undefined });
             }
             pitch = flareFeedback?.pitch ?? (this.adaptiveLanding ? (0, guidance_shaping_2.adaptiveFlarePitch)(sink, p.climbMps, gs, aoa) : flarePitch);
         }
