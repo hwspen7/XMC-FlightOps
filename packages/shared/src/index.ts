@@ -353,6 +353,10 @@ export interface PhysicsFeedbackDiagnostics {
   blockedCommands?: number;
   simulatedSeconds?: number;
   clockClampedSteps?: number;
+  clockGapAttempts?:number;
+  clockGapRecoveries?:number;
+  clockGapSkippedSeconds?:number;
+  maxRecoveredClockGapMs?:number;
   mcpSamples?: number;
   mcpVerifiedSamples?: number;
   mcpLastStatus?: number;

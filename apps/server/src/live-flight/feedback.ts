@@ -136,3 +136,46 @@ export function deferContactDisagreement(t:FlightTelemetry,x:{stage:string|undef
  const observation=landingContactObservation(t);
  return observation.status==='contradictory'&&!!observation.wheels&&!observation.wheels.nose;
 }
+
+// Simulator-only, bounded observe-only recovery for a short isolated clock gap.
+// The caller has already verified command acknowledgement, source identity and
+// session/clock ownership. No controller step or command is issued on "anchor"
+// or "wait". Neither repeats nor newly arriving bad frames renew the deadline.
+export type EnrouteGapAnchor={clock:number;sequence:number;source:number;ack:number;deadline:number;telemetry:FlightTelemetry};
+type EnrouteGapContext={stage:string|undefined;eligible:boolean;now:number;age:number|null|undefined;lastFeedback:number;lastClock:number|null;lastSequence:number;lastSource:number|null;lastApplied:number;lastRecovery:number;recoveries:number;anchor:EnrouteGapAnchor|null};
+export function enrouteGapStep(t:FlightTelemetry,x:EnrouteGapContext):'normal'|'anchor'|'wait'|'resume'|'stop' {
+ const valid=(v:unknown,lo:number,hi:number):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=lo&&v<=hi;
+ const clock=t.routeSimTimeSec,seq=t.nativeSampleSequence,source=t.nativeSampleTimeUs,ack=t.nativePathIssuedMs;
+ if(!valid(clock,0,1e9)||!valid(x.lastClock,0,1e9)||clock<x.lastClock)return 'stop';
+ const gap=clock-x.lastClock;
+ if(!x.anchor&&gap<=.2005)return 'normal';
+ if(!x.eligible||!['Climb','Cruise','Descent'].includes(x.stage??'')||!valid(x.now-x.lastFeedback,0,449)||x.lastFeedback<=0||!valid(x.age,0,150)||
+   t.routeActive!==1||!t.routeCapability||t.routeHold!==0||t.routeFault!==0||t.routeControlFault!==0||
+   ((t.routeChecks??0)&25)!==9||!(t.routeDirector===0||t.routeDirector===3)||t.autopilotServosOn!==0||t.autothrottleOn!==0||
+   t.onGround!==0||t.engineRunningLeft!==1||t.engineRunningRight!==1||t.routeReverseStowed!==1||t.routeReverseDemand!==0||
+   t.routeFmsLegSync===2||!valid(t.aglFeet,1500,60000)||!valid(t.indicatedAirspeedKnots,160,320)||
+   !valid(t.pitchDegrees,-10,18)||!valid(t.rollDegrees,-27,27)||!valid(t.pitchRateDegreesPerSecond,-5,5)||
+   !valid(t.rollRateDegreesPerSecond,-8,8)||!valid(t.yawRateDegreesPerSecond,-5,5)||!valid(t.normalLoadG,.7,1.4)||
+   !valid(t.verticalSpeedFpm,-6000,6000)||!valid(t.flapDeployRatio,0,.04)||
+   ![t.gearDeploy0Ratio,t.gearDeploy1Ratio,t.gearDeploy2Ratio].every(v=>valid(v,0,.05))||
+   ![t.simJoystickPitchRatio,t.simJoystickRollRatio,t.rudderRatio].every(v=>valid(v,-1,1))||!valid(t.throttleRatio,0,1))return 'stop';
+ const readings=[t.pilotIasKt,t.copilotIasKt,t.standbyIasKt];
+ if(!readings.every(v=>valid(v,160,320)))return 'stop';
+ const ias=readings as number[];
+ if(Math.max(...ias)-Math.min(...ias)>8||Math.abs(ias.slice().sort((a,b)=>a-b)[1]-t.indicatedAirspeedKnots)>10)return 'stop';
+ if(!Number.isSafeInteger(seq)||!Number.isSafeInteger(source)||!Number.isSafeInteger(ack)||
+   !valid(seq,x.lastSequence+1,Number.MAX_SAFE_INTEGER)||!valid(x.lastSource,0,Number.MAX_SAFE_INTEGER)||
+   !valid(source,x.lastSource+1,x.lastSource+450000)||!valid(ack,x.lastApplied,x.now)||x.now-ack>450)return 'stop';
+ if(x.anchor){
+  const a=x.anchor;
+  if(x.now>=a.deadline||gap>.45||seq<a.sequence||source<a.source||ack<a.ack||clock<a.clock)return 'stop';
+  if(seq===a.sequence)return source===a.source&&clock===a.clock&&ack===a.ack?'wait':'stop';
+  if(source<=a.source)return 'stop';
+  if(clock===a.clock)return 'wait';
+  return clock-a.clock<=.2005&&source-a.source<=200500?'resume':'stop';
+ }
+ // Retain the original 200.5 ms integration limit. Only a small gap can
+ // supply an observation anchor, and only three isolated events per mission.
+ if(gap>.30||x.recoveries>=3||(x.lastRecovery>0&&x.now-x.lastRecovery<10000))return 'stop';
+ return 'anchor';
+}
