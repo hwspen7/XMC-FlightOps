@@ -5,6 +5,7 @@ exports.qualifyRecoveryFlight = qualifyRecoveryFlight;
 const gear_evidence_1 = require("./gear-evidence");
 const route_1 = require("./route");
 const trajectory_1 = require("./trajectory");
+const recovery_contact_evidence_1 = require("./recovery-contact-evidence");
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const integer = (v) => finite(v) && Number.isSafeInteger(v) && v >= 0;
 const n = (v) => finite(v) ? v : null;
@@ -24,7 +25,8 @@ function recordRecoveryFlight(q, t, p, ack, runway) {
         return;
     }
     const raw = (0, gear_evidence_1.gearObservation)(t).raw;
-    e.samples.push({ runway: runway ? { ...runway } : undefined, trackTrue: n(t.groundTrackTrue), attempt, stage: p.stage, clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), sourceUs: n(t.nativeSampleTimeUs), issuedMs: n(t.nativePathIssuedMs), epoch: n(t.routeReverseAttempt), ackEpoch: n(ack?.attempt), ackReverse: n(ack?.reverse), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), fault: n(t.routeFault), ground: n(t.onGround), aglFt: n(t.aglFeet), sinkFpm: n(t.verticalSpeedFpm), speedKt: n(t.groundSpeedKnots), lat: n(t.latitudeDegrees), lon: n(t.longitudeDegrees), clearance: n(t.routeClearance), scenery: n(t.routeSceneryStatus), reverseDemand: n(t.routeReverseDemand), reverseStowed: n(t.routeReverseStowed), reverseLeft: n(t.routeReverseLeft), reverseRight: n(t.routeReverseRight), wheelRadius: raw.radius, wheelGround: raw.ground });
+    const contactDetails = p.stage === 'Go-around' ? { tireX: raw.tireX, attachX: raw.attachX, deploy: raw.deploy, gear: [n(t.gearDeploy0Ratio), n(t.gearDeploy1Ratio), n(t.gearDeploy2Ratio)], pitch: n(t.pitchDegrees), bank: n(t.rollDegrees), heading: n(t.headingDegrees), ias: n(t.indicatedAirspeedKnots), mass: n(t.grossWeightKg), vso: n(t.speedVsoKnots), friction: n(t.regionRunwayFrictionCode), spoiler: n(t.speedbrakeRatio), brakeLeft: n(t.leftBrakeRatio), brakeRight: n(t.rightBrakeRatio), engineLeft: n(t.engineRunningLeft), engineRight: n(t.engineRunningRight), controlFault: n(t.routeControlFault) } : undefined;
+    e.samples.push({ contactDetails, runway: runway ? { ...runway } : undefined, trackTrue: n(t.groundTrackTrue), attempt, stage: p.stage, clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), sourceUs: n(t.nativeSampleTimeUs), issuedMs: n(t.nativePathIssuedMs), epoch: n(t.routeReverseAttempt), ackEpoch: n(ack?.attempt), ackReverse: n(ack?.reverse), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), fault: n(t.routeFault), ground: n(t.onGround), aglFt: n(t.aglFeet), sinkFpm: n(t.verticalSpeedFpm), speedKt: n(t.groundSpeedKnots), lat: n(t.latitudeDegrees), lon: n(t.longitudeDegrees), clearance: n(t.routeClearance), scenery: n(t.routeSceneryStatus), reverseDemand: n(t.routeReverseDemand), reverseStowed: n(t.routeReverseStowed), reverseLeft: n(t.routeReverseLeft), reverseRight: n(t.routeReverseRight), wheelRadius: raw.radius, wheelGround: raw.ground });
 }
 function landingIdentity(s) { return { clock: s.clock, sequence: s.sequence, sourceUs: s.reverseSource?.sourceUs ?? null, issuedMs: s.reverseSource?.issuedMs ?? null }; }
 function validIdentity(s) { return finite(s.clock) && s.clock >= 0 && integer(s.sequence) && integer(s.sourceUs) && integer(s.issuedMs); }
@@ -62,6 +64,8 @@ function qualifyRecoveryFlight(r, segments, count) {
     const boundaries = Array.isArray(raw) ? raw.filter(x => x?.stage === 'Go-around' && x.decision?.outcome === 'go-around') : [];
     if (boundaries.length !== count)
         missing.add('Recovery decision boundaries unavailable');
+    if (Array.isArray(raw) && raw.some(s => s?.decision && (s.decision.outcome === 'recovery-contact' || s.decision.outcome === 'recovery-airborne') && (!integer(s.decision.attempt) || s.decision.attempt < 1 || s.decision.attempt > count)))
+        fail.add('Recovery contact event belongs to an invalid attempt');
     const groups = Array.from({ length: count }, () => []);
     let lastAttempt = 1;
     for (const s of e.samples) {
@@ -95,6 +99,11 @@ function qualifyRecoveryFlight(r, segments, count) {
             missing.add('Recovery runway geometry unavailable');
         if (changed)
             missing.add('Changed-route independent corridor qualification unavailable');
+        const contactEvents = Array.isArray(raw) ? raw.filter(s => s?.decision?.attempt === i + 1 && (s.decision.outcome === 'recovery-contact' || s.decision.outcome === 'recovery-airborne')) : [];
+        const hasContact = g.some(s => s.ground === 1) || contactEvents.length > 0;
+        const contact = hasContact ? (0, recovery_contact_evidence_1.qualifyRecoveryContact)(g, contactEvents, before) : undefined;
+        contact?.failures.forEach(x => fail.add(x));
+        contact?.missing.forEach(x => missing.add(x));
         for (const s of g) {
             if (!validIdentity(s))
                 missing.add('Recovery native capture identity unavailable');
@@ -104,7 +113,7 @@ function qualifyRecoveryFlight(r, segments, count) {
                 missing.add('Continuous recovery native ownership unverified');
             if (!range(s.aglFt, 0, 60000) || !range(s.speedKt, 0, 600) || !finite(s.sinkFpm) || !range(s.lat, -90, 90) || !range(s.lon, -180, 180))
                 missing.add('Measured recovery motion unavailable');
-            if (s.ground !== 0 || !airborneWheels(s))
+            if (s.ground === 0 ? !airborneWheels(s) : s.ground !== 1 || contact?.status !== 'pass')
                 missing.add('Recovery airborne wheel continuity unverified');
             if (!range(s.reverseDemand, 0, 0) || s.reverseStowed !== 1 || !range(s.reverseLeft, 0, .02) || !range(s.reverseRight, 0, .02) || !range(s.ackReverse, 0, 0))
                 missing.add('Recovery reverse stow or acknowledgement unavailable');

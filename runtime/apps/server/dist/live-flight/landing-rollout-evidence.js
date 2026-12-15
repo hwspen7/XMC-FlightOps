@@ -6,6 +6,7 @@ exports.captureLandingTerminal = captureLandingTerminal;
 exports.qualifyRollout = qualifyRollout;
 exports.qualifyLandingReport = qualifyLandingReport;
 const landing_attempts_1 = require("./landing-attempts");
+const contact_prediction_calibration_1 = require("./contact-prediction-calibration");
 const recovery_flight_evidence_1 = require("./recovery-flight-evidence");
 const gear_evidence_1 = require("./gear-evidence");
 const landing_qualification_1 = require("./landing-qualification");
@@ -93,13 +94,18 @@ function qualifyRollout(r) {
         if (transition.rejected)
             fail('Controller rejected a measured flight update');
         if (Array.isArray(transition.samples)) {
-            if (transition.samples.some(s => s?.decision?.outcome === 'recovery-contact'))
+            if (transition.samples.some(s => s?.decision?.outcome === 'recovery-contact' && !Number.isSafeInteger(s.decision.attempt)))
                 miss('Go-around ground transition requires separate simulator recovery qualification');
             if (transition.samples.some(s => s?.decision?.outcome === 'touchdown' && finite(s.decision.performance?.actualReserveM) && s.decision.performance.actualReserveM < 0))
                 fail('Measured stopping reserve exhausted at touchdown');
             if (transition.samples.some(s => !s || !finite(s.clock) || !finite(s.sequence) || !s.decision || !Array.isArray(s.decision.reasons) || s.decision.outcome === 'rejected-contact'))
                 miss('Malformed landing transition observation');
         }
+    }
+    // Clear derived verdicts before recomputing, including missing archives.
+    if (r.flightQuality) {
+        delete r.flightQuality.recoveryFlightQualification;
+        delete r.flightQuality.landingAttemptAudit;
     }
     const all = r.flightQuality?.landingRolloutEvidence;
     let a = all;
@@ -124,6 +130,8 @@ function qualifyRollout(r) {
                 miss('Repeated recovery flight requires separate full mission qualification');
         }
     }
+    if (Array.isArray(transition?.samples) && transition.samples.some(s => s?.decision?.outcome === 'recovery-contact') && r.flightQuality?.recoveryFlightQualification?.status !== 'pass')
+        miss('Go-around ground transition requires separate simulator recovery qualification');
     if (!a || (a.revision !== 'ld12-1' && a.revision !== 'ld12-2') || !Array.isArray(a.samples) || a.samples.length === 0) {
         miss('LD-12 full landing/rollout observations unavailable');
         return result();
@@ -602,6 +610,9 @@ function qualifyLandingReport(r) {
     const ground = (['flare-response-9', 'flare-response-10', 'flare-response-11'].includes(q.landingControlRevision ?? '')) && r.surfaceMode && r.surfaceMode !== 'runway-to-runway' ? (0, ground_motion_evidence_1.qualifyGroundMotion)(r) : undefined;
     if (ground)
         q.groundMotionQualification = ground;
+    else
+        delete q.groundMotionQualification;
+    q.contactPredictionCalibration = (0, contact_prediction_calibration_1.calibrateContactPredictions)(r, roll.status === 'pass');
     const failures = [...new Set([...base.failures, ...roll.failures, ...(ground?.failures ?? [])])], missing = [...new Set([...base.missing, ...roll.missing, ...(ground?.missing ?? [])])];
     return { status: failures.length ? 'fail' : missing.length ? 'unverified' : 'pass', failures, missing, scope };
 }
