@@ -363,7 +363,7 @@ class RoutePilot {
         }
         this.attemptCount++;
         this.circuitTime = 0;
-        if (this.manualHandover && /touchdown|stopping reserve|Flare watchdog|Speed|Sink rate|Vertical path/i.test(reason))
+        if (this.manualHandover && /touchdown|stopping reserve|runway budget|Flare watchdog|Speed|Sink rate|Vertical path/i.test(reason))
             this.approachFailureLevel = Math.min(4, this.approachFailureLevel + 1);
         this.contactTrend = (0, landing_planning_1.newContactTrend)();
         this.recoveryContactStart = this.final && this.flare && this.adaptiveLanding ? this.elapsed : undefined;
@@ -555,6 +555,7 @@ class RoutePilot {
             this.airborne = true;
         const landingGeometry = { height: agl, sink: p.climbMps, speed: gs, along: arr.along, length: arrival.length };
         const performance = (0, landing_planning_1.landingPlan)(arrival.length, mass, Math.max(0, gs), t.regionRunwayFrictionCode, this.approachFailureLevel);
+        const actualReserveM = this.manualHandover ? (0, landing_planning_1.plannedReserve)(arr.along, arrival.length, gs, performance) : (0, guidance_shaping_2.landingReserve)(arr.along, arrival.length, gs);
         if (this.manualHandover && this.final && !this.touchdown)
             (0, landing_planning_1.updateContactTrend)(this.contactTrend, p.climbMps, gs, dt);
         const dynamic = this.manualHandover ? (0, landing_planning_1.dynamicContact)(landingGeometry, this.contactTrend, performance) : undefined;
@@ -566,7 +567,7 @@ class RoutePilot {
         const observeLandingDecision = (outcome, reasons, approachGuard) => {
             if (outcome === 'go-around')
                 decisionState.recoveryInitiated = true;
-            this.latestLandingDecision = { clock: this.latestFaultClock ?? null, alongM: arr.along, lateralM: arr.lateral, runwayLengthM: arrival.length, aglM: agl, sinkMps: p.climbMps, speedMps: gs, flareSeconds: this.flareElapsed, projectedContactM: window.stationM, projectedReserveM: window.reserveM, contactSeconds: window.seconds, window: window.status, outcome, reasons: [...reasons], approachGuard, attempt: this.attemptCount, performance: this.manualHandover ? { ...performance, trendContactM: dynamic?.trendStationM ?? null, trendReserveM: dynamic?.trendReserveM ?? null, trendSeconds: dynamic?.trendSeconds ?? null, trendSpeedMps: dynamic?.trendSpeedMps ?? null, watchdogSeconds: dynamic?.watchdogSeconds ?? null, limitingReserveM: dynamic?.limitingReserveM ?? null, limitingBasis: dynamic?.limitingBasis ?? 'unverified', trendObserved: dynamic?.trendObserved ?? false, forecastAssessment: forecast, sinkAcceleration: dynamic?.accel ?? null } : undefined };
+            this.latestLandingDecision = { clock: this.latestFaultClock ?? null, alongM: arr.along, lateralM: arr.lateral, runwayLengthM: arrival.length, aglM: agl, sinkMps: p.climbMps, speedMps: gs, flareSeconds: this.flareElapsed, projectedContactM: window.stationM, projectedReserveM: window.reserveM, contactSeconds: window.seconds, window: window.status, outcome, reasons: [...reasons], approachGuard, attempt: this.attemptCount, performance: this.manualHandover ? { ...performance, actualReserveM, budgetAssessment: decisionState.budget, trendContactM: dynamic?.trendStationM ?? null, trendReserveM: dynamic?.trendReserveM ?? null, trendSeconds: dynamic?.trendSeconds ?? null, trendSpeedMps: dynamic?.trendSpeedMps ?? null, watchdogSeconds: dynamic?.watchdogSeconds ?? null, limitingReserveM: dynamic?.limitingReserveM ?? null, limitingBasis: dynamic?.limitingBasis ?? 'unverified', trendObserved: dynamic?.trendObserved ?? false, forecastAssessment: forecast, sinkAcceleration: dynamic?.accel ?? null } : undefined };
         };
         // Native measured landing: never promote an absent or contradictory wheel
         // observation into ground authority. Legacy SDK-free plants retain their
@@ -607,7 +608,7 @@ class RoutePilot {
                     reject.push('Recovery contact time window expired');
                 if (this.recoveryGroundSeconds + dt > 2.5)
                     reject.push('Recovery ground dwell exceeded');
-                if (arr.along < 0 || (0, guidance_shaping_2.landingReserve)(arr.along, arrival.length, gs) <= 0)
+                if (arr.along < 0 || actualReserveM <= 0)
                     reject.push('Recovery runway reserve unavailable');
                 if (degraded || faultControl.mode !== 'normal' || !gearDown)
                     reject.push('Recovery configuration or control degraded');
@@ -659,7 +660,7 @@ class RoutePilot {
                     // Preserve the last shaped pitch target across the authority handoff;
                     // the existing bounded target and actuator slew handle the transition.
                     this.pitchDemand = { value: this.contactPitch, rate: 0 };
-                    observeLandingDecision('touchdown', []);
+                    observeLandingDecision('touchdown', this.manualHandover && actualReserveM < 0 ? ['Measured stopping reserve exhausted at touchdown'] : []);
                 }
                 this.touchdown = true;
             }
@@ -766,6 +767,11 @@ class RoutePilot {
             this.retry('No aligned final approach.', p);
         }
         const checks = [];
+        if (this.manualHandover && this.final && !this.touchdown && !degraded) {
+            const context = (0, landing_planning_1.arrivalBudgetContext)(ias, t.trueAirspeedKnots, t.windSpeedKnots, t.windFromTrueDegrees, arrival.course);
+            const ceiling = (0, guidance_shaping_2.speedEnvelope)(ias, t.machNumber, p.mslM, t.flapDeployRatio, Math.max(t.gearDeploy0Ratio, t.gearDeploy1Ratio, t.gearDeploy2Ratio), t.speedVfeKnots, t.speedVneKnots).ceiling;
+            decisionState.budget = (0, landing_planning_1.assessLandingBudget)(performance, arrival.length, reference, context, aircraftHealth.performance.massSource === 'measured', ceiling, gearDown && t.flapDeployRatio >= .6);
+        }
         const wind = t.windSpeedKnots, windFrom = t.windFromTrueDegrees;
         const observedHeadwind = wind != null && windFrom != null && Number.isFinite(wind + windFrom) ? wind * Math.cos((windFrom - arrival.course) * rad) : NaN;
         const loss = (0, guidance_shaping_2.disturbanceStep)(this.windGuard, dt, ias, observedHeadwind, reference, p.climbMps, this.final && !this.touchdown && agl < 300);
@@ -799,7 +805,7 @@ class RoutePilot {
             if (verticalLoss)
                 checks.push('Observed abnormal approach descent');
             if (arr.along > 0 && this.flare) {
-                if ((this.manualHandover ? (0, landing_planning_1.plannedReserve)(arr.along, arrival.length, gs, performance) : (0, guidance_shaping_2.landingReserve)(arr.along, arrival.length, gs)) < 0)
+                if (actualReserveM < 0)
                     checks.push('Landing stopping reserve exhausted');
                 else if (this.adaptiveLanding && (this.manualHandover ? forecast?.mode === 'outside' : window.status === 'outside-window' && window.seconds != null && window.seconds <= 8))
                     checks.push('Projected touchdown outside landing window');
@@ -828,6 +834,14 @@ class RoutePilot {
                 }
             }
             if (this.manualHandover) {
+                // The original near-ground guards remain authoritative. A nominal
+                // touchdown-budget miss or missing observation cannot trigger this
+                // early incompatibility check on its own.
+                if (!this.flare && decisionState.budget?.status === 'infeasible') {
+                    const reason = decisionState.budget.ceilingConflict ? 'Landing reference and configured speed ceiling incompatible' : 'Landing runway budget infeasible at modeled threshold';
+                    moderate.push(reason);
+                    checks.push(reason);
+                }
                 if (Math.abs(arr.lateral) > corridor || arr.along > arrival.length * .45)
                     hard.push('Final approach corridor');
                 if (this.requested)
@@ -856,9 +870,13 @@ class RoutePilot {
         // Each bounded simulated circuit uses runway-relative geometry. No position
         // reset or clock seek is performed. The aircraft must fly each leg.
         if (this.circuit) {
-            this.circuitTime += dt;
-            if (this.circuitTime > 1150 || Math.hypot(arr.along, arr.lateral) > 43000)
-                throw Error('Unable to rejoin final approach.');
+            // Circuit 6 retains the runway-relative final geometry, not the
+            // active recovery timer. A completed circuit must not time out in rollout.
+            if (this.circuit < 6) {
+                this.circuitTime += dt;
+                if (this.circuitTime > 1150 || Math.hypot(arr.along, arr.lateral) > 43000)
+                    throw Error('Unable to rejoin final approach.');
+            }
             if (this.circuit === 1 && arr.along > 5500 && agl > 410 && !decisionState.recoveryInitiated) {
                 const eligible = !this.manualHandover || t.routeReverseReady !== 1 || t.routeReverseStowed === 1 && t.routeReverseDemand === 0 && (0, gear_evidence_1.gearObservation)(t).raw.ground.every(v => v === 0);
                 if (eligible) {
@@ -867,13 +885,13 @@ class RoutePilot {
                     this.circuit++;
                 }
             }
-            if (this.circuit === 2 && arr.lateral * this.side > 8000)
+            else if (this.circuit === 2 && arr.lateral * this.side > 8000)
                 this.circuit++;
-            if (this.circuit === 3 && dist > 18600)
+            else if (this.circuit === 3 && dist > 18600)
                 this.circuit++;
-            if (this.circuit === 4 && arr.lateral * this.side < 2600)
+            else if (this.circuit === 4 && arr.lateral * this.side < 2600)
                 this.circuit++;
-            if (this.circuit === 5 &&
+            else if (this.circuit === 5 &&
                 Math.abs(arr.lateral) < 650 &&
                 Math.abs((0, trajectory_1.shortest)(arrival.course - p.track)) < 25 &&
                 dist > 11000) {
@@ -1389,7 +1407,7 @@ class RoutePilot {
             energyPriority: departureRoll || this.touchdown ? 'normal' : energy.low > 0 ? 'low' : envelope.high > 0 ? 'high' : 'normal',
             landingSpeedBudgetKt: this.manualHandover && this.final ? approachSchedule.budgetIasKt ?? undefined : undefined,
             landingSpeedBudgetFeasible: this.manualHandover && this.final ? approachSchedule.budgetFeasible ?? undefined : undefined,
-            landingReserveM: this.final ? (this.manualHandover ? (0, landing_planning_1.plannedReserve)(arr.along, arrival.length, gs, performance) : (0, guidance_shaping_2.landingReserve)(arr.along, arrival.length, gs)) : undefined,
+            landingReserveM: this.final ? actualReserveM : undefined,
             targetCourseTrue: ((course % 360) + 360) % 360,
             targetAltitudeFt: aimAltitude / 0.3048,
             targetVerticalFpm: vs * 60 / 0.3048,

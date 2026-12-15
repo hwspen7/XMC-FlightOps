@@ -825,6 +825,8 @@ class LiveSession {
                                     if (report.manualHandover)
                                         report.manualHandover.runway = alternate;
                                     report.normalRecovery.fmsOriginalOnly = pilot.fms.length > 0;
+                                    if (report.normalRecovery.fmsOriginalOnly)
+                                        report.verified = false;
                                 }
                             }
                             if (sim.telemetry.routeEnvironmentSet === 1)

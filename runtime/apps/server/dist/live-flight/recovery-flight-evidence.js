@@ -3,13 +3,15 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.recordRecoveryFlight = recordRecoveryFlight;
 exports.qualifyRecoveryFlight = qualifyRecoveryFlight;
 const gear_evidence_1 = require("./gear-evidence");
+const route_1 = require("./route");
+const trajectory_1 = require("./trajectory");
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const integer = (v) => finite(v) && Number.isSafeInteger(v) && v >= 0;
 const n = (v) => finite(v) ? v : null;
 const range = (v, a, b) => finite(v) && v >= a && v <= b;
 const CAP = 120000;
 const scope = 'Continuous observed X-Plane recovery interval only; not independent terrain corridor, procedure or aircraft certification.';
-function recordRecoveryFlight(q, t, p, ack) {
+function recordRecoveryFlight(q, t, p, ack, runway) {
     const attempt = p.attempts ?? 0;
     if (!Number.isSafeInteger(attempt) || attempt < 1 || attempt > 4)
         return;
@@ -22,7 +24,7 @@ function recordRecoveryFlight(q, t, p, ack) {
         return;
     }
     const raw = (0, gear_evidence_1.gearObservation)(t).raw;
-    e.samples.push({ attempt, stage: p.stage, clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), sourceUs: n(t.nativeSampleTimeUs), issuedMs: n(t.nativePathIssuedMs), epoch: n(t.routeReverseAttempt), ackEpoch: n(ack?.attempt), ackReverse: n(ack?.reverse), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), fault: n(t.routeFault), ground: n(t.onGround), aglFt: n(t.aglFeet), sinkFpm: n(t.verticalSpeedFpm), speedKt: n(t.groundSpeedKnots), lat: n(t.latitudeDegrees), lon: n(t.longitudeDegrees), clearance: n(t.routeClearance), scenery: n(t.routeSceneryStatus), reverseDemand: n(t.routeReverseDemand), reverseStowed: n(t.routeReverseStowed), reverseLeft: n(t.routeReverseLeft), reverseRight: n(t.routeReverseRight), wheelRadius: raw.radius, wheelGround: raw.ground });
+    e.samples.push({ runway: runway ? { ...runway } : undefined, trackTrue: n(t.groundTrackTrue), attempt, stage: p.stage, clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), sourceUs: n(t.nativeSampleTimeUs), issuedMs: n(t.nativePathIssuedMs), epoch: n(t.routeReverseAttempt), ackEpoch: n(ack?.attempt), ackReverse: n(ack?.reverse), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), fault: n(t.routeFault), ground: n(t.onGround), aglFt: n(t.aglFeet), sinkFpm: n(t.verticalSpeedFpm), speedKt: n(t.groundSpeedKnots), lat: n(t.latitudeDegrees), lon: n(t.longitudeDegrees), clearance: n(t.routeClearance), scenery: n(t.routeSceneryStatus), reverseDemand: n(t.routeReverseDemand), reverseStowed: n(t.routeReverseStowed), reverseLeft: n(t.routeReverseLeft), reverseRight: n(t.routeReverseRight), wheelRadius: raw.radius, wheelGround: raw.ground });
 }
 function landingIdentity(s) { return { clock: s.clock, sequence: s.sequence, sourceUs: s.reverseSource?.sourceUs ?? null, issuedMs: s.reverseSource?.issuedMs ?? null }; }
 function validIdentity(s) { return finite(s.clock) && s.clock >= 0 && integer(s.sequence) && integer(s.sourceUs) && integer(s.issuedMs); }
@@ -41,6 +43,8 @@ function traveled(a, b) {
     return 2 * 6371000 * Math.asin(Math.sqrt(Math.max(0, Math.min(1, h))));
 }
 const circuitStages = ['Go-around', 'Crosswind', 'Downwind', 'Base', 'Final intercept', 'Final approach'];
+function validRunway(r) { return !!r && typeof r.name === 'string' && r.name.length > 0 && range(r.lat, -85, 85) && range(r.lon, -180, 180) && range(r.course, 0, 360) && finite(r.elevation) && finite(r.length) && r.length > 0 && finite(r.width) && r.width > 0; }
+function sameRunway(a, b) { return a.name === b.name && a.lat === b.lat && a.lon === b.lon && a.course === b.course && a.length === b.length && a.width === b.width && a.elevation === b.elevation; }
 const replanStages = new Set(['Go-around', 'Crosswind', 'Route rejoin', 'Initial climb', 'Climb', 'Cruise', 'Descent', 'Approach', 'Final approach']);
 function qualifyRecoveryFlight(r, segments, count) {
     const fail = new Set(), missing = new Set();
@@ -85,6 +89,12 @@ function qualifyRecoveryFlight(r, segments, count) {
         const decision = decisions[0], changed = decision?.action === 'Runway change' || decision?.action === 'Divert';
         if (changed && (!decision.from || !decision.selected || decision.from === decision.selected))
             fail.add('Recovery route change identity contradicted');
+        const runway = start.runway;
+        let side = 0;
+        if (!validRunway(runway))
+            missing.add('Recovery runway geometry unavailable');
+        if (changed)
+            missing.add('Changed-route independent corridor qualification unavailable');
         for (const s of g) {
             if (!validIdentity(s))
                 missing.add('Recovery native capture identity unavailable');
@@ -118,6 +128,20 @@ function qualifyRecoveryFlight(r, segments, count) {
                     fail.add('Recovery circuit stage order contradicted');
                 if (next > phase + 1)
                     missing.add('Recovery circuit stage coverage incomplete');
+                // Check observed position at each phase boundary against the archived
+                // runway geometry. Stage labels and integrated speed alone are not proof.
+                if (validRunway(runway) && validRunway(s.runway) && sameRunway(runway, s.runway) && positionValid(s)) {
+                    const d = (0, route_1.offset)(runway, { lat: s.lat, lon: s.lon }, runway.course);
+                    if (next > phase && next > 0) {
+                        if (next === 2)
+                            side = Math.sign(d.lateral);
+                        const gate = next === 1 ? d.along > 5500 && finite(s.aglFt) && s.aglFt * .3048 > 410 : next === 2 ? Math.abs(d.lateral) > 8000 : next === 3 ? d.along < -18600 : next === 4 ? side !== 0 && d.lateral * side < 2600 : Math.abs(d.lateral) < 650 && d.along < -11000 && finite(s.trackTrue) && Math.abs((0, trajectory_1.shortest)(runway.course - s.trackTrue)) < 25;
+                        if (!gate)
+                            missing.add('Recovery circuit geometric gate unverified');
+                    }
+                }
+                else
+                    missing.add('Recovery runway geometry unavailable or inconsistent');
                 phase = Math.max(phase, next);
             }
             if (!finite(s.clearance) || s.scenery !== 1 && s.scenery !== 2)

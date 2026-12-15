@@ -250,8 +250,8 @@ function normalRecoveryChoice(t, p, departure, arrival, runways, visited, prefer
     const tier = (r) => r.name.split(' ')[0] === airport ? 0 : r.name === preferred ? 1 : 2;
     // Filter all geometry-compatible candidates before truncating the result.
     // A nearby runway can have a worse simulated stopping budget than a longer
-    // alternative. No favorable headwind, reverse or unknown runway condition
-    // credit is used in this preliminary dry baseline; runtime checks still apply.
+    // alternative. Unknown runway condition uses the same conservative
+    // simulator performance fallback as the arrival controller.
     const vs0 = t.speedVsoKnots;
     const ref = Math.max(127, Math.min(158, (vs0 && vs0 > 85 && vs0 < 140 ? 1.29 * vs0 : 143) * Math.sqrt(v.massKg / 65000)));
     const suitable = (c) => {
@@ -267,6 +267,9 @@ class NormalRecoveryMonitor {
     runways;
     preferred;
     handled = 0;
+    evaluatedAttempt = 0;
+    nextEvaluation = 0;
+    evaluations = 0;
     visited = new Set();
     decisions = [];
     constructor(runways, preferred) {
@@ -279,17 +282,45 @@ class NormalRecoveryMonitor {
             return;
         if ((t.aglFeet ?? 0) < 1400 || t.routeReverseReady === 1 && (t.routeReverseAttempt !== flight.reverseAttempt || t.routeReverseStowed !== 1))
             return;
-        this.handled = attempt;
         const { departure, arrival } = flight.plan, at = p.elapsed;
+        if (!Number.isFinite(at) || at < 0)
+            return;
+        if (this.evaluatedAttempt !== attempt) {
+            this.evaluatedAttempt = attempt;
+            this.nextEvaluation = 0;
+            this.evaluations = 0;
+        }
+        if (at < this.nextEvaluation || this.evaluations >= 12)
+            return;
+        this.nextEvaluation = at + 5;
+        this.evaluations++;
+        const publish = (d) => {
+            const index = this.decisions.findIndex(x => x.attempt === attempt);
+            if (index < 0)
+                this.decisions.push(d);
+            else
+                this.decisions[index] = d;
+        };
+        // A required screened mission cannot silently replace its screened
+        // geometry with an unscreened route. Do not invent a terrain approval.
+        if (flight.plan.terrain) {
+            this.handled = attempt;
+            publish({ attempt, at, action: 'Retry', reason: 'Independent changed-route terrain screening unavailable; retain original runway only', from: arrival.name, selected: arrival.name, candidates: [] });
+            return;
+        }
         this.visited.add(arrival.name);
-        const ranked = attempt >= 2 ? normalRecoveryChoice(t, p, departure, arrival, this.runways, this.visited, this.preferred) : [];
+        const runwayIncompatible = typeof p.recovery === 'string' && p.recovery.includes('Landing runway budget infeasible at modeled threshold');
+        const ranked = attempt >= 2 || runwayIncompatible ? normalRecoveryChoice(t, p, departure, arrival, this.runways, this.visited, this.preferred) : [];
         const best = ranked[0];
         if (!best) {
-            this.decisions.push({ attempt, at, action: 'Retry', reason: attempt < 2 ? 'First recovery: retry original runway with failure-adapted approach' : 'No locally verified fuel-compatible untried runway candidate; use bounded failure-adapted approach', from: arrival.name, selected: arrival.name, candidates: [] });
+            if (attempt < 2 && !runwayIncompatible || this.evaluations >= 12)
+                this.handled = attempt;
+            publish({ attempt, at, action: 'Retry', reason: attempt < 2 && !runwayIncompatible ? 'First recovery: retry original runway with failure-adapted approach' : 'No locally verified fuel-compatible untried runway candidate; reassessment limited to active crosswind', from: arrival.name, selected: arrival.name, candidates: [] });
             return;
         }
         flight.redirectAfterRecovery(best.runway, best.points);
-        this.decisions.push({ attempt, at, action: best.runway.name.split(' ')[0] === arrival.name.split(' ')[0] ? 'Runway change' : 'Divert', reason: 'Repeated unstable approach; locally resolved runway and measured simulator fuel/wind screening', from: arrival.name, selected: best.runway.name, candidates: ranked.map(c => c.summary) });
+        this.handled = attempt;
+        publish({ attempt, at, action: best.runway.name.split(' ')[0] === arrival.name.split(' ')[0] ? 'Runway change' : 'Divert', reason: 'Repeated unstable approach; locally resolved runway and measured simulator fuel/wind screening', from: arrival.name, selected: best.runway.name, candidates: ranked.map(c => c.summary) });
         return best.runway;
     }
 }

@@ -50,6 +50,7 @@ class FlightAudit {
     coupledIdentifier = new coupled_identification_1.CoupledIdentifier();
     qualityPrev;
     contactClock;
+    landingSummaryAttempt = 0;
     wheelPrev;
     wheelMainClock;
     constructor(pilot, callsign, started) {
@@ -99,6 +100,25 @@ class FlightAudit {
         this.responseIdentifier.observe(t);
         this.coupledIdentifier.observe(t);
         const quality = r.flightQuality;
+        // Preserve abandoned-attempt summaries; isolate the terminal landing
+        // metrics without deleting the original raw archive or global hazards.
+        if (this.pilot.manualHandover && p.attempts != null && p.attempts > this.landingSummaryAttempt) {
+            const phases = {};
+            for (const stage of ['Final approach', 'Flare', 'Rollout', 'Landing bounce'])
+                if (quality.phases[stage]) {
+                    phases[stage] = quality.phases[stage];
+                    delete quality.phases[stage];
+                }
+            (quality.abandonedLandingSummaries ??= []).push({ attempt: this.landingSummaryAttempt, phases, touchdown: quality.touchdown, gearEvidence: quality.gearEvidence, routeTouchdown: r.touchdown, derotationSeconds: quality.derotationSeconds, derotationSource: quality.derotationSource });
+            delete r.touchdown;
+            delete quality.touchdown;
+            delete quality.gearEvidence;
+            delete quality.derotationSeconds;
+            delete quality.derotationSource;
+            this.contactClock = this.wheelMainClock = undefined;
+            this.wheelPrev = this.qualityPrev = undefined;
+            this.landingSummaryAttempt = p.attempts;
+        }
         this.handling.observe(t, p);
         this.weatherAudit.observe(t, p, this.pilot.flight.plan.arrival.course);
         this.subsystemAudit.observe(t);
@@ -167,7 +187,7 @@ class FlightAudit {
         const arrival = this.pilot.flight.plan.arrival;
         (0, landing_rollout_evidence_1.recordLandingRollout)(quality, t, p, p.stage.startsWith('Rollout') ? arrival.length - (0, route_1.offset)(arrival, p.actual, arrival.course).along : null, reverseAck);
         if (this.pilot.manualHandover)
-            (0, recovery_flight_evidence_1.recordRecoveryFlight)(quality, t, p, reverseAck);
+            (0, recovery_flight_evidence_1.recordRecoveryFlight)(quality, t, p, reverseAck, arrival);
         (0, ground_motion_evidence_1.recordGroundMotion)(quality, t, p, this.pilot.ops);
         if (p.landingDecision && (!p.stage.startsWith('Rollout') || p.landingDecision.outcome === 'touchdown'))
             (0, landing_rollout_evidence_1.recordLandingTransition)(quality, t, p.stage, p.recovery ?? null, p.landingDecision);
@@ -426,7 +446,7 @@ class FlightAudit {
                 r.approachCount++;
             this.lastStage = p.stage;
         }
-        if (t.routeLoaded === r.fmsExpected && r.fmsExpected > 0 && (t.routeChecks ?? 0) & 2)
+        if (!r.normalRecovery?.fmsOriginalOnly && t.routeLoaded === r.fmsExpected && r.fmsExpected > 0 && (t.routeChecks ?? 0) & 2)
             r.verified = true;
         if (p.releaseReason)
             r.nativeRelease = p.releaseReason;
@@ -458,7 +478,9 @@ class FlightAudit {
         this.previous = { at: now, air: !p.actual.ground, sink: t.verticalSpeedFpm, native };
     }
     recordRejectedUpdate(t, reason) {
-        (0, landing_rollout_evidence_1.recordLandingTransition)(this.report.flightQuality, t, this.pilot.progress?.stage ?? 'Unknown', reason, this.pilot.flight.latestLandingDecision ?? null, true);
+        const decision = this.pilot.flight.latestLandingDecision;
+        this.report.terminalInterruption = { category: decision?.outcome === 'go-around' ? 'recovery-unavailable' : decision?.outcome === 'rejected-contact' ? 'rejected-contact' : reason.startsWith('Physics feedback lost') ? 'feedback-loss' : reason.startsWith('Simulator fault-control stop') ? 'control-fault' : 'other', stage: this.pilot.progress?.stage ?? 'Unknown', attempt: this.pilot.flight.recoveryAttempts, reason };
+        (0, landing_rollout_evidence_1.recordLandingTransition)(this.report.flightQuality, t, this.pilot.progress?.stage ?? 'Unknown', reason, decision ?? null, true);
     }
     end(now, message) {
         const r = this.report;

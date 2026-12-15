@@ -14,7 +14,7 @@ function partitionLandingAttempts(samples, transition, declared) {
         if (boundaries[i].clock <= boundaries[i - 1].clock || boundaries[i].sequence <= boundaries[i - 1].sequence)
             failures.add('Recovery boundaries regressed or repeated');
     let index = 0, previous;
-    const explicit = samples.some(s => s.attempt !== undefined);
+    const explicit = samples.some(s => s != null && s.attempt !== undefined);
     for (const s of samples) {
         if (!s || typeof s.stage !== 'string' || !s.stage) {
             missing.add('Malformed landing observation');

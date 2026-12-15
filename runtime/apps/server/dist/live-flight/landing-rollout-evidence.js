@@ -95,6 +95,8 @@ function qualifyRollout(r) {
         if (Array.isArray(transition.samples)) {
             if (transition.samples.some(s => s?.decision?.outcome === 'recovery-contact'))
                 miss('Go-around ground transition requires separate simulator recovery qualification');
+            if (transition.samples.some(s => s?.decision?.outcome === 'touchdown' && finite(s.decision.performance?.actualReserveM) && s.decision.performance.actualReserveM < 0))
+                fail('Measured stopping reserve exhausted at touchdown');
             if (transition.samples.some(s => !s || !finite(s.clock) || !finite(s.sequence) || !s.decision || !Array.isArray(s.decision.reasons) || s.decision.outcome === 'rejected-contact'))
                 miss('Malformed landing transition observation');
         }

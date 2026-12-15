@@ -10,6 +10,7 @@ exports.plannedFlareSink = plannedFlareSink;
 exports.arrivalBudgetContext = arrivalBudgetContext;
 exports.assessContactForecast = assessContactForecast;
 exports.retainApproachConstraint = retainApproachConstraint;
+exports.assessLandingBudget = assessLandingBudget;
 // X-Plane simulator planning only, not a certified aircraft performance model.
 // Retain the existing stopping allowance as an upper bound on assumed braking
 // capability. Never credit an unobserved reverse or improve reserve on prediction.
@@ -19,9 +20,10 @@ function landingPlan(length, mass, speed, friction, retries) {
         throw Error('Invalid simulator landing plan');
     // Unknown surface is kept explicitly unverified; nonzero wet/contaminated
     // codes use a conservative penalty rather than a fabricated friction table.
+    // Unknown uses the existing conservative simulator penalty, not dry credit.
     const surfaceObserved = typeof friction === 'number' && Number.isFinite(friction) && friction >= 0 && Number.isInteger(friction);
     const degradedSurface = surfaceObserved && friction > 0;
-    const decel = 2.7 * c(77000 / mass, .8, 1) * (degradedSurface ? .75 : 1);
+    const decel = 2.7 * c(77000 / mass, .8, 1) * ((degradedSurface || !surfaceObserved) ? .75 : 1);
     const retryLevel = c(Math.floor(retries), 0, 4);
     const touchdownBudgetM = Math.min(length * .45, Math.max(0, length - speed * speed / (2 * decel) - 2 * speed - 180));
     const available = Math.max(0, length - Math.min(350, length * .18) - 180);
@@ -130,7 +132,7 @@ function arrivalBudgetContext(ias, tas, wind, from, course) {
 // physical stopping and flare watchdog checks remain independent.
 function assessContactForecast(w, length, height) {
     const models = [{ basis: 'constant', time: w.seconds, station: w.stationM, reserve: w.reserveM }, { basis: 'trend', time: w.trendSeconds, station: w.trendStationM, reserve: w.trendReserveM }];
-    const valid = (m) => m.time !== null && Number.isFinite(m.time) && m.time >= 0 && m.station !== null && Number.isFinite(m.station) && m.reserve !== null && Number.isFinite(m.reserve);
+    const valid = (m) => (m.basis === 'constant' || w.trendObserved) && m.time !== null && Number.isFinite(m.time) && m.time >= 0 && m.station !== null && Number.isFinite(m.station) && m.reserve !== null && Number.isFinite(m.reserve);
     const outside = (m) => valid(m) && (m.station < 0 || m.station > length * .45 || m.reserve < 0);
     const timely = (m) => valid(m) && m.time <= 8;
     const verified = Number.isFinite(length) && length > 0 && Number.isFinite(height) && height >= 0;
@@ -146,5 +148,21 @@ function assessContactForecast(w, length, height) {
 // within one approach just because instantaneous speed crossed a boundary.
 function retainApproachConstraint(plan, latched) {
     return { ...plan, short: plan.short || latched };
+}
+/** Model feasibility, not a certified landing performance limit. Only
+ * observed context can establish model incompatibility; a constrained
+ * nominal touchdown budget is not itself proof that landing is impossible. */
+function assessLandingBudget(plan, length, reference, context, massObserved, ceiling, configured) {
+    const unavailable = { status: 'unverified', thresholdReserveM: null, referenceFloorKt: null, ceilingConflict: false };
+    if (!massObserved || !plan.surfaceObserved || !context || ![length, reference, ceiling, plan.decel, context.ratio, context.headwind].every(Number.isFinite) || length <= 0 || reference <= 0 || ceiling <= 0 || plan.decel <= 0 || context.ratio < .35 || context.ratio > 1.15)
+        return unavailable;
+    const windAddition = c((context.headwind - 10) * .35, 0, 10);
+    const floor = reference + 1 + windAddition;
+    const gs = Math.max(0, (floor / context.ratio - context.headwind) / 1.94384449);
+    const thresholdReserveM = plannedReserve(0, length, gs, plan);
+    const ceilingConflict = configured && ceiling < reference;
+    const constrained = gs > plan.speedBudgetMps || configured && ceiling < floor;
+    const status = thresholdReserveM < 0 || ceilingConflict ? 'infeasible' : constrained ? 'constrained' : 'feasible';
+    return { status, thresholdReserveM, referenceFloorKt: floor, ceilingConflict };
 }
 //# sourceMappingURL=landing-planning.js.map
