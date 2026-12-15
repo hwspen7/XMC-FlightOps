@@ -71,7 +71,7 @@ class FlightAudit {
             manualHandover: pilot.manualHandover ? { runway: arrival } : undefined,
             surfaceMode: pilot.manualHandover ? 'runway-to-pilot' : pilot.exitOnly ? 'runway-to-exit' : pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
             parking: false,
-            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-11', ftcRevision: 'observed-ftc-1' },
+            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-12', ftcRevision: 'observed-ftc-1' },
             fmsExpected: pilot.fms.length,
             verified: false,
             nativeRequested: pilot.flight.managed,
@@ -479,6 +479,14 @@ class FlightAudit {
     }
     recordRejectedUpdate(t, reason) {
         const decision = this.pilot.flight.latestLandingDecision;
+        const flight = this.pilot.flight;
+        if (flight.recoveryAttempts || decision?.outcome === 'go-around') {
+            const finite = (v) => typeof v === 'number' && Number.isFinite(v) ? v : null;
+            const perf = flight.progress?.aircraftHealth?.performance;
+            this.report.recoveryInterruption = { leg: flight.recoveryCircuit, attempt: flight.recoveryAttempts,
+                fuelKg: finite(t.fuelWeightKg), flowKgS: finite(perf?.fuelFlowKgS), limitSeconds: 1150,
+                epoch: finite(t.routeReverseAttempt), fmsEpoch: finite(t.routeFmsEpoch), fmsStaging: finite(t.routeFmsStaging), fmsReceived: finite(t.routeFmsReceived), cause: reason };
+        }
         this.report.terminalInterruption = { category: decision?.outcome === 'go-around' ? 'recovery-unavailable' : decision?.outcome === 'rejected-contact' ? 'rejected-contact' : reason.startsWith('Physics feedback lost') ? 'feedback-loss' : reason.startsWith('Simulator fault-control stop') ? 'control-fault' : 'other', stage: this.pilot.progress?.stage ?? 'Unknown', attempt: this.pilot.flight.recoveryAttempts, reason };
         (0, landing_rollout_evidence_1.recordLandingTransition)(this.report.flightQuality, t, this.pilot.progress?.stage ?? 'Unknown', reason, decision ?? null, true);
     }
@@ -605,7 +613,7 @@ function stopped(r, sim) {
         return false;
     if (!r.completed)
         return true;
-    if (r.flightQuality?.landingControlRevision === 'flare-response-11' && t.routeReverseReady === 1) {
+    if (['flare-response-11', 'flare-response-12'].includes(r.flightQuality?.landingControlRevision ?? '') && t.routeReverseReady === 1) {
         const w = (0, gear_evidence_1.gearContact)(t);
         if (reverseStowObserved(sim) !== true || !w?.nose || !w.left || !w.right || sim.livePlugin?.state !== 'stopped')
             return false;

@@ -578,7 +578,14 @@ function measuredFlare(s, t) {
     // Measured normal-mode response adds a bounded lead on a still-developing sink,
     // then reduces it as positive vertical acceleration becomes established.
     const responseLead = t.normalLanding ? c(.025 * Math.max(0, err) * Math.max(0, 1 - Math.max(0, s.accel)), 0, .08) : 0;
-    const desired = c(s.entryCommand + .13 * (s.pitch - t.pitch) - .12 * t.rate + .12 * projectedDeficit - .035 * s.accel + s.sinkBias - .08 * floatRelief + responseLead, -.45, .8);
+    // An established secondary descent can arrive while IAS is still near
+    // reference. Use filtered acceleration and persistent error, never a single
+    // downward sample. Remove this lead when the sink is recovering or climbing.
+    const worsening = t.normalLanding && t.height < 12 && t.height > .3 && t.sink < -.75 && err > .1 &&
+        s.accel < -.08 && s.filteredError > 0 && t.ias < t.reference + 3 && t.rate < 2 && t.g < 1.12;
+    s.secondarySeconds = worsening ? Math.min(.6, (s.secondarySeconds ?? 0) + dt) : 0;
+    const lead = c((s.secondarySeconds - .15) / .35, 0, 1) * c(-s.accel * .65 + err * .3, 0, 1);
+    const desired = c(s.entryCommand + .13 * (s.pitch - t.pitch) - .12 * t.rate + .12 * projectedDeficit - .035 * s.accel + s.sinkBias - .08 * floatRelief + responseLead + .055 * lead, -.45, .8);
     s.command = c(desired, s.command - .45 * dt, s.command + .9 * dt);
     // Do not cut the captured energy solely on elapsed flare time. The
     // height-based taper retains modest support while downward acceleration
@@ -598,7 +605,8 @@ function measuredFlare(s, t) {
     // Retain modest extra energy when the latest near-ground observations
     // show developing sink and IAS below reference, not during a float.
     const lateSupport = t.normalLanding && t.height <= 12 && t.sink < -.75 && err > .15 && t.ias < t.reference ? c(retention + .025 * Math.max(0, err) + .012 * speedDeficit, 0, .32) : 0;
-    const pGoal = Math.max(nominal, support, retention, lateSupport);
+    const secondary = lead > 0 ? c(Math.max(support, nominal) + .045 * lead, 0, .30) : 0;
+    const pGoal = Math.max(nominal, support, retention, lateSupport, secondary);
     s.power = c(pGoal, s.power - .12 * dt, s.power + .35 * dt);
     return { pitch: s.pitch, command: s.command, power: c(s.power, 0, .55), accel: s.accel, sinkBias: s.sinkBias };
 }

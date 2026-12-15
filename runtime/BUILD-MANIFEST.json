@@ -1,7 +1,7 @@
 {
-  "sourceCommit": "a052dc8b4d612c1f283acecabf0d53fa64030147",
-  "nativeSourceCommit": "a052dc8b4d612c1f283acecabf0d53fa64030147",
-  "webSourceCommit": "a052dc8b4d612c1f283acecabf0d53fa64030147",
+  "sourceCommit": "d096e8517ffa5418cc63a3c70ef6eb7ee8274ed2",
+  "nativeSourceCommit": "d096e8517ffa5418cc63a3c70ef6eb7ee8274ed2",
+  "webSourceCommit": "d096e8517ffa5418cc63a3c70ef6eb7ee8274ed2",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "serverUpdate": "Strict landing evidence validation; full source-aligned runtime rebuild pending publication.",
@@ -128,9 +128,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 41753,
-      "crc32": "9f89af79",
-      "sha256": "36ce6b29103714b5263e8f09fa0f95bc14205b78ad73b0520fd3c2d5977a69a0"
+      "bytes": 42479,
+      "crc32": "9f58900a",
+      "sha256": "60cf46a906a653d41c2c282a75d983a2cea1877ef7b3d542bd7ece6161df830c"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
@@ -206,9 +206,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/guidance-shaping.js",
-      "bytes": 40290,
-      "crc32": "550fa417",
-      "sha256": "bf2db7cdb083282658d136147eb49b32b19ff973c478f33a2271c564693a49e2"
+      "bytes": 41033,
+      "crc32": "9e103972",
+      "sha256": "e7884807473c1c4d0e763905d6cc6d14566a95a4be9012b6f0bf2fcea05ab595"
     },
     {
       "path": "apps/server/dist/live-flight/handling-audit.js",
@@ -254,9 +254,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/landing-rollout-evidence.js",
-      "bytes": 47940,
-      "crc32": "8a84d084",
-      "sha256": "332c7e807b908f69d067c4f3bbdb6d4f549b4c3e46a19ac294b363dae3e3c519"
+      "bytes": 47982,
+      "crc32": "349cd157",
+      "sha256": "295df28645b7d6524433a574d2da294058fb3c82024413987538a3eaba2037df"
     },
     {
       "path": "apps/server/dist/live-flight/manual-handover.js",
@@ -350,9 +350,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 93249,
-      "crc32": "a13bddf4",
-      "sha256": "3af915ebf1646642a0461265ff702c4cc3436c86d83617838780097b6b4baaf1"
+      "bytes": 94272,
+      "crc32": "0a4a3bb2",
+      "sha256": "1a387e50a0ff46ea7ad054c03eefa351b4f6465126d6f9496bab5cf203da9f72"
     },
     {
       "path": "apps/server/dist/live-flight/runtime-file-identity.js",
@@ -585,14 +585,14 @@
     {
       "path": "plugin/64/win.xpl",
       "bytes": 278528,
-      "crc32": "801feccc",
-      "sha256": "72419f783827092dbd56e337a26b3523395107af665aa39d1f037cbf6269a259"
+      "crc32": "81189d68",
+      "sha256": "00572dede9a8b5ba7c18571bc28901a9c4e5c3e5c26281465dc243f984ef5c91"
     },
     {
       "path": "plugin/BUILD-REVISION.txt",
       "bytes": 41,
-      "crc32": "3387f0ac",
-      "sha256": "52fd01de90c813fab8106f50b4599b7b1964ad6f07afca51d0719d968305b9b5"
+      "crc32": "0a6cf787",
+      "sha256": "3d94733ca36c11b195ab47847eb5445f0c8c0377e7227f912f891017f57b5310"
     },
     {
       "path": "plugin/FEEDBACK-PROTOCOL.txt",
@@ -656,5 +656,5 @@
     }
   ],
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverSourceCommit": "a052dc8b4d612c1f283acecabf0d53fa64030147"
+  "serverSourceCommit": "d096e8517ffa5418cc63a3c70ef6eb7ee8274ed2"
 }
