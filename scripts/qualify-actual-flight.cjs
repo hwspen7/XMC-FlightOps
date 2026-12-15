@@ -12,7 +12,7 @@ function review(r,qualifyLanding=defaultQualifier()){
  if(q?.landingControlRevision!=='flare-response-11')missing.push('Current landing-control revision unavailable');
  if(q?.landingRolloutEvidence?.revision!=='ld12-2')missing.push('Current full native capture continuity evidence unavailable');
  if(['gate-to-gate','gate-to-runway','runway-to-gate','runway-to-exit','runway-to-pilot'].includes(r?.surfaceMode)&&q?.groundMotionEvidence?.revision!=='ground-motion-2')missing.push('Current independent ground capture continuity evidence unavailable');
- if(!Number.isFinite(r?.session)||r.session<=0)missing.push('Distinct session identity unavailable');
+ if(!Number.isSafeInteger(r?.session)||r.session<=0)missing.push('Distinct session identity unavailable');
  requireTrue(r?.completed,'Flight completion');
  requireTrue(r?.stopConfirmed,'Verified simulator stop');
  if(['runway-to-exit','runway-to-pilot'].includes(r?.surfaceMode))requireTrue(r.pilotHandoverConfirmed,'Verified unpaused pilot handover');
@@ -30,6 +30,7 @@ function review(r,qualifyLanding=defaultQualifier()){
   // Recompute the recovery verdict; a supplied report may contain a stale
   // cached PASS from a different reviewer or a previously reviewed archive.
   delete q.recoveryFlightQualification;
+  delete q.contactPredictionCalibration;
   try{
    const verdict=qualifyLanding(r);
    if(!verdict||!Array.isArray(verdict.failures)||!Array.isArray(verdict.missing)||![...verdict.failures,...verdict.missing].every(x=>typeof x==='string'&&x.trim()))missing.push('Malformed independent landing verdict');
@@ -80,11 +81,19 @@ function physicalMatrix(reports,qualifyLanding=defaultQualifier()){
   const identity=r.runtimeIdentity;
   const validHash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
   if(!identity?.start||!identity.end||identity.start.sourceCommit!==r.sourceCommit||identity.end.sourceCommit!==r.sourceCommit||identity.start.protocol!==7||identity.end.protocol!==7||!validHash(identity.start.manifestSha256)||!validHash(identity.start.installedPluginSha256)||identity.start.manifestSha256!==identity.end.manifestSha256||identity.start.installedPluginSha256!==identity.end.installedPluginSha256){missing.push('Session '+r.session+': matching runtime file identity unavailable');continue;}
+  // A fresh raw landing review must produce both forecast residual streams.
+  // This gate measures coverage only; it does not declare confidence bounds
+  // or alter the simulator's control and go-around criteria.
+  const calibration=q.contactPredictionCalibration;
+  const residual=v=>v&&Number.isSafeInteger(v.samples)&&v.samples>0&&[v.meanErrorM,v.meanAbsoluteErrorM,v.maxAbsoluteErrorM,v.meanTimeErrorSeconds].every(finite)&&v.meanAbsoluteErrorM>=0&&v.maxAbsoluteErrorM>=0&&Math.abs(v.meanErrorM)<=v.meanAbsoluteErrorM+1e-8&&v.meanAbsoluteErrorM<=v.maxAbsoluteErrorM+1e-8;
+  if(calibration?.status!=='measured'||calibration.attempt!==attempt||!finite(calibration.actualClock)||!finite(calibration.actualStationM)||calibration.actualStationM<0||calibration.actualStationM>runway.length||!finite(calibration.contactBracketSeconds)||calibration.contactBracketSeconds<=0||calibration.contactBracketSeconds>.3+1e-8||!residual(calibration.constant)||!residual(calibration.trend)){
+   missing.push('Session '+r.session+': fresh matched constant and observed-trend contact residuals required');continue;
+  }
   const decisions=Array.isArray(r.normalRecovery?.decisions)?r.normalRecovery.decisions:[];
   const recovery=q.recoveryFlightQualification;
   const recovered=attempt>0&&recovery?.status==='pass'&&Array.isArray(recovery.failures)&&recovery.failures.length===0&&Array.isArray(recovery.missing)&&recovery.missing.length===0;
   if(attempt>0&&!recovered)missing.push('Session '+r.session+': freshly qualified recovery required');
-  eligible.push({session:r.session,runway:runway.name,lengthM:runway.length,massKg:median(flare.map(s=>s.flareContext.massKg)),cgMac:median(flare.map(s=>s.flareContext.cgMac)),attempt,recovered,changed:recovered&&decisions.some(d=>d.action==='Runway change'||d.action==='Divert'),sameRunway:recovered&&decisions.some(d=>d.action==='Retry'),manifest:identity.start.manifestSha256,plugin:identity.start.installedPluginSha256});
+  eligible.push({session:r.session,runway:runway.name,lengthM:runway.length,massKg:median(flare.map(s=>s.flareContext.massKg)),cgMac:median(flare.map(s=>s.flareContext.cgMac)),attempt,forecastSamples:{constant:calibration.constant.samples,trend:calibration.trend.samples},recovered,changed:recovered&&decisions.some(d=>d.action==='Runway change'||d.action==='Divert'),sameRunway:recovered&&decisions.some(d=>d.action==='Retry'),manifest:identity.start.manifestSha256,plugin:identity.start.installedPluginSha256});
  }
  const coverage={sessions:eligible.length,airports:[...new Set(eligible.map(x=>x.runway.split(' ')[0]))],runwayLengthSpanM:span(eligible.map(x=>x.lengthM)),massSpanKg:span(eligible.map(x=>x.massKg)),cgSpanPercentMac:span(eligible.map(x=>x.cgMac)),sameRunwayRecoverySessions:eligible.filter(x=>x.sameRunway).length,changedRouteRecoverySessions:eligible.filter(x=>x.changed).length};
  if(base.status!=='PASS')missing.push('Base normal landing and wind matrix not passed');

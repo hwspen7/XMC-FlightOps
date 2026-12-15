@@ -42,6 +42,13 @@ test('missing, rejected, mixed or duplicate evidence cannot be promoted',()=>{
   f=>f.reports[0].sourceCommit='d'.repeat(40),
   f=>f.campaign.roles.gainHoldout=[1,5],
   f=>f.reports[6].gainTrial.profile.ratio.pitchP=1.1,
+  f=>f.reports[6].gainTrial.profile.trainingSessions=[1,1,2],
+  f=>f.campaign.roles.gainBaseline=[1],
+  f=>f.campaign.roles.gainTrial=[7,5],
+  f=>f.api.weather=()=>({status:'pass',missing:null,failures:[]}),
+  f=>f.api.weather=()=>({status:'pass',missing:[],failures:null}),
+  f=>f.api.mission=()=>({status:'pass'}),
+  f=>f.api.landingMatrix=()=>({status:'pass',missing:[null]}),
   f=>f.release.status='UNVERIFIED',
   f=>f.ci.run.head_sha='d'.repeat(40),
   f=>f.ci.jobs.jobs.pop(),
@@ -112,10 +119,17 @@ test('physical simulator matrix requires actual raw terminal contexts rather tha
  }
  // Stub the reviewer only to exercise coverage bookkeeping; this fixture
  // is intentionally NOT evidence of a real or qualified physical flight.
- const stub=r=>{if(r.normalRecovery.attempts)r.flightQuality.recoveryFlightQualification=ok();return ok();};
+ const residual={samples:3,meanErrorM:2,meanAbsoluteErrorM:3,maxAbsoluteErrorM:5,meanTimeErrorSeconds:.1};
+ const stub=r=>{if(r.normalRecovery.attempts)r.flightQuality.recoveryFlightQualification=ok();r.flightQuality.contactPredictionCalibration={status:'measured',attempt:r.normalRecovery.attempts,actualClock:2.1,actualStationM:300,contactBracketSeconds:.1,constant:{...residual},trend:{...residual}};return ok();};
  assert.equal(physicalMatrix(reports,stub).status,'PASS');
  assert.equal(physicalMatrix(reports,ok).status,'UNVERIFIED');
  assert.equal(physicalMatrix(reports,stub).status,'PASS');
+ const invalid=r=>{stub(r);r.flightQuality.contactPredictionCalibration.trend.samples=0;return ok();};
+ assert.equal(physicalMatrix(reports,invalid).status,'UNVERIFIED');
+ const inconsistent=r=>{stub(r);r.flightQuality.contactPredictionCalibration.constant.meanErrorM=99;return ok();};
+ assert.equal(physicalMatrix(reports,inconsistent).status,'UNVERIFIED');
+ const wrongAttempt=r=>{stub(r);r.flightQuality.contactPredictionCalibration.attempt=4;return ok();};
+ assert.equal(physicalMatrix(reports,wrongAttempt).status,'UNVERIFIED');
  reports[4].runtimeIdentity.end.protocol=6;assert.equal(physicalMatrix(reports,stub).status,'UNVERIFIED');reports[4].runtimeIdentity.end.protocol=7;
  reports[4].flightQuality.landingRolloutEvidence.samples=[];assert.equal(physicalMatrix(reports,stub).status,'UNVERIFIED');
  reports[4].session=reports[3].session;assert.equal(physicalMatrix(reports,stub).status,'UNVERIFIED');
@@ -129,6 +143,8 @@ test('offline review rejects an empty unverified verdict or a failed verdict wit
  assert.ok(review(r,()=>({status:'pass',missing:null,failures:[]})).missing.includes('Malformed independent landing verdict'));
  r.flightQuality.phases={};r.flightQuality.warnings=[];
  r.flightQuality.recoveryFlightQualification=ok();
+ r.flightQuality.contactPredictionCalibration={status:'measured'};
  review(r,ok);
  assert.equal(r.flightQuality.recoveryFlightQualification,undefined);
+ assert.equal(r.flightQuality.contactPredictionCalibration,undefined);
 });

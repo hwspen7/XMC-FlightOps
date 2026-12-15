@@ -43,3 +43,5 @@ The JSON output contains every gate, independent reviewer results, missing/faile
 
 ### Physical campaign gate
 The integrated FC-01 reviewer now invokes the stricter physical landing matrix, not the legacy wind-only suite. Distinct simulator sessions, arrival airport/runway length, measured mass and CG diversity, freshly recomputed recovery results and matched runtime protocol/file identities are required. A supplied cached recovery PASS cannot satisfy the reviewer. The matrix is an offline evidence review; no simulator run, report provenance or real-aircraft certification is implied.
+
+The physical matrix also requires freshly recomputed, matched constant-rate and observed-trend touchdown forecast residuals for each eligible landing. Counts and residual consistency are validated; this establishes measurement coverage only, not calibrated confidence bounds or control-law suitability. Gain baseline and candidate trial sessions must be independent of the gain training and holdout sessions. Malformed reviewer verdicts cannot promote a campaign to PASS.

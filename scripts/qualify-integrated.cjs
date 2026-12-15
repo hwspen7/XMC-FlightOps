@@ -12,7 +12,18 @@ const count=v=>Number.isSafeInteger(v)&&v>=0;
 const digest=b=>crypto.createHash('sha256').update(b).digest('hex');
 const status=(missing,failures)=>failures.length?'FAIL':missing.length?'UNVERIFIED':'PASS';
 const gate=(missing=[],failures=[],details={})=>({status:status(missing,failures),missing,failures,details});
-const from=(r)=>{const s=String(r?.status??'').toLowerCase();const missing=Array.isArray(r?.missing)?r.missing:[],failures=Array.isArray(r?.failures)?r.failures:[];return gate(s==='pass'?missing:s==='fail'?missing:[...missing,'Independent reviewer did not pass'],s==='fail'?[...failures,'Independent reviewer failed']:failures,{review:r});};
+const from=(r,aggregate=false)=>{
+ const s=typeof r?.status==='string'?r.status.toLowerCase():'';
+ const validList=x=>Array.isArray(x)&&x.every(v=>typeof v==='string'&&v.trim().length>0);
+ const missing=validList(r?.missing)?[...r.missing]:[];
+ const failures=validList(r?.failures)?[...r.failures]:[];
+ // Some matrix reviewers intentionally expose child results instead of a
+ // top-level failure list. Every reviewer must still supply its missing list.
+ if(!validList(r?.missing)||(!validList(r?.failures)&&!(aggregate&&r?.failures===undefined)))missing.push('Malformed independent reviewer verdict');
+ if(s==='fail')failures.push('Independent reviewer failed');
+ else if(s!=='pass')missing.push('Independent reviewer did not pass');
+ return gate(missing,failures,{review:r});
+};
 const safe=(f)=>{try{return f();}catch(e){return gate(['Malformed or insufficient reviewer input: '+e.message]);}};
 const combine=(rows)=>gate(rows.flatMap(r=>r.missing),rows.flatMap(r=>r.failures),{reviews:rows.map(r=>r.details)});
 function loadReviewers(root){
@@ -142,21 +153,21 @@ function integrated(campaign,reports,release,ci,api){
   if(r.incident||r.gainTrial||r.completed!==true||!Array.isArray(r.gaps)||r.gaps.length)globalFailures.push('Normal evidence role contains interrupted or experimental flight '+r.session);
   if(r.flightQuality?.landingQualification?.status==='fail'||r.flightQuality?.handling?.verdict?.status==='fail'||r.flightQuality?.weatherQuality?.verdict?.status==='fail')globalFailures.push('Failed normal flight quality '+r.session);
  }
- for(const [a,b] of [['performanceTrain','performanceHoldout'],['fuelTrain','fuelHoldout'],['gainTrain','gainHoldout'],['gainBaseline','gainTrial']]){
+ for(const [a,b] of [['performanceTrain','performanceHoldout'],['fuelTrain','fuelHoldout'],['gainTrain','gainHoldout'],['gainBaseline','gainTrial'],['gainTrain','gainBaseline'],['gainHoldout','gainBaseline'],['gainTrain','gainTrial'],['gainHoldout','gainTrial']]){
   const ids=new Set(groups[a].map(r=>r.session));if(groups[b].some(r=>ids.has(r.session)))globalMissing.push('Overlapping independent roles '+a+'/'+b);
  }
  for(const r of groups.weather){if(r.gainTrial||r.incident&&(!Array.isArray(r.incident.events)||!r.incident.events.length||r.incident.events.some(e=>e.selector!=='rel_wind_shear')))globalMissing.push('Weather role contains unrelated fault '+r.session);}
  const ciResult=ciEvidence(ci,revision);
  const gates={};
  const run=(id,fn)=>gates[id]=safe(fn);
- run('FC-01',()=>from(api.landingMatrix(groups.normal)));
+ run('FC-01',()=>from(api.landingMatrix(groups.normal),true));
  run('FC-02',()=>{
   const model=api.coupled(groups.gainTrain,groups.gainHoldout),m=[],f=[],reviews=[];
   if(groups.gainBaseline.length!==1||groups.gainTrial.length!==1)m.push('One independent baseline and candidate trial pair required');
   else{
    const baseline=groups.gainBaseline[0],trial=groups.gainTrial[0],p=trial.gainTrial?.profile;
    const candidate=model.regimes?.find(x=>x.regime===p?.regime&&x.status==='validated-candidate');
-   const sameIds=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every(x=>b.includes(x));
+   const sameIds=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every(x=>Number.isSafeInteger(x)&&x>0)&&b.every(x=>Number.isSafeInteger(x)&&x>0)&&new Set(a).size===a.length&&new Set(b).size===b.length&&a.every(x=>b.includes(x));
    if(!candidate||!p||p.sourceCommit!==revision||!sameIds(candidate.trainingSessions,p.trainingSessions)||!sameIds(candidate.validationSessions,p.validationSessions)||!['pitchP','pitchD','rollP','rollD'].every(k=>valid(p.ratio?.[k],.8,1.2)&&p.ratio[k]===candidate.ratio?.[k]))m.push('Trial must match the independently screened candidate and its training/holdout sessions');
    const v=from(api.trial(baseline,trial));m.push(...v.missing);f.push(...v.failures);reviews.push(v.details);
   }
@@ -168,13 +179,13 @@ function integrated(campaign,reports,release,ci,api){
  run('SYS-01',()=>readbacks(groups.systems,'subsystemManagement',api.systems));
  run('SYS-02',()=>readbacks(groups.systems,'controlReadback',api.controls));
  run('SYS-03',()=>health(groups.health,api.healthFlags));
- const ftc=safe(()=>from(api.ftc(groups.ftc)));for(const id of ['FTC-01','FTC-02','FTC-03'])gates[id]={...ftc,details:{...ftc.details,scope:'Conjunctive representative FTC matrix; isolation, authority and law/outcome all required'}};
+ const ftc=safe(()=>from(api.ftc(groups.ftc),true));for(const id of ['FTC-01','FTC-02','FTC-03'])gates[id]={...ftc,details:{...ftc.details,scope:'Conjunctive representative FTC matrix; isolation, authority and law/outcome all required'}};
  run('PERF-01',()=>mass(normalReports));
  let perf,perfError;try{perf=api.performance(groups.performanceTrain,groups.performanceHoldout);}catch(e){perfError=e.message;}
  for(const [id,key] of [['PERF-02','cgTrim'],['PERF-03','thrust']])run(id,()=>perfError?gate([perfError]):modelGate(perf?.[key],key));
  run('PERF-04',()=>{const x=api.fuel(groups.fuelTrain,groups.fuelHoldout);return modelGate(x,'Whole-mission fuel');});
  run('PERF-05',()=>perfError?gate([perfError]):runwayGate(perf?.runway));
- const mission=safe(()=>from(api.mission(groups.mission)));gates['MIS-01']=mission;gates['MIS-02']=mission;
+ const mission=safe(()=>from(api.mission(groups.mission),true));gates['MIS-01']=mission;gates['MIS-02']=mission;
  run('QA-01',()=>combine([gates['FC-01'],...normalReports.map(r=>from(api.landing(r)))]));
  const missing=[...globalMissing,...ciResult.missing],failures=[...globalFailures,...ciResult.failures];
  for(const id of GATES){if(gates[id].status==='FAIL')failures.push(id+' failed');else if(gates[id].status!=='PASS')missing.push(id+' not qualified');}
