@@ -75,10 +75,13 @@ function telemetry(): FlightTelemetry {
 
 // Simple longitudinal test plant with actuator lag. State evolves only from
 // pilot commands, with no access to targets or route progress.
-function fly(windInput: number|((seconds:number,x:number)=>number),loss=0,independent=false,generated=false) {
+type MeasuredPlantCase={length:number;mass:number;reject:boolean};
+function fly(windInput: number|((seconds:number,x:number)=>number),loss=0,independent=false,generated=false,probe?:MeasuredPlantCase) {
   const destination=generated?80000:60000;
   const planned=generated?missionRoute({origin:'AAAA',destination:'BBBB',departureRunway:'09',arrivalRunway:'09'},code=>code==='AAAA'?{...runway,name:'AAAA 09'}:{...runway,name:'BBBB 09',lon:destination/111195},1000):undefined;
-  const pilot = new RoutePilot(planned?.points??path,planned?.info.plan??plan,false,independent);
+  const modelPlan=probe?{...plan,arrival:{...plan.arrival,length:probe.length}}:plan;
+  const pilot = new RoutePilot(planned?.points??path,planned?.info.plan??modelPlan,false,independent);
+  if(probe)pilot.manualHandover=true;
   let x = 55,
     v = 0,
     alt = 0,
@@ -113,11 +116,38 @@ function fly(windInput: number|((seconds:number,x:number)=>number),loss=0,indepe
       gearDeploy1Ratio: pilot.inputs.gear,
       gearDeploy2Ratio: pilot.inputs.gear,
     });
+    if(probe){
+      // Supply the inputs required to actually select measured flare mode.
+      // The plant models neither tire dynamics nor post-contact rollout.
+      Object.assign(t,{regionRunwayFrictionCode:0,grossWeightKg:probe.mass,normalLoadG:1,angleOfAttackDegrees:3,
+        simJoystickPitchRatio:pilot.inputs.pitch,throttleRatio:pilot.inputs.throttle});
+      if(i===0)for(let j=0;j<10;j++)Object.assign(t,{['wheelRadius'+j]:j===0?.347472:j<3?.56388:0,
+        ['wheelX'+j]:j===1?-2.84988:j===2?2.84988:0,['wheelAttachX'+j]:j===1?-2.84988:j===2?2.84988:0,
+        ['wheelDeploy'+j]:1,['wheelGround'+j]:0});
+      t.wheelGround0=air||touch?0:1;t.wheelGround1=t.wheelGround2=air?0:1;
+    }
     pilot.update(t, dt);
+    if(probe&&pilot.recoveryAttempts){
+      expect(probe.reject,pilot.progress?.recovery).toBe(true);
+      expect(pilot.progress?.landingDecision?.reasons).toContain('Projected touchdown outside landing window');
+      expect(pilot.progress?.landingDecision?.performance?.limitingReserveM).toBeLessThan(0);
+      return i*dt;
+    }
+    if(probe&&touch){
+      expect(probe.reject).toBe(false);
+      expect(stages.has('Flare')).toBe(true);
+      expect(pilot.progress?.stage).toBe('Rollout');
+      expect(pilot.progress?.landingDecision?.outcome).toBe('touchdown');
+      expect(pilot.progress?.landingDecision?.performance?.actualReserveM).toBeGreaterThan(0);
+      expect(touch-destination).toBeGreaterThan(0);
+      expect(touch-destination).toBeLessThan(.45*probe.length);
+      return i*dt;
+    }
     const u = pilot.inputs;
     stages.add(pilot.progress!.stage);
     if (!Object.values(u).every(Number.isFinite)) throw Error('Invalid command');
     if (pilot.finished) {
+      expect(probe).toBeUndefined();
       expect(x).toBeGreaterThan(touch);
       expect(x).toBeLessThan(destination+3500);
       expect(touch).toBeGreaterThan(destination);
@@ -146,6 +176,7 @@ function fly(windInput: number|((seconds:number,x:number)=>number),loss=0,indepe
       vs += dt * ((v + wind) * Math.sin(((theta - 3) * Math.PI) / 180) - vs) * 0.8;
       alt += dt * vs;
       if (alt <= 0) {
+        if(probe)expect(pilot.progress?.flareReferenceKt).toBeGreaterThan(0);
         // Assert the airborne plant state before contact resets vertical velocity.
         expect(vs * 60 / 0.3048).toBeGreaterThanOrEqual(-360);
         expect(vs * 60 / 0.3048).toBeLessThanOrEqual(0);
@@ -173,6 +204,19 @@ function fly(windInput: number|((seconds:number,x:number)=>number),loss=0,indepe
   throw Error('Did not stop');
 }
 
+
+describe('Measured normal flare longitudinal regression',()=>{
+ for(const length of [2220.6,3500])for(const mass of [65000,76200])for(const wind of [-3,0,4]){
+  it('reaches verified main contact with reserve at '+length+' m, '+mass+' kg, wind '+wind+' m/s',()=>{
+   expect(fly(wind,0,true,false,{length,mass,reject:false})).toBeGreaterThan(0);
+  });
+ }
+ for(const length of [1850,2000])for(const wind of [-5,-3,0]){
+  it('preserves runway protection at '+length+' m and wind '+wind+' m/s',()=>{
+   expect(fly(wind,0,true,false,{length,mass:76200,reject:true})).toBeGreaterThan(0);
+  });
+ }
+});
 
 function identifyFixture(ResponseIdentifier:typeof import('./response-identification').ResponseIdentifier, mode='normal') {
  const id=new ResponseIdentifier(),rates=[0,0,0],angles=[0,0,0],dt=.05;
@@ -385,7 +429,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-13');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-14');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });

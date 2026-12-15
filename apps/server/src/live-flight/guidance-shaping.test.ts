@@ -679,3 +679,26 @@ it('limits only optional retry energy and removes the short-runway sink adjustme
  }
  for(const h of [0,1,2,4,6.5])expect(plannedFlareSink(-.9,-4.8,h,26,.35)).toBe(-.9);
 });
+
+import {normalFlareSink,terminalSchedule} from './landing-planning';
+it('anchors the normal flare to its own entry motion and uses a bounded terminal profile',()=>{
+ const initial={dt:.05,height:22,start:22,sink:-4.2,target:-4.2,pitch:.8,rate:0,g:1,ias:155,tasKt:162,reference:154,power:.24,command:.2,normalLanding:true};
+ const s=newFlareResponse();
+ measuredFlare(s,{...initial,dt:0,tasKt:300});
+ expect(s.entrySpeed).toBeUndefined();
+ measuredFlare(s,initial);
+ measuredFlare(s,{...initial,height:15,sink:-3.8,tasKt:190});
+ expect(s.entrySpeed).toBeCloseTo(162/1.94384449);
+ expect(s.entrySink).toBe(-4.2);
+ expect(normalFlareSink(22,22,-4.2)).toBeCloseTo(-4.2);
+ expect(normalFlareSink(11,22,-4.2)).toBeCloseTo(-2.475);
+ expect(normalFlareSink(0,22,-4.2)).toBe(-.75);
+ expect(normalFlareSink(0,22,-4.2,true)).toBe(-.95);
+ expect(()=>normalFlareSink(10,0,-4.2)).toThrow();
+ const plan=landingPlan(2220,76200,83,0,0);
+ expect(terminalSchedule(plan,2220,155,null)).toBe(plan);
+ const scheduled=terminalSchedule(plan,2220,155,{ratio:1,headwind:-6});
+ expect(scheduled.speedBudgetMps).toBeLessThan(plan.speedBudgetMps);
+ expect(approachAdaptation(scheduled,155,6000,-6,1).targetKt).toBeGreaterThanOrEqual(156);
+ expect(plannedReserve(500,2220,83,scheduled)).toBe(plannedReserve(500,2220,83,plan));
+});

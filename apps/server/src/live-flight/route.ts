@@ -1,6 +1,6 @@
 import { requireControlDt } from './feedback';
 import {assessApproach,newApproachGuard} from './approach-guard';
-import {retrySchedule,recoveryFuel,landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink,arrivalBudgetContext,assessContactForecast,retainApproachConstraint,assessLandingBudget,recoveryAdaptation} from './landing-planning';
+import {terminalSchedule,normalFlareSink,retrySchedule,recoveryFuel,landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink,arrivalBudgetContext,assessContactForecast,retainApproachConstraint,assessLandingBudget,recoveryAdaptation} from './landing-planning';
 import { boundedBias,nativeReverseFeedbackValid } from './guidance-shaping';
 import { AircraftMonitor } from './aircraft-health';
 import { AirDataVoter } from './air-data';
@@ -327,6 +327,7 @@ export class RoutePilot {
   private enroutePhase:{phase?:EnrouteStage;candidate?:EnrouteStage;seconds:number}={seconds:0};
   private flareHeight = 15;
   private flareEntrySink = -3.8;
+  private flareConstrained?:boolean;
   private flareReference?:number;
   private noseContactLatched = false;
   private noseStableSeconds = 0;
@@ -428,7 +429,7 @@ export class RoutePilot {
     this.circuit = 1;
     this.missedFrom = {lat:p.lat,lon:p.lon};
     this.terrainTime = 0;
-    this.final = this.flare = false;this.adaptiveLanding=false;this.flareResponse=newFlareResponse();this.flareReference=undefined;
+    this.final = this.flare = false;this.adaptiveLanding=false;this.flareResponse=newFlareResponse();this.flareReference=undefined;this.flareConstrained=undefined;
     this.bleedSeconds=0;this.flareElapsed=0;this.approachGuard=newApproachGuard();this.approachConstraint=false;
     this.noseContactLatched=false;this.noseStableSeconds=this.noseRecoverySeconds=0;this.noseRecovery=false;this.nosePreviousVerified=false;this.mainUnstableSeconds=this.mainStableSeconds=0;this.bothMainContactSeen=false;this.previousBilateralMain=false;this.landingWheelLayout=undefined;this.contactElapsed=0;this.bounceTime=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
     this.pitchBias = this.speedBias = this.noProgress = 0;
@@ -1046,7 +1047,7 @@ export class RoutePilot {
     const budgetContext=this.manualHandover&&!degraded&&approach&&!this.touchdown?arrivalBudgetContext(ias,t.trueAirspeedKnots,t.windSpeedKnots,t.windFromTrueDegrees,arrival.course):null;
     const planningDistance=this.final?Math.max(0,dist):remaining;
     if(this.manualHandover&&this.final&&!missed&&!this.touchdown&&performance.short)this.approachConstraint=true;
-    const schedulePlan=this.manualHandover?retrySchedule(retainApproachConstraint(performance,this.approachConstraint),arrival.length,this.retryStation):performance;
+    const schedulePlan=this.manualHandover?terminalSchedule(retrySchedule(retainApproachConstraint(performance,this.approachConstraint),arrival.length,this.retryStation),arrival.length,reference,budgetContext):performance;
     // Give a repeated tracking/configuration problem more settling distance.
     // Retain the reference and all independent wind / stopping constraints.
     const earlySetup=this.manualHandover&&this.repeatedFailure&&this.recoveryAdaptation?.categories.some(x=>['alignment','configuration','high-speed','vertical','runway'].includes(x));
@@ -1123,7 +1124,16 @@ export class RoutePilot {
     let flareFeedback:ReturnType<typeof measuredFlare>|undefined;
     if(this.flare && !this.touchdown){
       // Shape the sink target once; do not attenuate the corrective pitch a second time.
-      const nominalSink=this.adaptiveLanding?adaptiveFlareSink(agl,this.flareHeight,this.flareEntrySink):flareSinkTarget(agl,this.flareHeight,this.flareEntrySink,p.climbMps);
+      // Capture once, and remove the constrained profile on lost energy.
+      // A fluctuating wind sample cannot repeatedly switch the sink target.
+      if(this.manualHandover&&this.adaptiveLanding&&dt>0){
+        this.flareConstrained??=schedulePlan.short&&performance.surfaceObserved&&aircraftHealth.performance.massSource==='measured'&&
+          approachSchedule.budgetFeasible===false&&ias>=reference;
+        if(ias<reference-2||p.climbMps< -1.83&&agl<4)this.flareConstrained=false;
+      }
+      const nominalSink=!this.adaptiveLanding?flareSinkTarget(agl,this.flareHeight,this.flareEntrySink,p.climbMps)
+        :this.manualHandover?normalFlareSink(agl,this.flareHeight,this.flareEntrySink,this.flareConstrained)
+        :adaptiveFlareSink(agl,this.flareHeight,this.flareEntrySink);
       const sink=this.manualHandover&&this.adaptiveLanding?plannedFlareSink(nominalSink,this.flareEntrySink,agl,this.flareHeight,approachSchedule.flareSinkBlend):nominalSink;
       vs=sink; // Keep the controller state and reported target identical.
       this.verticalDemand={value:sink,rate:0};
@@ -1137,7 +1147,7 @@ export class RoutePilot {
         if(t.normalLoadG==null||!Number.isFinite(t.normalLoadG))throw Error('Measured simulator flare load feedback unavailable.');
         const attemptReference=flareAttemptReference(reference,this.flareReference);
         this.flareReference=attemptReference;
-        flareFeedback=measuredFlare(this.flareResponse,{dt,height:agl,start:this.flareHeight,sink:p.climbMps,target:sink,pitch:p.pitch!,rate:t.pitchRateDegreesPerSecond!,g:t.normalLoadG,ias,reference:attemptReference,power:this.flareThrust,command:this.inputs.pitch,normalLanding:this.manualHandover?true:undefined});
+        flareFeedback=measuredFlare(this.flareResponse,{dt,height:agl,start:this.flareHeight,sink:p.climbMps,target:sink,pitch:p.pitch!,rate:t.pitchRateDegreesPerSecond!,g:t.normalLoadG,ias,reference:attemptReference,power:this.flareThrust,command:this.inputs.pitch,tasKt:t.trueAirspeedKnots,normalLanding:this.manualHandover?true:undefined});
       }
       pitch=flareFeedback?.pitch??(this.adaptiveLanding?adaptiveFlarePitch(sink,p.climbMps,gs,aoa):flarePitch);
     }

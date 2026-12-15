@@ -18,7 +18,7 @@ function review(r,qualifyLanding=defaultQualifier()){
  if(r?.gainTrial)failures.push('Experimental gain trials excluded from normal-flight qualification');
  const requireTrue=(v,label)=>{if(v===false)failures.push(label);else if(v!==true)missing.push(label);};
  const q=r?.flightQuality,d=r?.feedbackDiagnostics;
- if(q?.landingControlRevision!=='flare-response-13')missing.push('Current landing-control revision unavailable');
+ if(q?.landingControlRevision!=='flare-response-14')missing.push('Current landing-control revision unavailable');
  if(q?.landingRolloutEvidence?.revision!=='ld12-2')missing.push('Current full native capture continuity evidence unavailable');
  if(['gate-to-gate','gate-to-runway','runway-to-gate','runway-to-exit','runway-to-pilot'].includes(r?.surfaceMode)&&q?.groundMotionEvidence?.revision!=='ground-motion-2')missing.push('Current independent ground capture continuity evidence unavailable');
  if(!Number.isSafeInteger(r?.session)||r.session<=0)missing.push('Distinct session identity unavailable');
@@ -159,7 +159,7 @@ function goAroundAudit(reports){
   const id=r?.session,q=r?.flightQuality,a=q?.landingTransitionEvidence;
   if(!Number.isSafeInteger(id)||id<=0||sessions.has(id)){issues.push('Invalid or duplicate session '+id);continue;}
   sessions.add(id);
-  if(r.incident||r.gainTrial||r.surfaceMode!=='runway-to-pilot'||q?.landingControlRevision!=='flare-response-13'||typeof r.completed!=='boolean')issues.push('Incompatible session '+id);
+  if(r.incident||r.gainTrial||r.surfaceMode!=='runway-to-pilot'||q?.landingControlRevision!=='flare-response-14'||typeof r.completed!=='boolean')issues.push('Incompatible session '+id);
   const raw=Array.isArray(a?.samples)?a.samples:[];
   const events=raw.filter(s=>s?.decision?.outcome==='go-around');
   const n=r.normalRecovery?.attempts;
