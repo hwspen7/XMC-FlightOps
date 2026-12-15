@@ -358,7 +358,7 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
 // instantaneous AoA is not a stable pitch reference during a changing sink.
 // Measured load/vertical acceleration damp the sink controller; preserve
 // elevator and energy authority through the transient, not just its entry.
-export type FlareResponse={entrySink?:number;entrySpeed?:number;entryPitch:number;entryPower:number;entryCommand:number;pitch:number;power:number;command:number;lastSink:number;lastIas:number;iasRate:number;accel:number;sinkBias:number;filteredError:number;secondarySeconds?:number;initialized:boolean};
+export type FlareResponse={entrySink?:number;entrySpeed?:number;entryPitch:number;entryPower:number;entryCommand:number;pitch:number;power:number;command:number;lastSink:number;lastIas:number;iasRate:number;accel:number;sinkBias:number;filteredError:number;secondarySeconds?:number;arrestMemory?:number;initialized:boolean};
 export const newFlareResponse=():FlareResponse=>({entryPitch:0,entryPower:0,entryCommand:0,pitch:0,power:0,command:0,lastSink:0,lastIas:0,iasRate:0,accel:0,sinkBias:0,filteredError:0,initialized:false});
 // Simulator-only late-flare reserve during a measured sink deficit.
 export function lateFlareSupport(height:number,error:number,filteredError:number,pitchRate:number,ias:number,iasRate:number,reference:number){
@@ -411,7 +411,15 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
  // Bound the contribution of a single load excursion to the feedback term.
  const loadResidual=c(1-t.g,-1,1);
  const target=c(base+1.15*(.65*err+.35*s.filteredError)-.38*s.accel+.8*loadResidual,.5,8);
- const arrest=t.normalLanding?flareArrestReserve(t.height,t.sink,err,s.filteredError,t.rate,t.ias,t.reference):0;
+ const instantArrest=t.normalLanding?flareArrestReserve(t.height,t.sink,err,s.filteredError,t.rate,t.ias,t.reference):0;
+ // Do not withdraw the acquired reserve just because the moving target catches
+ // up with the descent. Retain bounded support through the terminal descent;
+ // measured arrest, float, excessive pitch response or speed clear the memory.
+ const holdGate=t.normalLanding&&t.height<14
+   ?c((-t.sink-.75)/.5,0,1)*c((Math.min(err,s.filteredError)+.35)/.35,0,1)*c((t.reference+8-t.ias)/4,0,1)*c((1.5-t.rate)/.75,0,1)*c((1.14-t.g)/.10,0,1)
+   :0;
+ s.arrestMemory=holdGate>0?Math.max(instantArrest,Math.max(0,(s.arrestMemory??0)-.10*dt)):instantArrest;
+ const arrest=Math.max(instantArrest,s.arrestMemory*holdGate);
  const reserve=t.normalLanding?Math.max(arrest,lateFlareSupport(t.height,err,s.filteredError,t.rate,t.ias,s.iasRate,t.reference)):0;
  const pitchGoal=c(Math.max(t.normalLanding&&err<0?base-.5:base,target)+.55*reserve+.30*arrest,.5,8);
  const release=(blend>.45&&(s.filteredError>.1||s.accel<-.15)?.55:1.1)*(1-.55*reserve)*(1-.4*arrest);
