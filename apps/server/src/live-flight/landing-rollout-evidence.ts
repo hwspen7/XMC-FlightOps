@@ -75,7 +75,7 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
   if(transition.revision!=='ld-r12-18-1'||transition.overflow!==false||!Array.isArray(transition.samples)||transition.samples.length>TRANSITION_CAP)miss('Landing transition observations incomplete');
   if(transition.rejected)fail('Controller rejected a measured flight update');
   if(Array.isArray(transition.samples)){
-   if(transition.samples.some(s=>s?.decision?.outcome==='recovery-contact'))miss('Go-around ground transition requires separate simulator recovery qualification');
+   if(transition.samples.some(s=>s?.decision?.outcome==='recovery-contact'&&!Number.isSafeInteger(s.decision.attempt)))miss('Go-around ground transition requires separate simulator recovery qualification');
    if(transition.samples.some(s=>s?.decision?.outcome==='touchdown'&&finite(s.decision.performance?.actualReserveM)&&s.decision.performance!.actualReserveM!<0))fail('Measured stopping reserve exhausted at touchdown');
    if(transition.samples.some(s=>!s||!finite(s.clock)||!finite(s.sequence)||!s.decision||!Array.isArray(s.decision.reasons)||s.decision.outcome==='rejected-contact'))miss('Malformed landing transition observation');
   }
@@ -99,6 +99,7 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
    if(recovery.status!=='pass')miss('Repeated recovery flight requires separate full mission qualification');
   }
  }
+ if(Array.isArray(transition?.samples)&&transition.samples.some(s=>s?.decision?.outcome==='recovery-contact')&&r.flightQuality?.recoveryFlightQualification?.status!=='pass')miss('Go-around ground transition requires separate simulator recovery qualification');
  if(!a||(a.revision!=='ld12-1'&&a.revision!=='ld12-2')||!Array.isArray(a.samples)||a.samples.length===0){miss('LD-12 full landing/rollout observations unavailable');return result();}
  if(a.overflow!==false||a.samples.length>CAP)miss('Landing/rollout observation buffer incomplete');
  let lastPhysicalSource:number|undefined,lastPhysicalAck:number|undefined;

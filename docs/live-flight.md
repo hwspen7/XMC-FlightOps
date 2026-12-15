@@ -355,3 +355,6 @@ A separate measured-context model check distinguishes nominal touchdown-budget c
 
 ### Contact prediction measurement audit
 Descriptive forecast residuals are recomputed against the recorded terminal contact on the recorded runway, only after a fresh passing raw rollout verdict and matching accepted observation identities. Failed, abandoned or incomplete attempts are not successful contact samples. These descriptive statistics are not calibrated confidence bounds or flight-control inputs. Cached recovery and ground-motion verdicts are cleared on reevaluation.
+
+### Independent recovery-contact audit
+Go-around frames preserve raw wheel geometry, gear deployment, attitude, measured airspeed/mass/surface, engine state and deceleration-device readbacks. The separate offline verifier requires an observed flare boundary, matched contact events, unchanged wheel identity, bounded contact dwell, no conflicting deceleration or reverse, valid measured context, and a continuously observed return to airborne climb. This audit cannot authorize any controller action. Missing legacy observations remain unverified. The overall recovery and landing verdicts still require all other evidence and changed-route corridor verification.

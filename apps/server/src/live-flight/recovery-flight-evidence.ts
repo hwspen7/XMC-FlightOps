@@ -2,6 +2,7 @@ import type {FlightEvidence,FlightQuality,FlightTelemetry,RouteProgress,Recovery
 import {gearObservation} from './gear-evidence';
 import {offset} from './route';
 import {shortest} from './trajectory';
+import {qualifyRecoveryContact} from './recovery-contact-evidence';
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 const integer=(v:unknown):v is number=>finite(v)&&Number.isSafeInteger(v)&&v>=0;
 const n=(v:unknown):number|null=>finite(v)?v:null;
@@ -15,7 +16,8 @@ export function recordRecoveryFlight(q:FlightQuality,t:FlightTelemetry,p:RoutePr
  const e=q.recoveryFlightEvidence??={revision:'recovery-flight-1',samples:[],overflow:false};
  if(e.samples.length>=CAP){e.overflow=true;return;}
  const raw=gearObservation(t).raw;
- e.samples.push({runway:runway?{...runway}:undefined,trackTrue:n(t.groundTrackTrue),attempt,stage:p.stage,clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),sourceUs:n(t.nativeSampleTimeUs),issuedMs:n(t.nativePathIssuedMs),epoch:n(t.routeReverseAttempt),ackEpoch:n(ack?.attempt),ackReverse:n(ack?.reverse),active:n(t.routeActive),hold:n(t.routeHold),checks:n(t.routeChecks),fault:n(t.routeFault),ground:n(t.onGround),aglFt:n(t.aglFeet),sinkFpm:n(t.verticalSpeedFpm),speedKt:n(t.groundSpeedKnots),lat:n(t.latitudeDegrees),lon:n(t.longitudeDegrees),clearance:n(t.routeClearance),scenery:n(t.routeSceneryStatus),reverseDemand:n(t.routeReverseDemand),reverseStowed:n(t.routeReverseStowed),reverseLeft:n(t.routeReverseLeft),reverseRight:n(t.routeReverseRight),wheelRadius:raw.radius,wheelGround:raw.ground});
+ const contactDetails=p.stage==='Go-around'?{tireX:raw.tireX,attachX:raw.attachX,deploy:raw.deploy,gear:[n(t.gearDeploy0Ratio),n(t.gearDeploy1Ratio),n(t.gearDeploy2Ratio)],pitch:n(t.pitchDegrees),bank:n(t.rollDegrees),heading:n(t.headingDegrees),ias:n(t.indicatedAirspeedKnots),mass:n(t.grossWeightKg),vso:n(t.speedVsoKnots),friction:n(t.regionRunwayFrictionCode),spoiler:n(t.speedbrakeRatio),brakeLeft:n(t.leftBrakeRatio),brakeRight:n(t.rightBrakeRatio),engineLeft:n(t.engineRunningLeft),engineRight:n(t.engineRunningRight),controlFault:n(t.routeControlFault)}:undefined;
+ e.samples.push({contactDetails,runway:runway?{...runway}:undefined,trackTrue:n(t.groundTrackTrue),attempt,stage:p.stage,clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),sourceUs:n(t.nativeSampleTimeUs),issuedMs:n(t.nativePathIssuedMs),epoch:n(t.routeReverseAttempt),ackEpoch:n(ack?.attempt),ackReverse:n(ack?.reverse),active:n(t.routeActive),hold:n(t.routeHold),checks:n(t.routeChecks),fault:n(t.routeFault),ground:n(t.onGround),aglFt:n(t.aglFeet),sinkFpm:n(t.verticalSpeedFpm),speedKt:n(t.groundSpeedKnots),lat:n(t.latitudeDegrees),lon:n(t.longitudeDegrees),clearance:n(t.routeClearance),scenery:n(t.routeSceneryStatus),reverseDemand:n(t.routeReverseDemand),reverseStowed:n(t.routeReverseStowed),reverseLeft:n(t.routeReverseLeft),reverseRight:n(t.routeReverseRight),wheelRadius:raw.radius,wheelGround:raw.ground});
 }
 type Identity={clock:number|null;sequence:number|null;sourceUs:number|null;issuedMs:number|null};
 function landingIdentity(s:LandingRolloutSample):Identity{return {clock:s.clock,sequence:s.sequence,sourceUs:s.reverseSource?.sourceUs??null,issuedMs:s.reverseSource?.issuedMs??null};}
@@ -65,12 +67,16 @@ export function qualifyRecoveryFlight(r:FlightEvidence,segments:LandingRolloutSa
   const runway=start.runway;let side=0;
   if(!validRunway(runway))missing.add('Recovery runway geometry unavailable');
   if(changed)missing.add('Changed-route independent corridor qualification unavailable');
+  const contactEvents=Array.isArray(raw)?raw.filter(s=>s?.decision?.attempt===i+1&&(s.decision.outcome==='recovery-contact'||s.decision.outcome==='recovery-airborne')):[];
+  const hasContact=g.some(s=>s.ground===1)||contactEvents.length>0;
+  const contact=hasContact?qualifyRecoveryContact(g,contactEvents,before):undefined;
+  contact?.failures.forEach(x=>fail.add(x));contact?.missing.forEach(x=>missing.add(x));
   for(const s of g){
    if(!validIdentity(s))missing.add('Recovery native capture identity unavailable');
    if(prev&&!continuous(prev,s))missing.add('Recovery native observation continuity break');
    if(s.active!==1||s.hold!==0||s.fault!==0||!integer(s.checks)||(s.checks&25)!==9)missing.add('Continuous recovery native ownership unverified');
    if(!range(s.aglFt,0,60000)||!range(s.speedKt,0,600)||!finite(s.sinkFpm)||!range(s.lat,-90,90)||!range(s.lon,-180,180))missing.add('Measured recovery motion unavailable');
-   if(s.ground!==0||!airborneWheels(s))missing.add('Recovery airborne wheel continuity unverified');
+   if(s.ground===0?!airborneWheels(s):s.ground!==1||contact?.status!=='pass')missing.add('Recovery airborne wheel continuity unverified');
    if(!range(s.reverseDemand,0,0)||s.reverseStowed!==1||!range(s.reverseLeft,0,.02)||!range(s.reverseRight,0,.02)||!range(s.ackReverse,0,0))missing.add('Recovery reverse stow or acknowledgement unavailable');
    if((s.reverseDemand??0)>0||(s.reverseLeft??0)>.02||(s.reverseRight??0)>.02||(s.ackReverse??0)>0)fail.add('Reverse active during recovery flight');
    if(!integer(s.epoch)||!integer(s.ackEpoch))missing.add('Recovery reverse epoch unavailable');
