@@ -698,7 +698,8 @@ export class RoutePilot {
         throw Error('Contradictory wheel observation during go-around recovery.');
       }
       if(rising&&this.recoveryClimbPrevious)this.recoveryClimbSeconds+=dt;else if(!rising)this.recoveryClimbSeconds=0;
-      this.recoveryClimbPrevious=rising;
+      // A repeated simulator instant cannot seed a positive climb interval.
+      if(dt>0||!rising)this.recoveryClimbPrevious=rising;
       if(!this.manualHandover||this.recoveryClimbSeconds>=.30-1e-9){
         observeLandingDecision('recovery-airborne',[this.reason]);this.recoveryGroundSeen=false;this.recoveryContactStart=undefined;
       }else observeLandingDecision('recovering',[this.reason,'Awaiting continuous measured recovery climb']);
@@ -864,7 +865,12 @@ export class RoutePilot {
           t.onGround===0&&t.routeReverseReady===1&&t.routeReverseAttempt===this.reverseEpoch&&t.routeReverseState===0&&t.routeReverseStowed===1&&t.routeReverseDemand===0&&
           nativeReverseFeedbackValid({state:t.routeReverseState,demand:t.routeReverseDemand,handle:t.routeReverseHandle,left:t.routeReverseLeft,right:t.routeReverseRight,stowed:true})&&gearObservation(t).raw.ground.every(v=>v===0):
           t.routeReverseReady!==1||t.routeReverseStowed===1&&t.routeReverseDemand===0&&gearObservation(t).raw.ground.every(v=>v===0));
-        if(eligible){if(this.manualHandover)this.reverseEpoch++;this.circuit++;this.rearmWait=0;}
+        if(eligible){
+          if(dt>0){
+            if(this.manualHandover)this.reverseEpoch++;
+            this.circuit++;this.rearmWait=0;
+          }
+        }
         else if(native&&(this.rearmWait+=dt)>4)throw Error('Recovery reverse stow verification timed out. Attempt '+this.attemptCount+'. '+this.reason);
         else if(native&&!this.latestLandingDecision)observeLandingDecision('recovering',[this.reason,'Awaiting verified native reverse stow and epoch before recovery rearm']);
       }

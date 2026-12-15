@@ -1240,6 +1240,8 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
    expect(pilot.recoveryCircuit).toBe(1);expect(pilot.reverseAttempt).toBe(0);
    expect(pilot.progress?.landingDecision?.reasons).toContain('Awaiting verified native reverse stow and epoch before recovery rearm');
   }
+  pilot.update(t,0);
+  expect(pilot.recoveryCircuit).toBe(1);expect(pilot.reverseAttempt).toBe(0);
   pilot.update(t,.05);
   expect(pilot.recoveryCircuit).toBe(2);expect(pilot.reverseAttempt).toBe(1);
  });
@@ -1273,7 +1275,11 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   Object.assign(t,{wheelGround2:1});pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Go-around');expect(pilot.finished).toBe(false);
   Object.assign(t,{onGround:0,aglFeet:5,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:100});pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovering');
   Object.assign(t,{onGround:1,aglFeet:1.6,wheelGround1:1,wheelGround2:1,verticalSpeedFpm:-100});pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-contact');
-  Object.assign(t,{onGround:0,aglFeet:6,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:200});for(let i=0;i<7;i++)pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-airborne');
+  Object.assign(t,{onGround:0,aglFeet:6,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:200});
+  pilot.update(t,0);
+  for(let i=0;i<6;i++)pilot.update(t,.05);
+  expect(pilot.progress?.landingDecision?.outcome).toBe('recovering');
+  pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-airborne');
   const bad=nearContact();bad.pilot.manualHandover=true;bad.pilot.goAround();bad.pilot.update(bad.t,.05);
   Object.assign(bad.t,{onGround:1,aglFeet:1.63,wheelGround1:1,wheelGround2:0});
   for(let i=0;i<6;i++)bad.pilot.update(bad.t,.05);
