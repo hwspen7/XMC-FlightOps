@@ -1162,7 +1162,8 @@ export class RoutePilot {
         if(t.normalLoadG==null||!Number.isFinite(t.normalLoadG))throw Error('Measured simulator flare load feedback unavailable.');
         const attemptReference=flareAttemptReference(reference,this.flareReference);
         this.flareReference=attemptReference;
-        flareFeedback=measuredFlare(this.flareResponse,{dt,height:agl,start:this.flareHeight,sink:p.climbMps,target:sink,pitch:p.pitch!,rate:t.pitchRateDegreesPerSecond!,g:t.normalLoadG,ias,reference:attemptReference,power:this.flareThrust,command:this.inputs.pitch,tasKt:t.trueAirspeedKnots,normalLanding:this.manualHandover?true:undefined});
+        flareFeedback=measuredFlare(this.flareResponse,{dt,height:agl,start:this.flareHeight,sink:p.climbMps,target:sink,pitch:p.pitch!,rate:t.pitchRateDegreesPerSecond!,g:t.normalLoadG,ias,reference:attemptReference,power:this.flareThrust,command:this.inputs.pitch,tasKt:t.trueAirspeedKnots,normalLanding:this.manualHandover?true:undefined,
+          thrustN:t.engineRunningLeft===1&&t.engineRunningRight===1&&t.engThrust0!=null&&t.engThrust1!=null&&Number.isFinite(t.engThrust0)&&Number.isFinite(t.engThrust1)&&t.engThrust0>=0&&t.engThrust1>=0?t.engThrust0+t.engThrust1:null});
       }
       pitch=flareFeedback?.pitch??(this.adaptiveLanding?adaptiveFlarePitch(sink,p.climbMps,gs,aoa):flarePitch);
     }
