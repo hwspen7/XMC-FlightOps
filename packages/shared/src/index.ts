@@ -717,7 +717,15 @@ export interface GroundMotionSample {
  wheels:LandingRolloutSample['wheels'];tow:number|null;moment:number|null;
 }
 export interface GroundMotionEvidence {revision:'ld-r46-50-1'|'ground-motion-2';samples:GroundMotionSample[];overflow:boolean;}
+export interface RecoveryFlightFrame {
+ attempt:number;stage:string;clock:number|null;sequence:number|null;sourceUs:number|null;issuedMs:number|null;epoch:number|null;ackEpoch:number|null;ackReverse:number|null;
+ active:number|null;hold:number|null;checks:number|null;fault:number|null;ground:number|null;aglFt:number|null;sinkFpm:number|null;speedKt:number|null;lat:number|null;lon:number|null;clearance:number|null;scenery:number|null;
+ reverseDemand:number|null;reverseStowed:number|null;reverseLeft:number|null;reverseRight:number|null;wheelRadius:(number|null)[];wheelGround:(number|null)[];
+}
+export interface RecoveryFlightEvidence {revision:'recovery-flight-1';samples:RecoveryFlightFrame[];overflow:boolean;}
 export interface FlightQuality {
+ recoveryFlightEvidence?:RecoveryFlightEvidence;
+ recoveryFlightQualification?:LandingQualification;
  landingAttemptAudit?:{attempts:{attempt:number;samples:number;firstClock:number|null;lastClock:number|null;outcome:'abandoned'|'terminal'}[];goArounds:number};
  cockpitIntegration?:{samples:number;axisMask:number|null;linkedYokeSamples:number;maxLinkedYokeRoll:number;maxLinkedYokePitch:number;landingArraySamples:number;landingArrayMatchedSamples:number;brightnessSamples:number;maxLandingBrightness:number;tillerOwnedSamples:number;tillerConflictSamples:number;maxTillerDemandDeg:number;actualTillerSamples?:number;maxActualTillerDeg?:number};
  healthContinuity?:HealthContinuityEvidence;

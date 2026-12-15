@@ -1,5 +1,6 @@
 import type {FlightEvidence,FlightQuality,FlightTelemetry,LandingQualification,LandingRolloutSample,LandingRolloutTerminal,RouteProgress,SimulatorStatus,IndexedSignal,LandingTransitionDecision,LandingTransitionFrame} from '@xplane/shared';
 import {partitionLandingAttempts} from './landing-attempts';
+import {qualifyRecoveryFlight} from './recovery-flight-evidence';
 import {gearContact,gearObservation,wheelForceObservation} from './gear-evidence';
 import {qualifyLanding} from './landing-qualification';
 import {qualifyGroundMotion} from './ground-motion-evidence';
@@ -86,9 +87,12 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
   if(r.flightQuality)r.flightQuality.landingAttemptAudit={attempts:attempts.segments.map((s,i)=>({attempt:i,samples:s.length,firstClock:s[0]?.clock??null,lastClock:s.at(-1)?.clock??null,outcome:i<attempts.segments.length-1?'abandoned':'terminal'})),goArounds:attempts.boundaryCount};
   if(attempts.segments.length>1){
    a={...all,samples:attempts.segments.at(-1)!};
-   // This landing-only verdict cannot attest the full circuit or a changed
-   // independent route. Keep that limitation explicit rather than inventing PASS.
-   miss('Repeated recovery flight requires separate full mission qualification');
+   // Recompute the observed interval rather than assuming that a final landing
+   // proves a completed circuit. HGT changed-route screening stays independent.
+   const recovery=qualifyRecoveryFlight(r,attempts.segments,attempts.boundaryCount);
+   if(r.flightQuality)r.flightQuality.recoveryFlightQualification=recovery;
+   recovery.failures.forEach(fail);recovery.missing.forEach(miss);
+   if(recovery.status!=='pass')miss('Repeated recovery flight requires separate full mission qualification');
   }
  }
  if(!a||(a.revision!=='ld12-1'&&a.revision!=='ld12-2')||!Array.isArray(a.samples)||a.samples.length===0){miss('LD-12 full landing/rollout observations unavailable');return result();}

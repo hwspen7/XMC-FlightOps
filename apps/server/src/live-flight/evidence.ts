@@ -10,6 +10,7 @@ import { MissionExecutionAudit } from './mission-execution';
 import { RunwayAudit } from './runway-audit';
 import { CoupledIdentifier } from './coupled-identification';
 import { recordLandingRollout, qualifyLandingReport, recordLandingTransition } from './landing-rollout-evidence';
+import {recordRecoveryFlight} from './recovery-flight-evidence';
 import {recordGroundMotion} from './ground-motion-evidence';
 import { ResponseIdentifier } from './response-identification';
 import { gearContact } from './gear-evidence';
@@ -130,6 +131,7 @@ export class FlightAudit {
     const clock=t.routeSimTimeSec, air=!p.actual.ground;
     const arrival=this.pilot.flight.plan.arrival;
     recordLandingRollout(quality,t,p,p.stage.startsWith('Rollout')?arrival.length-offset(arrival,p.actual,arrival.course).along:null,reverseAck);
+    if(this.pilot.manualHandover)recordRecoveryFlight(quality,t,p,reverseAck);
     recordGroundMotion(quality,t,p,this.pilot.ops);
     if(p.landingDecision&&(!p.stage.startsWith('Rollout')||p.landingDecision.outcome==='touchdown'))recordLandingTransition(quality,t,p.stage,p.recovery??null,p.landingDecision);
     if(clock!=null&&Number.isFinite(clock)&&(['Final approach','Flare','Landing bounce'].includes(p.stage)||p.stage.startsWith('Rollout'))&&(air||this.contactClock==null||clock-this.contactClock<=6)){
