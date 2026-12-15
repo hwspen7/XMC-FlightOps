@@ -10,6 +10,7 @@ import { delta, station, RoutePilot } from './route';
 import { nearbyRunways } from './review';
 import { shortest, wrap } from './trajectory';
 import {landingPlan,plannedReserve} from './landing-planning';
+import {nativeReverseFeedbackValid} from './guidance-shaping';
 
 const rad = Math.PI / 180;
 type XY = { x: number; y: number };
@@ -297,7 +298,19 @@ export function normalRecoveryChoice(t:FlightTelemetry,p:RouteProgress,departure
  const v=p.aircraftHealth?.performance,wind=t.windSpeedKnots,from=t.windFromTrueDegrees;
  if(!v||v.massSource!=='measured'||v.fuelKg==null||v.fuelFlowKgS==null||![v.fuelKg,v.fuelFlowKgS,wind,from].every(x=>typeof x==='number'&&Number.isFinite(x))||v.fuelKg<0||v.fuelFlowKgS<0||wind!<0)return [];
  const flow=Math.max(2,v.fuelFlowKgS);
- const available=runways.filter(r=>r.name!==arrival.name&&!visited.has(r.name));
+ const a=p.actual;
+ const finite=(x:unknown):x is number=>typeof x==='number'&&Number.isFinite(x);
+ const range=(x:unknown,min:number,max:number)=>finite(x)&&x>=min&&x<=max;
+ if(!finite(v.massKg)||v.massKg<=0||!a||!range(a.lat,-85,85)||!range(a.lon,-180,180)||!finite(a.mslM)||!finite(a.track)||!finite(a.at)||!finite(a.speedMps)||a.speedMps<=0||!range(from,0,360))return [];
+ const valid=(r:RouteRunway)=>r&&typeof r.name==='string'&&r.name.trim().length>0&&range(r.lat,-85,85)&&range(r.lon,-180,180)&&range(r.course,0,360)&&finite(r.length)&&r.length>0&&finite(r.width)&&r.width>0&&finite(r.elevation);
+ const byName=new Map<string,RouteRunway>(),conflicts=new Set<string>();
+ for(const r of runways){
+  if(!valid(r))continue;
+  const prior=byName.get(r.name);
+  if(prior&&(['lat','lon','course','length','width','elevation'] as const).some(k=>prior[k]!==r[k]))conflicts.add(r.name);
+  else byName.set(r.name,r);
+ }
+ const available=[...byName.values()].filter(r=>!conflicts.has(r.name)&&r.name!==arrival.name&&!visited.has(r.name));
  const airport=arrival.name.split(' ')[0];
  const tier=(r:RouteRunway)=>r.name.split(' ')[0]===airport?0:r.name===preferred?1:2;
  // Filter all geometry-compatible candidates before truncating the result.
@@ -312,7 +325,7 @@ export function normalRecoveryChoice(t:FlightTelemetry,p:RouteProgress,departure
   return plannedReserve(Math.min(350,c.runway.length*.18),c.runway.length,gs,plan)>0&&v.fuelKg!>=flow*(1800+c.summary.distanceKm*1000/90+180);
  };
  if(!Number.isFinite(v.massKg)||v.massKg<=0)return [];
- return [0,1,2].flatMap(k=>chooseRecovery(t,p,departure.name,arrival.name,false,available.filter(r=>tier(r)===k),48).filter(suitable)).slice(0,10);
+ return [0,1,2].flatMap(k=>chooseRecovery({...t,grossWeightKg:v.massKg},p,departure.name,arrival.name,false,available.filter(r=>tier(r)===k),48).filter(c=>Number.isFinite(c.summary.distanceKm)&&c.summary.distanceKm>0&&c.points.length>=4&&c.points.every(x=>[x.lat,x.lon,x.mslM,x.at,x.track,x.speedMps].every(Number.isFinite))&&suitable(c))).slice(0,10);
 }
 export class NormalRecoveryMonitor{
  private handled=0;
@@ -325,7 +338,10 @@ export class NormalRecoveryMonitor{
  update(t:FlightTelemetry,p:RouteProgress,flight:RoutePilot){
   const attempt=flight.recoveryAttempts;
   if(!attempt||attempt===this.handled||flight.recoveryCircuit!==2||flight.managed||p.actual.ground||p.propulsion!=='Normal'||!p.aircraftHealth||p.aircraftHealth.flags.length||t.autopilotServosOn!==0||t.autothrottleOn!==0||t.routeDirector===1||t.routeDirector===2||!Number.isFinite(t.routeClearance)||t.routeClearance!<12)return;
-  if((t.aglFeet??0)<1400||t.routeReverseReady===1&&(t.routeReverseAttempt!==flight.reverseAttempt||t.routeReverseStowed!==1))return;
+  // Redirect authority is narrower than circuit continuation. Missing native
+  // ownership or reverse observations must not authorize a new route.
+  if(!Number.isFinite(t.aglFeet)||t.aglFeet!<1400||t.onGround!==0||t.routeActive!==1||!t.routeCapability||t.routeHold!==0||t.routeFault!==0||t.routeControlFault!==0||!Number.isInteger(t.routeChecks)||((t.routeChecks??0)&25)!==9||t.routeDirector!==0&&t.routeDirector!==3)return;
+  if(t.routeReverseReady!==1||t.routeReverseAttempt!==flight.reverseAttempt||t.routeReverseStowed!==1||t.routeReverseDemand!==0||!nativeReverseFeedbackValid({state:t.routeReverseState,demand:t.routeReverseDemand,handle:t.routeReverseHandle,left:t.routeReverseLeft,right:t.routeReverseRight,stowed:true}))return;
   const {departure,arrival}=flight.plan,at=p.elapsed;
   if(!Number.isFinite(at)||at<0)return;
   if(this.evaluatedAttempt!==attempt){this.evaluatedAttempt=attempt;this.nextEvaluation=0;this.evaluations=0;}

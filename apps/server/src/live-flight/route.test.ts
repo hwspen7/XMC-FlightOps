@@ -1575,6 +1575,10 @@ it('filters normal recovery candidates using measured fuel and wind and prior ru
  const t={...telemetry(),windSpeedKnots:0,windFromTrueDegrees:90,grossWeightKg:65000};
  const ranked=normalRecoveryChoice(t,p,plan.departure,a,[a,b,c],new Set([a.name]),c.name);
  expect(ranked.length).toBeGreaterThan(0);expect(ranked.every(x=>x.runway.name!==a.name)).toBe(true);
+ expect(normalRecoveryChoice(t,{...p,actual:{...p.actual,lat:NaN}},plan.departure,a,[b],new Set(),undefined)).toEqual([]);
+ expect(normalRecoveryChoice(t,p,plan.departure,a,[{...b,course:NaN}],new Set(),undefined)).toEqual([]);
+ expect(normalRecoveryChoice(t,p,plan.departure,a,[b,{...b,lon:b.lon+.01}],new Set(),undefined)).toEqual([]);
+ expect(normalRecoveryChoice(t,p,plan.departure,a,[b,b],new Set(),undefined).length).toBeLessThanOrEqual(1);
  expect(normalRecoveryChoice(t,p,plan.departure,a,[a,b,c],new Set([a.name,b.name,c.name]),undefined)).toEqual([]);
  expect(normalRecoveryChoice({...t,windSpeedKnots:null},p,plan.departure,a,[b],new Set(),undefined)).toEqual([]);
  expect(normalRecoveryChoice(t,{...p,aircraftHealth:{...p.aircraftHealth!,performance:{...p.aircraftHealth!.performance,fuelKg:50}}},plan.departure,a,[b],new Set(),undefined)).toEqual([]);
@@ -1610,8 +1614,12 @@ it('reassesses missing recovery candidate data only in bounded active crosswind 
  const redirect=(_runway:typeof a,_points:LivePoint[])=>{redirects++;};let redirects=0;
  const flight={recoveryAttempts:2,recoveryCircuit:2,reverseAttempt:2,managed:false,plan:{...plan,arrival:a},redirectAfterRecovery:redirect} as unknown as RoutePilot;
  const p={actual:{...path[100],mslM:1000,ground:false,speedMps:95,track:90},propulsion:'Normal',elapsed:100,aircraftHealth:{flags:[],performance:{massSource:'measured',massKg:65000,fuelKg:9000,fuelFlowKgS:2}}} as unknown as import('@xplane/shared').RouteProgress;
- const t={...telemetry(),onGround:0,windSpeedKnots:0,windFromTrueDegrees:90,grossWeightKg:65000,autopilotServosOn:0,autothrottleOn:0,routeDirector:0,routeClearance:50,aglFeet:2000,routeReverseReady:1,routeReverseAttempt:2,routeReverseStowed:1};
+ const t={...telemetry(),onGround:0,windSpeedKnots:0,windFromTrueDegrees:90,grossWeightKg:65000,autopilotServosOn:0,autothrottleOn:0,routeDirector:0,routeActive:1,routeCapability:1,routeHold:0,routeFault:0,routeControlFault:0,routeChecks:9,routeClearance:50,aglFeet:2000,routeReverseReady:1,routeReverseState:0,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,routeReverseAttempt:2,routeReverseStowed:1};
  const monitor=new NormalRecoveryMonitor([b]);
+ for(const patch of [{routeReverseReady:null},{routeReverseAttempt:1},{routeReverseLeft:null},{routeReverseLeft:.9},{routeHold:1},{routeChecks:1},{routeFault:1},{routeDirector:4}]){
+  expect(monitor.update({...t,...patch},p,flight)).toBeUndefined();
+ }
+ expect(monitor.decisions).toHaveLength(0);
  expect(monitor.update({...t,windSpeedKnots:null},p,flight)).toBeUndefined();
  expect(monitor.decisions).toHaveLength(1);expect(monitor.decisions[0].action).toBe('Retry');
  expect(monitor.update(t,{...p,elapsed:101},flight)).toBeUndefined();
@@ -1624,7 +1632,7 @@ it('considers an untried runway after the first modeled runway incompatibility b
  const a={...plan.arrival,name:'BBBB 09'},b={...a,name:'BBBB 27',course:270,lon:a.lon+.02};
  const flight={recoveryAttempts:1,recoveryCircuit:2,reverseAttempt:1,managed:false,plan:{...plan,arrival:a},redirectAfterRecovery:()=>{}} as unknown as RoutePilot;
  const p={actual:{...path[100],mslM:1000,ground:false,speedMps:95,track:90},propulsion:'Normal',elapsed:100,recovery:'Landing runway budget infeasible at modeled threshold',aircraftHealth:{flags:[],performance:{massSource:'measured',massKg:65000,fuelKg:9000,fuelFlowKgS:2}}} as unknown as import('@xplane/shared').RouteProgress;
- const t={...telemetry(),onGround:0,windSpeedKnots:0,windFromTrueDegrees:90,grossWeightKg:65000,autopilotServosOn:0,autothrottleOn:0,routeDirector:0,routeClearance:50,aglFeet:2000,routeReverseReady:1,routeReverseAttempt:1,routeReverseStowed:1};
+ const t={...telemetry(),onGround:0,windSpeedKnots:0,windFromTrueDegrees:90,grossWeightKg:65000,autopilotServosOn:0,autothrottleOn:0,routeDirector:0,routeActive:1,routeCapability:1,routeHold:0,routeFault:0,routeControlFault:0,routeChecks:9,routeClearance:50,aglFeet:2000,routeReverseReady:1,routeReverseState:0,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,routeReverseAttempt:1,routeReverseStowed:1};
  const monitor=new NormalRecoveryMonitor([b]);
  expect(monitor.update({...t,windSpeedKnots:null},p,flight)).toBeUndefined();
  expect(monitor.update(t,{...p,elapsed:105},flight)?.name).toBe(b.name);
