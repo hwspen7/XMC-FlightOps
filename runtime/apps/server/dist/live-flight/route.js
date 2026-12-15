@@ -652,6 +652,8 @@ class RoutePilot {
         const window = dynamic ?? (0, guidance_shaping_2.flareContactWindow)(landingGeometry);
         const watchdogWindow = dynamic ? { ...window, seconds: dynamic.watchdogSeconds } : window;
         const forecast = dynamic ? (0, landing_planning_1.assessContactForecast)(dynamic, arrival.length, agl) : undefined;
+        const room = this.manualHandover && dynamic && forecast?.mode === 'within' && !degraded && faultControl.mode === 'normal'
+            ? (0, landing_planning_1.flareRoomSeconds)(dynamic, arrival.length, gs) : null;
         const decisionState = { recoveryInitiated: false };
         const observeLandingDecision = (outcome, reasons, approachGuard) => {
             if (outcome === 'go-around')
@@ -1355,7 +1357,7 @@ class RoutePilot {
                 const attemptReference = (0, guidance_shaping_2.flareAttemptReference)(reference, this.flareReference);
                 this.flareReference = attemptReference;
                 flareFeedback = (0, guidance_shaping_2.measuredFlare)(this.flareResponse, { dt, height: agl, start: this.flareHeight, sink: p.climbMps, target: sink, pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, g: t.normalLoadG, ias, reference: attemptReference, power: this.flareThrust, command: this.inputs.pitch, tasKt: t.trueAirspeedKnots, normalLanding: this.manualHandover ? true : undefined,
-                    previousRequest: this.manualHandover ? { pitch: this.inputs.pitch, power: this.inputs.throttle } : undefined,
+                    runwayRoomSec: room, previousRequest: this.manualHandover ? { pitch: this.inputs.pitch, power: this.inputs.throttle } : undefined,
                     thrustN: t.engineRunningLeft === 1 && t.engineRunningRight === 1 && t.engThrust0 != null && t.engThrust1 != null && Number.isFinite(t.engThrust0) && Number.isFinite(t.engThrust1) && t.engThrust0 >= 0 && t.engThrust1 >= 0 ? t.engThrust0 + t.engThrust1 : null });
             }
             pitch = flareFeedback?.pitch ?? (this.adaptiveLanding ? (0, guidance_shaping_2.adaptiveFlarePitch)(sink, p.climbMps, gs, aoa) : flarePitch);
@@ -1559,7 +1561,9 @@ class RoutePilot {
             targetKt,
             flareReferenceKt: this.flare && !this.touchdown ? this.flareReference : undefined,
             flareController: flareFeedback && this.manualHandover && !this.touchdown ? {
-                revision: 'terminal-response-2', requestSynchronized: this.flareResponse.requestSync === true,
+                revision: 'terminal-response-3', runwayRoomSec: room, landingDemand: this.flareResponse.landingDemand ?? 0,
+                requiredAccelMps2: this.flareResponse.requiredAccel ?? null, observedAccelMps2: this.flareResponse.observedAccel ?? null,
+                requestSynchronized: this.flareResponse.requestSync === true,
                 targetRateMps2: this.flareResponse.targetRate ?? null, projectedErrorMps: this.flareResponse.projectedError ?? null,
                 verticalAccelMps2: flareFeedback.accel, sinkBias: flareFeedback.sinkBias, terminalSupport: this.flareResponse.terminalSupport ?? 0, reserve: this.flareResponse.reserve ?? 0,
                 desiredPitchCommand: this.flareResponse.desiredCommand ?? null, limitedPitchCommand: flareFeedback.command,
@@ -1575,7 +1579,8 @@ class RoutePilot {
             landingReserveM: this.final ? actualReserveM : undefined,
             targetCourseTrue: ((course % 360) + 360) % 360,
             targetAltitudeFt: aimAltitude / 0.3048,
-            targetVerticalFpm: vs * 60 / 0.3048,
+            // The airborne path slope stops being a sink target at wheel contact.
+            targetVerticalFpm: this.touchdown && p.ground ? 0 : vs * 60 / 0.3048,
             targetBank: bank,
             targetPitch: pitch,
             actual: p,

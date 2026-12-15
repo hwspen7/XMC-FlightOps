@@ -632,6 +632,28 @@ function measuredFlare(s, t) {
     // conditions. In particular a high load must not leave instant reserve
     // active after the memory hold gate has closed.
     const reserveAllowed = t.normalLanding === true && t.sink < -.75 && t.ias < t.reference + 8 && t.rate < 1.5 && t.g < 1.15 && Math.min(err, s.filteredError) > -.35;
+    // Estimate how much upward acceleration is still needed to reach the
+    // comfort objective by ground level. Use load only to limit the credit
+    // given to a lagging vertical-speed derivative during unloading.
+    const down = Math.max(0, -t.sink);
+    const required = c((down * down - 1.016 ** 2) / (2 * Math.max(.55, t.height)), 0, 1.5);
+    const observed = c(Math.min(s.accel, (t.g - 1) * 9.81), -1.5, 1.5);
+    s.requiredAccel = required;
+    s.observedAccel = observed;
+    const unloading = c((.85 - t.rate) / .75, 0, 1);
+    // The simulator 200 fpm model objective (1.016 m/s) is a comfort
+    // reference only. Preserve the original go-around and qualification limits.
+    const room = t.runwayRoomSec;
+    const allowance = room != null && Number.isFinite(room) ? c((room - 3) / 3, 0, 1) : 0;
+    const eligible = allowance > 0 && sync && reserveAllowed && t.height < 12 && down > 1.016 && t.pitch < 6.3 && t.g > .75;
+    const need = eligible ? c((12 - t.height) / 5, 0, 1) * c((down - 1.016) / .6, 0, 1)
+        * c((Math.min(err, s.filteredError) + .35) / .35, 0, 1) * c((t.reference + 8 - t.ias) / 4, 0, 1)
+        * c((1.15 - t.g) / .10, 0, 1) * c((6.3 - t.pitch) / 1.3, 0, 1)
+        * unloading * c((required - observed + .65) / .55, 0, 1) : 0;
+    const priorDemand = s.landingDemand ?? 0;
+    // Require sustained demand. Loss of valid geometry or a hard exit clears
+    // the extra contribution immediately; actual commands remain rate limited.
+    s.landingDemand = eligible ? Math.min(allowance, priorDemand + dt / (.20 + dt) * (allowance * need - priorDemand)) : 0;
     const instantArrest = reserveAllowed ? flareArrestReserve(t.height, t.sink, err, s.filteredError, t.rate, t.ias, t.reference) : 0;
     // Do not withdraw the acquired reserve just because the moving target catches
     // up with the descent. Retain bounded support through the terminal descent;
@@ -667,10 +689,13 @@ function measuredFlare(s, t) {
     // reference. Use filtered acceleration and persistent error, never a single
     // downward sample. Remove this lead when the sink is recovering or climbing.
     const worsening = t.normalLanding && t.height < 12 && t.height > .3 && t.sink < -.75 && err > .1 &&
-        s.accel < -.08 && s.filteredError > 0 && t.ias < t.reference + 3 && t.rate < 2 && t.g < 1.12;
+        s.accel < -.08 && s.filteredError > 0 && t.ias < t.reference + 3 && t.rate < 1.5 && t.g < 1.12 && reserveAllowed;
     s.secondarySeconds = worsening ? Math.min(.6, (s.secondarySeconds ?? 0) + dt) : 0;
     const lead = c((s.secondarySeconds - .15) / .35, 0, 1) * c(-s.accel * .65 + err * .3, 0, 1);
-    const desired = c(s.entryCommand + .13 * (s.pitch - t.pitch) - .12 * t.rate + .12 * projectedDeficit - .035 * s.accel + s.sinkBias - .08 * floatRelief + responseLead + .055 * lead + .035 * reserve + .025 * arrest + .06 * terminalNeed * c(-t.rate / .6, 0, 1), -.45, .8);
+    const primary = c(s.entryCommand + .13 * (s.pitch - t.pitch) - .12 * t.rate + .12 * projectedDeficit - .035 * s.accel + s.sinkBias - .08 * floatRelief + responseLead + .055 * lead + .035 * reserve + .025 * arrest + .06 * terminalNeed * c(-t.rate / .6, 0, 1), -.45, .8);
+    // Preserve half of the unused positive command range for changes in the
+    // primary feedback. Never hold a saturated request on comfort grounds.
+    const desired = primary + Math.min(.18, .5 * (.8 - primary)) * s.landingDemand;
     s.desiredCommand = desired;
     s.command = c(desired, s.command - .45 * dt, s.command + (sync ? .85 : .9) * dt);
     // Do not cut the captured energy solely on elapsed flare time. The
@@ -699,7 +724,10 @@ function measuredFlare(s, t) {
     const measuredThrust = s.entryThrustN !== undefined && t.thrustN != null && Number.isFinite(t.thrustN) && t.thrustN >= 0
         ? c((.85 - t.thrustN / s.entryThrustN) / .35, 0, 1) : null;
     const terminalPower = c(s.entryPower * (measuredThrust === null ? .65 : .55 + .15 * measuredThrust) * terminalNeed, 0, .28);
-    const pGoal = Math.max(nominal, support, retention, lateSupport, secondary, earlyReserve, terminalPower);
+    // Use the existing energy floor and captured power instead of summing
+    // multiple throttle corrections. Avoid holding energy during overspeed.
+    const arrestPower = Math.min(.28, s.entryPower * .8 * s.landingDemand);
+    const pGoal = Math.max(nominal, support, retention, lateSupport, secondary, earlyReserve, terminalPower, arrestPower);
     s.powerGoal = pGoal;
     s.power = c(pGoal, s.power - .12 * dt, s.power + .35 * dt);
     return { pitch: s.pitch, command: s.command, power: c(s.power, 0, .55), accel: s.accel, sinkBias: s.sinkBias };
