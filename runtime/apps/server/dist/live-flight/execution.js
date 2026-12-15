@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.RouteExecution = void 0;
 exports.buildFms = buildFms;
 exports.normalLightMask = normalLightMask;
+const recovery_fms_1 = require("./recovery-fms");
 const feedback_1 = require("./feedback");
 const guidance_shaping_1 = require("./guidance-shaping");
 const gear_evidence_1 = require("./gear-evidence");
@@ -66,8 +67,26 @@ class RouteExecution {
     loading = true;
     released = '';
     originalFmsOnly = false;
-    recoveryRouteChanged() { this.originalFmsOnly = true; this.released = 'Replanned arrival · original cockpit FMS retained; direct feedback route active'; if (this.ops)
-        this.ops.engage = false; }
+    transfer;
+    committedEpoch = 0;
+    fmsTransfers = [];
+    get fmsPending() { return !!this.transfer; }
+    recoveryRouteChanged(t) {
+        const ops = this.ops;
+        if (!ops || !this.fms.length)
+            return;
+        if (this.transfer || this.flight.managed || ops.engage || this.loading)
+            throw Error('Recovery FMS replacement unavailable.');
+        const fixes = buildFms(this.flight.path);
+        const attempt = this.flight.reverseAttempt;
+        this.transfer = new recovery_fms_1.RecoveryFms(attempt, this.committedEpoch, this.elapsed, fixes.length, this.fms.length);
+        this.fmsTransfers.push({ attempt, count: fixes.length, started: this.elapsed });
+        this.fms.splice(0, this.fms.length, ...fixes);
+        ops.count = fixes.length;
+        this.originalFmsOnly = true;
+        this.released = 'Replanned arrival · awaiting native FMS readback';
+        this.transfer.step(t, this.elapsed, ops, fixes);
+    }
     waiting = 0;
     releasing = 0;
     lastLeg = 0;
@@ -179,7 +198,21 @@ class RouteExecution {
                 throw Error('Required native capabilities lost.');
             if (t.routeDirector === 4)
                 throw Error('Simulator rejected the flight plan.');
-            if (o.count) {
+            if (this.transfer) {
+                if (this.transfer.step(t, this.elapsed, o, this.fms)) {
+                    this.committedEpoch = this.transfer.attempt;
+                    this.fmsTransfers.at(-1).confirmed = this.elapsed;
+                    this.fmsTransfers.at(-1).leg = t.routeLeg;
+                    this.previousAck = o.count;
+                    this.originalFmsOnly = false;
+                    this.transfer = undefined;
+                    this.released = '';
+                }
+            }
+            else if (this.committedEpoch && (t.routeFmsEpoch !== this.committedEpoch || t.routeFmsStaging !== 0 || t.routeFmsReceived !== 0)) {
+                throw Error('Recovery FMS identity lost.');
+            }
+            if (o.count && !this.transfer) {
                 const loaded = t.routeLoaded;
                 if (loaded == null ||
                     loaded < this.previousAck ||

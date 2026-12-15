@@ -7,6 +7,7 @@ exports.normalRecoveryChoice = normalRecoveryChoice;
 const route_1 = require("./route");
 const review_1 = require("./review");
 const trajectory_1 = require("./trajectory");
+const terrain_corridor_1 = require("./terrain-corridor");
 const landing_planning_1 = require("./landing-planning");
 const guidance_shaping_1 = require("./guidance-shaping");
 const rad = Math.PI / 180;
@@ -245,7 +246,6 @@ function normalRecoveryChoice(t, p, departure, arrival, runways, visited, prefer
     const v = p.aircraftHealth?.performance, wind = t.windSpeedKnots, from = t.windFromTrueDegrees;
     if (!v || v.massSource !== 'measured' || v.fuelKg == null || v.fuelFlowKgS == null || ![v.fuelKg, v.fuelFlowKgS, wind, from].every(x => typeof x === 'number' && Number.isFinite(x)) || v.fuelKg < 0 || v.fuelFlowKgS < 0 || wind < 0)
         return [];
-    const flow = Math.max(2, v.fuelFlowKgS);
     const a = p.actual;
     const finite = (x) => typeof x === 'number' && Number.isFinite(x);
     const range = (x, min, max) => finite(x) && x >= min && x <= max;
@@ -272,77 +272,140 @@ function normalRecoveryChoice(t, p, departure, arrival, runways, visited, prefer
     const vs0 = t.speedVsoKnots;
     const ref = Math.max(127, Math.min(158, (vs0 && vs0 > 85 && vs0 < 140 ? 1.29 * vs0 : 143) * Math.sqrt(v.massKg / 65000)));
     const suitable = (c) => {
-        const gs = (ref + 3 + (c.summary.tailwindKt ?? 0)) / 1.94384449;
+        const ratio = t.trueAirspeedKnots && t.indicatedAirspeedKnots ? t.indicatedAirspeedKnots / t.trueAirspeedKnots : 1;
+        if (!range(ratio, .35, 1.15))
+            return false;
+        const gs = ((ref + 5) / Math.min(1, ratio) + (c.summary.tailwindKt ?? 0)) / 1.94384449;
         const plan = (0, landing_planning_1.landingPlan)(c.runway.length, v.massKg, gs, undefined, 0);
-        return (0, landing_planning_1.plannedReserve)(Math.min(350, c.runway.length * .18), c.runway.length, gs, plan) > 0 && v.fuelKg >= flow * (1800 + c.summary.distanceKm * 1000 / 90 + 180);
+        const reserve = (0, landing_planning_1.plannedReserve)(Math.min(350, c.runway.length * .18), c.runway.length, gs, plan);
+        const fuel = (0, landing_planning_1.recoveryFuel)(v.fuelKg, v.fuelFlowKgS, c.summary.distanceKm * 1000);
+        if (reserve <= 0 || fuel.status !== 'sufficient')
+            return false;
+        c.summary.score += Math.max(0, 750 - reserve) / 50 + Math.max(0, 1000 - fuel.marginKg) / 100;
+        return true;
     };
     if (!Number.isFinite(v.massKg) || v.massKg <= 0)
         return [];
-    return [0, 1, 2].flatMap(k => chooseRecovery({ ...t, grossWeightKg: v.massKg }, p, departure.name, arrival.name, false, available.filter(r => tier(r) === k), 48).filter(c => Number.isFinite(c.summary.distanceKm) && c.summary.distanceKm > 0 && c.points.length >= 4 && c.points.every(x => [x.lat, x.lon, x.mslM, x.at, x.track, x.speedMps].every(Number.isFinite)) && suitable(c))).slice(0, 10);
+    return [0, 1, 2].flatMap(k => chooseRecovery({ ...t, grossWeightKg: v.massKg }, p, departure.name, arrival.name, false, available.filter(r => tier(r) === k), 48).filter(c => Number.isFinite(c.summary.distanceKm) && c.summary.distanceKm > 0 && c.points.length >= 4 && c.points.every(x => [x.lat, x.lon, x.mslM, x.at, x.track, x.speedMps].every(Number.isFinite)) && suitable(c)).sort((a, b) => a.summary.score - b.summary.score || a.runway.name.localeCompare(b.runway.name))).slice(0, 10);
 }
 class NormalRecoveryMonitor {
     runways;
     preferred;
+    provider;
+    requireFms;
     handled = 0;
     evaluatedAttempt = 0;
     nextEvaluation = 0;
     evaluations = 0;
     visited = new Set();
+    excluded = new Set();
+    pending;
+    screening;
+    waitForScreening() { return this.screening; }
     decisions = [];
-    constructor(runways, preferred) {
+    constructor(runways, preferred, provider, requireFms = false) {
         this.runways = runways;
         this.preferred = preferred;
+        this.provider = provider;
+        this.requireFms = requireFms;
     }
     update(t, p, flight) {
         const attempt = flight.recoveryAttempts;
-        if (!attempt || attempt === this.handled || flight.recoveryCircuit !== 2 || flight.managed || p.actual.ground || p.propulsion !== 'Normal' || !p.aircraftHealth || p.aircraftHealth.flags.length || t.autopilotServosOn !== 0 || t.autothrottleOn !== 0 || t.routeDirector === 1 || t.routeDirector === 2 || !Number.isFinite(t.routeClearance) || t.routeClearance < 12)
-            return;
-        // Redirect authority is narrower than circuit continuation. Missing native
-        // ownership or reverse observations must not authorize a new route.
-        if (!Number.isFinite(t.aglFeet) || t.aglFeet < 1400 || t.onGround !== 0 || t.routeActive !== 1 || !t.routeCapability || t.routeHold !== 0 || t.routeFault !== 0 || t.routeControlFault !== 0 || !Number.isInteger(t.routeChecks) || ((t.routeChecks ?? 0) & 25) !== 9 || t.routeDirector !== 0 && t.routeDirector !== 3)
-            return;
-        if (t.routeReverseReady !== 1 || t.routeReverseAttempt !== flight.reverseAttempt || t.routeReverseStowed !== 1 || t.routeReverseDemand !== 0 || !(0, guidance_shaping_1.nativeReverseFeedbackValid)({ state: t.routeReverseState, demand: t.routeReverseDemand, handle: t.routeReverseHandle, left: t.routeReverseLeft, right: t.routeReverseRight, stowed: true }))
+        if (!attempt || attempt === this.handled || flight.recoveryCircuit !== 2)
             return;
         const { departure, arrival } = flight.plan, at = p.elapsed;
         if (!Number.isFinite(at) || at < 0)
             return;
         if (this.evaluatedAttempt !== attempt) {
             this.evaluatedAttempt = attempt;
-            this.nextEvaluation = 0;
-            this.evaluations = 0;
+            this.nextEvaluation = this.evaluations = 0;
+            this.pending = undefined;
+            this.excluded.clear();
         }
-        if (at < this.nextEvaluation || this.evaluations >= 12)
+        if (flight.managed || p.actual.ground || p.propulsion !== 'Normal' || !p.aircraftHealth || p.aircraftHealth.flags.length ||
+            t.autopilotServosOn !== 0 || t.autothrottleOn !== 0 || !Number.isFinite(t.routeClearance) || t.routeClearance < 12 ||
+            !Number.isFinite(t.aglFeet) || t.aglFeet < 1400 || t.onGround !== 0 || t.routeActive !== 1 || !t.routeCapability || t.routeHold !== 0 ||
+            t.routeFault !== 0 || t.routeControlFault !== 0 || !Number.isInteger(t.routeChecks) || ((t.routeChecks ?? 0) & 25) !== 9 ||
+            t.routeDirector !== 0 && t.routeDirector !== 3 || t.routeReverseReady !== 1 || t.routeReverseAttempt !== flight.reverseAttempt ||
+            t.routeReverseState !== 0 || t.routeReverseStowed !== 1 || t.routeReverseDemand !== 0 ||
+            !(0, guidance_shaping_1.nativeReverseFeedbackValid)({ state: t.routeReverseState, demand: t.routeReverseDemand, handle: t.routeReverseHandle, left: t.routeReverseLeft, right: t.routeReverseRight, stowed: true })) {
+            this.pending = undefined;
             return;
-        this.nextEvaluation = at + 5;
-        this.evaluations++;
-        const publish = (d) => {
+        }
+        const perf = p.aircraftHealth.performance;
+        const fuel = (0, landing_planning_1.recoveryFuel)(perf.fuelKg, perf.fuelFlowKgS, 65000);
+        const publish = (reason, ranked = [], selected = arrival.name, terrain) => {
+            const action = selected === arrival.name ? 'Retry' : selected.split(' ')[0] === arrival.name.split(' ')[0] ? 'Runway change' : 'Divert';
+            const d = { attempt, at, action, reason, from: arrival.name, selected, candidates: ranked.map(c => c.summary), fuel,
+                terrain: terrain ? { minMarginM: terrain.minMarginM, tiles: terrain.tiles.map(x => x.sha256), segments: terrain.segments.length } : undefined };
             const index = this.decisions.findIndex(x => x.attempt === attempt);
             if (index < 0)
                 this.decisions.push(d);
             else
                 this.decisions[index] = d;
         };
-        // A required screened mission cannot silently replace its screened
-        // geometry with an unscreened route. Do not invent a terrain approval.
-        if (flight.plan.terrain) {
+        if (!this.pending && (at < this.nextEvaluation || this.evaluations >= 12))
+            return;
+        const incompatible = p.recovery?.includes('Landing runway budget infeasible at modeled threshold');
+        if (attempt === 1 && !incompatible && fuel.status === 'sufficient') {
             this.handled = attempt;
-            publish({ attempt, at, action: 'Retry', reason: 'Independent changed-route terrain screening unavailable; retain original runway only', from: arrival.name, selected: arrival.name, candidates: [] });
+            publish('First recovery: retry original runway with failure-adapted approach');
+            return;
+        }
+        if (!this.provider) {
+            this.handled = attempt;
+            publish('Local HGT terrain unavailable; no runway change authorized');
+            return;
+        }
+        if (this.requireFms && (!Number.isInteger(t.routeFmsEpoch) || t.routeFmsEpoch < 0 || t.routeFmsEpoch >= attempt || t.routeFmsStaging !== 0 || t.routeFmsReceived !== 0 || !((t.routeChecks ?? 0) & 2))) {
+            this.pending = undefined;
+            publish('Native FMS replacement capability or readback unavailable');
             return;
         }
         this.visited.add(arrival.name);
-        const runwayIncompatible = typeof p.recovery === 'string' && p.recovery.includes('Landing runway budget infeasible at modeled threshold');
-        const ranked = attempt >= 2 || runwayIncompatible ? normalRecoveryChoice(t, p, departure, arrival, this.runways, this.visited, this.preferred) : [];
-        const best = ranked[0];
-        if (!best) {
-            if (attempt < 2 && !runwayIncompatible || this.evaluations >= 12)
-                this.handled = attempt;
-            publish({ attempt, at, action: 'Retry', reason: attempt < 2 && !runwayIncompatible ? 'First recovery: retry original runway with failure-adapted approach' : 'No locally verified fuel-compatible untried runway candidate; reassessment limited to active crosswind', from: arrival.name, selected: arrival.name, candidates: [] });
+        const rank = () => normalRecoveryChoice(t, p, departure, arrival, this.runways, new Set([...this.visited, ...this.excluded]), this.preferred);
+        const check = this.pending;
+        if (check) {
+            if (!check.error && !check.terrain && at - check.at <= 2)
+                return;
+            this.pending = undefined;
+            const { candidate, terrain } = check, origin = candidate.points[0];
+            if (check.error) {
+                this.excluded.add(candidate.runway.name);
+                publish('Terrain screening rejected ' + candidate.runway.name + ': ' + check.error);
+                this.nextEvaluation = at + .25;
+                return;
+            }
+            // Apply only the immutable geometry screened asynchronously. Reassess live
+            // fuel, wind, aircraft state and current position before committing it.
+            const ranked = rank();
+            if (!terrain || !terrain.tiles.length || !terrain.segments.length || !Number.isFinite(terrain.minMarginM) || terrain.minMarginM < 0 ||
+                attempt !== check.attempt || arrival.name !== check.from || at < check.at || at - check.at > 2 ||
+                (0, route_1.delta)(origin, p.actual).distance > 200 || Math.abs((0, trajectory_1.shortest)(origin.track - p.actual.track)) > 8 ||
+                p.actual.mslM < origin.mslM - Math.min(20, terrain.segments[0].plannedMinM - terrain.segments[0].terrainMaxM - 150) ||
+                ranked[0]?.runway.name !== candidate.runway.name || (0, landing_planning_1.recoveryFuel)(perf.fuelKg, perf.fuelFlowKgS, candidate.summary.distanceKm * 1000).status !== 'sufficient') {
+                publish('Terrain result stale or candidate no longer eligible', ranked);
+                this.nextEvaluation = at + .25;
+                return;
+            }
+            flight.redirectAfterRecovery(candidate.runway, candidate.points, terrain);
+            this.handled = attempt;
+            publish('Verified local HGT corridor, measured wind, fuel and runway margin', ranked, candidate.runway.name, terrain);
+            return candidate.runway;
+        }
+        this.nextEvaluation = at + 5;
+        this.evaluations++;
+        const ranked = rank(), candidate = ranked[0];
+        if (!candidate) {
+            publish('No untried runway within measured wind, stopping and fuel budgets');
             return;
         }
-        flight.redirectAfterRecovery(best.runway, best.points);
-        this.handled = attempt;
-        publish({ attempt, at, action: best.runway.name.split(' ')[0] === arrival.name.split(' ')[0] ? 'Runway change' : 'Divert', reason: 'Repeated unstable approach; locally resolved runway and measured simulator fuel/wind screening', from: arrival.name, selected: best.runway.name, candidates: ranked.map(c => c.summary) });
-        return best.runway;
+        const request = { attempt, at, from: arrival.name, candidate };
+        this.pending = request;
+        publish('Screening local HGT corridor to ' + candidate.runway.name, ranked);
+        const provider = this.provider;
+        this.screening = Promise.resolve().then(() => (0, terrain_corridor_1.screenTerrain)(candidate.points, departure, candidate.runway, provider(), true))
+            .then(result => { request.terrain = result; }).catch((e) => { request.error = e instanceof Error ? e.message : 'Local DEM unavailable'; });
     }
 }
 exports.NormalRecoveryMonitor = NormalRecoveryMonitor;

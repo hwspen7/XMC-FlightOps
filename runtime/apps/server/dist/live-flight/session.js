@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.LiveSession = void 0;
+const terrain_corridor_1 = require("./terrain-corridor");
 const mission_preparation_1 = require("./mission-preparation");
 const surface_1 = require("./surface");
 const gain_trial_1 = require("./gain-trial");
@@ -360,7 +361,7 @@ class LiveSession {
             pilot: execution,
             audit: new evidence_1.FlightAudit(execution, callsign, run.started),
             scenario, recovery: scenario ? new recovery_1.RecoveryMonitor() : undefined,
-            normalRecovery: manualHandover && !native && !weather ? new recovery_1.NormalRecoveryMonitor(leg.info.recoveryRunways ?? [], leg.info.missionAlternate?.runway) : undefined,
+            normalRecovery: manualHandover && !native && !weather ? new recovery_1.NormalRecoveryMonitor(leg.info.recoveryRunways ?? [], leg.info.missionAlternate?.runway, process.env.XMC_TERRAIN_ROOT ? () => (0, terrain_corridor_1.localTerrain)(process.env.XMC_TERRAIN_ROOT) : undefined, fms) : undefined,
             command: { incident: scenario?.command, start, initialize, inputs: (0, route_1.initialInputs)(), ops, historicalClock },
         };
         if (scenario)
@@ -819,14 +820,21 @@ class LiveSession {
                                 const alternate = monitor.update(sim.telemetry, pilot.progress, pilot.flight);
                                 report.normalRecovery = { revision: 'normal-recovery-1', attempts: pilot.flight.recoveryAttempts, decisions: monitor.decisions.slice(), fmsOriginalOnly: report.normalRecovery?.fmsOriginalOnly ?? false };
                                 if (alternate) {
-                                    pilot.recoveryRouteChanged();
                                     report.originalArrival ??= old;
                                     report.arrival = alternate.name;
                                     if (report.manualHandover)
                                         report.manualHandover.runway = alternate;
-                                    report.normalRecovery.fmsOriginalOnly = pilot.fms.length > 0;
-                                    if (report.normalRecovery.fmsOriginalOnly)
+                                    if (pilot.fms.length) {
+                                        report.normalRecovery.fmsOriginalOnly = true;
                                         report.verified = false;
+                                        report.recoveryFms = pilot.fmsTransfers;
+                                        pilot.recoveryRouteChanged(sim.telemetry);
+                                        report.fmsExpected = pilot.fms.length;
+                                    }
+                                }
+                                if (report.normalRecovery.fmsOriginalOnly && !pilot.fmsPending && pilot.fmsTransfers.at(-1)?.confirmed != null) {
+                                    report.normalRecovery.fmsOriginalOnly = false;
+                                    report.verified = true;
                                 }
                             }
                             if (sim.telemetry.routeEnvironmentSet === 1)

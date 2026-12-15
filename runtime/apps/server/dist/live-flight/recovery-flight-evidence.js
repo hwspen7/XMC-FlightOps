@@ -27,7 +27,8 @@ function recordRecoveryFlight(q, t, p, ack, runway) {
     }
     const raw = (0, gear_evidence_1.gearObservation)(t).raw;
     const contactDetails = p.stage === 'Go-around' ? { tireX: raw.tireX, attachX: raw.attachX, deploy: raw.deploy, gear: [n(t.gearDeploy0Ratio), n(t.gearDeploy1Ratio), n(t.gearDeploy2Ratio)], pitch: n(t.pitchDegrees), bank: n(t.rollDegrees), heading: n(t.headingDegrees), ias: n(t.indicatedAirspeedKnots), mass: n(t.grossWeightKg), vso: n(t.speedVsoKnots), friction: n(t.regionRunwayFrictionCode), spoiler: n(t.speedbrakeRatio), brakeLeft: n(t.leftBrakeRatio), brakeRight: n(t.rightBrakeRatio), engineLeft: n(t.engineRunningLeft), engineRight: n(t.engineRunningRight), controlFault: n(t.routeControlFault) } : undefined;
-    e.samples.push({ contactDetails, runway: runway ? { ...runway } : undefined, trackTrue: n(t.groundTrackTrue), mslM: finite(t.altitudeFeet) ? t.altitudeFeet * .3048 : null, attempt, stage: p.stage, clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), sourceUs: n(t.nativeSampleTimeUs), issuedMs: n(t.nativePathIssuedMs), epoch: n(t.routeReverseAttempt), ackEpoch: n(ack?.attempt), ackReverse: n(ack?.reverse), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), fault: n(t.routeFault), ground: n(t.onGround), aglFt: n(t.aglFeet), sinkFpm: n(t.verticalSpeedFpm), speedKt: n(t.groundSpeedKnots), lat: n(t.latitudeDegrees), lon: n(t.longitudeDegrees), clearance: n(t.routeClearance), scenery: n(t.routeSceneryStatus), reverseDemand: n(t.routeReverseDemand), reverseStowed: n(t.routeReverseStowed), reverseLeft: n(t.routeReverseLeft), reverseRight: n(t.routeReverseRight), wheelRadius: raw.radius, wheelGround: raw.ground });
+    const fms = t.routeFmsEpoch == null ? undefined : { epoch: n(t.routeFmsEpoch), staging: n(t.routeFmsStaging), received: n(t.routeFmsReceived), loaded: n(t.routeLoaded), leg: n(t.routeLeg), director: n(t.routeDirector), servos: n(t.autopilotServosOn), throttle: n(t.autothrottleOn) };
+    e.samples.push({ fms, contactDetails, runway: runway ? { ...runway } : undefined, trackTrue: n(t.groundTrackTrue), mslM: finite(t.altitudeFeet) ? t.altitudeFeet * .3048 : null, attempt, stage: p.stage, clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), sourceUs: n(t.nativeSampleTimeUs), issuedMs: n(t.nativePathIssuedMs), epoch: n(t.routeReverseAttempt), ackEpoch: n(ack?.attempt), ackReverse: n(ack?.reverse), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), fault: n(t.routeFault), ground: n(t.onGround), aglFt: n(t.aglFeet), sinkFpm: n(t.verticalSpeedFpm), speedKt: n(t.groundSpeedKnots), lat: n(t.latitudeDegrees), lon: n(t.longitudeDegrees), clearance: n(t.routeClearance), scenery: n(t.routeSceneryStatus), reverseDemand: n(t.routeReverseDemand), reverseStowed: n(t.routeReverseStowed), reverseLeft: n(t.routeReverseLeft), reverseRight: n(t.routeReverseRight), wheelRadius: raw.radius, wheelGround: raw.ground });
 }
 function landingIdentity(s) { return { clock: s.clock, sequence: s.sequence, sourceUs: s.reverseSource?.sourceUs ?? null, issuedMs: s.reverseSource?.issuedMs ?? null }; }
 function validIdentity(s) { return finite(s.clock) && s.clock >= 0 && integer(s.sequence) && integer(s.sourceUs) && integer(s.issuedMs); }
@@ -99,6 +100,42 @@ function qualifyRecoveryFlight(r, segments, count, terrainReviews) {
         if (!validRunway(runway))
             missing.add('Recovery runway geometry unavailable');
         if (changed) {
+            if (r.fmsExpected > 0) {
+                const transfers = Array.isArray(r.recoveryFms) ? r.recoveryFms.filter(v => v?.attempt === i + 1) : [];
+                const tx = transfers[0];
+                if (transfers.length !== 1 || !tx || !integer(tx.count) || tx.count < 2 || tx.count > 96 || !finite(tx.started) || !finite(tx.confirmed) || tx.confirmed <= tx.started || tx.confirmed - tx.started > 20 || tx.leg !== 2 || r.normalRecovery?.fmsOriginalOnly || !r.verified)
+                    missing.add('Verified replacement FMS transfer unavailable');
+                else {
+                    let received = 0, committed = false;
+                    for (const s of g) {
+                        const f = s.fms;
+                        if (!f || !integer(f.epoch) || !integer(f.staging) || !integer(f.received) || !integer(s.checks) || (s.checks & 2) === 0) {
+                            missing.add('Recovery FMS raw readback unavailable');
+                            continue;
+                        }
+                        if (f.servos !== 0 || f.throttle !== 0 || f.director !== 0 && f.director !== 3)
+                            fail.add('Recovery FMS authority contradicted');
+                        if (f.epoch === i + 1) {
+                            if (!committed && (received !== tx.count - 1 || f.leg !== 2))
+                                missing.add('Incomplete recovery FMS staging or destination');
+                            if (f.loaded !== tx.count || f.staging !== 0 || f.received !== 0)
+                                fail.add('Recovery FMS commit contradicted');
+                            committed = true;
+                        }
+                        else if (committed || f.epoch > i + 1)
+                            fail.add('Recovery FMS epoch contradicted');
+                        else if (f.staging === i + 1) {
+                            if (f.received < received || f.received > received + 1 || f.received >= tx.count || f.received === 0)
+                                fail.add('Recovery FMS staging discontinuity');
+                            received = f.received;
+                        }
+                        else if (received || f.staging || f.received)
+                            fail.add('Recovery FMS staging identity contradicted');
+                    }
+                    if (!committed)
+                        missing.add('Recovery FMS commit unavailable');
+                }
+            }
             const terrain = terrainReviews?.get(i + 1);
             if (!terrain || !(0, recovery_terrain_evidence_1.matchesRecoveryTerrainReview)(terrain, g, decision))
                 missing.add('Changed-route independent corridor qualification unavailable');

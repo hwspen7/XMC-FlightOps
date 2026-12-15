@@ -437,10 +437,16 @@ class RoutePilot {
             throw Error('Recovery route unavailable in the current control state.');
         this.installRecoveryRoute(arrival, points);
     }
-    redirectAfterRecovery(arrival, points) {
+    redirectAfterRecovery(arrival, points, terrain) {
+        if (!terrain?.tiles?.length || !terrain.segments?.length || !Number.isFinite(terrain.minMarginM) || terrain.minMarginM < 0)
+            throw Error('Recovery terrain evidence unavailable.');
         if (!this.manualHandover || !this.airborne || this.final || this.circuit !== 2 || this.touchdown || this.managed || !this.progress || this.progress.actual.ground || points.length < 4)
             throw Error('Normal simulator diversion unavailable in current state.');
         this.installRecoveryRoute(arrival, points);
+        this.plan.terrain = terrain;
+        this.plan.navigation = undefined;
+        this.approachFailureLevel = this.repetitions = 0;
+        this.lastFailureKey = '';
         this.circuit = 0;
         this.circuitTime = 0;
         this.recoveryContactStart = undefined;
@@ -929,8 +935,16 @@ class RoutePilot {
                 else if (native && !this.latestLandingDecision)
                     observeLandingDecision('recovering', [this.reason, 'Awaiting verified native reverse stow and epoch before recovery rearm']);
             }
-            else if (this.circuit === 2 && arr.lateral * this.side > 8000)
+            else if (this.circuit === 2 && arr.lateral * this.side > 8000) {
+                if (this.manualHandover && t.routeActive === 1) {
+                    const budget = (0, landing_planning_1.recoveryFuel)(this.retryFuelKg, this.retryFlowKgS, 65000);
+                    if (budget.status !== 'sufficient')
+                        throw Error('Recovery circuit fuel ' + budget.status + ' at crosswind exit. Attempt ' + this.attemptCount + '. ' + this.reason);
+                    if (this.repetitions >= 3)
+                        throw Error('Repeated approach failure on ' + arrival.name + ' without a verified alternate. ' + this.reason);
+                }
                 this.circuit++;
+            }
             else if (this.circuit === 3 && dist > 18600)
                 this.circuit++;
             else if (this.circuit === 4 && arr.lateral * this.side < 2600)
