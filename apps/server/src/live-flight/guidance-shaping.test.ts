@@ -548,7 +548,7 @@ it('identifies the limiting forecast and rejects invalid trend or performance in
 import {assessContactForecast,retainApproachConstraint} from './landing-planning';
 it('does not combine the time of one forecast with the runway violation of another',()=>{
  const w=dynamicContact({height:10,sink:-2,speed:80,along:0,length:2600},newContactTrend(),landingPlan(2600,76000,80,0,0));
- const mixed={...w,status:'outside-window' as const,seconds:5,stationM:400,reserveM:500,trendSeconds:10,trendStationM:1400,trendReserveM:-30};
+ const mixed={...w,trendObserved:true,status:'outside-window' as const,seconds:5,stationM:400,reserveM:500,trendSeconds:10,trendStationM:1400,trendReserveM:-30};
  expect(assessContactForecast(mixed,2600,10)).toMatchObject({mode:'unverified',unsafe:[],uncertain:['trend'],disagreement:true,nearGroundConflict:false});
  expect(assessContactForecast(mixed,2600,3)).toMatchObject({mode:'outside',nearGroundConflict:true});
  expect(assessContactForecast({...mixed,trendSeconds:7},2600,10)).toMatchObject({mode:'outside',unsafe:['trend']});
@@ -575,4 +575,11 @@ it('uses the existing conservative simulator performance penalty when runway fri
   expect(unknown.decel).toBe(wet.decel);
   expect(plannedReserve(500,2600,80,unknown)).toBeLessThan(plannedReserve(500,2600,80,dry));
  }
+});
+
+it('does not treat an unobserved zero-horizon trend as independent forecast evidence',()=>{
+ const w=dynamicContact({height:10,sink:-2,speed:80,along:0,length:3500},newContactTrend(),landingPlan(3500,76000,80,0,0));
+ expect(w.trendObserved).toBe(false);
+ expect(assessContactForecast(w,3500,10)).toMatchObject({mode:'unverified',uncertain:['trend']});
+ expect(assessContactForecast({...w,reserveM:-1},3500,10)).toMatchObject({mode:'outside',unsafe:['constant']});
 });

@@ -58,3 +58,31 @@ it('does not qualify a short straight-line recording even with runway labels att
  expect(result.status).toBe('unverified');
  expect(result.missing).toContain('Recovery circuit geometric gate unverified');
 });
+
+it('qualifies a synthetic geographically traversed circuit with all independent runway gates',()=>{
+ const {r,frames,segments}=fixture();
+ const runway={name:'TEST 36',lat:0,lon:0,course:0,length:3500,width:45,elevation:0};
+ const nodes=[[100,0],[5600,0],[8000,8100],[-18700,9000],[-20700,2500],[-15000,0]];
+ const names=['Go-around','Crosswind','Downwind','Base','Final intercept','Final approach'];
+ const base=frames[0],full:RecoveryFlightFrame[]=[];
+ let clock=10,sequence=100,sourceUs=10000000,issuedMs=10000;
+ const push=(along:number,lateral:number,stage:number)=>{
+  full.push({...base,runway,trackTrue:stage===5?0:90,stage:names[stage],clock,sequence,sourceUs,issuedMs,epoch:stage===0?0:1,ackEpoch:stage===0?0:1,
+   aglFt:1500,lat:along/111195,lon:lateral/111195,sinkFpm:800,speedKt:180});
+ };
+ push(nodes[0][0],nodes[0][1],0);
+ for(let leg=0;leg<nodes.length-1;leg++){
+  const a=nodes[leg],b=nodes[leg+1],distance=Math.hypot(b[0]-a[0],b[1]-a[1]);
+  const steps=Math.ceil(distance/(180*.514444*.2)),dt=distance/(180*.514444*steps);
+  for(let i=1;i<=steps;i++){
+   clock+=dt;sequence++;sourceUs+=Math.round(dt*1e6);issuedMs+=Math.round(dt*1000);
+   push(a[0]+(b[0]-a[0])*i/steps,a[1]+(b[1]-a[1])*i/steps,i===steps?leg+1:leg);
+  }
+ }
+ r.flightQuality!.recoveryFlightEvidence!.samples=full;
+ const last=full.at(-1)!;
+ segments[1][0]={...segments[1][0],clock:last.clock,sequence:last.sequence,reverseSource:{...segments[1][0].reverseSource!,sourceUs:last.sourceUs,issuedMs:last.issuedMs}};
+ expect(qualifyRecoveryFlight(r,segments,1)).toMatchObject({status:'pass',failures:[],missing:[]});
+ full.find(s=>s.stage==='Crosswind')!.runway={...runway,course:90};
+ expect(qualifyRecoveryFlight(r,segments,1).missing).toContain('Recovery runway geometry unavailable or inconsistent');
+});

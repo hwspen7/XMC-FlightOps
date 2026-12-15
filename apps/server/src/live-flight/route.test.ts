@@ -1141,7 +1141,7 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   expect(pilot.progress?.stage).toBe('Flare');
   expect(pilot.progress?.landingDecision?.performance?.forecastAssessment).toMatchObject({mode:'unverified',uncertain:['trend'],disagreement:true});
   // A subsequent independently timely violation still initiates recovery.
-  const bad=nearContact(149.96931065);bad.pilot.manualHandover=true;
+  const bad=nearContact(149.96931065);bad.pilot.manualHandover=true;bad.t.regionRunwayFrictionCode=0;
   bad.pilot.plan={...bad.pilot.plan,arrival:{...bad.pilot.plan.arrival,length:2220.595596633765}};
   Object.assign(bad.pilot,{flareElapsed:3.85});
   Object.assign(bad.t,{aglFeet:11.64102828/.3048,altitudeFeet:11.64102828/.3048,verticalSpeedFpm:-2.39501934*60/.3048,groundSpeedKnots:84.43571532823594*kt,grossWeightKg:76201.5});
@@ -1153,6 +1153,20 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   exhausted.pilot.update(exhausted.t,.05);
   expect(exhausted.pilot.progress?.stage).toBe('Go-around');
   expect(exhausted.pilot.progress?.landingDecision?.reasons).toContain('Landing stopping reserve exhausted');
+ });
+ it('does not apply an elapsed circuit timeout after final re-entry',()=>{
+  const {pilot,t}=nearContact();pilot.manualHandover=true;t.regionRunwayFrictionCode=0;
+  Object.assign(pilot,{circuit:6,circuitTime:1151,flareElapsed:3,attemptCount:1,reverseEpoch:1});
+  expect(()=>pilot.update(t,.05)).not.toThrow();
+  expect(pilot.progress?.stage).toBe('Flare');
+  expect(pilot.recoveryCircuit).toBe(6);
+ });
+ it('does not advance two recovery legs in one accepted observation',()=>{
+  const {pilot,t}=nearContact();pilot.manualHandover=true;
+  Object.assign(pilot,{circuit:1,circuitTime:1,final:false,flare:false,attemptCount:1,side:1});
+  Object.assign(t,{latitudeDegrees:-9000/111195,longitudeDegrees:66000/111195,aglFeet:1500,altitudeFeet:1500,routeReverseDemand:0,regionRunwayFrictionCode:0});
+  pilot.update(t,.05);
+  expect(pilot.recoveryCircuit).toBe(2);expect(pilot.progress?.stage).toBe('Crosswind');
  });
  it('does not turn a valid imminent touchdown into a go-around solely at 12 seconds',()=>{
   const {pilot,t}=nearContact();pilot.update(t,.05);

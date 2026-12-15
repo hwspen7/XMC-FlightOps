@@ -704,7 +704,7 @@ export class LiveSession {
               const monitor=run.route.normalRecovery,old=pilot.flight.plan.arrival.name;
               const alternate=monitor.update(sim.telemetry,pilot.progress!,pilot.flight);
               report.normalRecovery={revision:'normal-recovery-1',attempts:pilot.flight.recoveryAttempts,decisions:monitor.decisions.slice(),fmsOriginalOnly:report.normalRecovery?.fmsOriginalOnly??false};
-              if(alternate){pilot.recoveryRouteChanged();report.originalArrival??=old;report.arrival=alternate.name;if(report.manualHandover)report.manualHandover.runway=alternate;report.normalRecovery.fmsOriginalOnly=pilot.fms.length>0;}
+              if(alternate){pilot.recoveryRouteChanged();report.originalArrival??=old;report.arrival=alternate.name;if(report.manualHandover)report.manualHandover.runway=alternate;report.normalRecovery.fmsOriginalOnly=pilot.fms.length>0;if(report.normalRecovery.fmsOriginalOnly)report.verified=false;}
             }
             if(sim.telemetry.routeEnvironmentSet===1) report.environmentVerified=true;
             if(sim.telemetry.routeSceneryStatus===1) report.sceneryDrySamples=(report.sceneryDrySamples??0)+1;

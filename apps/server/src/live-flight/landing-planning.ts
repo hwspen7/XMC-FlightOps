@@ -106,7 +106,7 @@ export function arrivalBudgetContext(ias:number,tas:number|null|undefined,wind:n
 // physical stopping and flare watchdog checks remain independent.
 export function assessContactForecast(w:ReturnType<typeof dynamicContact>,length:number,height:number){
  const models=[{basis:'constant' as const,time:w.seconds,station:w.stationM,reserve:w.reserveM},{basis:'trend' as const,time:w.trendSeconds,station:w.trendStationM,reserve:w.trendReserveM}];
- const valid=(m:typeof models[number])=>m.time!==null&&Number.isFinite(m.time)&&m.time>=0&&m.station!==null&&Number.isFinite(m.station)&&m.reserve!==null&&Number.isFinite(m.reserve);
+ const valid=(m:typeof models[number])=>(m.basis==='constant'||w.trendObserved)&&m.time!==null&&Number.isFinite(m.time)&&m.time>=0&&m.station!==null&&Number.isFinite(m.station)&&m.reserve!==null&&Number.isFinite(m.reserve);
  const outside=(m:typeof models[number])=>valid(m)&&(m.station!<0||m.station!>length*.45||m.reserve!<0);
  const timely=(m:typeof models[number])=>valid(m)&&m.time!<=8;
  const verified=Number.isFinite(length)&&length>0&&Number.isFinite(height)&&height>=0;

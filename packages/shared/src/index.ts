@@ -727,7 +727,7 @@ export interface RecoveryFlightEvidence {revision:'recovery-flight-1';samples:Re
 export interface FlightQuality {
  recoveryFlightEvidence?:RecoveryFlightEvidence;
  recoveryFlightQualification?:LandingQualification;
- abandonedLandingSummaries?:{attempt:number;phases:Record<string,FlightQualityPhase>;touchdown?:FlightQuality['touchdown'];gearEvidence?:FlightQuality['gearEvidence'];derotationSeconds?:number;derotationSource?:FlightQuality['derotationSource']}[];
+ abandonedLandingSummaries?:{attempt:number;phases:Record<string,FlightQualityPhase>;touchdown?:FlightQuality['touchdown'];gearEvidence?:FlightQuality['gearEvidence'];routeTouchdown?:FlightEvidence['touchdown'];derotationSeconds?:number;derotationSource?:FlightQuality['derotationSource']}[];
  landingAttemptAudit?:{attempts:{attempt:number;samples:number;firstClock:number|null;lastClock:number|null;outcome:'abandoned'|'terminal'}[];goArounds:number};
  cockpitIntegration?:{samples:number;axisMask:number|null;linkedYokeSamples:number;maxLinkedYokeRoll:number;maxLinkedYokePitch:number;landingArraySamples:number;landingArrayMatchedSamples:number;brightnessSamples:number;maxLandingBrightness:number;tillerOwnedSamples:number;tillerConflictSamples:number;maxTillerDemandDeg:number;actualTillerSamples?:number;maxActualTillerDeg?:number};
  healthContinuity?:HealthContinuityEvidence;
@@ -775,6 +775,7 @@ export interface MissionExecutionEvidence {
  verdict:LandingQualification;
 }
 export interface FlightEvidence {
+ terminalInterruption?:{category:'recovery-unavailable'|'rejected-contact'|'feedback-loss'|'control-fault'|'other';stage:string;attempt:number;reason:string};
  runtimeIdentity?:{start:RuntimeFileIdentity|null;end?:RuntimeFileIdentity|null};
  missionExecution?:MissionExecutionEvidence;
  sourceCommit?:string;

@@ -101,8 +101,8 @@ export class FlightAudit {
     if(this.pilot.manualHandover&&p.attempts!=null&&p.attempts>this.landingSummaryAttempt){
       const phases:Record<string,FlightQualityPhase>={};
       for(const stage of ['Final approach','Flare','Rollout','Landing bounce'])if(quality.phases[stage]){phases[stage]=quality.phases[stage];delete quality.phases[stage];}
-      (quality.abandonedLandingSummaries??=[]).push({attempt:this.landingSummaryAttempt,phases,touchdown:quality.touchdown,gearEvidence:quality.gearEvidence,derotationSeconds:quality.derotationSeconds,derotationSource:quality.derotationSource});
-      delete quality.touchdown;delete quality.gearEvidence;delete quality.derotationSeconds;delete quality.derotationSource;
+      (quality.abandonedLandingSummaries??=[]).push({attempt:this.landingSummaryAttempt,phases,touchdown:quality.touchdown,gearEvidence:quality.gearEvidence,routeTouchdown:r.touchdown,derotationSeconds:quality.derotationSeconds,derotationSource:quality.derotationSource});
+      delete r.touchdown;delete quality.touchdown;delete quality.gearEvidence;delete quality.derotationSeconds;delete quality.derotationSource;
       this.contactClock=this.wheelMainClock=undefined;this.wheelPrev=this.qualityPrev=undefined;
       this.landingSummaryAttempt=p.attempts;
     }
@@ -299,7 +299,7 @@ export class FlightAudit {
       if (p.stage === 'Final approach') r.approachCount++;
       this.lastStage = p.stage;
     }
-    if (t.routeLoaded === r.fmsExpected && r.fmsExpected > 0 && (t.routeChecks ?? 0) & 2) r.verified = true;
+    if (!r.normalRecovery?.fmsOriginalOnly && t.routeLoaded === r.fmsExpected && r.fmsExpected > 0 && (t.routeChecks ?? 0) & 2) r.verified = true;
     if (p.releaseReason) r.nativeRelease = p.releaseReason;
     if (['Taxi in','Docking','Verifying parking brake','Parked'].includes(p.stage)) {
       r.taxiSamples = (r.taxiSamples ?? 0) + 1;
@@ -326,7 +326,9 @@ export class FlightAudit {
     this.previous = { at: now, air: !p.actual.ground, sink: t.verticalSpeedFpm!, native };
   }
   recordRejectedUpdate(t:FlightTelemetry,reason:string){
-    recordLandingTransition(this.report.flightQuality!,t,this.pilot.progress?.stage??'Unknown',reason,this.pilot.flight.latestLandingDecision??null,true);
+    const decision=this.pilot.flight.latestLandingDecision;
+    this.report.terminalInterruption={category:decision?.outcome==='go-around'?'recovery-unavailable':decision?.outcome==='rejected-contact'?'rejected-contact':reason.startsWith('Physics feedback lost')?'feedback-loss':reason.startsWith('Simulator fault-control stop')?'control-fault':'other',stage:this.pilot.progress?.stage??'Unknown',attempt:this.pilot.flight.recoveryAttempts,reason};
+    recordLandingTransition(this.report.flightQuality!,t,this.pilot.progress?.stage??'Unknown',reason,decision??null,true);
   }
   end(now: number, message: string) {
     const r = this.report;
