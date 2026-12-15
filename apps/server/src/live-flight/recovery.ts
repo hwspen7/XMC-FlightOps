@@ -316,6 +316,9 @@ export function normalRecoveryChoice(t:FlightTelemetry,p:RouteProgress,departure
 }
 export class NormalRecoveryMonitor{
  private handled=0;
+ private evaluatedAttempt=0;
+ private nextEvaluation=0;
+ private evaluations=0;
  private visited=new Set<string>();
  readonly decisions:{attempt:number;at:number;action:'Retry'|'Runway change'|'Divert';reason:string;from:string;selected:string;candidates:RecoveryDecision['candidates']}[]=[];
  constructor(private readonly runways:RouteRunway[],private readonly preferred?:string){}
@@ -323,23 +326,32 @@ export class NormalRecoveryMonitor{
   const attempt=flight.recoveryAttempts;
   if(!attempt||attempt===this.handled||flight.recoveryCircuit!==2||flight.managed||p.actual.ground||p.propulsion!=='Normal'||!p.aircraftHealth||p.aircraftHealth.flags.length||t.autopilotServosOn!==0||t.autothrottleOn!==0||t.routeDirector===1||t.routeDirector===2||!Number.isFinite(t.routeClearance)||t.routeClearance!<12)return;
   if((t.aglFeet??0)<1400||t.routeReverseReady===1&&(t.routeReverseAttempt!==flight.reverseAttempt||t.routeReverseStowed!==1))return;
-  this.handled=attempt;
   const {departure,arrival}=flight.plan,at=p.elapsed;
+  if(!Number.isFinite(at)||at<0)return;
+  if(this.evaluatedAttempt!==attempt){this.evaluatedAttempt=attempt;this.nextEvaluation=0;this.evaluations=0;}
+  if(at<this.nextEvaluation||this.evaluations>=12)return;
+  this.nextEvaluation=at+5;this.evaluations++;
+  const publish=(d:typeof this.decisions[number])=>{
+   const index=this.decisions.findIndex(x=>x.attempt===attempt);
+   if(index<0)this.decisions.push(d);else this.decisions[index]=d;
+  };
   // A required screened mission cannot silently replace its screened
   // geometry with an unscreened route. Do not invent a terrain approval.
   if(flight.plan.terrain){
-   this.decisions.push({attempt,at,action:'Retry',reason:'Independent changed-route terrain screening unavailable; retain original runway only',from:arrival.name,selected:arrival.name,candidates:[]});
+   this.handled=attempt;publish({attempt,at,action:'Retry',reason:'Independent changed-route terrain screening unavailable; retain original runway only',from:arrival.name,selected:arrival.name,candidates:[]});
    return;
   }
   this.visited.add(arrival.name);
   const ranked=attempt>=2?normalRecoveryChoice(t,p,departure,arrival,this.runways,this.visited,this.preferred):[];
   const best=ranked[0];
   if(!best){
-    this.decisions.push({attempt,at,action:'Retry',reason:attempt<2?'First recovery: retry original runway with failure-adapted approach':'No locally verified fuel-compatible untried runway candidate; use bounded failure-adapted approach',from:arrival.name,selected:arrival.name,candidates:[]});
+    if(attempt<2||this.evaluations>=12)this.handled=attempt;
+    publish({attempt,at,action:'Retry',reason:attempt<2?'First recovery: retry original runway with failure-adapted approach':'No locally verified fuel-compatible untried runway candidate; reassessment limited to active crosswind',from:arrival.name,selected:arrival.name,candidates:[]});
     return;
   }
   flight.redirectAfterRecovery(best.runway,best.points);
-  this.decisions.push({attempt,at,action:best.runway.name.split(' ')[0]===arrival.name.split(' ')[0]?'Runway change':'Divert',reason:'Repeated unstable approach; locally resolved runway and measured simulator fuel/wind screening',from:arrival.name,selected:best.runway.name,candidates:ranked.map(c=>c.summary)});
+  this.handled=attempt;
+  publish({attempt,at,action:best.runway.name.split(' ')[0]===arrival.name.split(' ')[0]?'Runway change':'Divert',reason:'Repeated unstable approach; locally resolved runway and measured simulator fuel/wind screening',from:arrival.name,selected:best.runway.name,candidates:ranked.map(c=>c.summary)});
   return best.runway;
  }
 }

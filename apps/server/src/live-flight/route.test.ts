@@ -1568,7 +1568,7 @@ it('permits repeated normal simulator recovery attempts with a bounded measured 
  expect(()=>a.retry('test',p)).toThrow(/fuel insufficient/);
 });
 
-import {normalRecoveryChoice} from './recovery';
+import {normalRecoveryChoice,NormalRecoveryMonitor} from './recovery';
 it('filters normal recovery candidates using measured fuel and wind and prior runway visits',()=>{
  const a={...plan.arrival,name:'BBBB 09'},b={...a,name:'BBBB 27',course:270,lon:a.lon+.02},c={...a,name:'CCCC 09',lon:a.lon+.3};
  const p={actual:{...path[100],mslM:1000,ground:false,speedMps:95,track:90},elapsed:100,aircraftHealth:{performance:{massSource:'measured',massKg:65000,fuelKg:9000,fuelFlowKgS:2}}} as unknown as import('@xplane/shared').RouteProgress;
@@ -1603,4 +1603,19 @@ it('does not let alternating valid and moderate approach observations erase risk
  for(let i=0;i<20;i++)assessApproach(s,{...t,dt:0});
  expect(s.seconds).toBe(0);expect(s.previous).toBe(false);
  expect(assessApproach(s,{...t,hard:['Gear'],dt:0}).mode).toBe('go-around');
+});
+
+it('reassesses missing recovery candidate data only in bounded active crosswind and publishes one decision per attempt',()=>{
+ const a={...plan.arrival,name:'BBBB 09'},b={...a,name:'BBBB 27',course:270,lon:a.lon+.02};
+ const redirect=(_runway:typeof a,_points:LivePoint[])=>{redirects++;};let redirects=0;
+ const flight={recoveryAttempts:2,recoveryCircuit:2,reverseAttempt:2,managed:false,plan:{...plan,arrival:a},redirectAfterRecovery:redirect} as unknown as RoutePilot;
+ const p={actual:{...path[100],mslM:1000,ground:false,speedMps:95,track:90},propulsion:'Normal',elapsed:100,aircraftHealth:{flags:[],performance:{massSource:'measured',massKg:65000,fuelKg:9000,fuelFlowKgS:2}}} as unknown as import('@xplane/shared').RouteProgress;
+ const t={...telemetry(),onGround:0,windSpeedKnots:0,windFromTrueDegrees:90,grossWeightKg:65000,autopilotServosOn:0,autothrottleOn:0,routeDirector:0,routeClearance:50,aglFeet:2000,routeReverseReady:1,routeReverseAttempt:2,routeReverseStowed:1};
+ const monitor=new NormalRecoveryMonitor([b]);
+ expect(monitor.update({...t,windSpeedKnots:null},p,flight)).toBeUndefined();
+ expect(monitor.decisions).toHaveLength(1);expect(monitor.decisions[0].action).toBe('Retry');
+ expect(monitor.update(t,{...p,elapsed:101},flight)).toBeUndefined();
+ expect(monitor.update(t,{...p,elapsed:105},flight)?.name).toBe(b.name);
+ expect(monitor.decisions).toHaveLength(1);expect(monitor.decisions[0].action).toBe('Runway change');
+ expect(monitor.update(t,{...p,elapsed:110},flight)).toBeUndefined();expect(redirects).toBe(1);
 });
