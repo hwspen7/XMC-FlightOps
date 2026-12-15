@@ -736,6 +736,21 @@ int main(int argc,char** argv){
             for(int i=0;i<7;++i){o.index=i;o.lat=20+i*.1;o.lon=110+i*.1;o.altitude=1000+i*2000;assert(fm.load(o,true));}
             assert(fm.confirmed());o.index=4;o.knots=245;o.selected=9000;o.heading_true=90;
         };
+        upload();
+        auto change=o;change.replan=2;change.count=3;change.index=0;change.lat=32;
+        assert(!fm.load(change,true));assert(fm.load(change,false));assert(fm.load(change,false));
+        assert(size_fms==7&&fixes[0][0]==20);
+        change.lat=33;assert(!fm.load(change,false));change.index=2;assert(!fm.load(change,false));
+        change.index=1;assert(fm.load(change,false));assert(size_fms==7);
+        assert(fm.telemetry(true,false).find("|routeFmsReceived=2|")!=std::string::npos);
+        change.index=2;change.lat=34;assert(fm.load(change,false));assert(fm.load(change,false));
+        assert(size_fms==3&&destination==1&&fixes[2][0]==34);
+        assert(fm.telemetry(true,false).find("|routeFmsEpoch=2|")!=std::string::npos);
+        change.replan=1;assert(!fm.load(change,false));
+        change.replan=3;change.count=2;change.index=0;assert(fm.load(change,false));
+        destination=2;defer_fms_destination=true;change.index=1;assert(!fm.load(change,false));
+        assert(size_fms==3&&destination==2&&fixes[0][0]==32&&!fm.confirmed());
+        defer_fms_destination=false;
         upload();fixes[4][2]=0;
         assert(fm.sync_mcp(o,now+20s));
         for(int i=0;i<21;++i)assert(fm.load(o,false));

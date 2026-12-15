@@ -20,6 +20,7 @@ struct LiveFrame {
     } pilot;
     struct Operations {
         bool enabled{}, ground{}, park{}, engage{}, mcp{};
+        unsigned replan{};
         int count{}, index{}, altitude{}, selected{};
         double lat{},lon{},knots{},tow{},moment{},heading_true{},vertical_fpm{};
     } ops;

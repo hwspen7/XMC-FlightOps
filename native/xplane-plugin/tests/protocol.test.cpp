@@ -48,5 +48,11 @@ int main() {
     assert(parse_command("XMC1|A_ValidPrivateToken123|LRELEASE|100",token)->operation==Operation::LiveRelease);
     assert(!parse_command("XMC1|A_ValidPrivateToken123|LRELEASE|0",token));
     assert(!parse_command("XMC1|A_ValidPrivateToken123|LRELEASE|100|extra",token));
+    auto ops=fly;ops.replace(ops.find("|FLY|"),5,"|OPS|");
+    ops+="|3|0|30|110|2000|0|200|2000|0|0|0|0|RAT|2|RFM|";
+    const auto replacement=parse_command(ops+"2",token);
+    assert(replacement && replacement->live.ops.replan==2);
+    for(auto bad:{"0","1","3","5","-1","2|RFM|2"})assert(!parse_command(ops+bad,token));
+    assert(!parse_command(fly+"|RAT|2|RFM|2",token));
     std::cout << "Protocol tests passed\n";
 }

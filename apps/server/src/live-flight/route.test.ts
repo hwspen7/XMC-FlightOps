@@ -1594,6 +1594,8 @@ it('permits repeated normal simulator recovery attempts with a bounded measured 
  }
 });
 
+import {HgtTerrain} from './terrain-corridor';
+const flatTerrain=()=>new HgtTerrain(async()=>Buffer.alloc(1201*1201*2));
 import {normalRecoveryChoice,NormalRecoveryMonitor} from './recovery';
 it('filters normal recovery candidates using measured fuel and wind and prior runway visits',()=>{
  const a={...plan.arrival,name:'BBBB 09'},b={...a,name:'BBBB 27',course:270,lon:a.lon+.02},c={...a,name:'CCCC 09',lon:a.lon+.3};
@@ -1635,13 +1637,13 @@ it('does not let alternating valid and moderate approach observations erase risk
  expect(assessApproach(s,{...t,hard:['Gear'],dt:0}).mode).toBe('go-around');
 });
 
-it('reassesses missing recovery candidate data only in bounded active crosswind and publishes one decision per attempt',()=>{
+it('reassesses missing recovery candidate data only in bounded active crosswind and publishes one decision per attempt',async()=>{
  const a={...plan.arrival,name:'BBBB 09'},b={...a,name:'BBBB 27',course:270,lon:a.lon+.02};
  const redirect=(_runway:typeof a,_points:LivePoint[])=>{redirects++;};let redirects=0;
  const flight={recoveryAttempts:2,recoveryCircuit:2,reverseAttempt:2,managed:false,plan:{...plan,arrival:a},redirectAfterRecovery:redirect} as unknown as RoutePilot;
  const p={actual:{...path[100],mslM:1000,ground:false,speedMps:95,track:90},propulsion:'Normal',elapsed:100,aircraftHealth:{flags:[],performance:{massSource:'measured',massKg:65000,fuelKg:9000,fuelFlowKgS:2}}} as unknown as import('@xplane/shared').RouteProgress;
  const t={...telemetry(),onGround:0,windSpeedKnots:0,windFromTrueDegrees:90,grossWeightKg:65000,autopilotServosOn:0,autothrottleOn:0,routeDirector:0,routeActive:1,routeCapability:1,routeHold:0,routeFault:0,routeControlFault:0,routeChecks:9,routeClearance:50,aglFeet:2000,routeReverseReady:1,routeReverseState:0,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,routeReverseAttempt:2,routeReverseStowed:1};
- const monitor=new NormalRecoveryMonitor([b]);
+ const monitor=new NormalRecoveryMonitor([b],undefined,flatTerrain);
  for(const patch of [{routeReverseReady:null},{routeReverseAttempt:1},{routeReverseLeft:null},{routeReverseLeft:.9},{routeHold:1},{routeChecks:1},{routeFault:1},{routeDirector:4}]){
   expect(monitor.update({...t,...patch},p,flight)).toBeUndefined();
  }
@@ -1649,17 +1651,68 @@ it('reassesses missing recovery candidate data only in bounded active crosswind 
  expect(monitor.update({...t,windSpeedKnots:null},p,flight)).toBeUndefined();
  expect(monitor.decisions).toHaveLength(1);expect(monitor.decisions[0].action).toBe('Retry');
  expect(monitor.update(t,{...p,elapsed:101},flight)).toBeUndefined();
- expect(monitor.update(t,{...p,elapsed:105},flight)?.name).toBe(b.name);
+ expect(monitor.update(t,{...p,elapsed:105},flight)).toBeUndefined();
+ expect(monitor.decisions[0].reason).toMatch(/Screening/);
+ await monitor.waitForScreening();
+ expect(monitor.update(t,{...p,elapsed:105.1},flight)?.name).toBe(b.name);
+ expect(monitor.decisions[0].terrain?.segments).toBeGreaterThan(5);
  expect(monitor.decisions).toHaveLength(1);expect(monitor.decisions[0].action).toBe('Runway change');
  expect(monitor.update(t,{...p,elapsed:110},flight)).toBeUndefined();expect(redirects).toBe(1);
 });
 
-it('considers an untried runway after the first modeled runway incompatibility but never from an unobserved wind',()=>{
+it('considers an untried runway after the first modeled runway incompatibility but never from an unobserved wind',async()=>{
  const a={...plan.arrival,name:'BBBB 09'},b={...a,name:'BBBB 27',course:270,lon:a.lon+.02};
  const flight={recoveryAttempts:1,recoveryCircuit:2,reverseAttempt:1,managed:false,plan:{...plan,arrival:a},redirectAfterRecovery:()=>{}} as unknown as RoutePilot;
  const p={actual:{...path[100],mslM:1000,ground:false,speedMps:95,track:90},propulsion:'Normal',elapsed:100,recovery:'Landing runway budget infeasible at modeled threshold',aircraftHealth:{flags:[],performance:{massSource:'measured',massKg:65000,fuelKg:9000,fuelFlowKgS:2}}} as unknown as import('@xplane/shared').RouteProgress;
  const t={...telemetry(),onGround:0,windSpeedKnots:0,windFromTrueDegrees:90,grossWeightKg:65000,autopilotServosOn:0,autothrottleOn:0,routeDirector:0,routeActive:1,routeCapability:1,routeHold:0,routeFault:0,routeControlFault:0,routeChecks:9,routeClearance:50,aglFeet:2000,routeReverseReady:1,routeReverseState:0,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,routeReverseAttempt:1,routeReverseStowed:1};
- const monitor=new NormalRecoveryMonitor([b]);
+ const missing=new NormalRecoveryMonitor([b]);
+ expect(missing.update(t,p,flight)).toBeUndefined();
+ expect(missing.decisions[0].reason).toMatch(/HGT terrain unavailable/);
+ const conflict=new NormalRecoveryMonitor([b],undefined,()=>new HgtTerrain(async()=>Buffer.alloc(1201*1201*2,8)));
+ conflict.update(t,p,flight);await conflict.waitForScreening();
+ expect(conflict.update(t,{...p,elapsed:100.1},flight)).toBeUndefined();
+ expect(conflict.decisions[0].reason).toMatch(/corridor conflict/);
+ for(const patch of [{routeHold:1},{windSpeedKnots:40},{routeDirector:1},{routeReverseState:3}]){
+  const lost=new NormalRecoveryMonitor([b],undefined,flatTerrain);
+  lost.update(t,p,flight);await lost.waitForScreening();
+  expect(lost.update({...t,...patch},{...p,elapsed:100.1},flight)).toBeUndefined();
+  expect(lost.decisions[0].action).toBe('Retry');
+ }
+ const monitor=new NormalRecoveryMonitor([b],undefined,flatTerrain);
  expect(monitor.update({...t,windSpeedKnots:null},p,flight)).toBeUndefined();
- expect(monitor.update(t,{...p,elapsed:105},flight)?.name).toBe(b.name);
+ expect(monitor.update(t,{...p,elapsed:105},flight)).toBeUndefined();
+ expect(monitor.decisions[0].reason).toMatch(/Screening/);
+ await monitor.waitForScreening();
+ expect(monitor.update(t,{...p,elapsed:105.1},flight)?.name).toBe(b.name);
+ expect(monitor.decisions[0].terrain?.segments).toBeGreaterThan(5);
+});
+
+import {recoveryFuel} from './landing-planning';
+import {RecoveryFms} from './recovery-fms';
+it('reserves fuel for the complete remaining path and rejects zero flow',()=>{
+ expect(recoveryFuel(4800,2,80000).status).toBe('low');
+ expect(recoveryFuel(6000,2,80000).status).toBe('sufficient');
+ expect(recoveryFuel(6000,2,150000).status).toBe('low');
+ for(const flow of [null,0,-1,NaN,Infinity])expect(recoveryFuel(8000,flow,65000).status).toBe('unknown');
+});
+it('requires distinct transfer evidence for an equal-count replacement and keeps AP out',()=>{
+ const fixes=[0,1,2].map(i=>({lat:i,lon:i+10,altitude:1000,distance:1000*i}));
+ const ops:import('@xplane/shared').RouteOperations={count:3,index:0,engage:false,knots:200,selected:1000,tow:0,moment:0,park:false,ground:false};
+ const t={...telemetry(),onGround:0,routeActive:1,routeDirector:0,autopilotServosOn:0,autothrottleOn:0,routeChecks:11,routeReverseAttempt:2,routeFmsEpoch:0,routeFmsStaging:0,routeFmsReceived:0,routeLoaded:3,routeLeg:2};
+ const x=new RecoveryFms(2,0,100,3,3);
+ expect(x.step(t,100,ops,fixes)).toBe(false);
+ const command={start:runway,inputs:{...initialInputs(),reverseAttempt:2},initialize:false,ops};
+ expect(encodeRoute('secret',1,2,command).toString()).toMatch(/RAT\|2\|RFM\|2$/);
+ expect(()=>encodeRoute('secret',1,2,{...command,ops:{...ops,engage:true}})).toThrow();
+ for(const patch of [{routeFmsEpoch:2},{routeFmsReceived:2,routeFmsStaging:2},{routeFmsStaging:1},{routeDirector:2},{routeChecks:9},{routeReverseAttempt:1},{onGround:1}])
+  expect(()=>x.step({...t,...patch},101,ops,fixes)).toThrow();
+ for(const n of [1,1,2]){
+  expect(x.step({...t,routeFmsReceived:n,routeFmsStaging:2},101+n,ops,fixes)).toBe(false);
+  expect(ops.fix).toBe(fixes[n]);
+ }
+ expect(()=>x.step(t,104,ops,fixes)).toThrow();
+ expect(()=>x.step({...t,routeFmsEpoch:2,routeLeg:1},104,ops,fixes)).toThrow();
+ expect(()=>x.step(t,121,ops,fixes)).toThrow(/timed out/);
+ expect(x.step({...t,routeFmsEpoch:2},105,ops,fixes)).toBe(true);
+ expect(ops.replan).toBeUndefined();
 });

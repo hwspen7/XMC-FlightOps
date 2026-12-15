@@ -79,6 +79,11 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
         }
         count-=3;
     }
+    std::uint64_t replan=0;
+    if(count>=5 && parts[count-2]=="RFM"){
+        if(!parse_sequence(parts[count-1],replan)||!replan||replan>4)return std::nullopt;
+        count-=2;
+    }
     std::uint64_t reverse_attempt=0;bool attempt_field=false;
     if(count>=5&&parts[count-2]=="RAT"){
         attempt_field=true;
@@ -96,6 +101,7 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
     const bool mcp=env || ((count==32 || count==44) && parts[2]=="MCP");
     const bool ops=mcp || ((count==30 || count==42) && parts[2]=="OPS");
     const bool physics=ops || ((count==18 || count==30) && parts[2]=="FLY");
+    if(replan&&(!ops||allowed||replan!=reverse_attempt||reverse!=0))return std::nullopt;
     if ((allowed || reverse_field || attempt_field) && !physics) return std::nullopt;
     if (physics || pose || (count == 11 && parts[2] == "LIVE") || (count == 4 && (parts[2] == "LSTOP" || parts[2] == "LRELEASE"))) {
         Command cmd{count == 4 ? (parts[2]=="LRELEASE"?Operation::LiveRelease:Operation::LiveStop) : Operation::Live};
@@ -146,6 +152,10 @@ std::optional<Command> parse_command(std::string_view packet, std::string_view t
             f.physics=true;
             f.initialize=parts[8]=="1";
             p.reverse=reverse;p.reverse_attempt=unsigned(reverse_attempt);
+            if(replan){
+                if(f.initialize||f.ops.count<2||f.ops.engage||f.ops.ground||f.ops.park||f.ops.moment||f.ops.tow)return std::nullopt;
+                f.ops.replan=unsigned(replan);
+            }
             if(f.initialize&&reverse_attempt)return std::nullopt;
             if(reverse>0&&(f.initialize||p.throttle!=0||!p.gear||f.ops.engage||f.ops.park||f.ops.tow||f.ops.moment))return std::nullopt;
         } else if (!read(5,f.lat,-85,85) || !read(6,f.lon,-180,180) || !read(7,f.msl,pose?-500:0,15500) ||

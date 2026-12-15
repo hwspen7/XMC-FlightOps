@@ -61,6 +61,9 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   windFromTrueDegrees?: number | null;
   routeFeatures?:number|null;
   routeLoaded?:number|null;
+  routeFmsEpoch?:number|null;
+  routeFmsStaging?:number|null;
+  routeFmsReceived?:number|null;
   routeChecks?: number | null;
   incidentCatalog?:string|null;
   incidentAvailable?:number|null;
@@ -718,6 +721,7 @@ export interface GroundMotionSample {
 }
 export interface GroundMotionEvidence {revision:'ld-r46-50-1'|'ground-motion-2';samples:GroundMotionSample[];overflow:boolean;}
 export interface RecoveryFlightFrame {
+ fms?:{epoch:number|null;staging:number|null;received:number|null;loaded:number|null;leg:number|null;director:number|null;servos:number|null;throttle:number|null};
  runway?:RouteRunway;trackTrue?:number|null;mslM?:number|null;
  contactDetails?:{tireX:(number|null)[];attachX:(number|null)[];deploy:(number|null)[];gear:(number|null)[];pitch:number|null;bank:number|null;heading:number|null;ias:number|null;mass:number|null;vso:number|null;friction:number|null;spoiler:number|null;brakeLeft:number|null;brakeRight:number|null;engineLeft:number|null;engineRight:number|null;controlFault:number|null};
  attempt:number;stage:string;clock:number|null;sequence:number|null;sourceUs:number|null;issuedMs:number|null;epoch:number|null;ackEpoch:number|null;ackReverse:number|null;
@@ -804,6 +808,7 @@ export interface FlightEvidence {
   ground:boolean;
   parking:boolean;
   originalArrival?:string;
+  recoveryFms?:{attempt:number;count:number;started:number;confirmed?:number;leg?:number}[];
   normalRecovery?:{revision:'normal-recovery-1';attempts:number;decisions:{attempt:number;at:number;action:'Retry'|'Runway change'|'Divert';reason:string;from:string;selected:string;candidates:import('./incidents').RecoveryDecision['candidates']}[];fmsOriginalOnly:boolean};
   surfaceMode?: 'runway-to-runway' | 'runway-to-gate' | 'gate-to-runway' | 'gate-to-gate' | 'runway-to-exit' | 'runway-to-pilot';
   manualHandover?:{runway:RouteRunway;position?:SurfacePoint;speedKt?:number;handoverRequested?:boolean;handoverAttempts?:number;handoverLastIssuedMs?:number;handoverDispatchErrors?:number;terminalPosition?:SurfacePoint};
@@ -939,6 +944,7 @@ export interface RunwayExitPlan { runways:RouteRunway[]; exits:SurfaceLeg[] }
 export interface SurfacePlan { outbound:SurfaceLeg; inbound:SurfaceLeg; alternatives?:SurfaceLeg[] }
 export interface RouteFix extends SurfacePoint { altitude:number; distance:number }
 export interface RouteOperations {
+ replan?:number;
  count:number; index:number; fix?:RouteFix; engage:boolean; knots:number; selected:number;
  tow:number; moment:number; park:boolean; ground:boolean;
  mcp?: boolean; headingTrue?: number; verticalFpm?: number;

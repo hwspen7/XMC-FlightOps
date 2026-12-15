@@ -106,7 +106,8 @@ it('validates optional native source clock and sequence',()=>{
 it('decodes retained FMS and ownership subcauses and rejects out-of-range fields',()=>{
  const packet=(s:string)=>parseNativeTelemetry(Buffer.from('XMT1|'+TOKEN+'|armed=0|'+s),TOKEN);
  expect(packet('routeFault=9|routeControlFault=2|routeFmsFaultDetail=2|routeFmsFaultIndex=4|routeFmsFaultCount=10|routeFmsFaultDestination=4|routeFmsFaultFields=1|routeOwnershipFault=0')?.values).toMatchObject({routeFmsFaultDetail:2,routeFmsFaultIndex:4,routeFmsFaultFields:1,routeOwnershipFault:0});
- for(const s of ['routeFmsRequestedLeg=97','routeFmsFaultDetail=10','routeFmsFaultIndex=-2','routeFmsFaultFields=8','routeOwnershipFault=512'])expect(packet(s)).toBeNull();
+ expect(packet('routeFmsEpoch=1|routeFmsStaging=2|routeFmsReceived=12')?.values).toMatchObject({routeFmsEpoch:1,routeFmsStaging:2,routeFmsReceived:12});
+ for(const s of ['routeFmsEpoch=5','routeFmsReceived=97','routeFmsStaging=-1','routeFmsRequestedLeg=97','routeFmsFaultDetail=10','routeFmsFaultIndex=-2','routeFmsFaultFields=8','routeOwnershipFault=512'])expect(packet(s)).toBeNull();
 });
 
 it('parses observed FMS altitude divergence separately from a terminal control fault',()=>{

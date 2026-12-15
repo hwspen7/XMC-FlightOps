@@ -442,6 +442,12 @@ public:
         const auto& p=f.pilot;
         const bool ground=XPLMGetDatai(ground_)!=0;
         const auto speed=XPLMGetDataf(speed_);
+        if(f.ops.replan){
+            const float agl=trim_sensors_[1]?XPLMGetDataf(trim_sensors_[1]):NAN;
+            if(f.ops.replan!=reverse_attempt_||p.reverse_attempt!=reverse_attempt_||ground||!ownsAll()||
+               !no_wheel_contact()||!std::isfinite(agl)||agl<400||reverse_owned_||reverse_inhibited_||
+               !reverse_stowed()||XPLMGetDatai(servos_)||XPLMGetDatai(autothrottle_))return reject_apply(2);
+        }
         if(!flight_.load(f.ops,ground && speed<2.1f && p.brakes==1 && p.throttle==0))return reject_apply(2);
         if(!flight_.sync_mcp(f.ops,now))return reject_apply(3);
         const bool was_coupled=flight_.coupled();
