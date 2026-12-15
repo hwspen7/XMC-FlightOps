@@ -36,8 +36,8 @@ export function updateContactTrend(s:ContactTrend,sink:number,speed:number,dt:nu
 // A trend that arrests descent before contact has no finite verified contact
 // projection. Retain the constant-rate result as an independent diagnostic.
 export function dynamicContact(t:{height:number;sink:number;speed:number;along:number;length:number},s:ContactTrend,plan:LandingPlan){
- const unknown={seconds:null,stationM:null,reserveM:null,status:'unverified' as const,trendSeconds:null,trendStationM:null,trendReserveM:null,trendSpeedMps:null,watchdogSeconds:null,accel:s.accel};
- if(!Object.values(t).every(Number.isFinite)||t.height<0||t.speed<=0||t.length<=0||t.sink>=-.3)return unknown;
+ const unknown={seconds:null,stationM:null,reserveM:null,status:'unverified' as const,trendSeconds:null,trendStationM:null,trendReserveM:null,trendSpeedMps:null,watchdogSeconds:null,limitingReserveM:null,limitingBasis:'unverified' as const,trendObserved:false,accel:Number.isFinite(s.accel)?s.accel:0};
+ if(!Object.values(t).every(Number.isFinite)||![s.accel,s.speedRate,s.observed,plan.decel].every(Number.isFinite)||s.observed<0||plan.decel<=0||t.height<0||t.speed<=0||t.length<=0||t.sink>=-.3)return unknown;
  const seconds=t.height/-t.sink,stationM=t.along+t.speed*seconds,reserveM=plannedReserve(stationM,t.length,t.speed,plan);
  const horizon=s.observed>=.35?Math.min(1,seconds):0;
  const accel=c(s.accel,-1.5,1.5),a=accel;
@@ -57,7 +57,8 @@ export function dynamicContact(t:{height:number;sink:number;speed:number;along:n
  const trendReserveM=trendStationM===null||trendSpeedMps===null?null:plannedReserve(trendStationM,t.length,trendSpeedMps,plan);
  const outside=(x:number,r:number)=>x<0||x>t.length*.45||r<0;
  const status=outside(stationM,reserveM)||trendStationM!==null&&trendReserveM!==null&&outside(trendStationM,trendReserveM)?'outside-window' as const:seconds>8||trendSeconds===null||trendSeconds>8?'unverified' as const:'within-window' as const;
- return {seconds,stationM,reserveM,status,trendSeconds,trendStationM,trendReserveM,trendSpeedMps,watchdogSeconds:trendSeconds===null?null:Math.max(seconds,trendSeconds),accel:a};
+ const limitingBasis=trendReserveM!==null&&trendReserveM<reserveM?'trend' as const:'constant' as const;
+ return {seconds,stationM,reserveM,status,trendSeconds,trendStationM,trendReserveM,trendSpeedMps,watchdogSeconds:trendSeconds===null?null:Math.max(seconds,trendSeconds),limitingReserveM:Math.min(reserveM,trendReserveM??reserveM),limitingBasis,trendObserved:s.observed>=.35,accel:a};
 }
 export function approachAdaptation(plan:LandingPlan,reference:number,remaining:number,headwind:number,measuredIasTasRatio?:number){
  const level=plan.short?1:0;
@@ -74,7 +75,9 @@ export function approachAdaptation(plan:LandingPlan,reference:number,remaining:n
  const budgetIasKt=typeof measuredIasTasRatio==='number'&&Number.isFinite(measuredIasTasRatio)&&measuredIasTasRatio>=.35&&measuredIasTasRatio<=1.15&&Number.isFinite(headwind)
   ?Math.max(0,(plan.speedBudgetMps*1.94384449+headwind)*measuredIasTasRatio):null;
  const budgetFeasible=budgetIasKt===null?null:budgetIasKt>=minimum+windAddition;
- const target=budgetIasKt!==null&&remaining<=9000?Math.max(minimum,Math.min(scheduled,budgetIasKt-windAddition)):scheduled;
+ const weight=c((18000-remaining)/9000,0,1);
+ const limited=budgetIasKt===null?scheduled:Math.max(minimum,Math.min(scheduled,budgetIasKt-windAddition));
+ const target=scheduled+weight*(limited-scheduled);
  return {targetKt:target,windAddition,gearDistanceM:15000+level*3000+retry*1500,flareSinkBlend:Math.min(.35,level*.15+retry*.05),budgetIasKt,budgetFeasible};
 }
 // Shape the late sink target without lowering its original near-contact floor.
@@ -84,4 +87,13 @@ export function plannedFlareSink(base:number,entry:number,height:number,start:nu
  if(![base,entry,height,start,blend].every(Number.isFinite)||start<=0)throw Error('Invalid planned simulator flare sink');
  const f=c(height/start,0,1);
  return Math.min(-.75,base+Math.min(0,entry-base)*c(blend,0,.35)*4*f*(1-f));
+}
+
+/** Simulator planning: use the destination runway axis, not the aircraft
+ * heading or a turn intercept course. Reject clipped/fabricated ratios. */
+export function arrivalBudgetContext(ias:number,tas:number|null|undefined,wind:number|null|undefined,from:number|null|undefined,course:number){
+ if(!Number.isFinite(ias)||ias<=0||typeof tas!=='number'||!Number.isFinite(tas)||tas<=70||typeof wind!=='number'||!Number.isFinite(wind)||wind<0||typeof from!=='number'||!Number.isFinite(from)||!Number.isFinite(course))return null;
+ const ratio=ias/tas;
+ if(ratio<.35||ratio>1.15)return null;
+ return {ratio,headwind:wind*Math.cos((from-course)*Math.PI/180)};
 }

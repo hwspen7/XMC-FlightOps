@@ -522,3 +522,25 @@ it('replays consecutive measured KDAY frames from both failed flare windows, ret
   expect(trend.observed).toBeGreaterThan(.35);
  }
 });
+
+import {arrivalBudgetContext} from './landing-planning';
+it('uses runway-relative observed wind and rejects fabricated or clipped airspeed conversions',()=>{
+ expect(arrivalBudgetContext(150,160,20,90,90)).toEqual({ratio:.9375,headwind:20});
+ expect(arrivalBudgetContext(150,160,20,270,90)?.headwind).toBeCloseTo(-20);
+ expect(arrivalBudgetContext(150,160,20,180,90)?.headwind).toBeCloseTo(0);
+ for(const a of [[190,100,20,90,90],[10,100,20,90,90],[150,160,-1,90,90],[150,160,20,NaN,90],[150,NaN,20,90,90]])expect(arrivalBudgetContext(a[0],a[1],a[2],a[3],a[4])).toBeNull();
+ const plan={...landingPlan(2300,76000,82,0,0),speedBudgetMps:82};
+ const far=approachAdaptation(plan,158,18000,0,1),mid=approachAdaptation(plan,158,13500,0,1),near=approachAdaptation(plan,158,9000,0,1);
+ expect(far.targetKt).toEqual(approachAdaptation(plan,158,18000,0).targetKt);
+ expect(mid.targetKt).toBeLessThan(approachAdaptation(plan,158,13500,0).targetKt);
+ expect(near.targetKt).toBeGreaterThanOrEqual(159);
+ expect(near.targetKt).toBeLessThanOrEqual(mid.targetKt);
+});
+it('identifies the limiting forecast and rejects invalid trend or performance inputs',()=>{
+ const t={height:12,sink:-2,speed:82,along:100,length:2300},p=landingPlan(2300,76000,82,0,0);
+ const trend={...newContactTrend(),observed:1,accel:1,speedRate:.5};
+ const a=dynamicContact(t,trend,p);
+ expect(a.limitingBasis).toBe('trend');expect(a.limitingReserveM).toEqual(a.trendReserveM);expect(a.trendObserved).toBe(true);
+ expect(dynamicContact(t,{...trend,accel:NaN},p).status).toBe('unverified');
+ expect(dynamicContact(t,trend,{...p,decel:0}).status).toBe('unverified');
+});
