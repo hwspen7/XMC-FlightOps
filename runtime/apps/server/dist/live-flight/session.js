@@ -719,6 +719,11 @@ class LiveSession {
                     run.feedbackStarted = now;
                 if (run.recoveryDeadline && now >= run.recoveryDeadline)
                     return this.stop('Physics feedback lost: recovery deadline expired' + (problem ? ' (' + problem + ')' : ' before fresh feedback') + '.');
+                if (run.clockGap && (now >= run.clockGap.deadline || problem)) {
+                    const reason = 'Short enroute clock recovery failed: ' + (problem || 'fresh observation deadline expired');
+                    run.route.audit.recordRejectedUpdate(sim.telemetry, reason);
+                    return this.stop(reason);
+                }
                 if (problem) {
                     const initial = !run.lastFeedback;
                     if (!run.recoverySince) {
@@ -763,12 +768,38 @@ class LiveSession {
                             if (stationary && (recovering || gap > 300))
                                 pilot.flight.resetPreparation();
                             const resetClock = !run.lastFeedback || (stationary && (recovering || gap > 300));
-                            const dt = (0, feedback_1.controllerClockStep)(clock, run.lastSimTime, resetClock);
+                            let previousClock = run.lastSimTime;
+                            let recoveredClockGap = 0;
+                            if (run.clockGap || (!resetClock && clock != null && previousClock !== null && clock - previousClock > .2005)) {
+                                const stage = pilot.progress?.stage;
+                                const eligible = pilot.manualHandover && !run.route.scenario && !pilot.flight.gainTrial && !command.initialize && !command.ops?.engage && !activeReverse &&
+                                    pilot.flight.recoveryCircuit === 0 && pilot.flight.recoveryAttempts === 0 && pilot.flight.faultController.latest.mode === 'normal' &&
+                                    (pilot.progress?.remainingM ?? 0) > 18000;
+                                const mode = (0, feedback_1.enrouteGapStep)(sim.telemetry, { stage, eligible, now, age, lastFeedback: run.lastFeedback, lastClock: previousClock, lastSequence: run.lastStamp, lastSource: run.lastNativeSource, lastApplied: run.lastApplied, lastRecovery: run.lastClockGapRecovery, recoveries: diag.clockGapRecoveries ?? 0, anchor: run.clockGap });
+                                if (mode === 'stop')
+                                    throw Error('Simulator control interval exceeds observed controller limit (short enroute recovery unavailable).');
+                                if (mode === 'anchor') {
+                                    run.clockGap = { clock: clock, sequence: stamp, source: sim.telemetry.nativeSampleTimeUs, ack: issued, deadline: Math.min(run.lastFeedback + 450, run.recoveryDeadline || Infinity), telemetry: { ...sim.telemetry } };
+                                    diag.clockGapAttempts = (diag.clockGapAttempts ?? 0) + 1;
+                                    if (diag.events.length < 64)
+                                        diag.events.push({ atMs: now - run.started, state: 'clock-gap-hold', detail: 'Observe-only clock gap ' + ((clock - previousClock) * 1000).toFixed(3) + ' ms in ' + stage });
+                                    run.warning = 'Short enroute clock gap: awaiting independent fresh feedback.';
+                                    return;
+                                }
+                                if (mode === 'wait')
+                                    return;
+                                if (mode === 'resume' && run.clockGap) {
+                                    recoveredClockGap = run.clockGap.clock - previousClock;
+                                    previousClock = run.clockGap.clock;
+                                    pilot.flight.rebaseShortFeedbackGap(run.clockGap.telemetry);
+                                }
+                            }
+                            const dt = (0, feedback_1.controllerClockStep)(clock, previousClock, resetClock);
                             // A new UDP packet does not imply that simulator physics advanced.
                             // Never run a second phase transition on the same physics instant.
                             if (run.lastSimTime !== null && clock === run.lastSimTime)
                                 return;
-                            if (!resetClock && run.lastSimTime != null && clock - run.lastSimTime > 0.2)
+                            if (!resetClock && previousClock != null && clock - previousClock > 0.2)
                                 diag.clockClampedSteps = (diag.clockClampedSteps ?? 0) + 1;
                             run.lastSimTime = clock;
                             diag.simulatedSeconds = (diag.simulatedSeconds ?? 0) + dt;
@@ -785,6 +816,15 @@ class LiveSession {
                             if (command.initialize && sim.telemetry.routeActive === 1 && ((sim.telemetry.routeChecks ?? 0) & 1) === 1)
                                 command.initialize = false;
                             target = pilot.update(sim.telemetry, dt);
+                            if (recoveredClockGap > 0) {
+                                diag.clockGapRecoveries = (diag.clockGapRecoveries ?? 0) + 1;
+                                diag.clockGapSkippedSeconds = (diag.clockGapSkippedSeconds ?? 0) + recoveredClockGap;
+                                diag.maxRecoveredClockGapMs = Math.max(diag.maxRecoveredClockGapMs ?? 0, recoveredClockGap * 1000);
+                                run.lastClockGapRecovery = now;
+                                run.clockGap = null;
+                                if (diag.events.length < 64)
+                                    diag.events.push({ atMs: now - run.started, state: 'clock-gap-recovered', detail: 'Fresh independently timed observation; skipped ' + (recoveredClockGap * 1000).toFixed(3) + ' ms of controller integration' });
+                            }
                             if (run.route.scenario) {
                                 const { scenario, recovery, audit } = run.route;
                                 scenario.step(sim.telemetry, pilot.progress, clock);
@@ -969,6 +1009,8 @@ function newRun(owner, selected, sim) {
         sentReverse: new Map(),
         lastFeedback: 0,
         lastSimTime: null,
+        clockGap: null,
+        lastClockGapRecovery: 0,
         feedbackStarted: 0,
         recoverySince: 0,
         recoveryDeadline: 0,

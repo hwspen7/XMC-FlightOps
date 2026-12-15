@@ -366,6 +366,22 @@ class RoutePilot {
         if (!this.rolling)
             this.readyTime = 0;
     }
+    // Establish derivative/monitor baselines from an actual observation only.
+    // Do not run guidance, advance phase timers, or change control requests.
+    rebaseShortFeedbackGap(t) {
+        if (!this.airborne || this.final || this.flare || this.touchdown || this.circuit !== 0 || this.loss !== 0 || this.faultController.latest.mode !== 'normal' || this.gainTrial)
+            throw Error('Short enroute clock recovery requires normal airborne guidance.');
+        const air = this.airDataVoter.observe(t, 0);
+        const health = this.aircraftMonitor.observe(t, 0, this.inputs);
+        const authority = this.authorityIdentifier.observe(t, false);
+        if (air.state !== 'consistent' || air.selectedKt === null || air.altitude?.state === 'ambiguous' || air.attitude?.state === 'ambiguous' ||
+            health.flags.length || health.performance.massSource !== 'measured' || Object.values(authority.axes).some(a => a.status === 'lost' || a.status === 'reduced'))
+            throw Error('Short enroute clock recovery requires consistent measured aircraft state.');
+        this.lastSpeed = air.selectedKt;
+        this.acceleration = 0;
+        this.enroutePhase = { phase: this.enroutePhase.phase, seconds: 0 };
+        this.flapDwell = 0;
+    }
     get reverseAttempt() { return this.manualHandover ? this.reverseEpoch : this.circuit >= 2 ? 1 : 0; }
     get recoveryAttempts() { return this.attemptCount; }
     get recoveryCircuit() { return this.circuit; }
