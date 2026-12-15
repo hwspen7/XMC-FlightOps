@@ -1,7 +1,7 @@
 {
-  "sourceCommit": "fd11868e90d1a14d0dd308874ded2eeae9faacba",
-  "nativeSourceCommit": "fd11868e90d1a14d0dd308874ded2eeae9faacba",
-  "webSourceCommit": "fd11868e90d1a14d0dd308874ded2eeae9faacba",
+  "sourceCommit": "f2e9862095b356a68afd206fb047555e6e2614af",
+  "nativeSourceCommit": "f2e9862095b356a68afd206fb047555e6e2614af",
+  "webSourceCommit": "f2e9862095b356a68afd206fb047555e6e2614af",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "serverUpdate": "Strict landing evidence validation; full source-aligned runtime rebuild pending publication.",
@@ -585,14 +585,14 @@
     {
       "path": "plugin/64/win.xpl",
       "bytes": 278528,
-      "crc32": "249837c1",
-      "sha256": "d6b4901b943a66ef4705545b46384d1e2737665f1a91e33e3215ea5e433133c1"
+      "crc32": "bab3ac64",
+      "sha256": "05e5bf785b9e6c147e7403641aa0048946246f375eaba59c643eb4870d10fa3d"
     },
     {
       "path": "plugin/BUILD-REVISION.txt",
       "bytes": 41,
-      "crc32": "23358eb4",
-      "sha256": "4cd85376ec89cf36bbf9820bd1b8ec3d922227faa722a5a0bfcab19ba9cc2028"
+      "crc32": "8a307415",
+      "sha256": "187574acafc0cd9f0531779e0e84e8f8856612425006cacded6f5999665525f9"
     },
     {
       "path": "plugin/FEEDBACK-PROTOCOL.txt",
@@ -656,5 +656,5 @@
     }
   ],
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverSourceCommit": "fd11868e90d1a14d0dd308874ded2eeae9faacba"
+  "serverSourceCommit": "f2e9862095b356a68afd206fb047555e6e2614af"
 }
