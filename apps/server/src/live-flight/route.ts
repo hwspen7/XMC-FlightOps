@@ -520,6 +520,7 @@ export class RoutePilot {
     if (!this.airborne && !p.ground && this.rolling && agl > 1) this.airborne = true;
     const landingGeometry={height:agl,sink:p.climbMps,speed:gs,along:arr.along,length:arrival.length};
     const performance=landingPlan(arrival.length,mass,Math.max(0,gs),t.regionRunwayFrictionCode,this.approachFailureLevel);
+    const actualReserveM=this.manualHandover?plannedReserve(arr.along,arrival.length,gs,performance):landingReserve(arr.along,arrival.length,gs);
     if(this.manualHandover&&this.final&&!this.touchdown)updateContactTrend(this.contactTrend,p.climbMps,gs,dt);
     const dynamic=this.manualHandover?dynamicContact(landingGeometry,this.contactTrend,performance):undefined;
     // Keep the original constant projection as a diagnostic and independent guard.
@@ -529,7 +530,7 @@ export class RoutePilot {
     const decisionState={recoveryInitiated:false};
     const observeLandingDecision=(outcome:LandingTransitionDecision['outcome'],reasons:string[],approachGuard?:LandingTransitionDecision['approachGuard'])=>{
       if(outcome==='go-around')decisionState.recoveryInitiated=true;
-      this.latestLandingDecision={clock:this.latestFaultClock??null,alongM:arr.along,lateralM:arr.lateral,runwayLengthM:arrival.length,aglM:agl,sinkMps:p.climbMps,speedMps:gs,flareSeconds:this.flareElapsed,projectedContactM:window.stationM,projectedReserveM:window.reserveM,contactSeconds:window.seconds,window:window.status,outcome,reasons:[...reasons],approachGuard,attempt:this.attemptCount,performance:this.manualHandover?{...performance,trendContactM:dynamic?.trendStationM??null,trendReserveM:dynamic?.trendReserveM??null,trendSeconds:dynamic?.trendSeconds??null,trendSpeedMps:dynamic?.trendSpeedMps??null,watchdogSeconds:dynamic?.watchdogSeconds??null,limitingReserveM:dynamic?.limitingReserveM??null,limitingBasis:dynamic?.limitingBasis??'unverified',trendObserved:dynamic?.trendObserved??false,forecastAssessment:forecast,sinkAcceleration:dynamic?.accel??null}:undefined};
+      this.latestLandingDecision={clock:this.latestFaultClock??null,alongM:arr.along,lateralM:arr.lateral,runwayLengthM:arrival.length,aglM:agl,sinkMps:p.climbMps,speedMps:gs,flareSeconds:this.flareElapsed,projectedContactM:window.stationM,projectedReserveM:window.reserveM,contactSeconds:window.seconds,window:window.status,outcome,reasons:[...reasons],approachGuard,attempt:this.attemptCount,performance:this.manualHandover?{...performance,actualReserveM,trendContactM:dynamic?.trendStationM??null,trendReserveM:dynamic?.trendReserveM??null,trendSeconds:dynamic?.trendSeconds??null,trendSpeedMps:dynamic?.trendSpeedMps??null,watchdogSeconds:dynamic?.watchdogSeconds??null,limitingReserveM:dynamic?.limitingReserveM??null,limitingBasis:dynamic?.limitingBasis??'unverified',trendObserved:dynamic?.trendObserved??false,forecastAssessment:forecast,sinkAcceleration:dynamic?.accel??null}:undefined};
     };
     // Native measured landing: never promote an absent or contradictory wheel
     // observation into ground authority. Legacy SDK-free plants retain their
@@ -567,7 +568,7 @@ export class RoutePilot {
         const reject:string[]=[];
         if(this.circuit!==1||this.recoveryContactStart==null||this.elapsed-this.recoveryContactStart>4)reject.push('Recovery contact time window expired');
         if(this.recoveryGroundSeconds+dt>2.5)reject.push('Recovery ground dwell exceeded');
-        if(arr.along<0||landingReserve(arr.along,arrival.length,gs)<=0)reject.push('Recovery runway reserve unavailable');
+        if(arr.along<0||actualReserveM<=0)reject.push('Recovery runway reserve unavailable');
         if(degraded||faultControl.mode!=='normal'||!gearDown)reject.push('Recovery configuration or control degraded');
         if(!wheels||wheels.nose||!both&&!(this.manualHandover&&single&&this.recoverySingleSeconds+dt<=.30+1e-9))reject.push('Recovery main-wheel support not verified');
         if(this.recoveryWheelLayout!==undefined&&layout!==this.recoveryWheelLayout)reject.push('Recovery wheel identity changed');
@@ -596,7 +597,7 @@ export class RoutePilot {
           // Preserve the last shaped pitch target across the authority handoff;
           // the existing bounded target and actuator slew handle the transition.
           this.pitchDemand={value:this.contactPitch,rate:0};
-          observeLandingDecision('touchdown',[]);
+          observeLandingDecision('touchdown',this.manualHandover&&actualReserveM<0?['Measured stopping reserve exhausted at touchdown']:[]);
         }
         this.touchdown=true;
       }
@@ -713,7 +714,7 @@ export class RoutePilot {
       if(loss)checks.push('Observed rapid wind / airspeed loss');
       if(verticalLoss)checks.push('Observed abnormal approach descent');
       if(arr.along>0&&this.flare){
-        if((this.manualHandover?plannedReserve(arr.along,arrival.length,gs,performance):landingReserve(arr.along,arrival.length,gs))<0)checks.push('Landing stopping reserve exhausted');
+        if(actualReserveM<0)checks.push('Landing stopping reserve exhausted');
         else if(this.adaptiveLanding&&(this.manualHandover?forecast?.mode==='outside':window.status==='outside-window'&&window.seconds!=null&&window.seconds<=8))checks.push('Projected touchdown outside landing window');
         else if(this.manualHandover&&this.adaptiveLanding&&dynamic?.trendSeconds===null&&this.contactTrend.observed>=.35&&agl<8&&this.flareElapsed>8)checks.push('Measured descent arrest; contact projection unverified');
         else if(this.adaptiveLanding?(this.manualHandover?normalFlareTimeExceeded(this.flareElapsed,watchdogWindow,agl,p.climbMps):flareTimeExceeded(this.flareElapsed,window)):this.flareElapsed>12)checks.push('Flare watchdog: imminent valid contact unverified');
@@ -1206,7 +1207,7 @@ export class RoutePilot {
       energyPriority:departureRoll||this.touchdown?'normal':energy.low>0?'low':envelope.high>0?'high':'normal',
       landingSpeedBudgetKt:this.manualHandover&&this.final?approachSchedule.budgetIasKt??undefined:undefined,
       landingSpeedBudgetFeasible:this.manualHandover&&this.final?approachSchedule.budgetFeasible??undefined:undefined,
-      landingReserveM:this.final?(this.manualHandover?plannedReserve(arr.along,arrival.length,gs,performance):landingReserve(arr.along,arrival.length,gs)):undefined,
+      landingReserveM:this.final?actualReserveM:undefined,
       targetCourseTrue: ((course % 360) + 360) % 360,
       targetAltitudeFt: aimAltitude / 0.3048,
       targetVerticalFpm: vs * 60 / 0.3048,

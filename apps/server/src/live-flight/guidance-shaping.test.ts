@@ -566,3 +566,13 @@ it('retains the short-runway schedule during an approach without increasing stop
  expect(approachAdaptation(constrained,150,12000,0).targetKt).toBeLessThanOrEqual(approachAdaptation({...plan,short:false},150,12000,0).targetKt);
  expect(retainApproachConstraint({...plan,short:false},false).short).toBe(false);
 });
+
+it('uses the existing conservative simulator performance penalty when runway friction is unobserved',()=>{
+ const dry=landingPlan(2600,76000,80,0,0),wet=landingPlan(2600,76000,80,3,0);
+ for(const v of [undefined,null,NaN,-1,.5]){
+  const unknown=landingPlan(2600,76000,80,v,0);
+  expect(unknown.surfaceObserved).toBe(false);
+  expect(unknown.decel).toBe(wet.decel);
+  expect(plannedReserve(500,2600,80,unknown)).toBeLessThan(plannedReserve(500,2600,80,dry));
+ }
+});

@@ -302,8 +302,8 @@ export function normalRecoveryChoice(t:FlightTelemetry,p:RouteProgress,departure
  const tier=(r:RouteRunway)=>r.name.split(' ')[0]===airport?0:r.name===preferred?1:2;
  // Filter all geometry-compatible candidates before truncating the result.
  // A nearby runway can have a worse simulated stopping budget than a longer
- // alternative. No favorable headwind, reverse or unknown runway condition
- // credit is used in this preliminary dry baseline; runtime checks still apply.
+ // alternative. Unknown runway condition uses the same conservative
+ // simulator performance fallback as the arrival controller.
  const vs0=t.speedVsoKnots;
  const ref=Math.max(127,Math.min(158,(vs0&&vs0>85&&vs0<140?1.29*vs0:143)*Math.sqrt(v.massKg/65000)));
  const suitable=(c:ReturnType<typeof chooseRecovery>[number])=>{
@@ -325,6 +325,12 @@ export class NormalRecoveryMonitor{
   if((t.aglFeet??0)<1400||t.routeReverseReady===1&&(t.routeReverseAttempt!==flight.reverseAttempt||t.routeReverseStowed!==1))return;
   this.handled=attempt;
   const {departure,arrival}=flight.plan,at=p.elapsed;
+  // A required screened mission cannot silently replace its screened
+  // geometry with an unscreened route. Do not invent a terrain approval.
+  if(flight.plan.terrain){
+   this.decisions.push({attempt,at,action:'Retry',reason:'Independent changed-route terrain screening unavailable; retain original runway only',from:arrival.name,selected:arrival.name,candidates:[]});
+   return;
+  }
   this.visited.add(arrival.name);
   const ranked=attempt>=2?normalRecoveryChoice(t,p,departure,arrival,this.runways,this.visited,this.preferred):[];
   const best=ranked[0];

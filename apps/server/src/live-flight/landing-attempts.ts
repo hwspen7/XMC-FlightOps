@@ -9,7 +9,7 @@ export function partitionLandingAttempts(samples:LandingRolloutSample[],transiti
  if(transition&&!Array.isArray(transition.samples))missing.add('Malformed recovery transition archive');
  for(let i=1;i<boundaries.length;i++)if(boundaries[i].clock!<=boundaries[i-1].clock!||boundaries[i].sequence!<=boundaries[i-1].sequence!)failures.add('Recovery boundaries regressed or repeated');
  let index=0,previous:LandingRolloutSample|undefined;
- const explicit=samples.some(s=>s.attempt!==undefined);
+ const explicit=samples.some(s=>s!=null&&s.attempt!==undefined);
  for(const s of samples){
   if(!s||typeof s.stage!=='string'||!s.stage){missing.add('Malformed landing observation');continue;}
   if(explicit&&s.reverseSource&&integer(s.reverseSource.attempt)&&integer(s.attempt)&&s.reverseSource.attempt!==s.attempt)failures.add('Native reverse epoch differs from recorded landing attempt');

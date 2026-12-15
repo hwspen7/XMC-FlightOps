@@ -1134,7 +1134,7 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   return {pilot,t};
  }
  it('keeps an unpaired distant projection unverified without bypassing a timely negative forecast or hard reserve',()=>{
-  const {pilot,t}=nearContact(800);pilot.manualHandover=true;
+  const {pilot,t}=nearContact(800);pilot.manualHandover=true;t.regionRunwayFrictionCode=0;
   Object.assign(pilot,{flareElapsed:3,contactTrend:{sink:-2,speed:80,accel:1.5,speedRate:0,observed:1}});
   Object.assign(t,{aglFeet:10/.3048,altitudeFeet:10/.3048,verticalSpeedFpm:-2*60/.3048,groundSpeedKnots:80*kt});
   pilot.update(t,.05);
@@ -1169,7 +1169,7 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   expect(()=>pilot.update(t,.05)).not.toThrow();expect(pilot.progress?.stage).toBe('Rollout');expect(pilot.finished).toBe(false);
  });
  it('keeps the measured late-flare boundary in landing, then accepts the observed unilateral-to-bilateral main contact',()=>{
-  const {pilot,t}=nearContact(1045.6269);pilot.manualHandover=true;
+  const {pilot,t}=nearContact(1045.6269);pilot.manualHandover=true;t.regionRunwayFrictionCode=0;
   Object.assign(pilot,{flareElapsed:13.58252,flareHeight:26.419,flareReference:158});
   Object.assign(t,{aglFeet:7.037687,verticalSpeedFpm:-294.4913,groundSpeedKnots:156.0959,indicatedAirspeedKnots:154.0068,pitchDegrees:4.806843,pitchRateDegreesPerSecond:-.4091744});
   pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Flare');

@@ -7,9 +7,10 @@ export function landingPlan(length:number,mass:number,speed:number,friction:numb
  if(![length,mass,speed,retries].every(Number.isFinite)||length<=0||mass<=0||speed<0||retries<0)throw Error('Invalid simulator landing plan');
  // Unknown surface is kept explicitly unverified; nonzero wet/contaminated
  // codes use a conservative penalty rather than a fabricated friction table.
+ // Unknown uses the existing conservative simulator penalty, not dry credit.
  const surfaceObserved=typeof friction==='number'&&Number.isFinite(friction)&&friction>=0&&Number.isInteger(friction);
  const degradedSurface=surfaceObserved&&friction!>0;
- const decel=2.7*c(77000/mass,.8,1)*(degradedSurface?.75:1);
+ const decel=2.7*c(77000/mass,.8,1)*((degradedSurface||!surfaceObserved)? .75 : 1);
  const retryLevel=c(Math.floor(retries),0,4);
  const touchdownBudgetM=Math.min(length*.45,Math.max(0,length-speed*speed/(2*decel)-2*speed-180));
  const available=Math.max(0,length-Math.min(350,length*.18)-180);
