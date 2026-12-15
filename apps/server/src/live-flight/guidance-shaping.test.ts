@@ -1151,8 +1151,8 @@ it('preserves the terminal longitudinal response through all 157 observations of
   [766.173218,2.155924,-361.2668,-167.18462225768855,2.636674,0.7676824,1.006275,158.5264,5.232993671564669,0.16017262365661378,0.6978801511435407,22362],
   [766.237549,1.671201,-365.2823,-162.78984924377738,2.68856,0.8177842,1.013506,158.4672,5.315679593067613,0.1664429859462716,0.7043012030511805,23194.6]
  ];
- const state=newFlareResponse();
- let previousClock=756.636108;
+ const state=newFlareResponse(),runtime=newFlareResponse();
+ let previousClock=756.636108,previousRequest={pitch:.18929348942833366,power:.2465401674119575};
  for(let i=0;i<observed.length;i++){
   const [clock,agl,sink,target,pitch,rate,g,ias,oldPitch,oldPower,oldCommand,thrustN]=observed[i];
   const dt=clock-previousClock;previousClock=clock;
@@ -1169,7 +1169,16 @@ it('preserves the terminal longitudinal response through all 157 observations of
    expect(before.power-o.power).toBeLessThanOrEqual(.12*dt+1e-8);
    expect(o.pitch-before.pitch).toBeLessThanOrEqual(4*dt+1e-8);
   }
-  if([106,114,122,138].includes(i))expect(o.command-oldCommand).toBeGreaterThan(.06);
+  const dispatched=measuredFlare(runtime,{dt,height:agl*.3048,start:observed[0][1]*.3048,sink:sink*.00508,target:target*.00508,pitch,rate,g,ias,reference:158,power:.2465401674119575,command:previousRequest.pitch,normalLanding:true,thrustN,previousRequest});
+  expect(dispatched.command-previousRequest.pitch).toBeLessThanOrEqual(.85*dt+1e-8);
+  expect(previousRequest.pitch-dispatched.command).toBeLessThanOrEqual(.45*dt+1e-8);
+  expect(dispatched.power-previousRequest.power).toBeLessThanOrEqual(.35*dt+1e-8);
+  expect(previousRequest.power-dispatched.power).toBeLessThanOrEqual(.12*dt+1e-8);
+  expect(runtime.requestSync).toBe(true);
+  expect(Number.isFinite(runtime.projectedError)).toBe(true);
+  expect(Number.isFinite(runtime.targetRate)).toBe(true);
+  previousRequest={pitch:dispatched.command,power:dispatched.power};
+  if([106,114,122,138].includes(i)){expect(o.command-oldCommand).toBeGreaterThan(.06);expect(dispatched.command-oldCommand).toBeGreaterThan(.06);}
   if(i===114||i===122)expect(o.sinkBias).toBeGreaterThan(.06);
   if(i===122||i===138)expect(o.power-oldPower).toBeGreaterThan(.02);
  }
@@ -1186,4 +1195,38 @@ it('preserves the terminal longitudinal response through all 157 observations of
  }
  expect(state.entryThrustN).toBe(49331.8);
  expect(newFlareResponse().entryThrustN).toBeUndefined();
+});
+
+describe('Terminal simulator request synchronization and reserve release',()=>{
+ const base={dt:.06,height:3,start:26,sink:-2,target:-.9,pitch:3,rate:-.5,g:1,ias:158,reference:158,power:.25,command:.2,normalLanding:true,thrustN:24000,previousRequest:{pitch:.35,power:.12}};
+ it('tracks the actual prior request and leaves invalid and duplicate input state unchanged',()=>{
+  const s=newFlareResponse();
+  measuredFlare(s,base);
+  s.command=.8;s.power=.5;
+  const o=measuredFlare(s,{...base,target:-.87});
+  expect(o.command).toBeLessThanOrEqual(.35+.85*base.dt+1e-9);
+  expect(o.command).toBeGreaterThanOrEqual(.35-.45*base.dt-1e-9);
+  expect(o.power).toBeLessThanOrEqual(.12+.35*base.dt+1e-9);
+  expect(o.power).toBeGreaterThanOrEqual(.12-.12*base.dt-1e-9);
+  expect(s.requestSync).toBe(true);
+  const saved={...s};
+  measuredFlare(s,{...base,dt:0,target:-4});
+  expect(s).toEqual(saved);
+  for(const previousRequest of [{pitch:NaN,power:.1},{pitch:.2,power:1.1},{pitch:2,power:.2}]){
+   expect(()=>measuredFlare(s,{...base,previousRequest})).toThrow(/previous simulator flare request/);
+   expect(s).toEqual(saved);
+  }
+ });
+ it('releases every supplemental reserve branch under arrest, excessive load, speed or pitch rate',()=>{
+  const s=newFlareResponse();
+  for(let i=0;i<20;i++)measuredFlare(s,base);
+  expect(s.reserve).toBeGreaterThan(0);
+  for(const patch of [{sink:-.5},{ias:167},{rate:2},{g:1.2},{normalLanding:false},{target:-3}]){
+   const copy={...s,arrestMemory:.8};
+   measuredFlare(copy,{...base,...patch});
+   expect(copy.arrestMemory).toBe(0);
+   expect(copy.reserve).toBe(0);
+   expect(copy.terminalSupport).toBe(0);
+  }
+ });
 });

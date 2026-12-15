@@ -1163,6 +1163,7 @@ export class RoutePilot {
         const attemptReference=flareAttemptReference(reference,this.flareReference);
         this.flareReference=attemptReference;
         flareFeedback=measuredFlare(this.flareResponse,{dt,height:agl,start:this.flareHeight,sink:p.climbMps,target:sink,pitch:p.pitch!,rate:t.pitchRateDegreesPerSecond!,g:t.normalLoadG,ias,reference:attemptReference,power:this.flareThrust,command:this.inputs.pitch,tasKt:t.trueAirspeedKnots,normalLanding:this.manualHandover?true:undefined,
+          previousRequest:this.manualHandover?{pitch:this.inputs.pitch,power:this.inputs.throttle}:undefined,
           thrustN:t.engineRunningLeft===1&&t.engineRunningRight===1&&t.engThrust0!=null&&t.engThrust1!=null&&Number.isFinite(t.engThrust0)&&Number.isFinite(t.engThrust1)&&t.engThrust0>=0&&t.engThrust1>=0?t.engThrust0+t.engThrust1:null});
       }
       pitch=flareFeedback?.pitch??(this.adaptiveLanding?adaptiveFlarePitch(sink,p.climbMps,gs,aoa):flarePitch);
@@ -1344,6 +1345,15 @@ export class RoutePilot {
       verticalM: vertical,
       targetKt,
       flareReferenceKt:this.flare&&!this.touchdown?this.flareReference:undefined,
+      flareController:flareFeedback&&this.manualHandover&&!this.touchdown?{
+        revision:'terminal-response-2',requestSynchronized:this.flareResponse.requestSync===true,
+        targetRateMps2:this.flareResponse.targetRate??null,projectedErrorMps:this.flareResponse.projectedError??null,
+        verticalAccelMps2:flareFeedback.accel,sinkBias:flareFeedback.sinkBias,terminalSupport:this.flareResponse.terminalSupport??0,reserve:this.flareResponse.reserve??0,
+        desiredPitchCommand:this.flareResponse.desiredCommand??null,limitedPitchCommand:flareFeedback.command,
+        desiredPower:this.flareResponse.powerGoal??null,limitedPower:flareFeedback.power,
+        entryThrustN:this.flareResponse.entryThrustN??null,
+        measuredThrustN:t.engineRunningLeft===1&&t.engineRunningRight===1&&t.engThrust0!=null&&t.engThrust1!=null&&Number.isFinite(t.engThrust0)&&Number.isFinite(t.engThrust1)&&t.engThrust0>=0&&t.engThrust1>=0?t.engThrust0+t.engThrust1:null
+      }:undefined,
       rolloutControl,
       speedCeilingKt:envelope.ceiling,
       energyPriority:departureRoll||this.touchdown?'normal':energy.low>0?'low':envelope.high>0?'high':'normal',

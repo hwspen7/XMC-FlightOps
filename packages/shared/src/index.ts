@@ -767,7 +767,7 @@ export interface FlightQuality {
   landingTransitionEvidence?:LandingTransitionEvidence;
   landingRolloutQualification?:LandingQualification;
   rolloutAudit?:{samples:number;reverseRequestedSamples:number;bothDeployedSamples:number;reverseInhibitedSamples:number;minStopMarginM:number|null;peakDecelMps2:number;stationaryVerified:boolean;lastReverseState:number|null;lastReverseStowed:number|null};
-  landingTrace?:{clock:number;stage:string;aglFt:number|null;sinkFpm:number|null;iasKt:number|null;pitchDeg:number|null;pitchRate:number|null;angleOfAttack:number|null;targetPitch:number|null;targetSinkFpm:number|null;pitchCommand:number|null;pitchReadback:number|null;throttleCommand:number|null;throttleReadback:number|null;normalG:number|null;ground:boolean}[];
+  landingTrace?:{clock:number;stage:string;aglFt:number|null;sinkFpm:number|null;iasKt:number|null;pitchDeg:number|null;pitchRate:number|null;angleOfAttack:number|null;targetPitch:number|null;targetSinkFpm:number|null;pitchCommand:number|null;pitchReadback:number|null;throttleCommand:number|null;throttleReadback:number|null;normalG:number|null;ground:boolean;flareController?:FlareControllerEvidence}[];
  aircraftHealth?:{latest:AircraftHealth;samples:number;observedSamples:number;events:{clock:number;flags:string[]}[]};
   controllerEvidenceVersion?:string;
   disturbanceRecovery?:{triggerClock:number;triggerAglFt:number|null;minAglFt:number|null;minIasKt:number|null;maxClimbFpm:number|null;positiveClimbSeconds:number;continuousSeconds:number;continuityBreaks:number;rejoined:boolean};
@@ -975,6 +975,9 @@ export interface AircraftHealth {
  coverage:number;flags:string[];performance:AircraftPerformance;
 }
 export interface ExitGuidanceEvidence {revision:'exit-profile-1';phase:'decelerating'|'approach'|'turn-in'|'surface'|'hold'|'vacated'|'protection';name:string;entry:SurfacePoint;gapM:number;stationM:number;remainingM:number;targetMps:number;turnMps:number;brakingMarginM:number|null;measuredDecelMps2:number|null;candidates:number}
+export interface FlareControllerEvidence {
+ revision:'terminal-response-2';requestSynchronized:boolean;targetRateMps2:number|null;projectedErrorMps:number|null;verticalAccelMps2:number;sinkBias:number;terminalSupport:number;reserve:number;desiredPitchCommand:number|null;limitedPitchCommand:number;desiredPower:number|null;limitedPower:number;entryThrustN:number|null;measuredThrustN:number|null;
+}
 export interface RouteProgress {
   exitGuidance?:ExitGuidanceEvidence;
  controlAuthority?:ControlAuthority;
@@ -1006,6 +1009,7 @@ export interface RouteProgress {
   recoveryAdaptation?:{categories:('runway'|'high-speed'|'low-speed'|'unknown-speed'|'vertical'|'configuration'|'alignment'|'disturbance'|'bounce'|'manual'|'other')[];action:'retain'|'constrain';iasKt:number|null;referenceKt:number|null};
   landingDecision?:LandingTransitionDecision;
   flareReferenceKt?:number;
+  flareController?:FlareControllerEvidence;
   maxThrust?:number;
   response?:number;
   gate?:string;
