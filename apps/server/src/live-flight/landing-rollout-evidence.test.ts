@@ -293,3 +293,14 @@ it('does not let a forged attempt boundary conceal native epoch errors or malfor
  expect(partitionLandingAttempts(samples,{...e,samples:[...e.samples,...e.samples]},2).failures).toContain('Recovery boundaries regressed or repeated');
  expect(partitionLandingAttempts([{...samples[0],stage:null as unknown as string},...samples.slice(1)],e,1).missing).toContain('Malformed landing observation');
 });
+
+it('clears stale recovery and ground-motion verdicts on reevaluation',()=>{
+ const r=fixture(),q=r.flightQuality!,cached={status:'pass' as const,failures:[],missing:[],scope:'old'};
+ q.recoveryFlightQualification=cached;q.groundMotionQualification=cached;q.landingAttemptAudit={attempts:[],goArounds:1};
+ delete q.landingRolloutEvidence;
+ expect(qualifyLandingReport(r).status).toBe('unverified');
+ expect(q.recoveryFlightQualification).toBeUndefined();
+ expect(q.groundMotionQualification).toBeUndefined();
+ expect(q.landingAttemptAudit).toBeUndefined();
+ expect(q.contactPredictionCalibration?.status).toBe('unavailable');
+});

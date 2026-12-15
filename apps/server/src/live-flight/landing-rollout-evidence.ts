@@ -1,5 +1,6 @@
 import type {FlightEvidence,FlightQuality,FlightTelemetry,LandingQualification,LandingRolloutSample,LandingRolloutTerminal,RouteProgress,SimulatorStatus,IndexedSignal,LandingTransitionDecision,LandingTransitionFrame} from '@xplane/shared';
 import {partitionLandingAttempts} from './landing-attempts';
+import {calibrateContactPredictions} from './contact-prediction-calibration';
 import {qualifyRecoveryFlight} from './recovery-flight-evidence';
 import {gearContact,gearObservation,wheelForceObservation} from './gear-evidence';
 import {qualifyLanding} from './landing-qualification';
@@ -79,6 +80,8 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
    if(transition.samples.some(s=>!s||!finite(s.clock)||!finite(s.sequence)||!s.decision||!Array.isArray(s.decision.reasons)||s.decision.outcome==='rejected-contact'))miss('Malformed landing transition observation');
   }
  }
+ // Clear derived verdicts before recomputing, including missing archives.
+ if(r.flightQuality){delete r.flightQuality.recoveryFlightQualification;delete r.flightQuality.landingAttemptAudit;}
  const all=r.flightQuality?.landingRolloutEvidence;
  let a=all;
  if(all&&Array.isArray(all.samples)){
@@ -367,7 +370,8 @@ export function qualifyLandingReport(r:FlightEvidence):LandingQualification {
  // accept the cached verdict as input. Keep the two sub-verdicts distinguishable.
  q.landingRolloutQualification=roll;
  const ground=(['flare-response-9','flare-response-10','flare-response-11'].includes(q.landingControlRevision??''))&&r.surfaceMode&&r.surfaceMode!=='runway-to-runway'?qualifyGroundMotion(r):undefined;
- if(ground)q.groundMotionQualification=ground;
+ if(ground)q.groundMotionQualification=ground;else delete q.groundMotionQualification;
+ q.contactPredictionCalibration=calibrateContactPredictions(r,roll.status==='pass');
  const failures=[...new Set([...base.failures,...roll.failures,...(ground?.failures??[])])],missing=[...new Set([...base.missing,...roll.missing,...(ground?.missing??[])])];
  return {status:failures.length?'fail':missing.length?'unverified':'pass',failures,missing,scope};
 }

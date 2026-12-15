@@ -724,7 +724,11 @@ export interface RecoveryFlightFrame {
  reverseDemand:number|null;reverseStowed:number|null;reverseLeft:number|null;reverseRight:number|null;wheelRadius:(number|null)[];wheelGround:(number|null)[];
 }
 export interface RecoveryFlightEvidence {revision:'recovery-flight-1';samples:RecoveryFlightFrame[];overflow:boolean;}
+export interface ContactPredictionCalibration {
+ status:'measured'|'unavailable';reason:string;attempt:number|null;actualStationM:number|null;actualClock:number|null;contactBracketSeconds:number|null;constant:{samples:number;meanErrorM:number|null;meanAbsoluteErrorM:number|null;maxAbsoluteErrorM:number|null;meanTimeErrorSeconds:number|null};trend:{samples:number;meanErrorM:number|null;meanAbsoluteErrorM:number|null;maxAbsoluteErrorM:number|null;meanTimeErrorSeconds:number|null};
+}
 export interface FlightQuality {
+ contactPredictionCalibration?:ContactPredictionCalibration;
  recoveryFlightEvidence?:RecoveryFlightEvidence;
  recoveryFlightQualification?:LandingQualification;
  abandonedLandingSummaries?:{attempt:number;phases:Record<string,FlightQualityPhase>;touchdown?:FlightQuality['touchdown'];gearEvidence?:FlightQuality['gearEvidence'];routeTouchdown?:FlightEvidence['touchdown'];derotationSeconds?:number;derotationSource?:FlightQuality['derotationSource']}[];
