@@ -1354,7 +1354,8 @@ class RoutePilot {
                     throw Error('Measured simulator flare load feedback unavailable.');
                 const attemptReference = (0, guidance_shaping_2.flareAttemptReference)(reference, this.flareReference);
                 this.flareReference = attemptReference;
-                flareFeedback = (0, guidance_shaping_2.measuredFlare)(this.flareResponse, { dt, height: agl, start: this.flareHeight, sink: p.climbMps, target: sink, pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, g: t.normalLoadG, ias, reference: attemptReference, power: this.flareThrust, command: this.inputs.pitch, tasKt: t.trueAirspeedKnots, normalLanding: this.manualHandover ? true : undefined });
+                flareFeedback = (0, guidance_shaping_2.measuredFlare)(this.flareResponse, { dt, height: agl, start: this.flareHeight, sink: p.climbMps, target: sink, pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, g: t.normalLoadG, ias, reference: attemptReference, power: this.flareThrust, command: this.inputs.pitch, tasKt: t.trueAirspeedKnots, normalLanding: this.manualHandover ? true : undefined,
+                    thrustN: t.engineRunningLeft === 1 && t.engineRunningRight === 1 && t.engThrust0 != null && t.engThrust1 != null && Number.isFinite(t.engThrust0) && Number.isFinite(t.engThrust1) && t.engThrust0 >= 0 && t.engThrust1 >= 0 ? t.engThrust0 + t.engThrust1 : null });
             }
             pitch = flareFeedback?.pitch ?? (this.adaptiveLanding ? (0, guidance_shaping_2.adaptiveFlarePitch)(sink, p.climbMps, gs, aoa) : flarePitch);
         }
