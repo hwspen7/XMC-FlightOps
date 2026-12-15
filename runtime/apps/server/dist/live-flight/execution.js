@@ -75,7 +75,7 @@ class RouteExecution {
         const ops = this.ops;
         if (!ops || !this.fms.length)
             return;
-        if (this.transfer || this.flight.managed || ops.engage || this.loading)
+        if (this.transfer || !this.flight.recoveryDirect || ops.engage || this.loading)
             throw Error('Recovery FMS replacement unavailable.');
         const fixes = buildFms(this.flight.path);
         const attempt = this.flight.reverseAttempt;
@@ -188,7 +188,7 @@ class RouteExecution {
         if (!(flags & 1))
             throw Error('Player path override is active or unverified.');
         const coupled = t.routeDirector === 1 || t.routeDirector === 2;
-        if (coupled && !f.managed)
+        if (coupled && (!f.managed || this.transfer || this.committedEpoch))
             throw Error('Unexpected autopilot authority.');
         if (coupled ? !!(flags & 8) || !(flags & 16) : !(flags & 8) || !!(flags & 16))
             throw Error('Simulator input ownership mismatch.');
@@ -278,7 +278,9 @@ class RouteExecution {
                 o.fix = this.fms[o.index];
             }
         }
-        if (o && f.managed) {
+        // A managed departure may already have handed control back. During
+        // replacement the transfer owns the fix index, not the old AP sequencer.
+        if (o && f.managed && !this.transfer) {
             if (p.propulsion && p.propulsion !== 'Normal')
                 this.released = 'Propulsion degraded';
             if (p.aircraftHealth?.flags.length)

@@ -342,6 +342,8 @@ class RoutePilot {
     lastFlapDemand = 3;
     gearLatched = true;
     managedWasActive = false;
+    directSeconds = 0;
+    get recoveryDirect() { return !this.managed || this.directSeconds >= .65 - 1e-9; }
     resetPreparation() {
         if (!this.rolling)
             this.readyTime = 0;
@@ -440,7 +442,7 @@ class RoutePilot {
     redirectAfterRecovery(arrival, points, terrain) {
         if (!terrain?.tiles?.length || !terrain.segments?.length || !Number.isFinite(terrain.minMarginM) || terrain.minMarginM < 0)
             throw Error('Recovery terrain evidence unavailable.');
-        if (!this.manualHandover || !this.airborne || this.final || this.circuit !== 2 || this.touchdown || this.managed || !this.progress || this.progress.actual.ground || points.length < 4)
+        if (!this.manualHandover || !this.airborne || this.final || this.circuit !== 2 || this.touchdown || !this.recoveryDirect || !this.progress || this.progress.actual.ground || points.length < 4)
             throw Error('Normal simulator diversion unavailable in current state.');
         this.installRecoveryRoute(arrival, points);
         this.plan.terrain = terrain;
@@ -512,6 +514,12 @@ class RoutePilot {
                 this.inputs.yaw = clamp(t.rudderRatio, -.72, .72);
         }
         this.managedWasActive = nativeActive;
+        const directRecovery = this.manualHandover && this.managed && this.circuit > 0 && this.circuit <= 2 && !p.ground &&
+            t.routeActive === 1 && t.routeHold === 0 && t.routeFault === 0 && t.routeControlFault === 0 &&
+            (t.routeDirector === 0 || t.routeDirector === 3) && ((t.routeChecks ?? 0) & 27) === 11 &&
+            t.autopilotServosOn === 0 && t.autothrottleOn === 0 &&
+            [t.throttleRatio, t.simJoystickPitchRatio, t.simJoystickRollRatio, t.rudderRatio].every(Number.isFinite);
+        this.directSeconds = directRecovery ? this.directSeconds + dt : 0;
         const agl = t.aglFeet * ft, ias = t.indicatedAirspeedKnots, gs = p.speedMps;
         const dep = offset(departure, p, departure.course), arr = offset(arrival, p, arrival.course);
         if (Math.abs(p.roll) > 48 || p.pitch < -18 || p.pitch > 28)

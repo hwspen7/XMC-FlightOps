@@ -361,7 +361,7 @@ class LiveSession {
             pilot: execution,
             audit: new evidence_1.FlightAudit(execution, callsign, run.started),
             scenario, recovery: scenario ? new recovery_1.RecoveryMonitor() : undefined,
-            normalRecovery: manualHandover && !native && !weather ? new recovery_1.NormalRecoveryMonitor(leg.info.recoveryRunways ?? [], leg.info.missionAlternate?.runway, process.env.XMC_TERRAIN_ROOT ? () => (0, terrain_corridor_1.localTerrain)(process.env.XMC_TERRAIN_ROOT) : undefined, fms) : undefined,
+            normalRecovery: manualHandover && !weather ? new recovery_1.NormalRecoveryMonitor(leg.info.recoveryRunways ?? [], leg.info.missionAlternate?.runway, process.env.XMC_TERRAIN_ROOT ? () => (0, terrain_corridor_1.localTerrain)(process.env.XMC_TERRAIN_ROOT) : undefined, fms) : undefined,
             command: { incident: scenario?.command, start, initialize, inputs: (0, route_1.initialInputs)(), ops, historicalClock },
         };
         if (scenario)
