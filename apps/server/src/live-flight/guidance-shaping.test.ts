@@ -702,3 +702,32 @@ it('anchors the normal flare to its own entry motion and uses a bounded terminal
  expect(approachAdaptation(scheduled,155,6000,-6,1).targetKt).toBeGreaterThanOrEqual(156);
  expect(plannedReserve(500,2220,83,scheduled)).toBe(plannedReserve(500,2220,83,plan));
 });
+
+
+import {lateFlareSupport} from './guidance-shaping';
+it('retains bounded late-flare reserve during measured deficit, not during float or overspeed',()=>{
+ const support=lateFlareSupport(7,.76,.8,-.575,161.428,-.55,158);
+ expect(support).toBeGreaterThan(0);
+ expect(support).toBeLessThanOrEqual(1);
+ expect(lateFlareSupport(7,.76,.8,-.575,161.428,-1.1,158)).toBeGreaterThan(support);
+ expect(lateFlareSupport(13,.76,.8,-.575,161.428,-.55,158)).toBe(0);
+ expect(lateFlareSupport(7,-.3,.8,-.575,161.428,-.55,158)).toBe(0);
+ expect(lateFlareSupport(7,.76,0,-.575,161.428,-.55,158)).toBe(0);
+ expect(lateFlareSupport(7,.76,.8,.5,161.428,-.55,158)).toBe(0);
+ expect(lateFlareSupport(7,.76,.8,-.575,165,-2,158)).toBe(0);
+ expect(lateFlareSupport(7,NaN,.8,-.575,161.428,-.55,158)).toBe(0);
+ for(const dt of [.02,.05,.1,.2]){
+  const s=newFlareResponse(),f={dt,height:26,start:26,sink:-4.7,target:-4.7,pitch:.7,rate:0,g:1,ias:163,reference:158,power:.246,command:.27,normalLanding:true};
+  measuredFlare(s,f);
+  for(let i=0;i<Math.ceil(2/dt);i++){
+   const prior={...s};
+   const q=measuredFlare(s,{...f,height:7,sink:-2.63,target:-1.87,pitch:3.86,rate:-.575,ias:161.428,g:1.05});
+   expect(q.command).toBeLessThanOrEqual(.8);
+   expect(q.command-prior.command).toBeLessThanOrEqual(.9*dt+1e-8);
+   expect(prior.command-q.command).toBeLessThanOrEqual(.45*dt+1e-8);
+   expect(q.power).toBeLessThanOrEqual(.55);
+   expect(q.power-prior.power).toBeLessThanOrEqual(.35*dt+1e-8);
+   expect(prior.power-q.power).toBeLessThanOrEqual(.12*dt+1e-8);
+  }
+ }
+});

@@ -360,6 +360,13 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
 // elevator and energy authority through the transient, not just its entry.
 export type FlareResponse={entrySink?:number;entrySpeed?:number;entryPitch:number;entryPower:number;entryCommand:number;pitch:number;power:number;command:number;lastSink:number;lastIas:number;iasRate:number;accel:number;sinkBias:number;filteredError:number;secondarySeconds?:number;initialized:boolean};
 export const newFlareResponse=():FlareResponse=>({entryPitch:0,entryPower:0,entryCommand:0,pitch:0,power:0,command:0,lastSink:0,lastIas:0,iasRate:0,accel:0,sinkBias:0,filteredError:0,initialized:false});
+// Simulator-only late-flare reserve during a measured sink deficit.
+export function lateFlareSupport(height:number,error:number,filteredError:number,pitchRate:number,ias:number,iasRate:number,reference:number){
+ if(![height,error,filteredError,pitchRate,ias,iasRate,reference].every(Number.isFinite)||height<0||reference<=0)return 0;
+ const c=(x:number)=>Math.max(0,Math.min(1,x));
+ const projectedIas=ias+1.5*Math.min(0,iasRate);
+ return c((12-height)/6)*c((Math.min(error,filteredError)-.1)/.65)*c((.35-pitchRate)/1.0)*c((reference+5-projectedIas)/5)*c((reference+6-ias)/3);
+}
 export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:number;sink:number;target:number;pitch:number;rate:number;g:number;ias:number;reference:number;power:number;command:number;normalLanding?:boolean;tasKt?:number|null}){
  if(![t.dt,t.height,t.start,t.sink,t.target,t.pitch,t.rate,t.g,t.ias,t.reference,t.power,t.command].every(Number.isFinite)||t.dt<0||t.dt>.2||t.start<=0||t.height<0||t.ias<0||t.reference<=0||t.power<0||t.power>1||Math.abs(t.command)>1)throw Error('Invalid measured simulator flare feedback');
  const c=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
@@ -395,8 +402,9 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
  // Bound the contribution of a single load excursion to the feedback term.
  const loadResidual=c(1-t.g,-1,1);
  const target=c(base+1.15*(.65*err+.35*s.filteredError)-.38*s.accel+.8*loadResidual,.5,8);
- const pitchGoal=Math.max(t.normalLanding&&err<0?base-.5:base,target);
- const release=blend>.45&&(s.filteredError>.1||s.accel<-.15)?.55:1.1;
+ const reserve=t.normalLanding?lateFlareSupport(t.height,err,s.filteredError,t.rate,t.ias,s.iasRate,t.reference):0;
+ const pitchGoal=c(Math.max(t.normalLanding&&err<0?base-.5:base,target)+.55*reserve,.5,8);
+ const release=(blend>.45&&(s.filteredError>.1||s.accel<-.15)?.55:1.1)*(1-.55*reserve);
  s.pitch=c(pitchGoal,s.pitch-release*dt,s.pitch+4.0*dt);
  // Compensate persistent measured sink deficit only in the late flare.
  // Reset on a new attempt, unwind on overshoot, and never integrate into saturation.
@@ -416,7 +424,7 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
    s.accel<-.08&&s.filteredError>0&&t.ias<t.reference+3&&t.rate<2&&t.g<1.12;
  s.secondarySeconds=worsening?Math.min(.6,(s.secondarySeconds??0)+dt):0;
  const lead=c((s.secondarySeconds-.15)/.35,0,1)*c(-s.accel*.65+err*.3,0,1);
- const desired=c(s.entryCommand+.13*(s.pitch-t.pitch)-.12*t.rate+.12*projectedDeficit-.035*s.accel+s.sinkBias-.08*floatRelief+responseLead+.055*lead,-.45,.8);
+ const desired=c(s.entryCommand+.13*(s.pitch-t.pitch)-.12*t.rate+.12*projectedDeficit-.035*s.accel+s.sinkBias-.08*floatRelief+responseLead+.055*lead+.035*reserve,-.45,.8);
  s.command=c(desired,s.command-.45*dt,s.command+.9*dt);
  // Do not cut the captured energy solely on elapsed flare time. The
  // height-based taper retains modest support while downward acceleration
@@ -437,7 +445,9 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
  // show developing sink and IAS below reference, not during a float.
  const lateSupport=t.normalLanding&&t.height<=12&&t.sink<-.75&&err>.15&&t.ias<t.reference?c(retention+.025*Math.max(0,err)+.012*speedDeficit,0,.32):0;
  const secondary=lead>0?c(Math.max(support,nominal)+.045*lead,0,.30):0;
- const pGoal=Math.max(nominal,support,retention,lateSupport,secondary);
+ // Retain bounded energy earlier; no additional reserve when sink is arrested.
+ const earlyReserve=reserve>0?c(nominal+.075*reserve,0,.28):0;
+ const pGoal=Math.max(nominal,support,retention,lateSupport,secondary,earlyReserve);
  s.power=c(pGoal,s.power-.12*dt,s.power+.35*dt);
  return {pitch:s.pitch,command:s.command,power:c(s.power,0,.55),accel:s.accel,sinkBias:s.sinkBias};
 }

@@ -63,6 +63,20 @@ const layout=(w:LandingRolloutSample['wheels'])=>w&&[w.layout?.nose,w.layout?.le
 const allWheels=(w:LandingRolloutSample['wheels'])=>!!(layout(w)&&w?.nose&&w.left&&w.right);
 const stowed=(s:Pick<LandingRolloutSample,'reverseReady'|'reverseStowed'|'reverseLeft'|'reverseRight'>)=>s.reverseReady===1&&s.reverseStowed===1&&between(s.reverseLeft,0,.02)&&between(s.reverseRight,0,.02);
 const matched=(s:LandingRolloutSample,bits:number)=>mask(s.expected)&&mask(s.matched)&&mask(s.mismatch)&&(s.expected&bits)===bits&&(s.matched&bits)===bits&&(s.mismatch&bits)===0;
+// Native feedback can lag the just-computed request by one command.
+// Reassociate only a proven consecutive pair; otherwise retain raw timing.
+export function alignedLandingPitchReadbackRate(older:LandingRolloutSample|undefined,previous:LandingRolloutSample,current:LandingRolloutSample):number|null{
+ if(!older||older.attempt!==previous.attempt||previous.attempt!==current.attempt)return null;
+ if(![older,previous,current].every(s=>landing(s.stage)&&s.active===1&&s.hold===0&&matched(s,2)&&between(s.pitchRequest,-1,1)&&between(s.pitchReadback,-1,1)&&finite(s.clock)&&finite(s.sequence)))return null;
+ const a=older.reverseSource,b=previous.reverseSource,c=current.reverseSource;
+ if(!a||!b||!c||![a.sourceUs,b.sourceUs,c.sourceUs,a.issuedMs,b.issuedMs,c.issuedMs].every(v=>finite(v)&&Number.isSafeInteger(v)&&v>=0))return null;
+ if(!(a.sourceUs!<b.sourceUs!&&b.sourceUs!<c.sourceUs!&&b.sourceUs!-a.sourceUs!<=450000&&c.sourceUs!-b.sourceUs!<=450000&&a.issuedMs!<b.issuedMs!&&b.issuedMs!<c.issuedMs!))return null;
+ if(!(older.sequence!<previous.sequence!&&previous.sequence!<current.sequence!))return null;
+ const priorDt=previous.clock!-older.clock!,dt=current.clock!-previous.clock!;
+ if(!(priorDt>0&&priorDt<=.3&&dt>0&&dt<=.3))return null;
+ if(Math.abs(previous.pitchReadback!-older.pitchRequest!)>1e-5||Math.abs(current.pitchReadback!-previous.pitchRequest!)>1e-5)return null;
+ return Math.max(Math.abs(current.pitchReadback!-previous.pitchReadback!),Math.abs(previous.pitchRequest!-older.pitchRequest!))/priorDt;
+}
 
 export function qualifyRollout(r:FlightEvidence,terrainReviews?:RecoveryTerrainReviews):LandingQualification {
  const failures=new Set<string>(),missing=new Set<string>();
@@ -112,7 +126,7 @@ export function qualifyRollout(r:FlightEvidence,terrainReviews?:RecoveryTerrainR
  if(!a||(a.revision!=='ld12-1'&&a.revision!=='ld12-2')||!Array.isArray(a.samples)||a.samples.length===0){miss('LD-12 full landing/rollout observations unavailable');return result();}
  if(a.overflow!==false||a.samples.length>CAP)miss('Landing/rollout observation buffer incomplete');
  let lastPhysicalSource:number|undefined,lastPhysicalAck:number|undefined;
- let previous:LandingRolloutSample|undefined,contact:LandingRolloutSample|undefined,preContact:LandingRolloutSample|undefined,lastRoll:LandingRolloutSample|undefined;
+ let older:LandingRolloutSample|undefined,previous:LandingRolloutSample|undefined,contact:LandingRolloutSample|undefined,preContact:LandingRolloutSample|undefined,lastRoll:LandingRolloutSample|undefined;
  let reverseObserved=false,reverseStarted=false,reverseWithdrawn=false,brakesObserved=false,spoilerObserved=false,stowAfterReverse=false,stoppedSince:number|undefined,stopDuration=0,initialSpeed:number|undefined;
  let approach=0,flare=0,rollout=0,taxiObserved=false;
  let approachSeconds=0,flareSeconds=0,rolloutSeconds=0;
@@ -175,7 +189,12 @@ export function qualifyRollout(r:FlightEvidence,terrainReviews?:RecoveryTerrainR
   }
   if(current&&continuous&&previous&&rank<=3&&phaseRank<=3){
    if(!between(s.pitchRequest,-1,1)||!between(previous.pitchRequest,-1,1)||!between(s.pitchReadback,-1,1)||!between(previous.pitchReadback,-1,1))miss('Contact authority pitch evidence unavailable');
-   else if(Math.max(Math.abs(s.pitchRequest-previous.pitchRequest),Math.abs(s.pitchReadback-previous.pitchReadback))/dt!>2+1e-6)fail('Measured landing pitch authority discontinuity');
+   else{
+     const requestRate=Math.abs(s.pitchRequest-previous.pitchRequest)/dt!;
+     const rawRate=Math.abs(s.pitchReadback-previous.pitchReadback)/dt!;
+     const observedRate=rawRate>2+1e-6&&a.revision==='ld12-2'?(alignedLandingPitchReadbackRate(older,previous,s)??rawRate):rawRate;
+     if(Math.max(requestRate,observedRate)>2+1e-6)fail('Measured landing pitch authority discontinuity');
+    }
   }
   if(layout(s.wheels)&&s.wheels&&finite(s.clock)){
    const w=s.wheels,key=[w.layout.nose,w.layout.left,w.layout.right].join('/');
@@ -304,7 +323,7 @@ export function qualifyRollout(r:FlightEvidence,terrainReviews?:RecoveryTerrainR
    if(parking&&finite(s.clock)){parkingSince??=s.clock;parkingDuration=s.clock-parkingSince;parkedObserved=s.stage==='Parked'||s.stage==='Runway vacated';}
    else {parkingSince=undefined;parkingDuration=0;parkedObserved=false;}
   }
-  previous=s;
+  older=previous;previous=s;
  }
  if(approach<5||flare<5||rollout<5||approachSeconds<5-1e-6||flareSeconds<.5-1e-6||rolloutSeconds<1)miss('Final approach, flare and full rollout observations required');
  if(!contact||!preContact)miss('Continuous airborne-to-ground touchdown observation unavailable');

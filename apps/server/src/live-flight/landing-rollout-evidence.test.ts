@@ -305,3 +305,21 @@ it('clears stale recovery and ground-motion verdicts on reevaluation',()=>{
  expect(q.landingAttemptAudit).toBeUndefined();
  expect(q.contactPredictionCalibration?.status).toBe('unavailable');
 });
+
+
+import {alignedLandingPitchReadbackRate} from './landing-rollout-evidence';
+it('aligns the observed one-command lag without excusing unmatched feedback or excessive requests',()=>{
+ const base=fixture().flightQuality!.landingRolloutEvidence!.samples.find(s=>s.stage==='Rollout')!;
+ const mk=(clock:number,sequence:number,issuedMs:number,sourceUs:number,pitchRequest:number,pitchReadback:number)=>({...base,attempt:0,clock,sequence,active:1,hold:0,expected:32767,matched:32767,mismatch:0,pitchRequest,pitchReadback,reverseSource:{...base.reverseSource!,issuedMs,sourceUs}});
+ const a=mk(771.237122,100,1797302629692,34597437255,.06953527523003061,.12);
+ const b=mk(771.3255,101,1797302629755,34597525601,0,.069535);
+ const c=mk(771.356018,102,1797302629820,34597556146,-.01831079999994927,0);
+ expect(Math.abs(c.pitchReadback-b.pitchReadback)/(c.clock-b.clock)).toBeGreaterThan(2);
+ expect(alignedLandingPitchReadbackRate(a,b,c)).toBeCloseTo(.06953527523003061/.088378,5);
+ expect(alignedLandingPitchReadbackRate(undefined,b,c)).toBeNull();
+ expect(alignedLandingPitchReadbackRate(a,b,{...c,pitchReadback:.4})).toBeNull();
+ expect(alignedLandingPitchReadbackRate(a,b,{...c,matched:32765})).toBeNull();
+ expect(alignedLandingPitchReadbackRate(a,b,{...c,attempt:1})).toBeNull();
+ expect(alignedLandingPitchReadbackRate(a,b,{...c,reverseSource:{...c.reverseSource,issuedMs:b.reverseSource.issuedMs}})).toBeNull();
+ expect(alignedLandingPitchReadbackRate({...a,pitchRequest:.5},{...b,pitchReadback:.5},c)).toBeGreaterThan(2);
+});
