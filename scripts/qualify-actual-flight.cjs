@@ -50,8 +50,43 @@ function suite(reports,qualifyLanding=defaultQualifier()){
  const modelCoverage=models.map(model=>{const group=eligible.filter(x=>x.model===model);const covered=[...new Set(group.flatMap(x=>x.wind))];return {model,covered,missing:required.filter(x=>!covered.includes(x)),sessions:new Set(group.map(x=>x.session)).size};});
  return {sourceCommit:sameBuild?revision:null,buildEvidence:sameBuild?'MATCHED LABELS':'UNVERIFIED',status:results.some(x=>x.status==='FAIL')?'FAIL':sameBuild&&results.length>=5&&results.every(x=>x.status==='PASS')&&models.length===1&&modelCoverage.some(x=>x.missing.length===0&&x.sessions>=5)?'PASS':'UNVERIFIED',results,modelCoverage,scope:'Normal landing evidence matrix only. No nonlinear model, windshear escape, gain deployment or certification verdict.'};
 }
-module.exports={review,suite};
+// A stricter coverage audit of a supplied simulator campaign, not a claim
+// that a simulator has run. Thresholds are project test-diversity targets,
+// not aircraft limits or operating guidance. Keep legacy suite unchanged.
+function physicalMatrix(reports,qualifyLanding=defaultQualifier()){
+ const base=suite(reports,qualifyLanding),missing=[],eligible=[];
+ const finite=Number.isFinite,span=a=>a.length?Math.max(...a)-Math.min(...a):0;
+ const median=a=>{const s=[...a].sort((x,y)=>x-y);return s[Math.floor(s.length/2)];};
+ for(let i=0;i<reports.length;i++){
+  const r=reports[i],verdict=base.results[i];
+  if(verdict.status!=='PASS')continue;
+  const q=r.flightQuality,runway=r.manualHandover?.runway,attempt=r.normalRecovery?.attempts??0;
+  if(r.surfaceMode!=='runway-to-pilot'||!runway||typeof runway.name!=='string'||!runway.name.trim()||!finite(runway.length)||runway.length<=0||!Number.isSafeInteger(attempt)||attempt<0||attempt>4){missing.push('Session '+r.session+': terminal runway or attempt context unavailable');continue;}
+  const raw=q?.landingRolloutEvidence?.samples;
+  if(!Array.isArray(raw)){missing.push('Session '+r.session+': raw flare evidence unavailable');continue;}
+  const flare=raw.filter(s=>s?.stage==='Flare'&&s.attempt===attempt&&s.ground===0);
+  if(flare.length<20||!flare.every(s=>finite(s.clock)&&finite(s.flareContext?.massKg)&&s.flareContext.massKg>0&&finite(s.flareContext?.cgMac))||flare.at(-1).clock-flare[0].clock<1){missing.push('Session '+r.session+': measured terminal flare mass/CG coverage unavailable');continue;}
+  const identity=r.runtimeIdentity;
+  const validHash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+  if(!identity?.start||!identity.end||identity.start.sourceCommit!==r.sourceCommit||identity.end.sourceCommit!==r.sourceCommit||!validHash(identity.start.manifestSha256)||!validHash(identity.start.installedPluginSha256)||identity.start.manifestSha256!==identity.end.manifestSha256||identity.start.installedPluginSha256!==identity.end.installedPluginSha256){missing.push('Session '+r.session+': matching runtime file identity unavailable');continue;}
+  const decisions=Array.isArray(r.normalRecovery?.decisions)?r.normalRecovery.decisions:[];
+  const recovered=attempt>0&&q.recoveryFlightQualification?.status==='pass';
+  eligible.push({session:r.session,runway:runway.name,lengthM:runway.length,massKg:median(flare.map(s=>s.flareContext.massKg)),cgMac:median(flare.map(s=>s.flareContext.cgMac)),attempt,recovered,changed:recovered&&decisions.some(d=>d.action==='Runway change'||d.action==='Divert'),sameRunway:recovered&&decisions.some(d=>d.action==='Retry'),manifest:identity.start.manifestSha256,plugin:identity.start.installedPluginSha256});
+ }
+ const coverage={sessions:eligible.length,airports:[...new Set(eligible.map(x=>x.runway.split(' ')[0]))],runwayLengthSpanM:span(eligible.map(x=>x.lengthM)),massSpanKg:span(eligible.map(x=>x.massKg)),cgSpanPercentMac:span(eligible.map(x=>x.cgMac)),sameRunwayRecoverySessions:eligible.filter(x=>x.sameRunway).length,changedRouteRecoverySessions:eligible.filter(x=>x.changed).length};
+ if(base.status!=='PASS')missing.push('Base normal landing and wind matrix not passed');
+ if(eligible.length!==reports.length||eligible.length<5)missing.push('Complete distinct physical sessions required');
+ if(new Set(eligible.map(x=>x.manifest+':'+x.plugin)).size!==1)missing.push('One matching runtime binary identity required');
+ if(coverage.airports.length<2)missing.push('At least two observed arrival airports required');
+ if(coverage.runwayLengthSpanM<600)missing.push('Runway-length diversity target not met');
+ if(coverage.massSpanKg<5000)missing.push('Measured mass diversity target not met');
+ if(coverage.cgSpanPercentMac<3)missing.push('Measured CG diversity target not met');
+ if(!coverage.sameRunwayRecoverySessions)missing.push('Qualified same-runway recovery session required');
+ if(!coverage.changedRouteRecoverySessions)missing.push('Qualified changed-route recovery session required');
+ return {status:base.status==='FAIL'?'FAIL':missing.length?'UNVERIFIED':'PASS',base,coverage,eligible,missing,scope:'Offline supplied-report coverage only; source origin, aircraft dynamics and simulator execution are not independently authenticated'};
+}
+module.exports={review,suite,physicalMatrix};
 if(require.main===module){
- const args=process.argv.slice(2);if(!args.length){console.error('Usage: node scripts/qualify-actual-flight.cjs <flight-report.json> [more reports...]');process.exitCode=2;}
- else {try{const result=suite(args.map(x=>JSON.parse(fs.readFileSync(x,'utf8'))));console.log(JSON.stringify(result,null,2));process.exitCode=result.status==='PASS'?0:result.status==='FAIL'?1:2;}catch(e){console.error(e.message);process.exitCode=2;}}
+ const args=process.argv.slice(2),physical=args[0]==='--physical-matrix';if(physical)args.shift();if(!args.length){console.error('Usage: node scripts/qualify-actual-flight.cjs [--physical-matrix] <flight-report.json> [more reports...]');process.exitCode=2;}
+ else {try{const result=(physical?physicalMatrix:suite)(args.map(x=>JSON.parse(fs.readFileSync(x,'utf8'))));console.log(JSON.stringify(result,null,2));process.exitCode=result.status==='PASS'?0:result.status==='FAIL'?1:2;}catch(e){console.error(e.message);process.exitCode=2;}}
 }

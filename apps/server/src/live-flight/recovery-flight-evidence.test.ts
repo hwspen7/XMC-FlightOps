@@ -86,3 +86,10 @@ it('qualifies a synthetic geographically traversed circuit with all independent 
  full.find(s=>s.stage==='Crosswind')!.runway={...runway,course:90};
  expect(qualifyRecoveryFlight(r,segments,1).missing).toContain('Recovery runway geometry unavailable or inconsistent');
 });
+
+it('rejects a contact event attached to a nonexistent recovery attempt',()=>{
+ const {r,segments}=fixture();
+ const e=r.flightQuality!.landingTransitionEvidence!;
+ e.samples.push({...e.samples[0],decision:{...e.samples[0].decision!,outcome:'recovery-contact',attempt:2}});
+ expect(qualifyRecoveryFlight(r,segments,1).failures).toContain('Recovery contact event belongs to an invalid attempt');
+});

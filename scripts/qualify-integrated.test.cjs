@@ -93,3 +93,27 @@ test('current flight reviewer requires the new landing controller revision, not 
  r.flightQuality.landingControlRevision='flare-response-11';
  assert.ok(!review(r,ok).missing.includes('Current landing-control revision unavailable'));
 });
+
+test('physical simulator matrix requires actual raw terminal contexts rather than five wind labels',()=>{
+ const {physicalMatrix}=require('./qualify-actual-flight.cjs');
+ const reports=Array.from({length:5},(_,i)=>report(i+1));
+ for(const [i,r] of reports.entries()){
+  r.surfaceMode='runway-to-pilot';r.pilotHandoverConfirmed=true;r.terrainSamples=100;
+  r.feedbackDiagnostics={finalSimRateSet:1,finalGroundRateSet:1,finalNativeFault:'none'};
+  const q=r.flightQuality;
+  q.landingControlRevision='flare-response-11';q.landingRolloutEvidence={revision:'ld12-2',samples:[]};q.groundMotionEvidence={revision:'ground-motion-2'};q.phases={};q.warnings=[];
+  const winds=[[0,0],[10,0],[-10,0],[0,10],[0,-5]],w=winds[i];q.observedEnvironment={finalSamples:100,minCrosswindKt:w[0],maxCrosswindKt:w[0],minHeadwindKt:w[1],maxHeadwindKt:w[1]};
+ }
+ assert.equal(physicalMatrix(reports,ok).status,'UNVERIFIED');
+ for(const [i,r] of reports.entries()){
+  r.manualHandover={runway:{name:i===0?'TEST 36':'TEST2 36',length:2200+i*200}};
+  r.normalRecovery={attempts:i>=3?1:0,decisions:i>=3?[{action:i===3?'Retry':'Divert'}]:[]};
+  r.flightQuality.landingRolloutEvidence.samples=Array.from({length:21},(_,j)=>({clock:j*.1,stage:'Flare',attempt:r.normalRecovery.attempts,ground:0,flareContext:{massKg:60000+i*1500,cgMac:22+i}}));
+ }
+ // Stub the reviewer only to exercise coverage bookkeeping; this fixture
+ // is intentionally NOT evidence of a real or qualified physical flight.
+ const stub=r=>{if(r.normalRecovery.attempts)r.flightQuality.recoveryFlightQualification=ok();return ok();};
+ assert.equal(physicalMatrix(reports,stub).status,'PASS');
+ reports[4].flightQuality.landingRolloutEvidence.samples=[];assert.equal(physicalMatrix(reports,stub).status,'UNVERIFIED');
+ reports[4].session=reports[3].session;assert.equal(physicalMatrix(reports,stub).status,'UNVERIFIED');
+});

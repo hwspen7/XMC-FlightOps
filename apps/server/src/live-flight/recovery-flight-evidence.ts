@@ -48,6 +48,7 @@ export function qualifyRecoveryFlight(r:FlightEvidence,segments:LandingRolloutSa
  const raw=r.flightQuality?.landingTransitionEvidence?.samples;
  const boundaries=Array.isArray(raw)?raw.filter(x=>x?.stage==='Go-around'&&x.decision?.outcome==='go-around'):[];
  if(boundaries.length!==count)missing.add('Recovery decision boundaries unavailable');
+ if(Array.isArray(raw)&&raw.some(s=>s?.decision&&(s.decision.outcome==='recovery-contact'||s.decision.outcome==='recovery-airborne')&&(!integer(s.decision.attempt)||s.decision.attempt<1||s.decision.attempt>count)))fail.add('Recovery contact event belongs to an invalid attempt');
  const groups:RecoveryFlightFrame[][]=Array.from({length:count},()=>[]);
  let lastAttempt=1;
  for(const s of e.samples){
