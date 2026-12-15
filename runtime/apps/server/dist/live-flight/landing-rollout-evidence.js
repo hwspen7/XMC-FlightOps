@@ -77,7 +77,7 @@ const layout = (w) => w && [w.layout?.nose, w.layout?.left, w.layout?.right].eve
 const allWheels = (w) => !!(layout(w) && w?.nose && w.left && w.right);
 const stowed = (s) => s.reverseReady === 1 && s.reverseStowed === 1 && between(s.reverseLeft, 0, .02) && between(s.reverseRight, 0, .02);
 const matched = (s, bits) => mask(s.expected) && mask(s.matched) && mask(s.mismatch) && (s.expected & bits) === bits && (s.matched & bits) === bits && (s.mismatch & bits) === 0;
-function qualifyRollout(r) {
+function qualifyRollout(r, terrainReviews) {
     const failures = new Set(), missing = new Set();
     const fail = (s) => failures.add(s), miss = (s) => missing.add(s);
     const result = () => ({ status: failures.size ? 'fail' : missing.size ? 'unverified' : 'pass', failures: [...failures], missing: [...missing], scope });
@@ -91,8 +91,15 @@ function qualifyRollout(r) {
     if (transition) {
         if (transition.revision !== 'ld-r12-18-1' || transition.overflow !== false || !Array.isArray(transition.samples) || transition.samples.length > TRANSITION_CAP)
             miss('Landing transition observations incomplete');
-        if (transition.rejected)
+        if (transition.rejected) {
             fail('Controller rejected a measured flight update');
+            const x = transition.rejected;
+            if (typeof x.stage === 'string' && x.stage.trim() && typeof x.reason === 'string' && x.reason.trim()) {
+                const attempt = x.decision?.attempt;
+                const identity = Number.isSafeInteger(attempt) && attempt >= 0 ? ' · attempt ' + attempt : '';
+                fail('Measured update rejected [' + x.stage.slice(0, 80) + identity + ']: ' + x.reason.trim().slice(0, 500));
+            }
+        }
         if (Array.isArray(transition.samples)) {
             if (transition.samples.some(s => s?.decision?.outcome === 'recovery-contact' && !Number.isSafeInteger(s.decision.attempt)))
                 miss('Go-around ground transition requires separate simulator recovery qualification');
@@ -121,7 +128,7 @@ function qualifyRollout(r) {
             a = { ...all, samples: attempts.segments.at(-1) };
             // Recompute the observed interval rather than assuming that a final landing
             // proves a completed circuit. HGT changed-route screening stays independent.
-            const recovery = (0, recovery_flight_evidence_1.qualifyRecoveryFlight)(r, attempts.segments, attempts.boundaryCount);
+            const recovery = (0, recovery_flight_evidence_1.qualifyRecoveryFlight)(r, attempts.segments, attempts.boundaryCount, terrainReviews);
             if (r.flightQuality)
                 r.flightQuality.recoveryFlightQualification = recovery;
             recovery.failures.forEach(fail);
@@ -599,11 +606,11 @@ function qualifyRollout(r) {
         miss('Terminal wheel layout differs from landing observations');
     return result();
 }
-function qualifyLandingReport(r) {
+function qualifyLandingReport(r, terrainReviews) {
     const q = r.flightQuality;
     if (!q)
         return { status: 'unverified', failures: [], missing: ['Flight quality evidence unavailable'], scope };
-    const base = (0, landing_qualification_1.qualifyLanding)(q, r.completed), roll = qualifyRollout(r);
+    const base = (0, landing_qualification_1.qualifyLanding)(q, r.completed), roll = qualifyRollout(r, terrainReviews);
     // Runtime UI and offline reviewer use the same raw evidence rules, never
     // accept the cached verdict as input. Keep the two sub-verdicts distinguishable.
     q.landingRolloutQualification = roll;

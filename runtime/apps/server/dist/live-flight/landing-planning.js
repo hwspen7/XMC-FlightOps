@@ -12,6 +12,7 @@ exports.assessContactForecast = assessContactForecast;
 exports.retainApproachConstraint = retainApproachConstraint;
 exports.assessLandingBudget = assessLandingBudget;
 exports.recoveryAdaptation = recoveryAdaptation;
+exports.recoveryFuel = recoveryFuel;
 // X-Plane simulator planning only, not a certified aircraft performance model.
 // Retain the existing stopping allowance as an upper bound on assumed braking
 // capability. Never credit an unobserved reverse or improve reserve on prediction.
@@ -242,5 +243,15 @@ function recoveryAdaptation(reason, ias, reference) {
     const lowObserved = measured && ias < reference;
     const constrain = eligible && !lowObserved && !categories.has('low-speed') && !categories.has('unknown-speed') && !categories.has('disturbance') && !categories.has('configuration');
     return { categories: [...categories], action: constrain ? 'constrain' : 'retain', iasKt: measured ? ias : null, referenceKt: measured ? reference : null };
+}
+// Simulator fuel planning. Keep the existing 30 minute reserve and flow floor,
+// but budget the complete remaining path, including the initial turning legs.
+function recoveryFuel(fuel, flow, distanceM) {
+    if (fuel == null || flow == null || ![fuel, flow, distanceM].every(Number.isFinite) || fuel < 0 || flow <= 0 || distanceM < 0)
+        return { status: 'unknown', requiredKg: null, marginKg: null };
+    const requiredKg = Math.max(2, flow) * (1800 + Math.max(600, distanceM / 90 + 180));
+    if (!Number.isFinite(requiredKg))
+        return { status: 'unknown', requiredKg: null, marginKg: null };
+    return { status: fuel >= requiredKg ? 'sufficient' : 'low', requiredKg, marginKg: fuel - requiredKg };
 }
 //# sourceMappingURL=landing-planning.js.map
