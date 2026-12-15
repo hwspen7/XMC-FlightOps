@@ -7,6 +7,7 @@ exports.normalRecoveryChoice = normalRecoveryChoice;
 const route_1 = require("./route");
 const review_1 = require("./review");
 const trajectory_1 = require("./trajectory");
+const landing_planning_1 = require("./landing-planning");
 const rad = Math.PI / 180;
 // Simulation reference in a local east/north frame. Construct a tangent
 // between two turn circles, then a straight aligned final. No pose override.
@@ -90,7 +91,7 @@ function diversionTrack(p, r, glide) {
     });
     return { fixes, length: total };
 }
-function chooseRecovery(t, p, departure, arrival, glide, runways = (0, review_1.nearbyRunways)(p.actual, glide ? 160 : 260)) {
+function chooseRecovery(t, p, departure, arrival, glide, runways = (0, review_1.nearbyRunways)(p.actual, glide ? 160 : 260), candidateLimit = 5) {
     const pos = p.actual, wind = t.windSpeedKnots, from = t.windFromTrueDegrees;
     const candidates = [];
     const minLength = (glide ? 1800 : 2100) + Math.max(0, (t.grossWeightKg ?? 65000) - 65000) * 0.018;
@@ -129,7 +130,7 @@ function chooseRecovery(t, p, departure, arrival, glide, runways = (0, review_1.
         });
     }
     candidates.sort((a, b) => a.summary.score - b.summary.score || a.runway.name.localeCompare(b.runway.name));
-    return candidates.slice(0, 5);
+    return candidates.slice(0, Math.max(1, Math.min(48, candidateLimit)));
 }
 class RecoveryMonitor {
     since;
@@ -247,7 +248,20 @@ function normalRecoveryChoice(t, p, departure, arrival, runways, visited, prefer
     const available = runways.filter(r => r.name !== arrival.name && !visited.has(r.name));
     const airport = arrival.name.split(' ')[0];
     const tier = (r) => r.name.split(' ')[0] === airport ? 0 : r.name === preferred ? 1 : 2;
-    return [0, 1, 2].flatMap(k => chooseRecovery(t, p, departure.name, arrival.name, false, available.filter(r => tier(r) === k)).filter(c => v.fuelKg >= flow * (1800 + c.summary.distanceKm * 1000 / 90 + 180))).slice(0, 10);
+    // Filter all geometry-compatible candidates before truncating the result.
+    // A nearby runway can have a worse simulated stopping budget than a longer
+    // alternative. No favorable headwind, reverse or unknown runway condition
+    // credit is used in this preliminary dry baseline; runtime checks still apply.
+    const vs0 = t.speedVsoKnots;
+    const ref = Math.max(127, Math.min(158, (vs0 && vs0 > 85 && vs0 < 140 ? 1.29 * vs0 : 143) * Math.sqrt(v.massKg / 65000)));
+    const suitable = (c) => {
+        const gs = (ref + 3 + (c.summary.tailwindKt ?? 0)) / 1.94384449;
+        const plan = (0, landing_planning_1.landingPlan)(c.runway.length, v.massKg, gs, undefined, 0);
+        return (0, landing_planning_1.plannedReserve)(Math.min(350, c.runway.length * .18), c.runway.length, gs, plan) > 0 && v.fuelKg >= flow * (1800 + c.summary.distanceKm * 1000 / 90 + 180);
+    };
+    if (!Number.isFinite(v.massKg) || v.massKg <= 0)
+        return [];
+    return [0, 1, 2].flatMap(k => chooseRecovery(t, p, departure.name, arrival.name, false, available.filter(r => tier(r) === k), 48).filter(suitable)).slice(0, 10);
 }
 class NormalRecoveryMonitor {
     runways;

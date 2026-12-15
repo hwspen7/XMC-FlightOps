@@ -16,13 +16,14 @@ function landingPlan(length, mass, speed, friction, retries) {
         throw Error('Invalid simulator landing plan');
     // Unknown surface is kept explicitly unverified; nonzero wet/contaminated
     // codes use a conservative penalty rather than a fabricated friction table.
-    const degradedSurface = friction != null && friction > 0;
+    const surfaceObserved = typeof friction === 'number' && Number.isFinite(friction) && friction >= 0 && Number.isInteger(friction);
+    const degradedSurface = surfaceObserved && friction > 0;
     const decel = 2.7 * c(77000 / mass, .8, 1) * (degradedSurface ? .75 : 1);
     const retryLevel = c(Math.floor(retries), 0, 4);
     const touchdownBudgetM = Math.min(length * .45, Math.max(0, length - speed * speed / (2 * decel) - 2 * speed - 180));
     const available = Math.max(0, length - Math.min(350, length * .18) - 180);
     const speedBudgetMps = Math.max(0, -2 * decel + Math.sqrt(4 * decel * decel + 2 * decel * available));
-    return { decel, touchdownBudgetM, speedBudgetMps, short: touchdownBudgetM < 850 || length < 2600, degradedSurface, retryLevel };
+    return { decel, touchdownBudgetM, speedBudgetMps, short: touchdownBudgetM < 850 || length < 2600, degradedSurface, retryLevel, surfaceObserved };
 }
 function plannedReserve(along, length, speed, plan) {
     return length - Math.max(0, along) - speed * speed / (2 * plan.decel) - 2 * speed - 180;
@@ -47,7 +48,7 @@ function updateContactTrend(s, sink, speed, dt) {
 // A trend that arrests descent before contact has no finite verified contact
 // projection. Retain the constant-rate result as an independent diagnostic.
 function dynamicContact(t, s, plan) {
-    const unknown = { seconds: null, stationM: null, reserveM: null, status: 'unverified', trendSeconds: null, trendStationM: null, trendReserveM: null, accel: s.accel };
+    const unknown = { seconds: null, stationM: null, reserveM: null, status: 'unverified', trendSeconds: null, trendStationM: null, trendReserveM: null, trendSpeedMps: null, watchdogSeconds: null, accel: s.accel };
     if (!Object.values(t).every(Number.isFinite) || t.height < 0 || t.speed <= 0 || t.length <= 0 || t.sink >= -.3)
         return unknown;
     const seconds = t.height / -t.sink, stationM = t.along + t.speed * seconds, reserveM = plannedReserve(stationM, t.length, t.speed, plan);
@@ -69,20 +70,34 @@ function dynamicContact(t, s, plan) {
     }
     else if (endSink < -.3)
         trendSeconds = horizon + remaining / -endSink;
-    const trendStationM = trendSeconds === null ? null : t.along + t.speed * trendSeconds;
-    const trendReserveM = trendStationM === null ? null : plannedReserve(trendStationM, t.length, t.speed, plan);
+    // Use observed positive ground acceleration over the same bounded
+    // horizon. Do not credit extrapolated deceleration for runway protection.
+    const speedAccel = s.observed >= .35 ? c(s.speedRate, 0, 1) : 0;
+    const travelHorizon = trendSeconds === null ? 0 : Math.min(horizon, trendSeconds);
+    const trendSpeedMps = trendSeconds === null ? null : t.speed + speedAccel * travelHorizon;
+    const trendStationM = trendSeconds === null ? null : t.along + t.speed * trendSeconds + speedAccel * travelHorizon * (trendSeconds - .5 * travelHorizon);
+    const trendReserveM = trendStationM === null || trendSpeedMps === null ? null : plannedReserve(trendStationM, t.length, trendSpeedMps, plan);
     const outside = (x, r) => x < 0 || x > t.length * .45 || r < 0;
     const status = outside(stationM, reserveM) || trendStationM !== null && trendReserveM !== null && outside(trendStationM, trendReserveM) ? 'outside-window' : seconds > 8 || trendSeconds === null || trendSeconds > 8 ? 'unverified' : 'within-window';
-    return { seconds, stationM, reserveM, status, trendSeconds, trendStationM, trendReserveM, accel: a };
+    return { seconds, stationM, reserveM, status, trendSeconds, trendStationM, trendReserveM, trendSpeedMps, watchdogSeconds: trendSeconds === null ? null : Math.max(seconds, trendSeconds), accel: a };
 }
-function approachAdaptation(plan, reference, remaining, headwind) {
+function approachAdaptation(plan, reference, remaining, headwind, measuredIasTasRatio) {
     const level = plan.short ? 1 : 0;
     const retry = plan.retryLevel;
     // Earlier energy/configuration stabilization; never command below reference.
     const addition = Math.max(1, 5 - level * 2 - retry);
     const distance = Math.max(0, remaining - (6000 + level * 3000 + retry * 1000));
-    const target = c(reference + addition + distance * .0035, reference + addition, 220);
-    return { targetKt: target, windAddition: c((headwind - 10) * .35, 0, 10), gearDistanceM: 15000 + level * 3000 + retry * 1500, flareSinkBlend: Math.min(.35, level * .15 + retry * .05) };
+    const minimum = reference + 1;
+    const scheduled = c(reference + addition + distance * .0035, reference + addition, Math.max(220, reference + addition));
+    const windAddition = c((headwind - 10) * .35, 0, 10);
+    // Translate the conservative ground-speed budget into IAS only when the
+    // simulator supplies a valid conversion. It may trim optional excess speed,
+    // never the reference or the wind addition, and is not a clearance to land.
+    const budgetIasKt = typeof measuredIasTasRatio === 'number' && Number.isFinite(measuredIasTasRatio) && measuredIasTasRatio >= .35 && measuredIasTasRatio <= 1.15 && Number.isFinite(headwind)
+        ? Math.max(0, (plan.speedBudgetMps * 1.94384449 + headwind) * measuredIasTasRatio) : null;
+    const budgetFeasible = budgetIasKt === null ? null : budgetIasKt >= minimum + windAddition;
+    const target = budgetIasKt !== null && remaining <= 9000 ? Math.max(minimum, Math.min(scheduled, budgetIasKt - windAddition)) : scheduled;
+    return { targetKt: target, windAddition, gearDistanceM: 15000 + level * 3000 + retry * 1500, flareSinkBlend: Math.min(.35, level * .15 + retry * .05), budgetIasKt, budgetFeasible };
 }
 // Shape the late sink target without lowering its original near-contact floor.
 // Earlier in the flare, a less abrupt reduction is requested on a constrained
