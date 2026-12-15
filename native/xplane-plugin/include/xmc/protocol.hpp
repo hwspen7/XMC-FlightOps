@@ -5,7 +5,7 @@
 #include <string_view>
 
 namespace xmc {
-enum class Operation { Arm, Control, Disarm, Suspend, Resume, Throttle, Rudder, Brakes, Reverse, Action, Live, LiveStop };
+enum class Operation { Arm, Control, Disarm, Suspend, Resume, Throttle, Rudder, Brakes, Reverse, Action, Live, LiveStop, LiveRelease };
 struct LiveFrame {
     FailureMap slots=default_failures;
     unsigned incident_allowed{}, incident_mask{};
@@ -15,10 +15,12 @@ struct LiveFrame {
     bool historical_clock=false;
     int utc_day{}, utc_seconds{};
     struct {
-        double roll{},pitch{},yaw{},throttle{},brakes{},gear{},flap{},spoiler{},lights{};
+        double roll{},pitch{},yaw{},throttle{},brakes{},gear{},flap{},spoiler{},lights{},reverse{};
+        unsigned reverse_attempt{};
     } pilot;
     struct Operations {
         bool enabled{}, ground{}, park{}, engage{}, mcp{};
+        unsigned replan{};
         int count{}, index{}, altitude{}, selected{};
         double lat{},lon{},knots{},tow{},moment{},heading_true{},vertical_fpm{};
     } ops;

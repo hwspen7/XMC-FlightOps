@@ -85,3 +85,32 @@ it('separates stock and unknown recordings even with identical ICAO codes',async
   expect(files[0].at(-1).reason).toBe('aircraft-changed');
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+it('retains a same-session paused native failure snapshot in the original archive footer without inventing a physics sample',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'xmc-terminal-'));
+ try{
+  const recorder=new FlightPackageRecorder(dir,()=>{},false);
+  const tracking={...sim(1000,0,150),livePlugin:{session:42,state:'tracking' as const,stockB738:true}};
+  Object.assign(tracking.telemetry,{routeActive:1,routeFault:0,nativeSampleSequence:1,nativeSampleTimeUs:10000});
+  recorder.capture(tracking,control,1000);
+  const failed={...sim(1050,0,150),simPaused:true,livePlugin:{session:42,state:'failed' as const,stockB738:true}};
+  Object.assign(failed.telemetry,{routeActive:0,routeFault:9,routeControlFault:2,nativeSampleSequence:2,nativeSampleTimeUs:60000});
+  recorder.capture(failed,control,1050);
+  for(let i=0;i<100&&!readdirSync(dir).some(n=>n.endsWith('.jsonl'));i++)await new Promise(r=>setTimeout(r,10));
+  const file=readdirSync(dir).find(n=>n.endsWith('.jsonl'))!;
+  const rows=readFileSync(join(dir,file),'utf8').trim().split('\n').map(l=>JSON.parse(l));
+  expect(rows.filter(r=>r.type==='sample')).toHaveLength(1);
+  expect(rows.at(-1)).toMatchObject({samples:1,terminal:{session:42,at:1050,paused:true,state:'failed',telemetry:{routeFault:9,routeControlFault:2}}});
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+it('does not attach another session terminal snapshot to a closing archive',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'xmc-terminal-other-'));
+ try{
+  const recorder=new FlightPackageRecorder(dir,()=>{},false);
+  recorder.capture({...sim(1000,0,150),livePlugin:{session:42,state:'tracking',stockB738:true}},control,1000);
+  recorder.capture({...sim(1050,0,150),simPaused:true,livePlugin:{session:43,state:'failed',stockB738:true}},control,1050);
+  for(let i=0;i<100&&!readdirSync(dir).some(n=>n.endsWith('.jsonl'));i++)await new Promise(r=>setTimeout(r,10));
+  const rows=readFileSync(join(dir,readdirSync(dir).find(n=>n.endsWith('.jsonl'))!),'utf8').trim().split('\n').map(l=>JSON.parse(l));
+  expect(rows.at(-1).terminal).toBeUndefined();
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});

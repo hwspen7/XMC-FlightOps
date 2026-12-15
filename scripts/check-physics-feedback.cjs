@@ -176,7 +176,7 @@ function identifyFixture(ResponseIdentifier, mode='normal') {
 
 function landingFixture(){
  const p={samples:100,seconds:10,maxPitchRate:2,maxRollRate:3,maxYawRate:1,maxAngularAcceleration:2,maxNormalG:1.1,maxNormalJerkGPerSec:.2,maxPitchTrackingError:1,maxBankTrackingError:1,maxIasError:2,maxGlideErrorM:1,maxLateralM:2,controlReversals:0,continuityBreaks:0};
- return {landingControlRevision:'flare-response-3',phases:{'Final approach':{...p},Flare:{...p},Rollout:{...p}},warnings:[],touchdown:{pitchDeg:4,bankDeg:1,headingErrorDeg:1,sinkFpm:-180,normalG:1.2},derotationSource:'wheel contact',derotationSeconds:3,gearEvidence:{layout:{nose:0,left:1,right:2},mainContactSeconds:10,bothMainContactSeconds:10.1,noseContactSeconds:13,bounces:0,continuityBreaks:0,noseFirst:false}};
+ return {landingControlRevision:'flare-response-14',phases:{'Final approach':{...p},Flare:{...p},Rollout:{...p}},warnings:[],touchdown:{pitchDeg:4,bankDeg:1,headingErrorDeg:1,sinkFpm:-180,normalG:1.2},derotationSource:'wheel contact',derotationSeconds:3,gearEvidence:{layout:{nose:0,left:1,right:2},mainContactSeconds:10,bothMainContactSeconds:10.1,noseContactSeconds:13,bounces:0,continuityBreaks:0,noseFirst:false}};
 }
 
 test('passive response identification uses blocked holdout and rejects absent excitation or AP authority',()=>{
@@ -274,16 +274,30 @@ test('arrival exit closed-loop brake and thrust exclusion',()=>{
 
 test('actual flight evidence matrix does not equate route completion with qualification',()=>{
  const {review,suite}=require('./qualify-actual-flight.cjs');
- const q=landingFixture();
+ const currentFixture=(session=1)=>({...require('./fixtures/ld12-landing.cjs').ld40DeepFixture(session),revision:'ld12-2'});
+ const q={...landingFixture(),landingRolloutEvidence:currentFixture()};
  const r={sourceCommit:'a'.repeat(40),session:1,playerModel:'Test simulator model',completed:true,stopConfirmed:true,gaps:[],terrainSamples:100,feedbackDiagnostics:{finalSimRateSet:1,finalGroundRateSet:1,finalNativeFault:'none'},flightQuality:{...q,observedEnvironment:{finalSamples:200,minCrosswindKt:0,maxCrosswindKt:0,minHeadwindKt:0,maxHeadwindKt:0}}};
  assert.equal(review(r).status,'PASS');assert.equal(suite([r]).status,'UNVERIFIED');
+ assert.equal(review({...r,flightQuality:{...r.flightQuality,landingRolloutEvidence:{...q.landingRolloutEvidence,revision:'ld12-1'}}}).status,'UNVERIFIED');
+ const missingIdentity=structuredClone(r);delete missingIdentity.flightQuality.landingRolloutEvidence.samples[0].reverseSource;
+ assert.equal(review(missingIdentity).status,'UNVERIFIED');
  assert.equal(review({...r,flightQuality:{...r.flightQuality,landingControlRevision:undefined}}).status,'UNVERIFIED');
+ assert.equal(review({...r,flightQuality:{...r.flightQuality,landingControlRevision:'flare-response-4'}}).status,'UNVERIFIED');
+ assert.equal(review({...r,flightQuality:{...r.flightQuality,landingControlRevision:'flare-response-5'}}).status,'UNVERIFIED');
+ assert.equal(review({...r,flightQuality:{...r.flightQuality,landingControlRevision:'flare-response-6'}}).status,'UNVERIFIED');
+ assert.equal(review({...r,flightQuality:{...r.flightQuality,landingControlRevision:'flare-response-7'}}).status,'UNVERIFIED');
+ assert.equal(review({...r,flightQuality:{...r.flightQuality,landingControlRevision:'flare-response-8'}}).status,'UNVERIFIED');
+ assert.equal(review({...r,flightQuality:{...r.flightQuality,landingControlRevision:'flare-response-9'}}).status,'UNVERIFIED');
+  assert.equal(review({...r,flightQuality:{...r.flightQuality,landingControlRevision:'flare-response-10'}}).status,'UNVERIFIED');
+ const withoutContext=structuredClone(r);delete withoutContext.flightQuality.landingRolloutEvidence.samples.find(x=>x.stage==='Flare').flareContext;
+ assert.equal(review(withoutContext).status,'UNVERIFIED');
  assert.equal(review({...r,session:null}).status,'UNVERIFIED');
+ assert.equal(review({...r,flightQuality:{...r.flightQuality,landingRolloutEvidence:undefined,landingQualification:{status:'pass',failures:[],missing:[]}}}).status,'UNVERIFIED');
  assert.equal(review({...r,stopConfirmed:false}).status,'FAIL');
  assert.equal(review({...r,feedbackDiagnostics:{}}).status,'UNVERIFIED');
  assert.equal(review({...r,flightQuality:{...q,observedEnvironment:undefined}}).status,'UNVERIFIED');
  const winds=[[9,11,0,1],[-11,-9,0,1],[0,1,9,11],[0,1,-5,-4]];
- const other=winds.map((w,i)=>({...r,session:i+2,flightQuality:{...r.flightQuality,observedEnvironment:{finalSamples:200,minCrosswindKt:w[0],maxCrosswindKt:w[1],minHeadwindKt:w[2],maxHeadwindKt:w[3]}}}));
+ const other=winds.map((w,i)=>({...r,session:i+2,flightQuality:{...r.flightQuality,landingRolloutEvidence:currentFixture(i+2),observedEnvironment:{finalSamples:200,minCrosswindKt:w[0],maxCrosswindKt:w[1],minHeadwindKt:w[2],maxHeadwindKt:w[3]}}}));
  assert.equal(suite([r,...other]).status,'PASS');
  assert.equal(suite([r,...other.map(x=>({...x,session:1}))]).status,'UNVERIFIED');
 });
@@ -321,14 +335,15 @@ test('controller cross-session gate never activates gains from supplied reports'
  const {analyze,validModel}=require('./qualify-controller.cjs');
  assert.equal(analyze([]).activation,'BLOCKED');
  assert.equal(validModel({status:'observed-fit'}),false);
- const q=landingFixture();
+ const q={...landingFixture(),landingRolloutEvidence:{...require('./fixtures/ld12-landing.cjs').ld40DeepFixture(),revision:'ld12-2'}};
  const base={session:1,playerModel:'Test simulator',completed:true,stopConfirmed:true,gaps:[],terrainSamples:100,feedbackDiagnostics:{finalSimRateSet:1,finalGroundRateSet:1,finalNativeFault:'none'},flightQuality:{...q,controllerEvidenceVersion:'adaptive-7-nonlinear-1',observedEnvironment:{finalSamples:200,minCrosswindKt:0,maxCrosswindKt:0,minHeadwindKt:0,maxHeadwindKt:0}}};
  const model=nonlinearFixture(require('../runtime/apps/server/dist/live-flight/coupled-identification.js').CoupledIdentifier).regimes['clean/180-250/60-72t'];
  assert.equal(validModel(model.nonlinear),true);
  const ri=identifyFixture(require('../runtime/apps/server/dist/live-flight/response-identification.js').ResponseIdentifier);
  ri.coupled={regimes:{'clean/180-250/60-72t':model}};
  base.flightQuality.responseIdentification=ri;
- const a=analyze([base,{...base,session:2},{...base,session:3}]);
+ const other=session=>({...base,session,flightQuality:{...base.flightQuality,landingRolloutEvidence:{...require('./fixtures/ld12-landing.cjs').ld40DeepFixture(session),revision:'ld12-2'}}});
+ const a=analyze([base,other(2),other(3)]);
  assert.equal(a.activation,'BLOCKED');assert.equal(a.regimes[0].nonlinearFitCoverage,'REPEATED OBSERVATIONAL FIT');
  const b=analyze([base,base,base]);assert.equal(b.regimes[0].sessions.length,1);assert.equal(b.rejected.length,2);
 });
@@ -413,4 +428,21 @@ test('landing evidence requires finite continuous phases and complete independen
  assert.equal(qualifyLanding({...q,gearEvidence:{...q.gearEvidence,bothMainContactSeconds:14}},true).status,'fail');
  assert.equal(qualifyLanding({...q,phases:{...q.phases,Flare:{...q.phases.Flare,seconds:NaN}}},true).status,'unverified');
  assert.equal(qualifyLanding({...q,gearEvidence:{...q.gearEvidence,layout:{nose:0,left:0,right:2}}},true).status,'unverified');
+});
+
+test('LD-12 built offline reviewer recomputes complete synthetic rollout and rejects forged summaries or terminal state',()=>{
+ const {qualifyLandingReport}=require('../runtime/apps/server/dist/live-flight/landing-rollout-evidence.js');
+ const {ld40DeepFixture:ld12Fixture}=require('./fixtures/ld12-landing.cjs');
+ const make=()=>({session:1,completed:true,stopConfirmed:true,surfaceMode:'runway-to-runway',flightQuality:{...landingFixture(),landingRolloutEvidence:ld12Fixture(),landingQualification:{status:'pass',failures:[],missing:[]}}});
+ assert.equal(qualifyLandingReport(make()).status,'pass');
+ const missing=make();missing.flightQuality.landingRolloutEvidence.samples.forEach(x=>{x.reverseLeft=null;x.reverseRight=null;});
+ assert.equal(qualifyLandingReport(missing).status,'unverified');
+ const bad=make();bad.flightQuality.landingRolloutEvidence.samples.find(x=>x.stage==='Flare').reverseDemand=.6;
+ assert.equal(qualifyLandingReport(bad).status,'fail');
+ const early=make();early.flightQuality.landingRolloutEvidence.samples.splice(-90);
+ assert.equal(qualifyLandingReport(early).status,'unverified');
+ const other=make();other.flightQuality.landingRolloutEvidence.terminal.session=2;
+ assert.equal(qualifyLandingReport(other).status,'unverified');
+ const hard=make();hard.flightQuality.landingRolloutEvidence.samples.find(x=>x.stage==='Rollout').normalG=1.63;
+ assert.equal(qualifyLandingReport(hard).status,'fail');
 });

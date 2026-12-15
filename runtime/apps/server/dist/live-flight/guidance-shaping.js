@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.newFlareResponse = exports.newRolloutState = void 0;
 exports.smoothTarget = smoothTarget;
 exports.controlGains = controlGains;
 exports.flareBlend = flareBlend;
@@ -21,6 +22,29 @@ exports.verticalDisturbanceStep = verticalDisturbanceStep;
 exports.flareEntryHeight = flareEntryHeight;
 exports.flareSinkTarget = flareSinkTarget;
 exports.flarePower = flarePower;
+exports.independentSpeedTarget = independentSpeedTarget;
+exports.enrouteStage = enrouteStage;
+exports.flareAttemptReference = flareAttemptReference;
+exports.adaptiveFlareEntry = adaptiveFlareEntry;
+exports.adaptiveFlareSink = adaptiveFlareSink;
+exports.adaptiveFlarePitch = adaptiveFlarePitch;
+exports.adaptiveFlarePower = adaptiveFlarePower;
+exports.landingPitchCommand = landingPitchCommand;
+exports.derotationTarget = derotationTarget;
+exports.forwardThrottleObservation = forwardThrottleObservation;
+exports.nativeReverseFeedbackValid = nativeReverseFeedbackValid;
+exports.coordinatedRollout = coordinatedRollout;
+exports.measuredFlare = measuredFlare;
+exports.contactPitchCommand = contactPitchCommand;
+exports.flareContactWindow = flareContactWindow;
+exports.flareTimeExceeded = flareTimeExceeded;
+exports.boundedBias = boundedBias;
+exports.normalContactPitch = normalContactPitch;
+exports.rolloutPitchStep = rolloutPitchStep;
+exports.normalDerotationTarget = normalDerotationTarget;
+exports.normalFlareTimeExceeded = normalFlareTimeExceeded;
+exports.recoveryPitchDemand = recoveryPitchDemand;
+const ground_motion_1 = require("./ground-motion");
 function smoothTarget(state, demand, dt, rate, accel, lag) {
     if (!Number.isFinite(dt) || dt <= 0 || dt > .3 || !Number.isFinite(demand))
         return state.value;
@@ -190,15 +214,20 @@ function flapExtensionAllowed(previous, demand, actual, ias, vfe) {
     return ias <= Math.min(limit, advisory) - 3 ? demand : previous;
 }
 function exitControl(s, speed, gap, runwayRemaining, dt, ground) {
+    if (![speed, gap, runwayRemaining, dt].every(Number.isFinite) || speed < 0 || dt < 0)
+        throw Error('Invalid simulator runway exit observation');
     if (!ground) {
         s.speed = undefined;
         s.decel = 0;
         s.brake = 0;
         s.throttle = 0;
+        s.spoiler = 0;
         return { brake: 0, throttle: 0, spoiler: 0 };
     }
     if (dt <= 0 || dt > .2)
-        return { brake: s.brake, throttle: s.throttle, spoiler: speed >= 7 ? 1 : 0 };
+        return { brake: s.brake, throttle: s.throttle, spoiler: s.spoiler ?? 0 };
+    s.spoiler ??= speed >= 7 ? 1 : 0;
+    s.spoiler = Math.max(0, Math.min(1, s.spoiler + Math.max(-1.2 * dt, Math.min(1.2 * dt, (speed >= 7 ? 1 : 0) - s.spoiler))));
     if (s.speed !== undefined)
         s.decel += dt / (.7 + dt) * (Math.max(-2, Math.min(8, (s.speed - speed) / dt)) - s.decel);
     s.speed = speed;
@@ -207,9 +236,9 @@ function exitControl(s, speed, gap, runwayRemaining, dt, ground) {
     const goal = Math.min(4.5, Math.max(0, required + .25));
     const demand = speed >= 7 ? Math.max(.12, Math.min(1, goal / 4.5 + .1 * (goal - s.decel))) : Math.max(0, Math.min(1, (speed - 4) * .3));
     s.brake = required >= 4 ? 1 : Math.max(0, Math.min(1, s.brake + Math.max(-.65 * dt, Math.min(.85 * dt, demand - s.brake))));
-    const power = speed < 7 && s.brake < .05 && gap > 0 ? Math.max(0, Math.min(.2, (4 - speed) * .06)) : 0;
-    s.throttle = s.brake >= .05 ? 0 : Math.max(0, Math.min(.2, s.throttle + Math.max(-.4 * dt, Math.min(.2 * dt, power - s.throttle))));
-    return { brake: s.brake, throttle: s.throttle, spoiler: speed >= 7 ? 1 : 0 };
+    const power = speed < 7 && s.brake <= 1e-6 && s.spoiler <= .05 && gap > 0 ? Math.max(0, Math.min(.2, (4 - speed) * .06)) : 0;
+    s.throttle = s.brake > 1e-6 ? 0 : Math.max(0, Math.min(.2, s.throttle + Math.max(-.4 * dt, Math.min(.2 * dt, power - s.throttle))));
+    return { brake: s.brake, throttle: s.throttle, spoiler: s.spoiler };
 }
 function verticalDisturbanceStep(s, dt, climb, expected, active) {
     // Simulator-specific approach monitor, separate from horizontal wind data.
@@ -255,5 +284,435 @@ function flarePower(entry, elapsed, targetSink, actualSink, ias, reference) {
     const sinkSupport = Math.max(0, Math.min(.15, (targetSink - actualSink - 1.2) * .035));
     const speedSupport = Math.max(0, Math.min(.15, (reference - ias - 4) * .012));
     return Math.max(taper, Math.min(.35, sinkSupport + speedSupport));
+}
+// Independent simulator mission speed schedule: continuous rather than a
+// 50 kt command step at the modeled 3050 m transition.
+function independentSpeedTarget(altitudeM, massKg) {
+    if (!Number.isFinite(altitudeM) || !Number.isFinite(massKg) || massKg <= 0)
+        throw Error('Invalid simulator speed schedule input');
+    const fraction = Math.max(0, Math.min(1, (altitudeM - 3050) / 1500));
+    return (230 + 50 * fraction) * Math.max(.94, Math.min(1.06, Math.sqrt(massKg / 65000)));
+}
+// Dwell and asymmetric thresholds prevent transient energy management
+// from becoming a phase change; use profile slope as an independent input.
+function enrouteStage(state, vertical, slope, dt) {
+    if (![vertical, slope, dt].every(Number.isFinite) || dt < 0 || dt > .2) {
+        state.candidate = undefined;
+        state.seconds = 0;
+        return state.phase ?? 'Cruise';
+    }
+    const next = slope > .006 || vertical > 2 ? 'Climb' : slope < -.006 || vertical < -2 ? 'Descent' : 'Cruise';
+    if (!state.phase) {
+        state.phase = next;
+        return next;
+    }
+    if (next === state.phase) {
+        state.candidate = undefined;
+        state.seconds = 0;
+        return state.phase;
+    }
+    if (state.candidate !== next) {
+        state.candidate = next;
+        state.seconds = 0;
+    }
+    state.seconds += dt;
+    if (state.seconds >= 6 - 1e-8) {
+        state.phase = next;
+        state.candidate = undefined;
+        state.seconds = 0;
+    }
+    return state.phase;
+}
+// Simulator-only adaptive landing envelope. The stopping-distance calculation
+// is a local prediction, not certified aircraft performance. Preserve the
+// independent route and do not synthesize any aircraft force or position.
+// Snapshot the mass-derived approach reference for one simulator flare. Do
+// not reschedule it from an isolated airborne mass/configuration sample.
+function flareAttemptReference(reference, prior) {
+    const value = prior ?? reference;
+    if (!Number.isFinite(value) || value <= 0)
+        throw Error('Invalid simulator flare reference');
+    return value;
+}
+function adaptiveFlareEntry(sink, gs, agl) {
+    if (![sink, gs, agl].every(Number.isFinite) || gs <= 0 || agl < 0)
+        return null;
+    const down = Math.max(0, -sink);
+    const height = Math.max(16, Math.min(42, down * 2.5 + Math.max(0, down * down - .85 * .85) / (2 * .75)));
+    return { height, lookAhead: Math.max(350, Math.min(850, gs * (height / Math.max(1.5, down) + 1.2))) };
+}
+function adaptiveFlareSink(height, start, entry) {
+    if (![height, start, entry].every(Number.isFinite) || start <= 0)
+        throw Error('Invalid simulator flare observation');
+    const f = Math.max(0, Math.min(1, height / start));
+    return -0.75 + (Math.max(-7, Math.min(-1.2, entry)) + .75) * f * f;
+}
+function adaptiveFlarePitch(sink, measured, gs, aoa) {
+    if (![sink, measured, gs, aoa].every(Number.isFinite))
+        throw Error('Invalid simulator flare attitude');
+    const err = sink - measured;
+    return Math.max(.5, Math.min(8, Math.max(1, Math.min(8, aoa)) + Math.atan2(sink, Math.max(50, gs)) * 180 / Math.PI + 1.6 * err));
+}
+function adaptiveFlarePower(entry, elapsed, target, actual, ias, reference) {
+    if (![entry, elapsed, target, actual, ias, reference].every(Number.isFinite))
+        throw Error('Invalid simulator flare energy');
+    const deficit = Math.max(0, target - actual - .4);
+    const base = Math.max(0, Math.min(.55, entry)) * (1 - Math.max(0, Math.min(1, elapsed / 5)));
+    const support = Math.max(0, Math.min(.28, .075 * deficit + Math.max(0, reference - ias - 2) * .012));
+    return Math.max(base, support);
+}
+function landingPitchCommand(target, actual, rate, bias, flare, ground) {
+    if (![target, actual, rate, bias].every(Number.isFinite))
+        throw Error('Invalid landing pitch feedback');
+    if (ground)
+        return Math.max(-.3, Math.min(.65, .12 * (target - actual) - .16 * rate));
+    if (flare)
+        return Math.max(-.45, Math.min(.8, .13 * (target - actual) - .09 * rate + Math.max(-.1, Math.min(.25, bias))));
+    return 0;
+}
+function derotationTarget(contactPitch, elapsed, nose) {
+    if (![contactPitch, elapsed].every(Number.isFinite))
+        throw Error('Invalid contact attitude');
+    const x = Math.max(0, Math.min(1, (elapsed - .35) / 3.5));
+    return nose ? 0 : Math.max(0, Math.min(8, contactPitch)) * (1 - x * x * (3 - 2 * x));
+}
+function forwardThrottleObservation(raw, state, demand, handle) {
+    if (raw == null || !Number.isFinite(raw) || Math.abs(raw) > 1)
+        return null;
+    // Native state 1/2 requires a verified signed negative handle readback.
+    // The generic throttle channel reports its magnitude in these states.
+    if (handle !== undefined) {
+        if (handle === null || !Number.isFinite(handle) || Math.abs(handle) > 1.02)
+            return null;
+        if (state === 1 || state === 2)
+            return demand != null && Number.isFinite(demand) && demand > 0 && demand <= 1 && handle < 0 && Math.abs(handle + demand) <= .025 && (Math.abs(raw) <= .025 || Math.abs(Math.abs(raw) - demand) <= .025) ? 0 : null;
+        if (handle < -.02)
+            return null;
+    }
+    if (state === 1 || state === 2)
+        return demand != null && Number.isFinite(demand) && demand > 0 && demand <= 1 && Math.abs(Math.abs(raw) - demand) <= .025 ? 0 : null;
+    if (raw < 0 || state === 5 || (demand != null && (!Number.isFinite(demand) || demand !== 0)))
+        return null;
+    return raw;
+}
+// Strict native observations are separate from legacy synthetic plants.
+function nativeReverseFeedbackValid(t) {
+    const ratio = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
+    if (!ratio(t.demand) || !ratio(t.left) || !ratio(t.right) || t.handle == null || !Number.isFinite(t.handle) || Math.abs(t.handle) > 1.02 || t.state == null || !Number.isInteger(t.state) || t.state < 0 || t.state > 5)
+        return false;
+    const doorsStowed = t.left <= .02 && t.right <= .02;
+    if (t.stowed && (!doorsStowed || t.handle < -.02))
+        return false;
+    if (t.state === 1 || t.state === 2)
+        return t.demand > 0 && t.handle < 0 && Math.abs(t.handle + t.demand) <= .025 && !t.stowed && (t.state !== 2 || t.left >= .9 && t.right >= .9);
+    return t.state !== 5 && t.demand === 0 && t.handle >= -.02 && (t.state !== 0 || doorsStowed && t.stowed);
+}
+const newRolloutState = () => ({ speed: undefined, reverseTarget: undefined, reverseStowSeconds: undefined, decelVariation: undefined, measuredSeconds: undefined, stopLatched: undefined, negativeMarginSeconds: undefined, heldPrevious: undefined, decel: 0, brake: 0, reverse: 0, spoiler: 0, contact: 0, groundSeconds: 0, stopSeconds: 0, weakSeconds: 0, reverseBlocked: false, reversePending: 0, stationaryUnverified: 0, reversePhase: 'waiting', reverseAcknowledged: false, noseSeen: false, urgent: false });
+exports.newRolloutState = newRolloutState;
+function coordinatedRollout(s, t) {
+    const { speed, remaining, dt } = t;
+    if (![speed, remaining, dt].every(Number.isFinite) || speed < 0 || dt < 0 || dt > .2)
+        throw Error('Invalid simulator rollout observation');
+    if (!t.ground) {
+        // A bounce is not a new landing attempt. Do not erase a used reverse cycle.
+        const used = s.reverseBlocked || s.reversePhase !== 'waiting';
+        Object.assign(s, (0, exports.newRolloutState)());
+        if (used) {
+            s.reverseBlocked = true;
+            s.reversePhase = 'blocked';
+        }
+        return { decelMps2: 0, targetDecelMps2: 0, stopMarginM: null, reverse: 0, brake: 0, spoiler: 0, stopped: false, reversePhase: s.reversePhase, forwardReadback: null };
+    }
+    const c = (v, a, b) => Math.max(a, Math.min(b, v));
+    (0, ground_motion_1.observeStop)(s, speed, dt);
+    s.contact = t.main ? s.contact + dt : 0;
+    s.groundSeconds += dt;
+    s.noseSeen ||= t.nose;
+    const settled = t.noseStable ?? s.noseSeen;
+    // A compressed nose strut can rebound while wheel contact is still true.
+    const unstablePitch = t.manualHandover
+        ? !Number.isFinite(t.pitchRate) || Math.abs(t.pitchRate) > 2 || !t.nose
+        : t.pitchRate != null && Number.isFinite(t.pitchRate) && t.pitchRate < -2;
+    const stableForNewReverse = settled && !unstablePitch;
+    const feedbackValid = !t.strictReverse || nativeReverseFeedbackValid({ state: t.reverseState, demand: t.reverseDemand, handle: t.reverseHandle, left: t.reverseLeft, right: t.reverseRight, stowed: t.reverseStowed });
+    const forward = feedbackValid ? forwardThrottleObservation(t.forward, t.reverseState, t.reverseDemand, t.strictReverse ? t.reverseHandle ?? null : undefined) : null;
+    const acknowledged = (t.reverseState === 1 || t.reverseState === 2) && forward === 0;
+    const verified = acknowledged && (!t.strictReverse || t.reverseState === 2) && t.reverseLeft != null && t.reverseRight != null && t.reverseLeft >= .9 && t.reverseRight >= .9;
+    const active = s.reversePhase === 'deploying' || s.reversePhase === 'deployed';
+    if (active) {
+        s.reversePending = verified ? 0 : s.reversePending + dt;
+        s.reverseAcknowledged ||= acknowledged;
+    }
+    if (t.reverseState === 5 || s.reversePending > 4)
+        s.reverseBlocked = true;
+    // Measured deceleration only; never credit unobserved reverse or friction.
+    const reserve = Math.max(0, remaining - 180 - speed * .8);
+    const needed = speed * speed / (2 * Math.max(1, reserve));
+    const margin = (0, ground_motion_1.stoppingMargin)(s, speed, remaining);
+    const goal = c(needed + .35, 1.8, 4.5);
+    const hard = needed >= 3.8;
+    // During derotation a negative extrapolation from undeveloped braking
+    // force is not by itself a geometric emergency. Retain hard protection.
+    const established = settled && s.groundSeconds >= 3 && s.contact >= 2;
+    const deficit = margin !== null && margin < 0 || margin === null && needed >= 2.3;
+    s.negativeMarginSeconds = t.manualHandover && established && deficit ? (s.negativeMarginSeconds ?? 0) + dt : 0;
+    const needsUrgent = t.manualHandover ? hard || needed >= 2.3 && !settled && s.groundSeconds >= 2.5 || established && ((s.negativeMarginSeconds ?? 0) >= 1 || speed > 15 && s.groundSeconds >= 5 && margin === null && !t.exitTravel) : hard || s.groundSeconds >= 1.5 && (margin !== null && margin < 0 || margin === null && needed >= 2.3) || !t.exitTravel && s.groundSeconds >= 2.5 && margin === null;
+    s.urgent = needsUrgent || (s.urgent && speed > 5 && (margin === null && !t.exitTravel && (!t.manualHandover || speed > 15) || margin !== null && margin < 100 || needed > 3.3));
+    const urgent = s.urgent;
+    const slew = (old, next, rate) => c(next, old - rate * dt, old + rate * dt);
+    const eligible = feedbackValid && t.reverseReady && t.main && s.contact >= .35 && t.normal && t.spoilerVerified;
+    const rawDemand = c((speed - 14) / 18, 0, 1) * .65;
+    // Once the deployment begins, a noisy increase in speed cannot restart
+    // the positive ramp. The target is a non-increasing envelope per attempt.
+    const demand = s.reverseTarget === undefined ? rawDemand : Math.min(s.reverseTarget, rawDemand);
+    if (dt > 0 && s.reversePhase !== 'waiting')
+        s.reverseTarget = demand;
+    // One deployment cycle per continuous simulator rollout.
+    if (s.reversePhase === 'waiting' && s.reverseBlocked)
+        s.reversePhase = 'blocked';
+    if (s.reversePhase === 'waiting' && dt > 0 && eligible && forward !== null && forward <= .025 && t.reverseStowed && demand > 0 && (stableForNewReverse || urgent)) {
+        s.reversePhase = 'deploying';
+        s.reversePending = 0;
+        s.reverseTarget = demand;
+    }
+    if (s.reversePhase === 'deploying' || s.reversePhase === 'deployed') {
+        const conflict = !eligible || forward === null || forward > .025 || t.reverseState === 3 || t.reverseState === 4 || (s.reverseAcknowledged && !acknowledged) || (s.reversePhase === 'deployed' && !verified);
+        if (s.reverseBlocked || conflict) {
+            s.reverseBlocked = true;
+            s.reversePhase = 'stowing';
+            s.reverse = 0;
+        }
+        else if (demand <= 0) {
+            s.reversePhase = 'stowing';
+            s.reverse = 0;
+        }
+        else {
+            if (verified)
+                s.reversePhase = 'deployed';
+            s.reverse = slew(s.reverse, demand, .6);
+        }
+    }
+    if (s.reversePhase === 'stowing') {
+        s.reverse = 0;
+        if (t.reverseStowed && (t.reverseDemand ?? 0) === 0 && !acknowledged && t.reverseLeft != null && t.reverseRight != null && t.reverseLeft <= .02 && t.reverseRight <= .02 && forward !== null && forward <= .025) {
+            s.reversePhase = s.reverseBlocked ? 'blocked' : 'stowed';
+            s.reverseStowSeconds = 0;
+        }
+        else {
+            s.reverseStowSeconds = (s.reverseStowSeconds ?? 0) + dt;
+            if (s.reverseStowSeconds >= 4 - 1e-9)
+                throw Error('Simulator reverse stow observation timed out');
+        }
+    }
+    if (s.reversePhase === 'waiting' || s.reversePhase === 'stowed' || s.reversePhase === 'blocked')
+        s.reverse = 0;
+    // Shape initial contact only with adequate stopping reserve.
+    const gentle = (!settled || unstablePitch) && !urgent && needed < 2.3;
+    // Moderate lift dumping during derotation; never retract already deployed
+    // spoilers solely because the nose unloads with bilateral mains verified.
+    const spoilerGoal = speed <= 5 ? 0 : gentle ? Math.max(s.spoiler, t.manualHandover ? .12 : .18) : 1;
+    s.spoiler = t.main && s.contact >= .15 ? slew(s.spoiler, spoilerGoal, gentle ? .45 : 2) : 0;
+    const feed = goal / 5 + (goal - s.decel) * .17;
+    const brake = c(feed - (verified && t.spoilerVerified ? .15 : 0), 0, gentle ? .10 : 1);
+    if (t.exitTravel)
+        s.stopLatched = false;
+    else
+        s.stopLatched ||= speed < .35;
+    s.brake = !t.main ? 0 : s.stopLatched || urgent && (!t.manualHandover || hard) ? 1 : slew(s.brake, urgent ? 1 : brake, urgent ? 1.1 : brake > s.brake ? .7 : .55);
+    if (!t.exitTravel && s.brake > .9 && speed > 5 && s.decel < .4 && s.groundSeconds > 3)
+        s.weakSeconds += dt;
+    else
+        s.weakSeconds = 0;
+    if (s.weakSeconds > 5)
+        throw Error('Simulator rollout braking response insufficient');
+    const held = !t.exitTravel && feedbackValid && speed < .35 && t.main && t.nose && settled && t.reverseStowed && s.reverse === 0 && s.brake >= .95 && t.brakesVerified && forward !== null && forward <= .025;
+    s.stopSeconds = held ? (s.heldPrevious ? s.stopSeconds + dt : 0) : 0;
+    if (dt > 0 || !held)
+        s.heldPrevious = held;
+    s.stationaryUnverified = !t.exitTravel && speed < .35 && !held ? s.stationaryUnverified + dt : 0;
+    if (s.stationaryUnverified > 8)
+        throw Error('Simulator stopped, but wheel/brake or reverser stow evidence unavailable');
+    return { decelMps2: s.decel, targetDecelMps2: goal, stopMarginM: margin, reverse: s.reverse, brake: s.brake, spoiler: s.spoiler, stopped: s.stopSeconds >= 2, reversePhase: s.reversePhase, forwardReadback: forward, urgent, noseStable: settled };
+}
+const newFlareResponse = () => ({ entryPitch: 0, entryPower: 0, entryCommand: 0, pitch: 0, power: 0, command: 0, lastSink: 0, lastIas: 0, iasRate: 0, accel: 0, sinkBias: 0, filteredError: 0, initialized: false });
+exports.newFlareResponse = newFlareResponse;
+function measuredFlare(s, t) {
+    if (![t.dt, t.height, t.start, t.sink, t.target, t.pitch, t.rate, t.g, t.ias, t.reference, t.power, t.command].every(Number.isFinite) || t.dt < 0 || t.dt > .2 || t.start <= 0 || t.height < 0 || t.ias < 0 || t.reference <= 0 || t.power < 0 || t.power > 1 || Math.abs(t.command) > 1)
+        throw Error('Invalid measured simulator flare feedback');
+    const c = (x, a, b) => Math.max(a, Math.min(b, x));
+    // Duplicate/zero-duration observations must not initialize or replace the derivative baseline.
+    if (t.dt === 0)
+        return { pitch: s.initialized ? s.pitch : t.pitch, command: s.initialized ? s.command : t.command, power: c(s.initialized ? s.power : t.power, 0, .55), accel: s.accel, sinkBias: s.sinkBias };
+    if (!s.initialized) {
+        const tas = t.tasKt != null && Number.isFinite(t.tasKt) && t.tasKt > 70 && t.ias / t.tasKt >= .35 && t.ias / t.tasKt <= 1.15 ? t.tasKt : t.ias;
+        Object.assign(s, { entrySink: t.sink, entrySpeed: Math.max(50, tas / 1.94384449), entryPitch: t.pitch, entryPower: t.power, entryCommand: t.command, pitch: t.pitch, power: t.power, command: t.command, lastSink: t.sink, lastIas: t.ias, iasRate: 0, accel: 0, sinkBias: 0, filteredError: t.target - t.sink, initialized: true });
+    }
+    const dt = t.dt, blend = c(1 - t.height / t.start, 0, 1), err = t.target - t.sink;
+    if (dt > 0)
+        s.accel += dt / (.45 + dt) * (c((t.sink - s.lastSink) / dt, -5, 5) - s.accel);
+    s.lastSink = t.sink;
+    s.iasRate += dt / (.7 + dt) * (c((t.ias - s.lastIas) / dt, -10, 10) - s.iasRate);
+    s.lastIas = t.ias;
+    s.filteredError += dt / (.45 + dt) * (err - s.filteredError);
+    // In normal mode follow the change in flight-path angle required by
+    // the sink profile. A fixed 3.8-degree rise can command a climb even
+    // when the observed descent has already arrested. Keep the speed and
+    // attitude baseline fixed for the attempt, independent of instantaneous AoA.
+    const legacy = c(s.entryPitch + 3.8 * Math.min(1, blend * 2.5), .5, 6.3);
+    const speed = s.entrySpeed ?? Math.max(50, t.ias / 1.94384449);
+    const correction = (Math.atan2(t.target, speed) - Math.atan2(s.entrySink ?? t.sink, speed)) * 180 / Math.PI;
+    const nominalFloor = c(s.entryPitch + correction, .5, 6.3);
+    // Restore bounded support if a sustained late sink is still developing.
+    const supportWeight = c((12 - t.height) / 6, 0, 1) * c((Math.min(err, s.filteredError) - .4) / .8, 0, 1) * c((.45 - s.accel) / .45, 0, 1);
+    const floor = t.normalLanding ? nominalFloor + supportWeight * Math.max(0, legacy - nominalFloor) : legacy;
+    // Relief is conditional on measured excess lift and sufficient energy.
+    // Do not retain the entry-referenced floor during an arrested descent.
+    // Restore the original sink-deficit response as soon as descent resumes.
+    const floatRelief = t.normalLanding && t.height > 3 && t.ias >= t.reference - 1 && s.iasRate > -2.5 && err < -.35 && s.filteredError < -.15 ? c(.55 * (-err - .35) + .25 * Math.max(0, s.accel), 0, 1.2) : 0;
+    const base = Math.max(.5, floor - floatRelief);
+    // Native X-Plane already calculates ground effect. Use only the measured
+    // load residual and vertical acceleration; never add a second lift model.
+    // Bound the contribution of a single load excursion to the feedback term.
+    const loadResidual = c(1 - t.g, -1, 1);
+    const target = c(base + 1.15 * (.65 * err + .35 * s.filteredError) - .38 * s.accel + .8 * loadResidual, .5, 8);
+    const pitchGoal = Math.max(t.normalLanding && err < 0 ? base - .5 : base, target);
+    const release = blend > .45 && (s.filteredError > .1 || s.accel < -.15) ? .55 : 1.1;
+    s.pitch = c(pitchGoal, s.pitch - release * dt, s.pitch + 4.0 * dt);
+    // Compensate persistent measured sink deficit only in the late flare.
+    // Reset on a new attempt, unwind on overshoot, and never integrate into saturation.
+    if (blend <= .45 || err <= .1)
+        s.sinkBias = Math.max(0, s.sinkBias - dt * .12);
+    else if (s.command < .75)
+        s.sinkBias = c(s.sinkBias + dt * .055 * (err - .1), 0, .12);
+    // At saturation hold the bounded correction; do not keep integrating or
+    // erase it while the measured deficit persists. Unwind after sink arrest.
+    // Anticipate developing downward acceleration instead of waiting for sink error.
+    const projectedDeficit = Math.max(0, err, err - .65 * Math.min(0, s.accel));
+    // Measured normal-mode response adds a bounded lead on a still-developing sink,
+    // then reduces it as positive vertical acceleration becomes established.
+    const responseLead = t.normalLanding ? c(.025 * Math.max(0, err) * Math.max(0, 1 - Math.max(0, s.accel)), 0, .08) : 0;
+    // An established secondary descent can arrive while IAS is still near
+    // reference. Use filtered acceleration and persistent error, never a single
+    // downward sample. Remove this lead when the sink is recovering or climbing.
+    const worsening = t.normalLanding && t.height < 12 && t.height > .3 && t.sink < -.75 && err > .1 &&
+        s.accel < -.08 && s.filteredError > 0 && t.ias < t.reference + 3 && t.rate < 2 && t.g < 1.12;
+    s.secondarySeconds = worsening ? Math.min(.6, (s.secondarySeconds ?? 0) + dt) : 0;
+    const lead = c((s.secondarySeconds - .15) / .35, 0, 1) * c(-s.accel * .65 + err * .3, 0, 1);
+    const desired = c(s.entryCommand + .13 * (s.pitch - t.pitch) - .12 * t.rate + .12 * projectedDeficit - .035 * s.accel + s.sinkBias - .08 * floatRelief + responseLead + .055 * lead, -.45, .8);
+    s.command = c(desired, s.command - .45 * dt, s.command + .9 * dt);
+    // Do not cut the captured energy solely on elapsed flare time. The
+    // height-based taper retains modest support while downward acceleration
+    // or underspeed is observed, with a bounded low-height idle transition.
+    const taper = c(t.height / Math.max(1, s.entryPower > 0 ? t.start * .55 : t.start), 0, 1);
+    // Retain bounded energy support through a developing secondary sink and IAS decay.
+    // The existing measured contact window and flare watchdog remain authoritative.
+    const developingSink = err > -.65 || s.accel < -.15;
+    const projectedIas = t.ias + 1.5 * Math.min(0, s.iasRate);
+    const speedDeficit = developingSink ? Math.max(0, t.reference + 1 - projectedIas) : Math.max(0, t.reference - t.ias);
+    const support = c(.085 * Math.max(0, projectedDeficit - .2, s.filteredError - .2) + .05 * Math.max(0, -s.accel) + .014 * speedDeficit + (err > .1 ? .35 * s.sinkBias : 0), 0, .28);
+    const nominal = c(s.entryPower, 0, .55) * taper * (1 - .2 * floatRelief / 1.2);
+    // Protect energy earlier in the measured secondary descent instead of
+    // waiting until the sink error is large at only a few feet AGL. Preserve
+    // the existing cap and do not retain entry power during a float/overspeed.
+    const retention = t.height <= 14 && t.ias < t.reference && s.iasRate < -.25 && err > -.4 && t.sink < -.5 ? c(s.entryPower * c(.55 + .10 * speedDeficit, .55, 1), 0, .28) : 0;
+    // Retain modest extra energy when the latest near-ground observations
+    // show developing sink and IAS below reference, not during a float.
+    const lateSupport = t.normalLanding && t.height <= 12 && t.sink < -.75 && err > .15 && t.ias < t.reference ? c(retention + .025 * Math.max(0, err) + .012 * speedDeficit, 0, .32) : 0;
+    const secondary = lead > 0 ? c(Math.max(support, nominal) + .045 * lead, 0, .30) : 0;
+    const pGoal = Math.max(nominal, support, retention, lateSupport, secondary);
+    s.power = c(pGoal, s.power - .12 * dt, s.power + .35 * dt);
+    return { pitch: s.pitch, command: s.command, power: c(s.power, 0, .55), accel: s.accel, sinkBias: s.sinkBias };
+}
+function contactPitchCommand(target, actual, rate, entry, elapsed, nose, recovering = false) {
+    if (![target, actual, rate, entry, elapsed].every(Number.isFinite) || elapsed < 0 || Math.abs(entry) > 1)
+        throw Error('Invalid simulator contact feedback');
+    if (nose || recovering) {
+        const groundTarget = Math.max(-.25, Math.min(.35, target));
+        return Math.max(-.25, Math.min(.45, .16 * (groundTarget - actual) - .23 * rate));
+    }
+    const hold = Math.max(0, Math.min(.8, entry)) * Math.max(0, 1 - elapsed / 5);
+    return Math.max(-.3, Math.min(.8, hold + .13 * (target - actual) - .25 * rate));
+}
+// X-Plane geometry-only prediction. Never use as a certified landing or
+// takeoff-performance calculation. Keep the existing runway and stopping
+// reserve limits; elapsed flare time alone is not a contact observation.
+function flareContactWindow(t) {
+    const unknown = { seconds: null, stationM: null, reserveM: null, status: 'unverified' };
+    if (!Object.values(t).every(Number.isFinite) || t.height < 0 || t.speed <= 0 || t.length <= 0 || t.sink >= -.3)
+        return unknown;
+    const seconds = t.height / (-t.sink), stationM = t.along + t.speed * seconds;
+    const reserveM = landingReserve(stationM, t.length, t.speed);
+    const status = stationM < 0 || stationM > t.length * .45 || reserveM < 0 ? 'outside-window' : seconds > 8 ? 'unverified' : 'within-window';
+    return { seconds, stationM, reserveM, status };
+}
+function flareTimeExceeded(elapsed, w) {
+    // The old 12-second watchdog still rejects unobserved or prolonged float.
+    // It does not create a new recovery command when measured descent predicts
+    // imminent contact within the unchanged runway/stop-reserve envelope.
+    // A measured imminent contact may use at most the original three-second
+    // grace interval. Repeated favorable projections cannot renew that budget.
+    return !Number.isFinite(elapsed) || elapsed < 0 || elapsed > 15 || elapsed > 12 && !(w.status === 'within-window' && w.seconds !== null && w.seconds <= 3 && elapsed + w.seconds <= 15);
+}
+/** Conditional integration: at either actuator limit, permit only a
+ * correction towards the usable range, not further windup. */
+function boundedBias(value, error, dt, gain, limit, actuator, low, high) {
+    if (![value, error, dt, gain, limit, actuator, low, high].every(Number.isFinite) || dt < 0 || dt > .2 || gain < 0 || limit < 0 || low >= high)
+        throw Error('Invalid simulator integrator state.');
+    if ((actuator <= low && error < 0) || (actuator >= high && error > 0))
+        return Math.max(-limit, Math.min(limit, value));
+    return Math.max(-limit, Math.min(limit, value + error * dt * gain));
+}
+// Normal simulator contact feedback with explicit bounded pitch authority.
+function normalContactPitch(target, actual, rate, entry, elapsed, nose, recovering) {
+    if (![target, actual, rate, entry, elapsed].every(Number.isFinite) || elapsed < 0 || Math.abs(entry) > 1)
+        throw Error('Invalid normal contact feedback');
+    const c = (x, a, b) => Math.max(a, Math.min(b, x));
+    if (nose || recovering) {
+        // Do not chase the negative static deck angle back to zero with sustained
+        // aft elevator. Retain damping through compression and nose-wheel unload.
+        const attitude = c(target, -.25, .35) - actual;
+        const restoring = attitude > 0 ? attitude * c(-rate / 2, 0, 1) : attitude;
+        return c(.22 * restoring - .31 * rate, -.25, .65);
+    }
+    const hold = c(entry, 0, .9) * Math.max(0, 1 - elapsed / 5);
+    return c(hold + .16 * (target - actual) - .32 * rate, -.30, .95);
+}
+// Increase only the release of residual aft demand, with bilateral support.
+function rolloutPitchStep(previous, desired, rate, dt, noseLatched, bilateral) {
+    if (![previous, desired, rate, dt].every(Number.isFinite) || dt < 0 || dt > .2)
+        throw Error('Invalid rollout pitch transition');
+    const base = noseLatched ? .6 : .9;
+    const release = noseLatched && bilateral && previous > 0 && desired < previous
+        ? .9 * Math.max(0, Math.min(1, (rate + 2) / 2)) : 0;
+    // Extra slew can reach neutral but cannot add nose-down authority.
+    const lower = Math.max(previous - (base + release) * dt, Math.min(0, previous - base * dt));
+    return Math.max(lower, Math.min(previous + base * dt, desired));
+}
+function normalDerotationTarget(contactPitch, elapsed, nose) {
+    if (![contactPitch, elapsed].every(Number.isFinite))
+        throw Error('Invalid normal contact attitude');
+    const x = Math.max(0, Math.min(1, (elapsed - .60) / 4.0));
+    return nose ? 0 : Math.max(0, Math.min(8, contactPitch)) * (1 - x * x * (3 - 2 * x));
+}
+// Simulator-only terminal contact grace. Unlike a forecast deadline, the
+// hard attempt age cannot be renewed by successive favorable predictions.
+// A late exception requires actual low height, downward motion, a short
+// valid contact projection and positive stopping reserve. Other approach
+// gates (alignment, runway end, gear, energy, terrain) remain independent.
+function normalFlareTimeExceeded(elapsed, w, height, sink) {
+    if (![elapsed, height, sink].every(Number.isFinite) || elapsed < 0 || height < 0 || elapsed > 18)
+        return true;
+    if (!flareTimeExceeded(elapsed, w))
+        return false;
+    return !(height <= 3.5 && sink < -.3 && w.status === 'within-window' && w.seconds !== null && w.seconds > 0 && w.seconds <= 3 && w.reserveM !== null && w.reserveM > 0);
+}
+// Preserve the pre-recovery command through a bounded near-ground transition,
+// rather than discarding its steady-state contribution when resetting bias.
+function recoveryPitchDemand(nominal, entry, target, actual, rate, elapsed) {
+    if (![nominal, entry, target, actual, rate, elapsed].every(Number.isFinite) || elapsed < 0)
+        throw Error('Invalid simulator recovery pitch feedback');
+    const c = (v, a, b) => Math.max(a, Math.min(b, v));
+    const retain = c(entry, 0, .8) * Math.max(0, 1 - elapsed / 4);
+    return c(Math.max(nominal, retain + .10 * (target - actual) - .12 * rate), -.75, .8);
 }
 //# sourceMappingURL=guidance-shaping.js.map

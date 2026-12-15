@@ -21,12 +21,18 @@ std::string model=stock;
 std::string initialized;
 bool writable=true;
 bool ignore_pitch_write=false;
+bool ignore_reverse_write=false,ignore_reverse_stow=false;
+int reverse_writes=0,forward_writes=0;
+std::array<float,2> reverse_doors{};
+std::array<float,10> wheel_radii{.4f,.6f,.6f},wheel_lateral{0,-3,3},wheel_attach{0,-3,3},wheel_deploy{1,1,1};
 bool ignore_system_write=false;
 std::map<void*,std::array<int,16>> system_arrays;
 double& position(std::string name) {return values["sim/flightmodel/position/"+name];}
 }
 std::array<std::array<float,3>,100> fixes{};
 int size_fms=0,destination=-1;
+bool defer_fms_destination=false;
+int destination_writes=0;
 int XPLMCountFMSEntries(){return size_fms;}
 int XPLMGetDestinationFMSEntry(){return destination;}
 void XPLMClearFMSEntry(int i){assert(i==size_fms-1);--size_fms;}
@@ -36,41 +42,61 @@ void XPLMSetFMSEntryLatLon(int i,float lat,float lon,int altitude){
 void XPLMGetFMSEntryInfo(int i,int*,char*,int*,int* alt,float* lat,float* lon){
     *alt=int(fixes[i][2]);*lat=fixes[i][0];*lon=fixes[i][1];
 }
-void XPLMSetDestinationFMSEntry(int i){destination=i;}
+void XPLMSetDestinationFMSEntry(int i){++destination_writes;if(!defer_fms_destination)destination=i;}
 void XPLMSetDisplayedFMSEntry(int){}
 int init_flight(const char* json){
     initialized=json; assert(std::strstr(json,"lle_ground_start") && std::strstr(json,".acf"));
     initializations++;return 0;
 }
 void* XPLMFindSymbol(const char*){return reinterpret_cast<void*>(&init_flight);}
-XPLMDataRef XPLMFindDataRef(const char* name) {return &values[name];}
+XPLMDataRef XPLMFindDataRef(const char* name) {
+    // SDK aliases share the same pilot-input register in this mock.
+    for(auto axis:{"roll","pitch","heading"})if(std::string(name)==std::string("sim/cockpit2/controls/yoke_")+axis+"_ratio")return &values[std::string("sim/joystick/yoke_")+axis+"_ratio"];
+    return &values[name];
+}
 double& region(std::string name){return values["sim/weather/region/"+name];}
 std::map<void*,std::array<float,3>> weather;
+std::map<void*,std::array<float,16>> cockpit_arrays;
+bool cockpit_array(XPLMDataRef r){for(auto name:{"sim/cockpit2/switches/landing_lights_switch","sim/flightmodel2/lights/landing_lights_brightness_ratio","sim/flightmodel2/lights/nav_lights_brightness_ratio","sim/flightmodel2/lights/taxi_lights_brightness_ratio","sim/flightmodel/parts/tire_steer_cmd","sim/flightmodel/parts/tire_steer_act"})if(r==&values[name])return true;return false;}
 int probes=0;
+int transient_probe_misses=0;
 XPLMProbeRef XPLMCreateProbe(int){probes++;return &probes;}
 void XPLMDestroyProbe(XPLMProbeRef){probes--;}
-int XPLMProbeTerrainXYZ(XPLMProbeRef,float,float,float,XPLMProbeInfo_t* p){p->locationY=90;return 0;}
+int XPLMProbeTerrainXYZ(XPLMProbeRef,float,float,float,XPLMProbeInfo_t* p){if(transient_probe_misses>0){--transient_probe_misses;return 1; /* non-hit result in SDK test stub */}p->locationY=90;return 0;}
 void XPLMSetDatai(XPLMDataRef r,int v){
     if(r==&values["sim/cockpit2/autopilot/flight_director_mode"]) values["sim/cockpit2/autopilot/servos_on"]=v==2;
     if(r==&values["sim/cockpit2/autopilot/autothrottle_enabled"]) values["sim/cockpit2/autopilot/autothrottle_on"]=v>0;
     if(ignore_system_write && r==&values["sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump_on"])return;
     *static_cast<double*>(r)=v;}
-int XPLMGetDatavf(XPLMDataRef r,float* dst,int,int n){
+int XPLMGetDatavf(XPLMDataRef r,float* dst,int offset,int n){
+    if(cockpit_array(r)){if(!dst)return 16;assert(offset>=0&&n>=0&&offset+n<=16);std::copy_n(cockpit_arrays[r].begin()+offset,n,dst);return n;}
+    if(r==&values["sim/flightmodel2/engines/thrust_reverser_deploy_ratio"]&&dst&&n==2){std::copy_n(reverse_doors.begin(),n,dst);return n;}
+    if(dst&&n==10){
+        if(r==&values["sim/flightmodel2/gear/tire_radius_mtrs"]){std::copy_n(wheel_radii.begin(),n,dst);return n;}
+        if(r==&values["sim/flightmodel/parts/tire_x_no_deflection"]){std::copy_n(wheel_lateral.begin(),n,dst);return n;}
+        if(r==&values["sim/aircraft/parts/acf_gear_xnodef"]){std::copy_n(wheel_attach.begin(),n,dst);return n;}
+        if(r==&values["sim/flightmodel2/gear/deploy_ratio"]){std::copy_n(wheel_deploy.begin(),n,dst);return n;}
+    }
     if (!dst) return 3;
     assert(n==3||n==2);
     std::copy_n(weather[r].data(),n,dst);
     return n;
 }
-void XPLMSetDatavf(XPLMDataRef r,float* src,int,int n){
+void XPLMSetDatavf(XPLMDataRef r,float* src,int offset,int n){
+    if(cockpit_array(r)){assert(offset>=0&&n>=0&&offset+n<=16);std::copy_n(src,n,cockpit_arrays[r].begin()+offset);return;}
     assert(n==3||n==2);
     std::copy_n(src,n,weather[r].data());
 }
 int XPLMIsDataRefGood(XPLMDataRef) {return 1;}
 int XPLMCanWriteDataRef(XPLMDataRef) {return writable;}
 int XPLMGetDataRefTypes(XPLMDataRef ref) {
+    if(cockpit_array(ref))return xplmType_FloatArray;
+    if(ref==&values["sim/operation/override/override_wheel_steer"])return xplmType_Int;
     for(auto& [key,v]:values) if(ref==&v && key.starts_with("sim/operation/failures/")) return xplmType_Int;
     if(ref==&values["sim/time/sim_speed"]||ref==&values["sim/time/ground_speed"]||ref==&values["sim/time/zulu_date_days"]||ref==&values["sim/time/use_system_time"])return xplmType_Int;
     if(ref==&values["sim/cockpit2/controls/gear_handle_down"]||ref==&values["sim/cockpit2/switches/beacon_on"])return xplmType_Int;
+    if(ref==&values["sim/flightmodel2/engines/thrust_reverser_deploy_ratio"]||ref==&values["sim/flightmodel2/gear/tire_radius_mtrs"]||ref==&values["sim/flightmodel/parts/tire_x_no_deflection"]||ref==&values["sim/aircraft/parts/acf_gear_xnodef"]||ref==&values["sim/flightmodel2/gear/deploy_ratio"])return xplmType_FloatArray;
+    if(ref==&values["sim/flightmodel2/gear/on_ground"])return xplmType_IntArray;
     if(ref==&values["sim/cockpit2/engine/indicators/N1_percent"]||ref==&values["sim/aircraft/parts/acf_gear_deploy"])return xplmType_FloatArray;
     for(auto key:{"flight_director_mode","autothrottle_enabled","fms_vnav"})
         if(ref==&values[std::string("sim/cockpit2/autopilot/")+key])return xplmType_Int;
@@ -80,7 +106,7 @@ int XPLMGetDataRefTypes(XPLMDataRef ref) {
     for (auto name:{"wind_speed_msc","wind_direction_degt","wind_altitude_msl_m","cloud_coverage_percent"})
         if(ref==&region(name))return xplmType_FloatArray;
     for(auto name:{"sim/cockpit2/electrical/battery_on","sim/cockpit2/electrical/generator_on","sim/cockpit2/hydraulics/actuators/engine_pump","sim/cockpit2/engine/actuators/fuel_pump_on","sim/flightmodel/engine/ENGN_running","sim/cockpit2/bleedair/actuators/engine_bleed_sov","sim/cockpit2/ice/cowling_thermal_anti_ice_per_engine"})if(ref==&values[name])return xplmType_IntArray;
-    for(auto name:{"sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump_on","sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump2_on","sim/cockpit2/ice/ice_pitot_heat_on_pilot","sim/cockpit2/ice/ice_pitot_heat_on_copilot","sim/cockpit2/ice/ice_pitot_heat_on_stby","sim/cockpit2/ice/ice_surface_hot_bleed_air_on","sim/cockpit2/bleedair/actuators/pack_left","sim/cockpit2/bleedair/actuators/pack_right","sim/cockpit2/bleedair/actuators/pack_center"})if(ref==&values[name])return xplmType_Int;
+    for(auto name:{"sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump_on","sim/cockpit2/hydraulics/actuators/electric_hydraulic_pump2_on","sim/cockpit2/ice/ice_pitot_heat_on_pilot","sim/cockpit2/ice/ice_pitot_heat_on_copilot","sim/cockpit2/ice/ice_pitot_heat_on_standby","sim/cockpit2/ice/ice_surface_hot_bleed_air_on","sim/cockpit2/bleedair/actuators/pack_left","sim/cockpit2/bleedair/actuators/pack_right","sim/cockpit2/bleedair/actuators/pack_center"})if(ref==&values[name])return xplmType_Int;
     if(ref==&values["sim/operation/override/override_planepath"])return xplmType_IntArray;
     return ref==&position("local_x")||ref==&position("local_y")||ref==&position("local_z") ? xplmType_Double : xplmType_Float;
 }
@@ -101,8 +127,10 @@ void XPLMSetDataf(XPLMDataRef ref,float v){
     if(path==0){
         for(auto& [name,value]:values) if(&value==ref){
             assert(name.starts_with("sim/flightmodel/forces/") || name.starts_with("sim/cockpit2/autopilot/") || name.starts_with("sim/joystick/") || name.starts_with("sim/cockpit2/controls/") ||
-              name=="sim/cockpit2/engine/actuators/throttle_ratio_all" || name=="sim/time/zulu_time_sec");
+              name=="sim/cockpit2/engine/actuators/throttle_ratio_all" || name=="sim/cockpit2/engine/actuators/throttle_jet_rev_ratio_all" || name=="sim/time/zulu_time_sec");
             if(ignore_pitch_write && name=="sim/joystick/yoke_pitch_ratio")return;
+            if(name=="sim/cockpit2/engine/actuators/throttle_jet_rev_ratio_all"){++reverse_writes;if((ignore_reverse_write&&v<0)||(ignore_reverse_stow&&v==0))return;}
+            if(name=="sim/cockpit2/engine/actuators/throttle_ratio_all")++forward_writes;
             value=v;return;
         }
         assert(false);
@@ -206,6 +234,39 @@ int main(int argc,char** argv){
         }}
         assert(trim.state()==4);
         clock+=.1;assert(!trim.step(clock,true,true,actual,.25));
+    }
+    // A distinct stable approach can unload additional persistent demand,
+    // but never moves beyond the original anchor or writes below the gate.
+    {
+        TrimController trim;double actual=-.42,clock=0;
+        for(int i=0;i<1200;i++){clock+=.1;if(auto next=trim.step(clock,true,true,actual,.3)){actual=*next;trim.acknowledge(*next,actual);}}
+        assert(actual<=-.30+1e-7 && actual>-.301);
+        for(int i=0;i<1200;i++){clock+=.1;if(auto next=trim.step(clock,true,true,actual,.3,true)){actual=*next;trim.acknowledge(*next,actual);}}
+        assert(actual>-.24 && actual<=-.22+1e-7);
+        const auto count=trim.writes();for(int i=0;i<100;i++){clock+=.1;assert(!trim.step(clock,true,false,actual,.3,true));}assert(count==trim.writes());
+    }
+    // Irregular time, authority loss and invalid readbacks.
+    {
+        TrimController trim;
+        double clock=100,actual=.1;
+        const double gaps[]={.025,.05,.075,.125,.19};
+        for(unsigned i=0;i<12000;++i){
+            clock+=gaps[i%5];
+            if(auto next=trim.step(clock,true,true,actual,.22)){
+                assert(std::isfinite(*next)&&*next>=actual&&*next-actual<=.003*gaps[i%5]+1e-8);
+                actual=*next;trim.acknowledge(*next,actual);
+            }
+        }
+        assert(actual<=.22+1e-8&&trim.writes()>0);
+        const auto count=trim.writes();
+        assert(!trim.step(NAN,false,true,actual,.22));
+        clock+=3;assert(!trim.step(clock,true,true,actual,-.22));
+        for(int i=0;i<40;++i){clock+=.1;assert(!trim.step(clock,true,true,actual,-.22));}
+        assert(trim.writes()==count);
+        clock+=.4;assert(!trim.step(clock,true,true,actual,-.22));
+        for(int i=0;i<40;++i){clock+=.1;assert(!trim.step(clock,true,true,actual,-.22));}
+        trim.acknowledge(NAN,actual);assert(trim.state()==4);
+        trim.reset();assert(!trim.step(NAN,true,true,actual,.22));assert(trim.state()==4);
     }
     const std::string token="A_ValidPrivateToken123";
     auto parse=[&](std::string s){return parse_command("XMC1|"+token+"|"+s,token);};
@@ -348,6 +409,9 @@ int main(int argc,char** argv){
     assert(!block_flight_command("sim/engines/throttle_up",false,false));
     assert(!block_flight_command("sim/engines/throttle_up",true,true));
     assert(values["sim/operation/override/override_joystick_pitch"]==1 && !path);
+    // Setup is retired only after an applied/acquired initial frame.
+    // A session may never re-enter setup or change runway identity.
+    launch.live.initialize=false;
     launch.live.incident_mask=1;
     launch.live.issued+=50; launch.live.pilot.throttle=.9;launch.live.pilot.pitch=.25;
     f.accept(launch,false,100050,now+50ms);
@@ -376,6 +440,7 @@ int main(int argc,char** argv){
     assert(f.operations().find("|routeFault=7")!=std::string::npos && f.applied_at()==0);
     assert(path_sets==prior && writes==prior_writes && prior_loads==loads && !path);
     assert(left==0);launch.live.incident_mask=launch.live.incident_allowed=0;
+    launch.live.initialize=true;
     paused=0;launch.live.session=launch.live.issued=101000;launch.live.pilot.throttle=0;launch.live.pilot.pitch=0;
     values["sim/operation/override/override_toe_brakes"]=1;
     f.accept(launch,false,101000,now+1s);f.tick(now+1s);
@@ -390,6 +455,8 @@ int main(int argc,char** argv){
     values["sim/cockpit2/autopilot/servos_on"]=1;
     f.tick(now+2050ms);
     assert(!f.active() && paused && !values["sim/operation/override/override_toe_brakes"]);
+    assert(f.operations().find("|routeControlFault=1|")!=std::string::npos);
+    assert(f.operations().find("|routeOwnershipFault=2|")!=std::string::npos);
     paused=0;
     values["sim/cockpit2/autopilot/servos_on"]=0;
     launch.live.session=launch.live.issued=103000;
@@ -401,6 +468,14 @@ int main(int argc,char** argv){
     assert(!f.active() && paused && !values["sim/operation/override/override_joystick_roll"]);
     assert(path_sets==prior && writes==prior_writes && prior_loads==loads && !path);
     paused=0;
+    // A manually acquired session cannot re-enter automatic initialization.
+    launch.live.lon-=.01;launch.live.session=launch.live.issued=103100;
+    f.accept(launch,false,103100,now+3100ms);f.tick(now+3100ms);
+    assert(f.applied_at()==103100);
+    launch.live.initialize=true;launch.live.issued+=50;
+    f.accept(launch,false,103150,now+3150ms);
+    assert(!f.active() && paused && f.operations().find("|routeFault=12")!=std::string::npos);
+    assert(initializations==1);launch.live.initialize=false;paused=0;
     // Real reported stalls: no new packet for 563 ms and 1430 ms while
     // stationary. Maintain the brakes without acknowledging a phantom frame.
     {
@@ -441,6 +516,38 @@ int main(int argc,char** argv){
         position("groundspeed")=0;paused=0;
         assert(path_sets==prior && writes==prior_writes && initializations==1);
     }
+    {
+        LiveFlight release;release.resolve();
+        auto h=*parse("FLY|108900|108900|0|10|90|0|0|0|0|0|1|1|0.375|0|15");
+        position("psi")=90;position("groundspeed")=0;paused=0;
+        auto& wheels=system_arrays[&values["sim/flightmodel2/gear/on_ground"]];const auto saved_wheels=wheels;wheels[0]=wheels[1]=wheels[2]=1;
+        release.accept(h,false,108900,now+8900ms);release.tick(now+8900ms);assert(release.active());
+        release.accept(*parse("LRELEASE|108899"),false,108900,now+8900ms);assert(release.active());
+        position("groundspeed")=5;release.accept(*parse("LRELEASE|108900"),false,108900,now+8900ms);assert(release.active());
+        position("groundspeed")=0;values["sim/cockpit2/controls/parking_brake_ratio"]=1;
+        wheels[0]=0;release.accept(*parse("LRELEASE|108900"),false,108900,now+8900ms);assert(release.active());
+        wheels[0]=1;release.accept(*parse("LRELEASE|108900"),false,108900,now+8900ms);
+        assert(!release.active()&&!paused&&!values["sim/operation/override/override_joystick_pitch"]);
+        assert(release.telemetry().find("|live=stopped:108900:")!=std::string::npos);
+        values["sim/cockpit2/controls/parking_brake_ratio"]=0;wheels=saved_wheels;
+    }
+    {
+        LiveFlight moving;moving.resolve();auto h=*parse("FLY|108950|108950|0|10|90|0|0|0|0|0|1|1|0.375|0|15");
+        position("psi")=90;position("groundspeed")=0;position("Q")=0;paused=0;
+        auto& wheels=system_arrays[&values["sim/flightmodel2/gear/on_ground"]];const auto saved=wheels;wheels[0]=wheels[1]=wheels[2]=1;
+        moving.accept(h,false,108950,now+8950ms);moving.tick(now+8950ms);assert(moving.active());
+        auto cmd=*parse("LRELEASE|108950");
+        assert(cockpit_arrays[&values["sim/cockpit2/switches/landing_lights_switch"]][0]==1.f);
+        assert(values["sim/operation/override/override_wheel_steer"]==1);
+        position("groundspeed")=6;moving.accept(cmd,false,108950,now+8950ms);assert(moving.active());
+        values["sim/cockpit2/controls/left_brake_ratio"]=values["sim/cockpit2/controls/right_brake_ratio"]=0;
+        position("groundspeed")=9;moving.accept(cmd,false,108950,now+8950ms);assert(moving.active());
+        position("groundspeed")=6;wheels[0]=0;moving.accept(cmd,false,108950,now+8950ms);assert(moving.active());
+        wheels[0]=1;moving.accept(cmd,false,108950,now+8950ms);assert(!moving.active()&&!paused);
+        assert(!values["sim/operation/override/override_toe_brakes"]&&!values["sim/operation/override/override_joystick_pitch"]);
+        assert(!values["sim/operation/override/override_wheel_steer"]);
+        position("groundspeed")=0;wheels=saved;
+    }
     // Protocol 5: the verified feedback path updates real MCP selectors and
     // active FMS destination without engaging native servos.
     {
@@ -453,7 +560,9 @@ int main(int argc,char** argv){
         values["sim/flightmodel/position/mag_psi"]=85;
         position("psi")=90;
         values["sim/time/use_system_time"]=1;
+        transient_probe_misses=1;
         m.accept(c,false,109000,now+9s);m.tick(now+9s);
+        assert(transient_probe_misses==0);
         assert(values["sim/time/zulu_date_days"]==345 && values["sim/time/zulu_time_sec"]==43200 && !values["sim/time/use_system_time"]);
         assert(m.operations().find("|routeSceneryStatus=1|")!=std::string::npos);
         c.live.ops.index=1;c.live.ops.lon=11;c.live.ops.altitude=10000;c.live.issued=109050;
@@ -486,11 +595,48 @@ int main(int argc,char** argv){
         }
         const auto trimmed=values["sim/cockpit2/controls/elevator_trim"];
         assert(trimmed>.151 && trimmed<.17 && m.operations().find("|routeTrimState=2|")!=std::string::npos);
+        // The stock FMS may acknowledge destination selection later than the
+        // current simulator frame. It is not a loss of direct pilot control.
+        c.live.ops.index=1;defer_fms_destination=true;c.live.issued+=50;
+        m.accept(c,false,c.live.issued,now+16200ms);m.tick(now+16200ms);
+        assert(m.active() && destination==2 && m.operations().find("|routeFmsLegSync=2|")!=std::string::npos);
+        assert(m.operations().find("|routeFmsRequestedLeg=2|")!=std::string::npos);
+        const int writes_before_retry=destination_writes;
+        for(int k=1;k<=4;k++){
+            c.live.issued+=50;
+            m.accept(c,false,c.live.issued,now+16200ms+k*50ms);m.tick(now+16200ms+k*50ms);
+            assert(m.active() && destination_writes==writes_before_retry);
+        }
+        defer_fms_destination=false;c.live.issued+=50;
+        m.accept(c,false,c.live.issued,now+16450ms);m.tick(now+16450ms);
+        assert(m.active() && destination==1 && m.operations().find("|routeFmsLegSync=1|")!=std::string::npos);
         c.live.pilot.flap=.375;c.live.issued+=50;
         values["sim/time/total_flight_time_sec"]+=.05;
-        m.accept(c,false,c.live.issued,now+16200ms);m.tick(now+16200ms);
+        m.accept(c,false,c.live.issued,now+16500ms);m.tick(now+16500ms);
         assert(values["sim/cockpit2/controls/elevator_trim"]==trimmed);
-        m.stop();assert(values["sim/time/use_system_time"]==1);paused=0;
+        // Field regression: an FMC-only altitude update must not interrupt
+        // direct feedback or change the immutable uploaded altitude.
+        fixes[1][2]+=1000;c.live.issued+=50;
+        m.accept(c,false,c.live.issued,now+16550ms);m.tick(now+16550ms);
+        assert(m.active() && !paused && fixes[1][2]==11000);
+        assert(m.operations().find("|routeFmsAltitudeExpected=10000|")!=std::string::npos);
+        assert(m.operations().find("|routeFmsAltitudeActual=11000|")!=std::string::npos);
+        assert(m.operations().find("|routeFmsAltitudeDelta=1000|")!=std::string::npos);
+        assert(m.operations().find("|routeFmsVerticalBlocked=1|")!=std::string::npos);
+        assert(m.operations().find("|routeFmsAltitudeEvents=1|")!=std::string::npos);
+        c.live.issued+=50;m.accept(c,false,c.live.issued,now+16600ms);m.tick(now+16600ms);
+        assert(m.active() && m.operations().find("|routeFmsAltitudeEvents=1|")!=std::string::npos);
+        c.live.ops.engage=true;c.live.issued+=50;m.accept(c,false,c.live.issued,now+16650ms);m.tick(now+16650ms);
+        assert(m.active() && !values["sim/cockpit2/autopilot/servos_on"] && values["sim/operation/override/override_joystick_pitch"]==1);
+        assert(m.operations().find("|routeDirector=3|")!=std::string::npos);
+        c.live.ops.engage=false;fixes[1][1]+=.01f;c.live.issued+=50;
+        m.accept(c,false,c.live.issued,now+16700ms);m.tick(now+16700ms);
+        assert(!m.active() && paused && (m.operations().find("|routeControlFault=3|")!=std::string::npos || m.operations().find("|routeControlFault=2|")!=std::string::npos));
+        assert(m.operations().find("|routeFmsFaultIndex=1|")!=std::string::npos);
+        assert(m.operations().find("|routeFmsFaultFields=4|")!=std::string::npos);
+        assert(m.operations().find("|routeFmsFaultCount=3|")!=std::string::npos);
+        assert(m.operations().find("|routeOwnershipFault=0|")!=std::string::npos);
+        assert(values["sim/time/use_system_time"]==1);paused=0;
         values["sim/flightmodel/failures/onground_any"]=1;
         position("y_agl")=position("indicated_airspeed")=position("theta")=0;
         values["sim/cockpit2/controls/elevator_trim"]=0;
@@ -543,6 +689,14 @@ int main(int argc,char** argv){
     assert(f.operations().find("routeRelease=2|")!=std::string::npos);
     assert(f.operations().find("routeClearance=66")!=std::string::npos);
     assert(f.operations().find("routeDirector=3|")!=std::string::npos && values["sim/operation/override/override_joystick_pitch"]==1);
+    // A complete probe miss must invalidate, not reuse the previous height.
+    transient_probe_misses=21;values["sim/time/total_flight_time_sec"]+=.1;advance(500);
+    assert(f.active() && f.operations().find("|routeClearance=")==std::string::npos);
+    assert(f.operations().ends_with("|routeTerrainMissingMask=63"));
+    assert(f.operations().find("|routeTerrainMisses=1|")!=std::string::npos);
+    transient_probe_misses=0;values["sim/time/total_flight_time_sec"]+=.05;advance(550);
+    assert(f.active() && f.operations().find("|routeClearance=66")!=std::string::npos);
+    assert(f.operations().find("|routeTerrainMissingMask=0|")!=std::string::npos);
     f.stop();
     assert(path_sets==prior && writes==prior_writes && !path && paused);
     // Disconnect during transfer leaves the existing plan intact.
@@ -573,5 +727,153 @@ int main(int argc,char** argv){
     assert(f.physics() && f.operations().find("routeRelease=1|")!=std::string::npos);
     assert(values["sim/operation/override/override_joystick_roll"]==1);
     f.stop();
+    // Exercise the exact FMS management class with a seven-fix plan and
+    // zero-based fix four, as observed in the ZGGG-ZGSZ terminal report.
+    {
+        FlightManagement fm;fm.resolve();LiveFrame::Operations o{};o.count=7;o.mcp=true;
+        auto upload=[&]{
+            o.index=0;o.engage=false;o.knots=0;assert(fm.begin(o));
+            for(int i=0;i<7;++i){o.index=i;o.lat=20+i*.1;o.lon=110+i*.1;o.altitude=1000+i*2000;assert(fm.load(o,true));}
+            assert(fm.confirmed());o.index=4;o.knots=245;o.selected=9000;o.heading_true=90;
+        };
+        upload();
+        auto change=o;change.replan=2;change.count=3;change.index=0;change.lat=32;
+        assert(!fm.load(change,true));assert(fm.load(change,false));assert(fm.load(change,false));
+        assert(size_fms==7&&fixes[0][0]==20);
+        change.lat=33;assert(!fm.load(change,false));change.index=2;assert(!fm.load(change,false));
+        change.index=1;assert(fm.load(change,false));assert(size_fms==7);
+        assert(fm.telemetry(true,false).find("|routeFmsReceived=2|")!=std::string::npos);
+        change.index=2;change.lat=34;assert(fm.load(change,false));assert(fm.load(change,false));
+        assert(size_fms==3&&destination==1&&fixes[2][0]==34);
+        assert(fm.telemetry(true,false).find("|routeFmsEpoch=2|")!=std::string::npos);
+        change.replan=1;assert(!fm.load(change,false));
+        change.replan=3;change.count=2;change.index=0;assert(fm.load(change,false));
+        destination=2;defer_fms_destination=true;change.index=1;assert(!fm.load(change,false));
+        assert(size_fms==3&&destination==2&&fixes[0][0]==32&&!fm.confirmed());
+        defer_fms_destination=false;
+        upload();fixes[4][2]=0;
+        assert(fm.sync_mcp(o,now+20s));
+        for(int i=0;i<21;++i)assert(fm.load(o,false));
+        assert(fm.confirmed());assert(fixes[4][2]==0);
+        auto info=fm.telemetry(true,false);
+        assert(info.find("|routeFmsAltitudeIndex=4|")!=std::string::npos);
+        assert(info.find("|routeFmsAltitudeExpected=9000|")!=std::string::npos);
+        assert(info.find("|routeFmsAltitudeActual=0|")!=std::string::npos);
+        assert(info.find("|routeFmsAltitudeDelta=-9000|")!=std::string::npos);
+        assert(info.find("|routeFmsAltitudeEvents=1|")!=std::string::npos);
+        fixes[4][2]=9000;for(int i=0;i<7;++i)assert(fm.load(o,false));
+        assert(fm.telemetry(true,false).find("|routeFmsAltitudeMismatchCount=0|")!=std::string::npos);
+        o.engage=true;assert(!fm.requestable(o,false)); // sticky vertical inhibition
+        upload();o.engage=true;assert(fm.load(o,false));assert(fm.requestable(o,false));
+        fm.guide(o,now+21s,false,false);assert(fm.coupled());
+        fixes[4][2]=10000;assert(!fm.load(o,false));assert(!fm.coupled());
+        info=fm.telemetry(false,false);assert(info.find("|routeFmsFaultFields=1|")!=std::string::npos);
+        assert(info.find("|routeFmsAltitudeDelta=1000|")!=std::string::npos);
+        upload();fixes[4][2]=0;fixes[4][0]+=.01f;o.engage=true;
+        assert(!fm.load(o,false));assert(fm.telemetry(false,false).find("|routeFmsFaultFields=2|")!=std::string::npos);
+        upload();fixes[4][2]=-100000;
+        assert(!fm.sync_mcp(o,now+22s));assert(fm.telemetry(false,false).find("|routeFmsFaultFields=1|")!=std::string::npos);
+        upload();--size_fms;assert(!fm.load(o,false));assert(fm.telemetry(false,false).find("|routeFmsFaultDetail=1|")!=std::string::npos);
+    }
+    // LD-06/07: real RouteControls/SDK boundary, not a simulated force.
+    {
+        RouteControls rc;rc.resolve();LiveFrame a{};a.physics=true;a.pilot.gear=1;a.pilot.brakes=1;
+        values["sim/cockpit2/autopilot/servos_on"]=0;values["sim/cockpit2/autopilot/autothrottle_on"]=0;
+        values["sim/flightmodel/failures/onground_any"]=1;position("groundspeed")=0;
+        values["sim/cockpit2/engine/actuators/throttle_ratio_all"]=0;
+        auto& handle=values["sim/cockpit2/engine/actuators/throttle_jet_rev_ratio_all"];
+        auto& wheels=system_arrays[&values["sim/flightmodel2/gear/on_ground"]];
+        assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+23s));
+        a.pilot.reverse=.5;a.pilot.brakes=.4;a.pilot.spoiler=1;position("groundspeed")=50;
+        assert(rc.apply(a,now+23050ms)&&handle==0); // no main-wheel evidence
+        assert(values["sim/cockpit2/controls/speedbrake_ratio"]==0);
+        wheels[1]=wheels[2]=1;
+        wheel_lateral.fill(0); // actual coordinate failure: independently measured attachment geometry remains valid
+        a.pilot.reverse=.015;assert(rc.apply(a,now+23075ms)&&handle==0);
+        assert(rc.telemetry(true).find("|routeReverseState=0|")!=std::string::npos);
+        a.pilot.reverse=.5;assert(rc.apply(a,now+23100ms)&&handle==-.5);
+        assert(values["sim/cockpit2/controls/speedbrake_ratio"]==1);
+        wheel_lateral={0,-3,3};
+        assert(rc.telemetry(true).find("|routeReverseState=1|")!=std::string::npos);
+        reverse_doors={1,1};assert(rc.apply(a,now+23150ms));
+        assert(rc.telemetry(true).find("|routeReverseState=2|")!=std::string::npos);
+        const int stable_writes=reverse_writes;
+        for(int i=0;i<1000;i++)assert(rc.apply(a,now+23151ms+i*10ms));
+        assert(reverse_writes==stable_writes);
+        assert(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]==0);
+        // Lost ground contact must immediately stow, not sustain reverse.
+        values["sim/flightmodel/failures/onground_any"]=0;assert(rc.apply(a,now+23200ms)&&handle==0);
+        assert(values["sim/cockpit2/controls/left_brake_ratio"]==0);
+        a.pilot.reverse=0;a.pilot.throttle=.4;assert(rc.apply(a,now+23250ms));
+        assert(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]==0);
+        reverse_doors={0,0};assert(rc.apply(a,now+23300ms));assert(rc.apply(a,now+23350ms));
+        assert(std::abs(values["sim/cockpit2/engine/actuators/throttle_ratio_all"]-.4)<.001);
+        values["sim/flightmodel/failures/onground_any"]=1;position("groundspeed")=50;
+        a.pilot.throttle=0;assert(rc.apply(a,now+23400ms));
+        // A stale/repeated positive request cannot start a second deployment.
+        a.pilot.reverse=.5;for(int i=0;i<1000;i++)assert(rc.apply(a,now+23450ms+i*50ms)&&handle==0);
+        rc.release(true);position("groundspeed")=0;a.pilot.reverse=0;a.pilot.spoiler=0;a.pilot.brakes=1;
+        assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+80s));
+        position("groundspeed")=50;a.pilot.reverse=.5;ignore_reverse_write=true;assert(rc.apply(a,now+80050ms)&&handle==0);
+        assert(rc.telemetry(true).find("|routeReverseState=5|")!=std::string::npos);
+        ignore_reverse_write=false;assert(rc.apply(a,now+80100ms)&&handle==0);
+        assert(rc.telemetry(true).find("|routeReverseState=5|")!=std::string::npos);
+        // Foreign reverse request must fail closed, without stealing ownership.
+        a.pilot.reverse=0;a.pilot.throttle=.4;handle=-.2;
+        assert(!rc.apply(a,now+80150ms)&&handle==-.2);
+        assert(rc.telemetry(true).find("|routeControlFault=10|")!=std::string::npos);
+        handle=0;rc.release(true);assert(handle==0&&!rc.ownsAll());
+        // Fresh simulator route: a single deployed engine is not a success.
+        position("groundspeed")=0;a.pilot.throttle=0;a.pilot.reverse=0;a.pilot.brakes=1;
+        assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+90s));
+        position("groundspeed")=50;a.pilot.reverse=.5;
+        assert(rc.apply(a,now+90050ms)&&handle==-.5);reverse_doors={1,0};
+        assert(rc.apply(a,now+90100ms));assert(rc.telemetry(true).find("|routeReverseState=1|")!=std::string::npos);
+        assert(rc.apply(a,now+94100ms)&&handle==0);assert(rc.telemetry(true).find("|routeReverseState=5|")!=std::string::npos);
+        reverse_doors={0,0};assert(rc.apply(a,now+94150ms)&&handle==0);
+        rc.release(true);position("groundspeed")=0;a.pilot.reverse=0;
+        assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+100s));
+        position("groundspeed")=50;a.pilot.reverse=.5;
+        assert(rc.apply(a,now+100050ms)&&handle==-.5);reverse_doors={1,1};
+        assert(rc.apply(a,now+100100ms));assert(rc.telemetry(true).find("|routeReverseState=2|")!=std::string::npos);
+        assert(rc.telemetry(true).find("|routeReverseHandle=-0.500000|")!=std::string::npos);
+        reverse_doors={1,.4f};assert(rc.apply(a,now+100150ms)&&handle==0);
+        assert(rc.telemetry(true).find("|routeReverseState=5|")!=std::string::npos);
+        reverse_doors={0,0};assert(rc.apply(a,now+100200ms));rc.release(true);
+        position("groundspeed")=0;a.pilot.reverse=0;assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+110s));
+        position("groundspeed")=50;a.pilot.reverse=.5;assert(rc.apply(a,now+110050ms)&&handle==-.5);
+        handle=-.2;assert(!rc.apply(a,now+110100ms)&&handle==-.2);rc.release(true);assert(handle==-.2);handle=0;
+        // Independent stow deadline and release must not reassert an owned
+        // register or touch the throttle alias when deployment is unresolved.
+        position("groundspeed")=0;a.pilot.reverse=0;assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+120s));
+        position("groundspeed")=50;a.pilot.reverse=.5;assert(rc.apply(a,now+120050ms));reverse_doors={1,1};assert(rc.apply(a,now+120100ms));
+        a.pilot.reverse=0;assert(rc.apply(a,now+120150ms)&&handle==0);const int stow_writes=reverse_writes;
+        assert(rc.apply(a,now+124000ms));assert(reverse_writes==stow_writes);
+        assert(!rc.apply(a,now+124200ms));assert(rc.telemetry(true).find("|routeControlFault=11|")!=std::string::npos);
+        const int before_release=forward_writes;rc.release(true);assert(forward_writes==before_release);reverse_doors={0,0};
+        // Refused stow write is detected immediately, not mistaken for stow.
+        position("groundspeed")=0;assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+125s));
+        position("groundspeed")=50;a.pilot.reverse=.5;assert(rc.apply(a,now+125050ms));reverse_doors={1,1};assert(rc.apply(a,now+125100ms));
+        a.pilot.reverse=0;ignore_reverse_stow=true;assert(!rc.apply(a,now+125150ms)&&handle==-.5);assert(rc.telemetry(true).find("|routeControlFault=11|")!=std::string::npos);
+        const int failed_stow_writes=reverse_writes;rc.release(true);assert(reverse_writes==failed_stow_writes);ignore_reverse_stow=false;handle=0;reverse_doors={0,0};
+        // External modification during stow is not overwritten on release.
+        position("groundspeed")=0;assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+130s));
+        position("groundspeed")=50;a.pilot.reverse=.5;assert(rc.apply(a,now+130050ms));reverse_doors={1,1};assert(rc.apply(a,now+130100ms));
+        a.pilot.reverse=0;assert(rc.apply(a,now+130150ms));handle=-.3;const int before_foreign=reverse_writes;
+        rc.release(true);assert(std::abs(handle+.3)<.001&&reverse_writes==before_foreign);handle=0;reverse_doors={0,0};
+        // A bounced ground bit cannot rearm. Only a new server attempt with
+        // independently observed airborne state and stow can reset the latch.
+        position("groundspeed")=0;assert(rc.initialize(a,stock));assert(rc.acquire());assert(rc.apply(a,now+140s));
+        position("groundspeed")=50;a.pilot.reverse=.5;assert(rc.apply(a,now+140050ms));reverse_doors={1,1};assert(rc.apply(a,now+140100ms));
+        a.pilot.reverse=0;assert(rc.apply(a,now+140150ms));reverse_doors={0,0};assert(rc.apply(a,now+140200ms));
+        a.pilot.reverse_attempt=1;assert(!rc.apply(a,now+140250ms));
+        values["sim/flightmodel/failures/onground_any"]=0;wheels[1]=wheels[2]=0;position("y_agl")=3;
+        assert(!rc.apply(a,now+140300ms));position("y_agl")=410;
+        assert(rc.apply(a,now+160s));assert(rc.telemetry(true).find("|routeReverseAttempt=1|")!=std::string::npos);
+        values["sim/flightmodel/failures/onground_any"]=1;wheels[1]=wheels[2]=1;position("y_agl")=0;
+        a.pilot.reverse=.5;assert(rc.apply(a,now+200s)&&handle==-.5);reverse_doors={1,1};assert(rc.apply(a,now+200050ms));
+        a.pilot.reverse=.4;assert(rc.apply(a,now+200100ms));a.pilot.reverse=.5;assert(rc.apply(a,now+200150ms)&&handle==0);
+        assert(rc.telemetry(true).find("|routeReverseState=5|")!=std::string::npos);reverse_doors={0,0};rc.release(true);a.pilot.reverse_attempt=0;
+    }
     std::cout<<"Live Flight lifecycle passed\n";
 }

@@ -10,6 +10,7 @@ export function qualifyLanding(q:FlightQuality, completed:boolean):LandingQualif
   if(touchdown){
     limit(touchdown.sinkFpm,x=>x>=-360&&x<=0,'Touchdown vertical speed outside project band [-360,0] fpm');
     limit(touchdown.pitchDeg,x=>x>=0&&x<=8,'Touchdown pitch outside project band [0,8] deg');
+    limit(touchdown.normalG,x=>x>0&&x<=1.5,'Touchdown normal load exceeds project limit 1.5 G');
     limit(touchdown.bankDeg,x=>Math.abs(x)<=5,'Touchdown bank exceeds project target 5 deg');
     limit(touchdown.headingErrorDeg,x=>Math.abs(x)<=8,'Touchdown heading error exceeds project target 8 deg');
   }
@@ -23,6 +24,7 @@ export function qualifyLanding(q:FlightQuality, completed:boolean):LandingQualif
     else check(gear.noseFirst===false,'Nose-first evidence unavailable');
     if(!Number.isInteger(gear.bounces)||gear.bounces<0)missing.push('Wheel bounce count unavailable');
     else if(gear.bounces>0)failures.push('Main-wheel bounce observed');
+    if((gear.noseRecontacts??0)>0)failures.push('Nose-wheel recontact observed');
     if(!Number.isInteger(gear.continuityBreaks)||gear.continuityBreaks!==0)missing.push('Wheel contact sampling gaps or unknown continuity');
     if(main!=null&&both!=null&&nose!=null&&[main,both,nose].every(Number.isFinite)){
       if(main<0||both<main||nose<=main||nose<both)failures.push('Invalid observed contact order');
@@ -36,6 +38,9 @@ export function qualifyLanding(q:FlightQuality, completed:boolean):LandingQualif
     if(!p||!Number.isFinite(p.seconds)||!Number.isInteger(p.samples)||p.seconds<seconds||p.samples<5)missing.push(stage+' coverage insufficient');
     else if(p.continuityBreaks!==0)missing.push(stage+' sampling gaps');
   }
+  const rollout=q.phases.Rollout;
+  if(rollout&&Number.isFinite(rollout.maxPitchRate)&&rollout.maxPitchRate>5)failures.push('Rollout pitch rate exceeds project limit 5 deg/s');
+  if(rollout?.maxNormalG!=null&&Number.isFinite(rollout.maxNormalG)&&rollout.maxNormalG>1.5)failures.push('Rollout normal load exceeds project limit 1.5 G');
   if((q.phases['Landing bounce']?.samples??0)>0)failures.push('Airborne interval after touchdown observed');
   if(q.bounceRecovery)failures.push('Rejected landing after sustained bounce');
   if(q.trim?.fault)failures.push('Trim controller inhibited by readback conflict');

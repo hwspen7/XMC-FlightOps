@@ -29,6 +29,7 @@ export class FlightPackageRecorder {
   private pausedPackets=0;
   private wasPaused=false;
   private pathSession: number | null=null;
+  private terminal?:{session:number;at:number;paused:boolean;state:string;telemetry:SimulatorStatus['telemetry']};
   constructor(private readonly directory = resolve(settings.projectRoot, process.env.XMC_FLIGHT_ARCHIVE_DIR || 'flight-archives'),
               private readonly log: (message: string) => void = console.warn,
               private readonly gzip = process.env.XMC_FLIGHT_ARCHIVE_GZIP !== 'false') {}
@@ -39,6 +40,12 @@ export class FlightPackageRecorder {
     const driven=plugin?.state==='tracking' || plugin?.state==='placing' || plugin?.state==='busy';
     const session=driven ? plugin.session : null;
     if (sim.telemetryFresh && sim.reachable && session!==this.pathSession) {
+      // A native terminal acknowledgement can arrive paused. Preserve it in
+      // the closing archive footer, not as a moving physics sample. Require
+      // the old session identity to prevent attaching another flight's fault.
+      if(this.stream&&this.pathSession!==null&&plugin?.session===this.pathSession&&t.receivedAt!==null&&(!driven||sim.simPaused===true)){
+        this.terminal={session:this.pathSession,at:t.receivedAt,paused:sim.simPaused===true,state:plugin.state,telemetry:{...t}};
+      }
       this.finish(this.pathSession===null?'external-path-start':'external-path-end');
       this.preflight=[];this.preflightChars=0;this.pathSession=session;
     }
@@ -49,6 +56,7 @@ export class FlightPackageRecorder {
     const mode=physics ? 'physics' : driven ? reference?.mode ?? 'external' : 'simulator';
     if(sim.reachable&&sim.telemetryFresh&&sim.simPaused===true&&t){
       this.lastFresh=now;this.wasPaused=true;
+      if(this.stream&&this.pathSession!==null&&plugin?.session===this.pathSession&&t.receivedAt!==null&&((t.routeFault??0)>0||t.routeActive===0))this.terminal={session:this.pathSession,at:t.receivedAt,paused:true,state:plugin.state,telemetry:{...t}};
       const seq=t.nativeSampleSequence??null,src=t.nativeSampleTimeUs??null;
       if(this.stream&&seq!==null&&seq!==this.lastSequence)this.pausedPackets++;
       this.lastSequence=seq;this.lastSourceUs=src;return;
@@ -90,6 +98,7 @@ export class FlightPackageRecorder {
         this.path = resolve(this.directory, new Date(now).toISOString().replace(/[:.]/g, '-') + '-' + randomUUID() + '.xmc.jsonl.partial');
         const stream = createWriteStream(this.path, { flags: 'wx', highWaterMark: 32*1024*1024 });
         this.stream = stream;
+        this.terminal=undefined;
         this.failed = false; this.blocked = false; this.count = 0; this.crc=0xffffffff; this.lostPackets=0; this.pausedPackets=0; this.airborne = false; this.stoppedAt = null;
         stream.on('error', err => {
           this.log('Flight archive write error: ' + err.message);
@@ -139,11 +148,12 @@ export class FlightPackageRecorder {
     if (!stream) return;
     const path = this.path, failed = this.failed;
     this.stream = null;
+    const terminal=this.terminal;this.terminal=undefined;
     stream.once('close', () => {
       if (failed || stream.errored) return;
       try { const final=path.slice(0, -'.partial'.length);renameSync(path,final);this.log('Flight package saved: '+final);if(this.gzip)void this.compress(final); }
       catch (err) { this.log('Flight archive finalization failed: ' + String(err)); }
     });
-    stream.end(JSON.stringify({ type: 'end', endedAt: Date.now(), samples: this.count, reason, nativeMissingPackets:this.lostPackets, intentionallySkippedPausedPackets:this.pausedPackets, crc32:archiveCrcHex(this.crc) }) + '\n');
+    stream.end(JSON.stringify({ type: 'end', endedAt: Date.now(), samples: this.count, reason, nativeMissingPackets:this.lostPackets, intentionallySkippedPausedPackets:this.pausedPackets, ...(terminal?{terminal}:{}), crc32:archiveCrcHex(this.crc) }) + '\n');
   }
 }

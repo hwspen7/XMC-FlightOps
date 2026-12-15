@@ -80,8 +80,8 @@ export class XPlaneService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  liveFrame(session: number, at: number, target: import('@xplane/shared').LivePoint | null, route?:import('@xplane/shared').RouteCommand) {
-    if (settings.transport === 'native') this.native.liveFrame(session, at, target,route);
+  liveFrame(session: number, at: number, target: import('@xplane/shared').LivePoint | null, route?:import('@xplane/shared').RouteCommand,handover=false) {
+    if (settings.transport === 'native') this.native.liveFrame(session, at, target,route,handover);
   }
 
   activate(): void {

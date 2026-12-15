@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.LiveSession = void 0;
+const terrain_corridor_1 = require("./terrain-corridor");
 const mission_preparation_1 = require("./mission-preparation");
 const surface_1 = require("./surface");
 const gain_trial_1 = require("./gain-trial");
@@ -12,12 +13,14 @@ const case_route_1 = require("./case-route");
 const incidents_1 = require("./incidents");
 const evidence_1 = require("./evidence");
 const landing_qualification_1 = require("./landing-qualification");
+const landing_rollout_evidence_1 = require("./landing-rollout-evidence");
 const feedback_1 = require("./feedback");
 const shared_1 = require("@xplane/shared");
 const flight_provider_1 = require("./flight-provider");
 const route_1 = require("./route");
 const execution_1 = require("./execution");
 const surface_2 = require("./surface");
+const manual_handover_1 = require("./manual-handover");
 const catalog_1 = require("./catalog");
 const systems_1 = require("./systems");
 const history_1 = require("./history");
@@ -50,21 +53,64 @@ class LiveSession {
         if (!r)
             return;
         const sim = this.bridge.status();
+        r.pauseReleaseConfirmed = (0, evidence_1.pauseAndReleaseObserved)(r, sim);
+        r.reverseStowConfirmed = sim.livePlugin?.session === r.session ? (0, evidence_1.reverseStowObserved)(sim) : undefined;
         if ((0, evidence_1.stopped)(r, sim)) {
+            if (r.surfaceMode === 'runway-to-pilot' && r.manualHandover?.handoverRequested) {
+                r.completed = true;
+                r.pilotHandoverConfirmed = true;
+                r.message = 'Pilot control restored · Manual runway exit (simulator running).';
+            }
+            if (r.surfaceMode === 'runway-to-exit' && r.runwayExit?.handoverRequested) {
+                r.completed = true;
+                r.pilotHandoverConfirmed = true;
+                r.message = 'Runway vacated · Pilot control restored (simulator running).';
+            }
             r.stopConfirmed = true;
             if (r.feedbackDiagnostics) {
                 r.feedbackDiagnostics.nativeLinkEnd = sim.nativeLinkDiagnostics;
                 r.feedbackDiagnostics.finalNativeFault = (0, feedback_1.nativeFaultName)(sim.telemetry.routeFault);
+                r.feedbackDiagnostics.finalNativeControlFault = (0, feedback_1.nativeControlFaultName)(sim.telemetry.routeControlFault);
+                r.feedbackDiagnostics.terminalNativeDetail = { routeFault: sim.telemetry.routeFault, routeControlFault: sim.telemetry.routeControlFault, routeFmsRequestedLeg: sim.telemetry.routeFmsRequestedLeg, routeFmsFaultDetail: sim.telemetry.routeFmsFaultDetail, routeFmsFaultIndex: sim.telemetry.routeFmsFaultIndex, routeFmsFaultCount: sim.telemetry.routeFmsFaultCount, routeFmsFaultDestination: sim.telemetry.routeFmsFaultDestination, routeFmsFaultFields: sim.telemetry.routeFmsFaultFields, routeOwnershipFault: sim.telemetry.routeOwnershipFault, routeFmsAltitudeEvents: sim.telemetry.routeFmsAltitudeEvents, routeFmsAltitudeMismatchCount: sim.telemetry.routeFmsAltitudeMismatchCount, routeFmsVerticalBlocked: sim.telemetry.routeFmsVerticalBlocked, routeFmsAltitudeIndex: sim.telemetry.routeFmsAltitudeIndex, routeFmsAltitudeExpected: sim.telemetry.routeFmsAltitudeExpected, routeFmsAltitudeActual: sim.telemetry.routeFmsAltitudeActual, routeFmsAltitudeDelta: sim.telemetry.routeFmsAltitudeDelta };
                 r.feedbackDiagnostics.nativeHoldCount = Math.max(r.feedbackDiagnostics.nativeHoldCount ?? 0, sim.telemetry.routeHoldCount ?? 0);
                 r.feedbackDiagnostics.nativeStaleCommands = Math.max(r.feedbackDiagnostics.nativeStaleCommands ?? 0, sim.telemetry.routeStaleCommands ?? 0);
                 r.feedbackDiagnostics.clockCorrections = Math.max(r.feedbackDiagnostics.clockCorrections ?? 0, sim.telemetry.routeClockCorrections ?? 0);
                 r.feedbackDiagnostics.blockedCommands = Math.max(r.feedbackDiagnostics.blockedCommands ?? 0, sim.telemetry.routeBlockedCommands ?? 0);
+                if (sim.telemetry.routeFmsAltitudeEvents != null)
+                    r.feedbackDiagnostics.fmsAltitudeAudit = { routeFmsAltitudeEvents: sim.telemetry.routeFmsAltitudeEvents, routeFmsAltitudeMismatchCount: sim.telemetry.routeFmsAltitudeMismatchCount, routeFmsVerticalBlocked: sim.telemetry.routeFmsVerticalBlocked, routeFmsAltitudeIndex: sim.telemetry.routeFmsAltitudeIndex, routeFmsAltitudeExpected: sim.telemetry.routeFmsAltitudeExpected, routeFmsAltitudeActual: sim.telemetry.routeFmsAltitudeActual, routeFmsAltitudeDelta: sim.telemetry.routeFmsAltitudeDelta };
             }
         }
-        else if (Date.now() - r.ended < 3500)
+        else if (Date.now() - r.ended < 3500) {
+            const q = r.manualHandover ?? r.runwayExit, now = Date.now();
+            if (q?.handoverRequested && (q.handoverAttempts ?? 0) < 6 && now - r.ended < 1500 && now - (q.handoverLastIssuedMs ?? r.ended) >= 180 && (0, evidence_1.handoverRetryAllowed)(r, sim)) {
+                q.handoverAttempts = (q.handoverAttempts ?? 0) + 1;
+                q.handoverLastIssuedMs = now;
+                try {
+                    this.bridge.liveFrame(r.session, now, null, undefined, true);
+                }
+                catch (e) {
+                    q.handoverDispatchErrors = (q.handoverDispatchErrors ?? 0) + 1;
+                    console.error('Native handover retry failed', e);
+                }
+            }
             return;
-        else
-            r.gaps.push('Pause or input release unconfirmed');
+        }
+        else {
+            if ((r.manualHandover ?? r.runwayExit)?.handoverRequested) {
+                r.completed = false;
+                r.pilotHandoverConfirmed = false;
+                r.message = 'Pilot handover unconfirmed.';
+                r.gaps.push('Independent unpaused pilot handover unavailable');
+                if (r.missionExecution) {
+                    const v = r.missionExecution.verdict;
+                    if (v.status === 'pass')
+                        v.status = 'unverified';
+                    if (!v.missing.includes('Verified pilot handover unavailable'))
+                        v.missing.push('Verified pilot handover unavailable');
+                }
+            }
+            r.gaps.push(r.pauseReleaseConfirmed ? (r.reverseStowConfirmed === false ? 'Pause and input release verified; reverser stow unconfirmed' : 'Pause and input release verified; full terminal stop unconfirmed') : 'Pause or input release unconfirmed');
+        }
         if (r.incident) {
             r.incident.release = !!r.stopConfirmed && sim.telemetry.incidentDirty === 0 && sim.telemetry.incidentApplied === 0;
             if (!r.incident.release)
@@ -72,6 +118,18 @@ class LiveSession {
         }
         if (r.runtimeIdentity)
             r.runtimeIdentity.end = (0, runtime_file_identity_1.runtimeFileIdentity)(settings_1.settings.projectRoot, process.env.XMC_SIM_ROOT);
+        if (r.runwayExit && sim.telemetryFresh && sim.livePlugin?.session === r.session && Number.isFinite(sim.telemetry.latitudeDegrees) && Number.isFinite(sim.telemetry.longitudeDegrees))
+            r.runwayExit.terminalPosition = { lat: sim.telemetry.latitudeDegrees, lon: sim.telemetry.longitudeDegrees };
+        if (r.manualHandover && sim.telemetryFresh && sim.livePlugin?.session === r.session && Number.isFinite(sim.telemetry.latitudeDegrees) && Number.isFinite(sim.telemetry.longitudeDegrees))
+            r.manualHandover.terminalPosition = { lat: sim.telemetry.latitudeDegrees, lon: sim.telemetry.longitudeDegrees };
+        r.terminalMotion = (0, evidence_1.terminalMotionObserved)(r, sim);
+        (0, landing_rollout_evidence_1.captureLandingTerminal)(r, sim);
+        if (r.flightQuality) {
+            r.flightQuality.landingQualification = (0, landing_rollout_evidence_1.qualifyLandingReport)(r);
+            r.message = (0, landing_qualification_1.landingCompletionMessage)(r.message.replace(/ Landing quality: (PASS|FAIL|UNVERIFIED)\.$/, ''), r.completed, r.flightQuality.landingQualification);
+            if (this.last === r && !this.run)
+                this.message = r.message;
+        }
         this.pendingStop = undefined;
         void (0, evidence_1.saveEvidence)(r).catch(() => {
             r.gaps.push('Automatic save failed. Download this report.');
@@ -123,7 +181,15 @@ class LiveSession {
                 if (!info.plan)
                     continue;
                 info.fms = (0, execution_1.buildFms)(new route_1.FlightRoute(points, info.plan, false, !info.scenarioId));
-                await (0, surface_2.addSurface)(info, points);
+                await (0, surface_2.addRunwaySceneryCoverage)(info, points);
+                // Normal flights hand control back before the manual runway exit.
+                if (!info.scenarioId && process.env.XMC_SIM_ROOT)
+                    try {
+                        info.recoveryRunways = await (0, surface_1.preloadRecoveryRunways)(info);
+                    }
+                    catch {
+                        info.recoveryRunways = [];
+                    }
             }
             this.archives.set(client, legs);
             return legs.map((l) => l.info);
@@ -200,6 +266,8 @@ class LiveSession {
             return 'Another request or flight is in progress.';
         if ([request.ground, request.departureTaxi, request.arrivalTaxi, request.historicalTime, request.fms, request.native, request.initialize, request.weather].some((v) => v !== undefined && typeof v !== 'boolean'))
             return 'Invalid route options.';
+        if (request.ground === true || request.departureTaxi === true || request.arrivalTaxi === true)
+            return 'Only runway-to-runway physics flights are supported.';
         const leg = this.archives.get(client)?.find((l) => l.info.id === request.id);
         if (!leg || !this.isPaired(client) || leg.info.route?.aircraft !== 'B738')
             return 'Select a B738 flight first.';
@@ -223,20 +291,15 @@ class LiveSession {
         const initialize = request.initialize === true;
         if (initialize && t.routeCapability !== 2)
             return 'Runway initialization unavailable. Line up at ' + plan.departure.name + '.';
-        const ground = request.departureTaxi === true || (request.departureTaxi === undefined && request.ground === true), arrivalTaxi = request.arrivalTaxi === true || (request.arrivalTaxi === undefined && request.ground === true), native = request.native === true, fms = request.fms === true || (request.fms !== false && !!leg.info.fms?.length), features = t.routeFeatures ?? 0;
+        const native = request.native === true, fms = request.fms === true || (request.fms !== false && !!leg.info.fms?.length), features = t.routeFeatures ?? 0;
         const cockpitSync = t.routeMcpReady === 1;
         if (!cockpitSync)
             return 'Install the matching protocol 7 MCP interface for the Laminar 737-800.';
-        const surface = leg.info.surfaceOptions ?? leg.info.surface;
-        if (ground && (!(features & 4) || !surface?.outbound))
-            return 'Departure taxi unavailable: ' + (leg.info.surfaceOptions?.departureError ?? 'No compatible route or pushback support.');
-        if (arrivalTaxi && !surface?.inbound)
-            return 'Arrival taxi unavailable: ' + (leg.info.surfaceOptions?.arrivalError ?? 'No compatible arrival route.');
         if (native && (!fms || !(features & 2)))
             return 'Native guidance requires permission to load the FMS and available servos.';
         if (fms && (!(features & 1) || !leg.info.fms?.length))
             return 'Flight plan unavailable.';
-        if (!ground && !initialize && !(0, route_1.onRunway)(plan.departure, t))
+        if (!initialize && !(0, route_1.onRunway)(plan.departure, t))
             return 'Line up stationary at ' + plan.departure.name + ' or select automatic runway setup.';
         if (t.rollOverrideState || t.pitchOverrideState || t.rudderOverrideState)
             return 'Another controller owns the flight controls.';
@@ -260,7 +323,7 @@ class LiveSession {
         if (request.incident !== undefined) {
             if (request.armedFailures !== true)
                 return 'Explicitly arm simulator failures before starting.';
-            if (native || arrivalTaxi)
+            if (native)
                 return 'Incident flights require feedback guidance and a runway stop.';
             try {
                 scenario = new incidents_1.IncidentRun(request.incident, t, leg.info.route.origin + ' → ' + leg.info.route.destination);
@@ -291,19 +354,14 @@ class LiveSession {
         const run = newRun(client, selected, sim);
         run.source = selected;
         run.playback = { leg, path: leg.points, at: selected.at, rate: 1, paused: false, weather };
-        const execution = new execution_1.RouteExecution(pilot, fms ? (0, execution_1.buildFms)(pilot.path) : [], ground || arrivalTaxi ? { outbound: ground ? surface?.outbound : undefined, inbound: arrivalTaxi ? surface?.inbound : undefined, alternatives: arrivalTaxi ? surface?.alternatives : undefined } : undefined, cockpitSync, leg.info.missionAlternate?.distanceM ?? null, leg.info.missionAlternate?.phaseDistances);
+        const manualHandover = !scenario && !trial;
+        const execution = new execution_1.RouteExecution(pilot, fms ? (0, execution_1.buildFms)(pilot.path) : [], undefined, cockpitSync, leg.info.missionAlternate?.distanceM ?? null, leg.info.missionAlternate?.phaseDistances, false, undefined, manualHandover);
         const { start, ops } = execution;
-        if (ground &&
-            !initialize &&
-            ((0, route_1.delta)(start, { lat: t.latitudeDegrees, lon: t.longitudeDegrees }).distance > 6 ||
-                Math.abs((0, trajectory_1.shortest)(t.headingDegrees - start.course)) > 10 ||
-                t.onGround !== 1 ||
-                t.groundSpeedKnots > 1))
-            return 'Start stationary at the selected departure gate or enable automatic setup.';
         run.route = {
             pilot: execution,
             audit: new evidence_1.FlightAudit(execution, callsign, run.started),
             scenario, recovery: scenario ? new recovery_1.RecoveryMonitor() : undefined,
+            normalRecovery: manualHandover && !weather ? new recovery_1.NormalRecoveryMonitor(leg.info.recoveryRunways ?? [], leg.info.missionAlternate?.runway, process.env.XMC_TERRAIN_ROOT ? () => (0, terrain_corridor_1.localTerrain)(process.env.XMC_TERRAIN_ROOT) : undefined, fms) : undefined,
             command: { incident: scenario?.command, start, initialize, inputs: (0, route_1.initialInputs)(), ops, historicalClock },
         };
         if (scenario)
@@ -433,29 +491,88 @@ class LiveSession {
             message: run?.warning ?? this.message,
         };
     }
-    stop(message) {
+    stop(message, emergency = false, handover = false) {
         const run = this.run;
         if (!run)
             return;
+        // Detach first and issue the independent native stop before report work.
+        // An audit or disk error must not leave the live command producer active.
+        this.run = null;
+        this.message = message;
+        let stopError;
+        if (run.session) {
+            for (let i = 0; i < 2; i++) {
+                try {
+                    if (handover)
+                        this.bridge.liveFrame(run.session, Date.now(), null, undefined, true);
+                    else
+                        this.bridge.liveFrame(run.session, Date.now(), null);
+                }
+                catch (e) {
+                    stopError = String(e);
+                    console.error('Native stop dispatch failed', e);
+                }
+            }
+        }
         if (run.route) {
-            const report = run.route.audit.end(Date.now(), message);
-            message = (0, landing_qualification_1.landingCompletionMessage)(message, report.completed, report.flightQuality?.landingQualification);
+            let report = run.route.audit.report;
+            try {
+                report = run.route.audit.end(Date.now(), message);
+                message = (0, landing_qualification_1.landingCompletionMessage)(message, report.completed, report.flightQuality?.landingQualification);
+                run.route.scenario?.finish(report.gaps);
+            }
+            catch (e) {
+                emergency = true;
+                report.ended = Date.now();
+                report.completed = false;
+                report.gaps.push('Report finalization failed: ' + String(e));
+                console.error('Flight report finalization failed', e);
+            }
+            if (emergency) {
+                report.completed = false;
+                if (!report.gaps.includes('Flight interrupted'))
+                    report.gaps.push('Flight interrupted');
+            }
+            if (handover) {
+                report.completed = false; // actual native acknowledgement is the completion gate
+                const q = report.manualHandover ?? report.runwayExit;
+                if (q) {
+                    q.handoverAttempts = 2;
+                    q.handoverLastIssuedMs = report.ended;
+                    if (stopError)
+                        q.handoverDispatchErrors = 1;
+                }
+            }
             report.message = message;
-            run.route.scenario?.finish(report.gaps);
             report.session = run.session || run.started;
-            const finalSim = this.bridge.status();
-            run.feedbackDiagnostics.nativeLinkEnd = finalSim.nativeLinkDiagnostics;
-            run.feedbackDiagnostics.finalNativeFault = (0, feedback_1.nativeFaultName)(finalSim.telemetry.routeFault);
+            if (stopError) {
+                report.gaps.push('Native stop dispatch error: ' + stopError);
+                emergency = true;
+            }
+            try {
+                const finalSim = this.bridge.status();
+                run.feedbackDiagnostics.nativeLinkEnd = finalSim.nativeLinkDiagnostics;
+                run.feedbackDiagnostics.finalNativeFault = (0, feedback_1.nativeFaultName)(finalSim.telemetry.routeFault);
+                run.feedbackDiagnostics.finalNativeControlFault = (0, feedback_1.nativeControlFaultName)(finalSim.telemetry.routeControlFault);
+            }
+            catch (e) {
+                report.gaps.push('Terminal feedback unavailable: ' + String(e));
+                emergency = true;
+            }
             if (run.feedbackDiagnostics.events.length < 64)
                 run.feedbackDiagnostics.events.push({ atMs: report.ended - run.started, state: 'ended', detail: message });
             report.feedbackDiagnostics = run.feedbackDiagnostics;
+            this.message = message;
             this.last = this.pendingStop = report;
-        }
-        this.run = null;
-        this.message = message;
-        if (run.session) {
-            this.bridge.liveFrame(run.session, Date.now(), null);
-            this.bridge.liveFrame(run.session, Date.now(), null);
+            if (emergency) {
+                try {
+                    (0, evidence_1.saveInterruptedEvidence)(report);
+                }
+                catch (e) {
+                    report.gaps.push('Emergency report save failed: ' + String(e));
+                    console.error('Emergency report save failed', e);
+                }
+            }
         }
     }
     async poll(run) {
@@ -487,6 +604,38 @@ class LiveSession {
         }
     }
     tick() {
+        try {
+            this.tickFrame();
+        }
+        catch (error) {
+            const run = this.run, reason = 'Live Flight runtime error: ' + (error instanceof Error ? error.message : String(error));
+            console.error(reason, error instanceof Error ? error.stack : '');
+            if (run?.route) {
+                const c = run.route.command;
+                run.feedbackDiagnostics.dispatchFailure = { message: reason, stage: run.route.pilot.progress?.stage ?? null, initialize: c.initialize, inputs: { ...c.inputs }, ops: c.ops ? { engage: c.ops.engage, park: c.ops.park, tow: c.ops.tow, moment: c.ops.moment } : null };
+                try {
+                    run.route.audit.recordRejectedUpdate(this.bridge.status().telemetry, reason);
+                }
+                catch (e) {
+                    console.error('Rejected frame capture failed', e);
+                }
+            }
+            if (run)
+                this.stop(reason, true);
+            else if (this.pendingStop) {
+                const report = this.pendingStop;
+                report.gaps.push(reason);
+                this.pendingStop = undefined;
+                try {
+                    (0, evidence_1.saveInterruptedEvidence)(report);
+                }
+                catch (e) {
+                    console.error('Emergency report write failed', e);
+                }
+            }
+        }
+    }
+    tickFrame() {
         this.checkStop();
         const run = this.run;
         if (!run)
@@ -505,7 +654,7 @@ class LiveSession {
                 run.session &&
                 plugin.session === run.session &&
                 ['failed', 'stopped'].includes(plugin.state))
-                return this.stop('Plugin released the flight path (' + (0, feedback_1.nativeFaultName)(sim.telemetry.routeFault) + '). Check X-Plane and reload the flight.');
+                return this.stop('Plugin released the flight path (' + (0, feedback_1.nativeFaultName)(sim.telemetry.routeFault) + (sim.telemetry.routeFault === 9 ? ' / ' + (0, feedback_1.nativeControlFaultName)(sim.telemetry.routeControlFault) : '') + '). Check X-Plane and reload the flight.');
             if (sim.simPaused && run.session && !(placing && run.route?.command.initialize))
                 return this.stop('X-Plane paused. Reload the flight before resuming.');
             const error = placing && run.route?.command.initialize && plugin?.state === 'placing' ? '' : blocked(sim);
@@ -524,6 +673,8 @@ class LiveSession {
             if (plugin?.session === run.session && plugin.state === 'tracking') {
                 const issued = sim.telemetry.nativePathIssuedMs;
                 const diag = run.feedbackDiagnostics;
+                if (sim.telemetry.routeFmsAltitudeEvents != null)
+                    diag.fmsAltitudeAudit = { routeFmsAltitudeEvents: sim.telemetry.routeFmsAltitudeEvents, routeFmsAltitudeMismatchCount: sim.telemetry.routeFmsAltitudeMismatchCount, routeFmsVerticalBlocked: sim.telemetry.routeFmsVerticalBlocked, routeFmsAltitudeIndex: sim.telemetry.routeFmsAltitudeIndex, routeFmsAltitudeExpected: sim.telemetry.routeFmsAltitudeExpected, routeFmsAltitudeActual: sim.telemetry.routeFmsAltitudeActual, routeFmsAltitudeDelta: sim.telemetry.routeFmsAltitudeDelta };
                 const age = sim.lastHeartbeatAgeMs;
                 const clock = sim.telemetry.routeSimTimeSec;
                 if (sim.telemetry.routeClockReady !== 1 || sim.telemetry.routeSimRateSet !== 1 || sim.telemetry.routeGroundRateSet !== 1)
@@ -544,6 +695,7 @@ class LiveSession {
                 const safeCommand = (!pilot.progress || ['Preparing', 'Loading FMS'].includes(pilot.progress.stage)) &&
                     command.inputs.throttle === 0 && command.inputs.brakes === 1 && command.inputs.gear === 1 &&
                     !command.ops?.engage && !command.ops?.tow && !command.ops?.moment && !command.ops?.park;
+                const stationary = (0, feedback_1.stationaryLease)(sim.telemetry, safeCommand);
                 diag.peakNativeLoopGapMs = Math.max(diag.peakNativeLoopGapMs ?? 0, sim.telemetry.routeLoopGapMs ?? 0);
                 diag.peakNativeCommandGapMs = Math.max(diag.peakNativeCommandGapMs ?? 0, sim.telemetry.routeCommandGapMs ?? 0);
                 diag.peakNativeLoopWorkUs = Math.max(diag.peakNativeLoopWorkUs ?? 0, sim.telemetry.routeLoopWorkUs ?? 0);
@@ -555,8 +707,14 @@ class LiveSession {
                     diag.peakAckAgeMs = Math.max(diag.peakAckAgeMs, now - issued);
                 if (run.lastFeedback)
                     diag.maxFeedbackGapMs = Math.max(diag.maxFeedbackGapMs, now - run.lastFeedback);
-                const problem = issued != null && issued < run.lastApplied ? 'Regressed command acknowledgement' :
-                    (0, feedback_1.feedbackIssue)(sim.telemetry, now, age, run.sent, run.lastStamp);
+                const reversePhase = pilot.progress?.rolloutControl?.reversePhase;
+                const activeReverse = (command.inputs.reverse ?? 0) > 0 || (sim.telemetry.routeReverseDemand ?? 0) > 0 || reversePhase === 'deploying' || reversePhase === 'deployed' || reversePhase === 'stowing' || sim.telemetry.routeReverseState === 4;
+                const rawProblem = (issued != null && issued < run.lastApplied ? 'Regressed command acknowledgement' :
+                    (0, feedback_1.feedbackIssue)(sim.telemetry, now, age, run.sent, run.lastStamp)) ||
+                    (0, feedback_1.nativeFrameIdentityIssue)(sim.telemetry, run.lastStamp, run.lastNativeSource, stationary && !!run.recoverySince) ||
+                    (activeReverse ? (0, feedback_1.reverseFrameIssue)(sim.telemetry, run.lastStamp, run.lastNativeSource, issued == null ? undefined : run.sentReverse.get(issued)) : '');
+                const contactPending = !rawProblem && pilot.manualHandover && (sim.telemetry.nativeSampleSequence ?? -1) > run.lastStamp && (0, feedback_1.deferContactDisagreement)(sim.telemetry, { stage: pilot.progress?.stage, now, lastFeedback: run.lastFeedback, age, activeReverse, brakeRequest: command.inputs.brakes, spoilerRequest: command.inputs.spoiler });
+                const problem = rawProblem || (contactPending ? 'Near-ground contact observations disagree' : '');
                 if (!run.lastFeedback && !run.feedbackStarted)
                     run.feedbackStarted = now;
                 if (run.recoveryDeadline && now >= run.recoveryDeadline)
@@ -569,10 +727,17 @@ class LiveSession {
                             diag.events.push({ atMs: now - run.started, state: 'degraded', detail: problem });
                     }
                     diag.degradedTicks++;
-                    const mode = (0, feedback_1.recoveryMode)(sim.telemetry, age, now - (initial ? run.feedbackStarted : run.recoverySince), initial ? 0 : now - run.lastFeedback, problem, initial, safeCommand);
+                    const discarded = !initial && pilot.manualHandover && (0, feedback_1.discardReorderedFrame)(sim.telemetry, { now, age, lastFeedback: run.lastFeedback, lastSequence: run.lastStamp, lastSource: run.lastNativeSource, lastApplied: run.lastApplied, sent: run.sent, activeReverse });
+                    const mode = discarded || contactPending ? 'observe-only' : (0, feedback_1.recoveryMode)(sim.telemetry, age, now - (initial ? run.feedbackStarted : run.recoverySince), initial ? 0 : now - run.lastFeedback, problem, initial, safeCommand);
                     if (mode === 'stop')
                         return this.stop('Physics feedback lost: ' + problem + '.');
-                    const deadline = initial ? run.feedbackStarted + 2500 : run.lastFeedback + (mode === 'brake-hold' ? 1800 : 450);
+                    const deadline = initial ? run.feedbackStarted + 2500 : run.lastFeedback + (discarded || contactPending ? 180 : mode === 'brake-hold' ? 1800 : 450);
+                    if (discarded)
+                        diag.discardedReorderedFrames = (diag.discardedReorderedFrames ?? 0) + 1;
+                    if (contactPending && run.lastIsolatedContactSequence !== sim.telemetry.nativeSampleSequence) {
+                        run.lastIsolatedContactSequence = sim.telemetry.nativeSampleSequence ?? -1;
+                        diag.isolatedContactFrames = (diag.isolatedContactFrames ?? 0) + 1;
+                    }
                     run.recoveryDeadline = run.recoveryDeadline ? Math.min(run.recoveryDeadline, deadline) : deadline;
                     run.warning = 'Physics feedback recovering (' + mode + '): ' + problem + '.';
                     // In motion, no stale command can refresh the independent native watchdog.
@@ -585,9 +750,9 @@ class LiveSession {
                 }
                 else {
                     try {
-                        const stamp = sim.telemetry.nativeSampleSequence ?? issued;
+                        const stamp = sim.telemetry.nativeSampleSequence;
                         if (run.lastStamp === stamp) {
-                            if (!safeCommand || run.recoverySince || now - run.lastSent < 100)
+                            if (!stationary || run.recoverySince || now - run.lastSent < 100)
                                 return;
                             diag.stationaryKeepalives = (diag.stationaryKeepalives ?? 0) + 1;
                             target = run.target ?? target;
@@ -595,14 +760,30 @@ class LiveSession {
                         else {
                             const recovering = !!run.recoverySince;
                             const gap = run.lastFeedback ? now - run.lastFeedback : 0;
-                            if (safeCommand && (recovering || gap > 300))
+                            if (stationary && (recovering || gap > 300))
                                 pilot.flight.resetPreparation();
-                            const resetClock = recovering || gap > 300 || !run.lastFeedback;
-                            const dt = (0, feedback_1.flightClockStep)(clock, run.lastSimTime, resetClock);
+                            const resetClock = !run.lastFeedback || (stationary && (recovering || gap > 300));
+                            const dt = (0, feedback_1.controllerClockStep)(clock, run.lastSimTime, resetClock);
+                            // A new UDP packet does not imply that simulator physics advanced.
+                            // Never run a second phase transition on the same physics instant.
+                            if (run.lastSimTime !== null && clock === run.lastSimTime)
+                                return;
                             if (!resetClock && run.lastSimTime != null && clock - run.lastSimTime > 0.2)
                                 diag.clockClampedSteps = (diag.clockClampedSteps ?? 0) + 1;
                             run.lastSimTime = clock;
                             diag.simulatedSeconds = (diag.simulatedSeconds ?? 0) + dt;
+                            if (sim.telemetry.routeFmsLegSync === 2) {
+                                diag.fmsLegPendingSamples = (diag.fmsLegPendingSamples ?? 0) + 1;
+                                diag.fmsLegPendingSeconds = (diag.fmsLegPendingSeconds ?? 0) + dt;
+                            }
+                            else
+                                diag.fmsLegPendingSeconds = 0;
+                            diag.maxFmsLegPendingSeconds = Math.max(diag.maxFmsLegPendingSeconds ?? 0, diag.fmsLegPendingSeconds ?? 0);
+                            // Setup is a one-way session phase. A fresh acknowledgement from
+                            // the acquired native route ends the setup request permanently.
+                            // The original start geometry and all other identity fields stay fixed.
+                            if (command.initialize && sim.telemetry.routeActive === 1 && ((sim.telemetry.routeChecks ?? 0) & 1) === 1)
+                                command.initialize = false;
                             target = pilot.update(sim.telemetry, dt);
                             if (run.route.scenario) {
                                 const { scenario, recovery, audit } = run.route;
@@ -611,6 +792,8 @@ class LiveSession {
                                 audit.report.arrival = pilot.flight.plan.arrival.name;
                             }
                             run.lastStamp = stamp;
+                            if (sim.telemetry.nativeSampleTimeUs != null)
+                                run.lastNativeSource = sim.telemetry.nativeSampleTimeUs;
                             run.lastApplied = issued;
                             run.lastFeedback = now;
                             if (recovering) {
@@ -626,8 +809,34 @@ class LiveSession {
                                 if (sim.telemetry.routeMcpStatus === 15)
                                     diag.mcpVerifiedSamples = (diag.mcpVerifiedSamples ?? 0) + 1;
                             }
-                            run.route.audit.record(sim.telemetry, pilot.progress, now, issued);
+                            run.route.audit.record(sim.telemetry, pilot.progress, now, issued, run.sentReverse.get(issued));
                             const report = run.route.audit.report;
+                            if (pilot.manualHandover && pilot.flight.recoveryAttempts > 0) {
+                                report.normalRecovery ??= { revision: 'normal-recovery-1', attempts: 0, decisions: [], fmsOriginalOnly: false };
+                                report.normalRecovery.attempts = pilot.flight.recoveryAttempts;
+                            }
+                            if (run.route.normalRecovery) {
+                                const monitor = run.route.normalRecovery, old = pilot.flight.plan.arrival.name;
+                                const alternate = monitor.update(sim.telemetry, pilot.progress, pilot.flight);
+                                report.normalRecovery = { revision: 'normal-recovery-1', attempts: pilot.flight.recoveryAttempts, decisions: monitor.decisions.slice(), fmsOriginalOnly: report.normalRecovery?.fmsOriginalOnly ?? false };
+                                if (alternate) {
+                                    report.originalArrival ??= old;
+                                    report.arrival = alternate.name;
+                                    if (report.manualHandover)
+                                        report.manualHandover.runway = alternate;
+                                    if (pilot.fms.length) {
+                                        report.normalRecovery.fmsOriginalOnly = true;
+                                        report.verified = false;
+                                        report.recoveryFms = pilot.fmsTransfers;
+                                        pilot.recoveryRouteChanged(sim.telemetry);
+                                        report.fmsExpected = pilot.fms.length;
+                                    }
+                                }
+                                if (report.normalRecovery.fmsOriginalOnly && !pilot.fmsPending && pilot.fmsTransfers.at(-1)?.confirmed != null) {
+                                    report.normalRecovery.fmsOriginalOnly = false;
+                                    report.verified = true;
+                                }
+                            }
                             if (sim.telemetry.routeEnvironmentSet === 1)
                                 report.environmentVerified = true;
                             if (sim.telemetry.routeSceneryStatus === 1)
@@ -639,15 +848,38 @@ class LiveSession {
                         }
                     }
                     catch (e) {
+                        run.route.audit.recordRejectedUpdate(sim.telemetry, e.message);
                         if (run.route.scenario && pilot.progress && pilot.flight.faultController.latest.mode === 'stop-required')
                             run.route.scenario.observeTerminal(sim.telemetry, pilot.progress, clock);
                         return this.stop(e.message);
                     }
                     command.inputs = { ...pilot.inputs };
-                    if (pilot.finished)
-                        return this.stop(pilot.surface?.inbound && pilot.progress?.stage === 'Parked'
-                            ? 'Route complete. Parked at ' + pilot.gate + '. Reload before resuming.'
-                            : 'Route complete. Aircraft stopped on runway. Reload before resuming.');
+                    if (pilot.finished) {
+                        if (pilot.manualHandover) {
+                            const r = run.route.audit.report, m = r.manualHandover;
+                            if (!m || !pilot.progress || !(0, manual_handover_1.manualHandoverReady)(m.runway, sim.telemetry)) {
+                                pilot.finished = false;
+                                return this.stop('Manual pilot handover state not verified.');
+                            }
+                            m.position = { lat: pilot.progress.actual.lat, lon: pilot.progress.actual.lon };
+                            m.speedKt = sim.telemetry.groundSpeedKnots;
+                            m.handoverRequested = true;
+                            return this.stop('Low-speed pilot handover requested.', false, true);
+                        }
+                        if (pilot.exitOnly) {
+                            const r = run.route.audit.report;
+                            if (!r.runwayExit || !pilot.progress || !pilot.exitPlan || (0, surface_2.runwayExitClearance)(pilot.exitPlan.runways, pilot.progress.actual) < 0) {
+                                pilot.finished = false;
+                                return this.stop('Runway clearance not verified.');
+                            }
+                            r.runwayExit.position = { lat: pilot.progress.actual.lat, lon: pilot.progress.actual.lon };
+                            r.runwayExit.exit = pilot.selectedRunwayExit;
+                            r.runwayExit.path = pilot.selectedExitPath;
+                            r.runwayExit.handoverRequested = true;
+                            return this.stop('Runway vacated. Pilot handover requested.', false, true);
+                        }
+                        return this.stop('Route complete. Aircraft stopped on runway. Reload before resuming.');
+                    }
                 }
             }
             playback.at = target.at;
@@ -706,14 +938,22 @@ class LiveSession {
             if (now - run.session > 3000 && plugin?.session !== run.session)
                 return this.stop('Plugin did not acknowledge positioning. Check the clocks and plugin version.');
         }
-        run.lastSent = now;
-        run.sent.set(now, target);
-        if (run.sent.size > 100)
-            run.sent.delete(run.sent.keys().next().value);
+        // Let tick() archive rejected frames. Only successfully dispatched
+        // requests may participate in subsequent acknowledgement matching.
         if (run.route)
             this.bridge.liveFrame(run.session, now, target, run.route.command);
         else
             this.bridge.liveFrame(run.session, now, target);
+        run.lastSent = now;
+        run.sent.set(now, target);
+        if (run.sent.size > 100)
+            run.sent.delete(run.sent.keys().next().value);
+        if (run.route) {
+            const inputs = run.route.command.inputs;
+            run.sentReverse.set(now, { reverse: inputs.reverse ?? 0, attempt: inputs.reverseAttempt ?? 0 });
+            if (run.sentReverse.size > 100)
+                run.sentReverse.delete(run.sentReverse.keys().next().value);
+        }
     }
 }
 exports.LiveSession = LiveSession;
@@ -724,6 +964,9 @@ function newRun(owner, selected, sim) {
         sent: new Map(),
         endTime: 0,
         lastStamp: -1,
+        lastNativeSource: null,
+        lastIsolatedContactSequence: -1,
+        sentReverse: new Map(),
         lastFeedback: 0,
         lastSimTime: null,
         feedbackStarted: 0,

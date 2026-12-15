@@ -2,7 +2,11 @@ import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HistoricalWeather, SimulatorStatus } from '@xplane/shared';
 import { emptyTelemetry } from '../xplane/telemetry';
-import { parseNativeTelemetry } from '../native/native-protocol';
+import { encodeRoute, parseNativeTelemetry } from '../native/native-protocol';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import type {RouteCommand} from '@xplane/shared';
 import { loadHistory, parseTrace } from './history';
 import { LiveSession } from './session';
 import { reconstruct, smoothHistory } from './trajectory';
@@ -196,7 +200,13 @@ describe('Historical replay', () => {
     const [l] = await session.history(owner, { file });
     const tick = (ms: number) => {
       vi.advanceTimersByTime(ms);
-      if (sim.telemetry.routeSimTimeSec != null) sim.telemetry.routeSimTimeSec += ms/1000;
+      if (sim.telemetry.routeSimTimeSec != null) {
+        sim.telemetry.routeSimTimeSec += ms/1000;
+        // Physical test snapshots model the current native capture protocol;
+        // acknowledgement timestamps alone are deliberately insufficient.
+        sim.telemetry.nativeSampleSequence=(sim.telemetry.nativeSampleSequence??0)+1;
+        sim.telemetry.nativeSampleTimeUs=(sim.telemetry.nativeSampleTimeUs??0)+ms*1000;
+      }
       session.tick();
     };
     return { session, liveFrame, sim, owner, tick, request: { id: l.id, at: l.start, rate: 1 } };
@@ -263,8 +273,14 @@ describe('Historical replay', () => {
     });
     sim.lastHeartbeatAgeMs = 10;
     expect(session.fly({}, request)).toMatch(/Select/);
-    expect(session.fly(owner, request)).toBe('');
+    for(const flags of [{ground:true},{departureTaxi:true},{arrivalTaxi:true},{ground:true,departureTaxi:false,arrivalTaxi:false}]) {
+      expect(session.fly(owner,{...request,...flags})).toMatch(/Only runway-to-runway/);
+      expect(session.active).toBe(false);
+      expect(liveFrame).not.toHaveBeenCalled();
+    }
+    expect(session.fly(owner,{...request,ground:false,departureTaxi:false,arrivalTaxi:false})).toBe('');
     const start = Date.now();
+    expect(liveFrame.mock.calls[0][3]).toMatchObject({initialize:true,ops:{tow:0,moment:0}});
     Object.assign(sim.livePlugin!, { session: start, state: 'tracking' });
     Object.assign(sim.telemetry, { routeActive: 1, routeChecks:9, nativePathIssuedMs: start });
     tick(50);
@@ -272,13 +288,15 @@ describe('Historical replay', () => {
     expect(session.reference(sim)?.mode).toBe('physics');
     expect(session.adjust(owner, { rate: 4 })).toMatch(/unavailable/);
     expect(liveFrame.mock.calls[1][3]).toMatchObject({
-      initialize: true,
+      initialize: false,
       inputs: { brakes: 1, throttle: 0 },
     });
+    const acknowledged=liveFrame.mock.calls[1][3] as RouteCommand;
+    expect(encodeRoute('A_ValidPrivateToken123',start,Date.now(),{...acknowledged,inputs:{...acknowledged.inputs,reverse:.3}}).toString()).toContain('|REV|0.300000');
     tick(500);
     expect(session.active).toBe(true);
     expect(session.status(owner).message).toMatch(/recovering \(brake-hold\)/);
-    expect(liveFrame.mock.calls.at(-1)![3]).toMatchObject({inputs:{brakes:1,throttle:0}});
+    expect(liveFrame.mock.calls.at(-1)![3]).toMatchObject({initialize:false,inputs:{brakes:1,throttle:0}});
     sim.telemetry.nativePathIssuedMs = Date.now();
     tick(50);
     expect(session.status(owner).replay?.progress?.stage).toBe('Preparing');
@@ -306,6 +324,86 @@ describe('Historical replay', () => {
     expect(session.status(owner).evidence?.playerModel).toBe('Laminar Research 737-800');
     expect(session.status({}).evidence).toBeUndefined();
     expect(liveFrame).toHaveBeenLastCalledWith(start, Date.now(), null);
+  });
+  it('contains an actual reverse encoder exception at the timer boundary and saves the rejected command before acknowledgment', async () => {
+    const { session, owner, sim, liveFrame, tick } = await setup();
+    const segment = { ...trace, trace: [...trace.trace, fix(30, 0.03)] };
+    const [leg] = await session.history(owner, { file: gzipSync(JSON.stringify(segment)).toString('base64') });
+    const request = { id: leg.id, initialize: true };
+    expect(session.fly(owner, request)).toMatch(/ground transitions/);
+    const departure = { name: 'A', lat: 0, lon: 0, length: 3000, width: 45, course: 90, elevation: 0 };
+    leg.plan = {
+      departure,
+      arrival: { ...departure, name: 'B', lon: 0.3 },
+      first: 1,
+      last: 2,
+      distanceM: 33000,
+    };
+    Object.assign(sim.telemetry, {
+      routeCapability: 2,
+      routeHold: 0,
+      routeMcpReady: 1,
+      routeSceneryStatus: 1,
+      routeEnvironmentReady: 1,
+      routeTrimReady: 1,
+      routeClockReady: 1,
+      routeSimRateSet: 1,
+      routeGroundRateSet: 1,
+      routeSimTimeSec: 0,
+      routeChecks: 17,
+      autopilotServosOn: 0,
+      autothrottleOn: 0,
+      onGround: 1,
+      latitudeDegrees: 0,
+      longitudeDegrees: 0.0005,
+      headingDegrees: 90,
+      groundSpeedKnots: 0,
+      verticalSpeedFpm: 0,
+      altitudeFeet: 0,
+      aglFeet: 0,
+      indicatedAirspeedKnots: 0,
+      pitchDegrees: 0,
+      rollDegrees: 0,
+      pitchRateDegreesPerSecond: 0,
+      rollRateDegreesPerSecond: 0,
+      yawRateDegreesPerSecond: 0,
+      groundTrackTrue: 90,
+      flapDeployRatio: 0,
+      gearDeploy0Ratio: 1,
+      gearDeploy1Ratio: 1,
+      gearDeploy2Ratio: 1,
+    });
+    sim.lastHeartbeatAgeMs = 10;
+    expect(session.fly({}, request)).toMatch(/Select/);
+    expect(session.fly(owner, request)).toBe('');
+    const start = Date.now();
+    expect(liveFrame.mock.calls[0][3]).toMatchObject({initialize:true});
+    Object.assign(sim.livePlugin!, { session: start, state: 'tracking' });
+    Object.assign(sim.telemetry, { routeActive: 1, routeChecks:9, nativePathIssuedMs: start });
+    const directory=mkdtempSync(join(tmpdir(),'xmc-dispatch-fault-'));
+    const old=process.env.XMC_FLIGHT_ARCHIVE_DIR;
+    process.env.XMC_FLIGHT_ARCHIVE_DIR=directory;
+    const errorLog=vi.spyOn(console,'error').mockImplementation(()=>{});
+    try{
+      liveFrame.mockImplementationOnce((_session,_at,_target,command:RouteCommand)=>{
+        // Inject the exact old setup/reverse conflict in the outgoing packet.
+        command.initialize=true;command.inputs.reverse=.3;
+        encodeRoute('A_ValidPrivateToken123',start,Date.now(),command);
+      });
+      expect(()=>tick(50)).not.toThrow();
+      expect(session.active).toBe(false);
+      expect(session.status(owner).message).toContain('Invalid simulator reverse request');
+      expect(liveFrame).toHaveBeenLastCalledWith(start,Date.now(),null);
+      const checkpoint=JSON.parse(readFileSync(join(directory,'route-reports','flight-'+start+'.interrupted.json'),'utf8'));
+      expect(checkpoint).toMatchObject({completed:false,stopConfirmed:false,feedbackDiagnostics:{dispatchFailure:{initialize:true,stage:'Preparing',inputs:{reverse:.3}}}});
+      expect(checkpoint.flightQuality.landingTransitionEvidence.rejected.reason).toContain('Invalid simulator reverse request');
+      // The next timer callback still executes; it is not an uncaught process exception.
+      expect(()=>tick(50)).not.toThrow();
+    }finally{
+      errorLog.mockRestore();
+      if(old===undefined)delete process.env.XMC_FLIGHT_ARCHIVE_DIR;else process.env.XMC_FLIGHT_ARCHIVE_DIR=old;
+      rmSync(directory,{recursive:true,force:true});
+    }
   });
   it('holds for scenery and pause, checks ownership, seeks, scales time and stops at the end', async () => {
     const { session, sim, request, owner, liveFrame, tick } = await setup();
@@ -335,4 +433,19 @@ describe('Historical replay', () => {
     expect(liveFrame).toHaveBeenLastCalledWith(start, Date.now(), null);
     expect(session.status(owner).message).toMatch(/complete/);
   });
+});
+
+it('retries only the native release packet after loss, never a flight or pause command',()=>{
+ vi.useFakeTimers();try{
+  vi.setSystemTime(1750000000000);const now=Date.now(),sessionId=now-10000;
+  const t={...emptyTelemetry(),routeActive:1,routeChecks:13,routeFault:0,autopilotServosOn:0,autothrottleOn:0,onGround:1,groundSpeedKnots:0,latitudeDegrees:.002,longitudeDegrees:.01,routeReverseReady:1,routeReverseStowed:1,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,leftBrakeRatio:1,rightBrakeRatio:1,throttleRatio:0,speedbrakeRatio:0};
+  for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.4:i<3?.6:0,['wheelX'+i]:i===1?-3:i===2?3:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:1,['wheelGround'+i]:i<3?1:0});
+  const sim={telemetryFresh:true,simPaused:false,livePlugin:{session:sessionId,state:'tracking'},telemetry:t} as unknown as SimulatorStatus;
+  const liveFrame=vi.fn(),session=new LiveSession({status:()=>sim,liveFrame});
+  const r={session:sessionId,completed:false,ended:now,surfaceMode:'runway-to-exit',gaps:[],runwayExit:{runways:[{lat:0,lon:0,course:90,length:3500,width:45,elevation:0,name:'A'}],position:{lat:.002,lon:.01},handoverRequested:true,handoverAttempts:2,handoverLastIssuedMs:now}};
+  Object.assign(session,{pendingStop:r});session.tick();expect(liveFrame).not.toHaveBeenCalled();
+  for(let i=0;i<4;i++){vi.setSystemTime(now+(i+1)*200);session.tick();expect(liveFrame.mock.calls[i]).toEqual([sessionId,now+(i+1)*200,null,undefined,true]);}
+  expect(r.runwayExit.handoverAttempts).toBe(6);vi.setSystemTime(now+1000);session.tick();expect(liveFrame).toHaveBeenCalledTimes(4);expect(r.completed).toBe(false);
+  r.runwayExit.handoverAttempts=2;sim.telemetry.groundSpeedKnots=3;vi.setSystemTime(now+1200);session.tick();expect(liveFrame).toHaveBeenCalledTimes(4);
+ }finally{vi.useRealTimers();}
 });

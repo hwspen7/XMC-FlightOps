@@ -42,6 +42,13 @@ test('missing, rejected, mixed or duplicate evidence cannot be promoted',()=>{
   f=>f.reports[0].sourceCommit='d'.repeat(40),
   f=>f.campaign.roles.gainHoldout=[1,5],
   f=>f.reports[6].gainTrial.profile.ratio.pitchP=1.1,
+  f=>f.reports[6].gainTrial.profile.trainingSessions=[1,1,2],
+  f=>f.campaign.roles.gainBaseline=[1],
+  f=>f.campaign.roles.gainTrial=[7,5],
+  f=>f.api.weather=()=>({status:'pass',missing:null,failures:[]}),
+  f=>f.api.weather=()=>({status:'pass',missing:[],failures:null}),
+  f=>f.api.mission=()=>({status:'pass'}),
+  f=>f.api.landingMatrix=()=>({status:'pass',missing:[null]}),
   f=>f.release.status='UNVERIFIED',
   f=>f.ci.run.head_sha='d'.repeat(40),
   f=>f.ci.jobs.jobs.pop(),
@@ -73,3 +80,114 @@ test('loads actual built source reviewers and refuses synthetic labels without m
 });
 
 test('CLI rejects an absent campaign with structured UNVERIFIED result and exit 2',()=>{const {spawnSync}=require('node:child_process');const p=spawnSync(process.execPath,[path.resolve(__dirname,'qualify-integrated.cjs'),'missing-campaign.json','missing-sim'],{encoding:'utf8'});assert.equal(p.status,2);assert.equal(JSON.parse(p.stdout).status,'UNVERIFIED');});
+
+test('current flight reviewer requires the new landing controller revision, not a historical label',()=>{
+ const {review}=require('./qualify-actual-flight.cjs'),r=report(1);
+ r.flightQuality.landingControlRevision='flare-response-3';
+ assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
+ r.flightQuality.landingControlRevision='flare-response-4';
+ assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
+ r.flightQuality.landingControlRevision='flare-response-5';
+ assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
+ r.flightQuality.landingControlRevision='flare-response-6';
+ assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
+ r.flightQuality.landingControlRevision='flare-response-7';
+ assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
+ r.flightQuality.landingControlRevision='flare-response-8';
+ assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
+ r.flightQuality.landingControlRevision='flare-response-9';
+ assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
+ r.flightQuality.landingControlRevision='flare-response-11';
+ assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
+ r.flightQuality.landingControlRevision='flare-response-12';
+ assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
+ r.flightQuality.landingControlRevision='flare-response-13';
+ assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
+ r.flightQuality.landingControlRevision='flare-response-14';
+ assert.ok(!review(r,ok).missing.includes('Current landing-control revision unavailable'));
+});
+
+test('physical simulator matrix requires actual raw terminal contexts rather than five wind labels',()=>{
+ const {physicalMatrix}=require('./qualify-actual-flight.cjs');
+ const reports=Array.from({length:5},(_,i)=>report(i+1));
+ for(const [i,r] of reports.entries()){
+  r.surfaceMode='runway-to-pilot';r.pilotHandoverConfirmed=true;r.terrainSamples=100;
+  r.feedbackDiagnostics={finalSimRateSet:1,finalGroundRateSet:1,finalNativeFault:'none'};
+  const q=r.flightQuality;
+  q.landingControlRevision='flare-response-14';q.landingRolloutEvidence={revision:'ld12-2',samples:[]};q.groundMotionEvidence={revision:'ground-motion-2'};q.phases={};q.warnings=[];
+  const winds=[[0,0],[10,0],[-10,0],[0,10],[0,-5]],w=winds[i];q.observedEnvironment={finalSamples:100,minCrosswindKt:w[0],maxCrosswindKt:w[0],minHeadwindKt:w[1],maxHeadwindKt:w[1]};
+ }
+ assert.equal(physicalMatrix(reports,ok).status,'UNVERIFIED');
+ for(const [i,r] of reports.entries()){
+  r.manualHandover={runway:{name:i===0?'TEST 36':'TEST2 36',length:2200+i*200}};
+  r.normalRecovery={attempts:i>=3?1:0,decisions:i>=3?[{action:i===3?'Retry':'Divert'}]:[]};
+  r.flightQuality.landingRolloutEvidence.samples=Array.from({length:21},(_,j)=>({clock:j*.1,stage:'Flare',attempt:r.normalRecovery.attempts,ground:0,flareContext:{massKg:60000+i*1500,cgMac:22+i}}));
+ }
+ // Stub the reviewer only to exercise coverage bookkeeping; this fixture
+ // is intentionally NOT evidence of a real or qualified physical flight.
+ const residual={samples:3,meanErrorM:2,meanAbsoluteErrorM:3,maxAbsoluteErrorM:5,meanTimeErrorSeconds:.1};
+ const stub=r=>{if(r.normalRecovery.attempts)r.flightQuality.recoveryFlightQualification=ok();r.flightQuality.contactPredictionCalibration={status:'measured',attempt:r.normalRecovery.attempts,actualClock:2.1,actualStationM:300,contactBracketSeconds:.1,constant:{...residual},trend:{...residual}};return ok();};
+ assert.equal(physicalMatrix(reports,stub).status,'PASS');
+ const mixed=structuredClone(reports);
+ mixed[3].normalRecovery.decisions=[{action:'Retry'},{action:'Divert'}];
+ assert.equal(physicalMatrix(mixed,stub).coverage.sameRunwayRecoverySessions,0);
+ assert.equal(physicalMatrix(reports,ok).status,'UNVERIFIED');
+ assert.equal(physicalMatrix(reports,stub).status,'PASS');
+ const {predictionConfidence}=require('./qualify-actual-flight.cjs');
+ assert.equal(predictionConfidence(reports,stub).radiusM,null);
+ const campaign=Array.from({length:19},(_,i)=>{
+  const r=structuredClone(reports[i%5]);r.session=i+1;
+  for(const sample of r.flightQuality.landingRolloutEvidence.samples)Object.assign(sample,{latitude:i,longitude:0,speedKt:155,sinkFpm:-200,pitchDeg:3,bankDeg:0});
+  return r;
+ });
+ const score=r=>{stub(r);r.flightQuality.contactPredictionCalibration.trend.maxAbsoluteErrorM=r.session<=9?5+r.session:10;return ok();};
+ const result=predictionConfidence(campaign.slice().reverse(),score);
+ assert.equal(result.status,'PASS');assert.equal(result.radiusM,14);assert.equal(result.observedCoverage,1);
+ const bad=r=>{score(r);if(r.session>=18)r.flightQuality.contactPredictionCalibration.constant.maxAbsoluteErrorM=100;return ok();};
+ const drift=predictionConfidence(campaign,bad);
+ assert.equal(drift.radiusM,14);assert.equal(drift.status,'FAIL');assert.equal(drift.observedCoverage,.8);
+ campaign[18].flightQuality.landingRolloutEvidence=structuredClone(campaign[0].flightQuality.landingRolloutEvidence);
+ campaign[18].normalRecovery=structuredClone(campaign[0].normalRecovery);
+ assert.equal(predictionConfidence(campaign,score).status,'UNVERIFIED');
+ const invalid=r=>{stub(r);r.flightQuality.contactPredictionCalibration.trend.samples=0;return ok();};
+ assert.equal(physicalMatrix(reports,invalid).status,'UNVERIFIED');
+ const inconsistent=r=>{stub(r);r.flightQuality.contactPredictionCalibration.constant.meanErrorM=99;return ok();};
+ assert.equal(physicalMatrix(reports,inconsistent).status,'UNVERIFIED');
+ const wrongAttempt=r=>{stub(r);r.flightQuality.contactPredictionCalibration.attempt=4;return ok();};
+ assert.equal(physicalMatrix(reports,wrongAttempt).status,'UNVERIFIED');
+ reports[4].runtimeIdentity.end.protocol=6;assert.equal(physicalMatrix(reports,stub).status,'UNVERIFIED');reports[4].runtimeIdentity.end.protocol=7;
+ reports[4].flightQuality.landingRolloutEvidence.samples=[];assert.equal(physicalMatrix(reports,stub).status,'UNVERIFIED');
+ reports[4].session=reports[3].session;assert.equal(physicalMatrix(reports,stub).status,'UNVERIFIED');
+});
+
+test('offline review rejects an empty unverified verdict or a failed verdict without enumerated reasons',()=>{
+ const {review}=require('./qualify-actual-flight.cjs'),r=report(1);
+ r.flightQuality.phases={};r.flightQuality.warnings=[];
+ assert.equal(review(r,()=>({status:'fail',missing:[],failures:[]})).status,'FAIL');
+ assert.ok(review(r,()=>({status:'unverified',missing:[],failures:[]})).missing.includes('Independent landing reviewer did not pass'));
+ assert.ok(review(r,()=>({status:'pass',missing:null,failures:[]})).missing.includes('Malformed independent landing verdict'));
+ r.flightQuality.phases={};r.flightQuality.warnings=[];
+ r.flightQuality.recoveryFlightQualification=ok();
+ r.flightQuality.contactPredictionCalibration={status:'measured'};
+ review(r,ok);
+ assert.equal(r.flightQuality.recoveryFlightQualification,undefined);
+ assert.equal(r.flightQuality.contactPredictionCalibration,undefined);
+});
+
+test('go-around frequency includes interruptions and distinguishes console, mixed, and rejected requests',()=>{
+ const {goAroundAudit}=require('./qualify-actual-flight.cjs');
+ const make=(session,causes)=>({session,sourceCommit:revision,surfaceMode:'runway-to-pilot',completed:session!==2,
+  normalRecovery:{attempts:causes.length},flightQuality:{landingControlRevision:'flare-response-14',landingTransitionEvidence:{
+   revision:'ld-r12-18-1',overflow:false,samples:[{stage:'Final approach'},...causes.map((reasons,attempt)=>({
+    stage:'Go-around',clock:100+attempt,decision:{outcome:'go-around',attempt,reasons}}))]}}});
+ const rows=[make(1,[]),make(2,[['Speed'],['Speed','Console request']]),make(3,[['Console request']])];
+ rows[1].flightQuality.landingTransitionEvidence.rejected={decision:{outcome:'go-around',reasons:['Gear']}};
+ const result=goAroundAudit(rows);
+ assert.equal(result.automaticSessionFraction,1/3);assert.equal(result.interrupted,1);assert.equal(result.repeatedSessions,1);
+ assert.deepEqual(result.rows[1].rejected,['Gear']);assert.deepEqual(result.rows[1].repeated,['Speed']);
+ assert.equal(goAroundAudit([...rows,rows[0]]).automaticSessionFraction,null);
+ for(const mutate of [r=>r.normalRecovery.attempts++,r=>r.flightQuality.landingTransitionEvidence.overflow=true,
+   r=>r.sourceCommit='b'.repeat(40),r=>r.flightQuality.landingTransitionEvidence.samples[1].decision.attempt=2]){
+  const input=structuredClone(rows);mutate(input[1]);assert.equal(goAroundAudit(input).automaticSessionFraction,null);
+ }
+});

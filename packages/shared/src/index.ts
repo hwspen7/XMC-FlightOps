@@ -23,9 +23,12 @@ export interface PathReference {
   target: LivePoint;
 }
 export type EngineSignal = 'engFlow' | 'engEgt' | 'engN1' | 'engRPM' | 'engPower' | 'engThrust' | 'engThrottle';
-export type WheelSignal = 'wheelGround' | 'wheelX' | 'wheelRadius' | 'wheelForce' | 'wheelDeploy';
+export type WheelSignal = 'wheelGround' | 'wheelX' | 'wheelAttachX' | 'wheelRadius' | 'wheelForce' | 'wheelDeploy';
 export type IndexedSignal = `${EngineSignal | WheelSignal}${number}`;
 export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | null>> {
+  routeCockpitAxisMask?:number|null;routeLinkedYokeRoll?:number|null;routeLinkedYokePitch?:number|null;
+  routeLandingSwitchCount?:number|null;routeLandingSwitchMatched?:number|null;routeLandingBrightness?:number|null;routeNavBrightness?:number|null;routeTaxiBrightness?:number|null;
+  routeTillerOwned?:number|null;routeTillerConflict?:number|null;routeTillerDemand?:number|null;routeTillerActual?:number|null;
   generatorNominalV?: number | null;
   maxCabinDifferentialPa?: number | null;
   windLayerM?: number | null;
@@ -58,12 +61,34 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   windFromTrueDegrees?: number | null;
   routeFeatures?:number|null;
   routeLoaded?:number|null;
+  routeFmsEpoch?:number|null;
+  routeFmsStaging?:number|null;
+  routeFmsReceived?:number|null;
   routeChecks?: number | null;
   incidentCatalog?:string|null;
   incidentAvailable?:number|null;
   incidentApplied?:number|null;
   incidentDirty?:number|null;
   routeFault?: number | null;
+  routeControlFault?: number | null;
+  routeFmsLegSync?: number | null;
+  routeFmsRequestedLeg?:number|null;
+  routeFmsFaultDetail?:number|null;
+  routeFmsFaultIndex?:number|null;
+  routeFmsFaultCount?:number|null;
+  routeFmsFaultDestination?:number|null;
+  routeFmsFaultFields?:number|null;
+  routeFmsAltitudeEvents?:number|null;
+  routeFmsAltitudeMismatchCount?:number|null;
+  routeFmsVerticalBlocked?:number|null;
+  routeFmsAltitudeIndex?:number|null;
+  routeFmsAltitudeExpected?:number|null;
+  routeFmsAltitudeActual?:number|null;
+  routeFmsAltitudeDelta?:number|null;
+  routeOwnershipFault?:number|null;
+  routeTerrainAttempts?:number|null;
+  routeTerrainMisses?:number|null;
+  routeTerrainMissingMask?:number|null;
   routeClockReady?: number | null;
   routeClockCorrections?: number | null;
   routeBlockedCommands?: number | null;
@@ -75,6 +100,14 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   routeTrimWrites?: number | null;
   routeControlExpected?: number | null;
   routeControlMatched?: number | null;
+  routeReverseReady?:number|null;
+  routeReverseState?:number|null;
+  routeReverseDemand?:number|null;
+  routeReverseHandle?:number|null;
+  routeReverseAttempt?:number|null;
+  routeReverseStowed?:number|null;
+  routeReverseLeft?:number|null;
+  routeReverseRight?:number|null;
   routeControlMismatch?: number | null;
   routeSystemsExpected?:number|null;
   routeSystemsMatched?:number|null;
@@ -288,6 +321,9 @@ export interface NativeLinkDiagnostics {
   lastRejectAt: number | null;
 }
 export interface PhysicsFeedbackDiagnostics {
+  discardedReorderedFrames?:number;
+  isolatedContactFrames?:number;
+  dispatchFailure?:{message:string;stage:string|null;initialize:boolean;inputs:PilotInputs;ops:{engage:boolean;park:boolean;tow:number;moment:number}|null};
   peakHeartbeatAgeMs: number;
   peakAckAgeMs: number;
   maxFeedbackGapMs: number;
@@ -297,6 +333,12 @@ export interface PhysicsFeedbackDiagnostics {
   nativeLinkStart?: NativeLinkDiagnostics;
   nativeLinkEnd?: NativeLinkDiagnostics;
   finalNativeFault?: string;
+  finalNativeControlFault?: string;
+  terminalNativeDetail?:Partial<Pick<FlightTelemetry,'routeFault'|'routeControlFault'|'routeFmsRequestedLeg'|'routeFmsFaultDetail'|'routeFmsFaultIndex'|'routeFmsFaultCount'|'routeFmsFaultDestination'|'routeFmsFaultFields'|'routeOwnershipFault'|'routeFmsAltitudeEvents'|'routeFmsAltitudeMismatchCount'|'routeFmsVerticalBlocked'|'routeFmsAltitudeIndex'|'routeFmsAltitudeExpected'|'routeFmsAltitudeActual'|'routeFmsAltitudeDelta'>>;
+  fmsAltitudeAudit?:Partial<Pick<FlightTelemetry,'routeFmsAltitudeEvents'|'routeFmsAltitudeMismatchCount'|'routeFmsVerticalBlocked'|'routeFmsAltitudeIndex'|'routeFmsAltitudeExpected'|'routeFmsAltitudeActual'|'routeFmsAltitudeDelta'>>;
+  fmsLegPendingSamples?: number;
+  fmsLegPendingSeconds?: number;
+  maxFmsLegPendingSeconds?: number;
   peakNativeLoopGapMs?: number;
   peakNativeCommandGapMs?: number;
   peakNativeLoopWorkUs?: number;
@@ -412,9 +454,12 @@ export interface HistoricalWeather {
 export interface FlightLeg {
   plannedMission?:boolean;
   missionAlternate?:{runway:string;distanceM:number;phaseDistances?:FuelPhaseDistances};
+  recoveryRunways?:RouteRunway[];
   recorder?:{samples:number;maxGapSec:number;columns:string[]};
   scenarioId?:string;
   surface?:SurfacePlan;
+  runwayExit?:RunwayExitPlan;
+  runwayExitError?:string;
   surfaceOptions?: { outbound?: SurfaceLeg; inbound?: SurfaceLeg; alternatives?: SurfaceLeg[]; departureError?: string; arrivalError?: string };
   sceneryCoverage?: { checked: number; missing: string[]; scope: string };
   surfaceError?:string;
@@ -620,7 +665,80 @@ export interface HealthContinuityEvidence {
  channels:Record<string,{confirmed:number;missingWhileConfirmed:number;lostLatch:number;recoveredAfterMissing:number}>;
 }
 export interface RuntimeFileIdentity {sourceCommit:string;manifestSha256:string;installedPluginSha256:string;protocol:7}
+// Raw simulator observations for independent LD-12 review. Controller
+// requests and native sensor readbacks are deliberately separate.
+export interface LandingRolloutSample {
+ attempt?:number;
+ exitGuidance?:ExitGuidanceEvidence;
+ handoverDwellSeconds?:number;
+ clock:number|null;sequence:number|null;stage:string;ground:number|null;active:number|null;hold:number|null;checks:number|null;
+ wheels:{layout:{nose:number;left:number;right:number};nose:boolean;left:boolean;right:boolean}|null;
+ wheelObservation?:{reason:string;source:string|null;raw:{radius:(number|null)[];tireX:(number|null)[];attachX:(number|null)[];deploy:(number|null)[];ground:(number|null)[]}};
+ speedKt:number|null;sinkFpm:number|null;pitchDeg:number|null;bankDeg:number|null;pitchRate:number|null;normalG:number|null;
+ latitude?:number|null;longitude?:number|null;
+ pitchRequest:number|null;pitchReadback:number|null;throttleRequest:number|null;throttleReadback:number|null;
+ // Optional for historical reports. Raw measured configuration, never inferred.
+ wheelForceN?:(number|null)[];
+ flareContext?:{aglFt:number|null;iasKt:number|null;massKg:number|null;cgMac:number|null;flapRatio:number|null;density:number|null;aoaDeg:number|null;targetIasKt:number|null;referenceKt?:number|null};
+ forwardThrottleReadback?:number|null;reversePhase?:'waiting'|'deploying'|'deployed'|'stowing'|'stowed'|'blocked';
+ brakeRequest:number|null;brakeLeft:number|null;brakeRight:number|null;spoilerRequest:number|null;spoilerReadback:number|null;
+ expected:number|null;matched:number|null;mismatch:number|null;
+ reverseSource?:{sourceUs:number|null;issuedMs:number|null;attempt:number|null;ackRequest:number|null;ackAttempt:number|null};
+ engineThrustN?:[number|null,number|null];
+ reverseHandle?:number|null;
+ reverseRequest:number|null;reverseDemand:number|null;reverseReady:number|null;reverseState:number|null;reverseStowed:number|null;reverseLeft:number|null;reverseRight:number|null;
+ targetSinkFpm:number|null;targetPitch:number|null;decelEstimateMps2:number|null;targetDecelMps2:number|null;predictedStopMarginM:number|null;runwayRemainingM:number|null;
+}
+export interface LandingTransitionDecision {
+ clock:number|null;alongM:number;lateralM:number;runwayLengthM:number;aglM:number;sinkMps:number;speedMps:number;flareSeconds:number;
+ projectedContactM:number|null;projectedReserveM:number|null;contactSeconds:number|null;window:'within-window'|'outside-window'|'unverified';
+ outcome:'continue'|'go-around'|'recovering'|'recovery-contact'|'recovery-airborne'|'touchdown'|'rejected-contact';reasons:string[];
+ attempt?:number;
+ performance?:{budgetAssessment?:{status:'unverified'|'feasible'|'constrained'|'infeasible';thresholdReserveM:number|null;referenceFloorKt:number|null;ceilingConflict:boolean};actualReserveM?:number;decel:number;touchdownBudgetM:number;speedBudgetMps:number;short:boolean;degradedSurface:boolean;retryLevel:number;trendContactM:number|null;trendReserveM:number|null;trendSeconds:number|null;sinkAcceleration:number|null;surfaceObserved?:boolean;trendSpeedMps?:number|null;watchdogSeconds?:number|null;limitingReserveM?:number|null;limitingBasis?:'constant'|'trend'|'unverified';trendObserved?:boolean;forecastAssessment?:{mode:'within'|'outside'|'unverified';unsafe:('constant'|'trend')[];uncertain:('constant'|'trend')[];disagreement:boolean;nearGroundConflict:boolean}};
+ approachGuard?:{revision:'approach-observation-1';mode:'stable'|'correcting'|'settling'|'go-around';seconds:number;limitSeconds:number;reasons:string[]};
+}
+export interface LandingTransitionFrame {
+ clock:number|null;sequence:number|null;stage:string;reason:string|null;decision:LandingTransitionDecision|null;ground:number|null;aglFt:number|null;sinkFpm:number|null;speedKt:number|null;pitchDeg:number|null;bankDeg:number|null;normalG:number|null;latitude:number|null;longitude:number|null;pitchRate:number|null;pitchReadback:number|null;throttleReadback:number|null;spoilerReadback:number|null;brakeLeft:number|null;brakeRight:number|null;reverseDemand:number|null;reverseStowed:number|null;wheels:LandingRolloutSample['wheels'];
+}
+export interface LandingTransitionEvidence {revision:'ld-r12-18-1';samples:LandingTransitionFrame[];overflow:boolean;rejected?:LandingTransitionFrame;}
+export interface LandingRolloutTerminal {
+ session:number|null;fresh:boolean;state:string|null;paused:boolean;active:number|null;checks:number|null;fault:number|null;ground:number|null;speedKt:number|null;
+ latitude?:number|null;longitude?:number|null;
+ reverseHandle?:number|null;
+ ap:number|null;autothrottle:number|null;reverseReady:number|null;reverseStowed:number|null;reverseLeft:number|null;reverseRight:number|null;
+ wheels:LandingRolloutSample['wheels'];
+}
+export interface LandingRolloutEvidence {
+ revision:'ld12-1'|'ld12-2';samples:LandingRolloutSample[];overflow:boolean;terminal?:LandingRolloutTerminal;
+}
+export interface GroundMotionSample {
+ sourceUs?:number|null;issuedMs?:number|null;
+ clock:number|null;sequence:number|null;stage:string;ground:number|null;active:number|null;hold:number|null;checks:number|null;
+ speedKt:number|null;pitch:number|null;roll:number|null;heading:number|null;pitchRate:number|null;rollRate:number|null;yawRate:number|null;normalG:number|null;lateralM:number|null;
+ yawRequest:number|null;pitchRequest:number|null;rollRequest:number|null;throttleRequest:number|null;brakeRequest:number|null;reverseRequest:number|null;
+ rudder:number|null;pitchReadback:number|null;rollReadback:number|null;throttleReadback:number|null;brakeLeft:number|null;brakeRight:number|null;reverseDemand:number|null;reverseStowed:number|null;reverseLeft:number|null;reverseRight:number|null;reverseHandle:number|null;
+ wheels:LandingRolloutSample['wheels'];tow:number|null;moment:number|null;
+}
+export interface GroundMotionEvidence {revision:'ld-r46-50-1'|'ground-motion-2';samples:GroundMotionSample[];overflow:boolean;}
+export interface RecoveryFlightFrame {
+ fms?:{epoch:number|null;staging:number|null;received:number|null;loaded:number|null;leg:number|null;director:number|null;servos:number|null;throttle:number|null};
+ runway?:RouteRunway;trackTrue?:number|null;mslM?:number|null;
+ contactDetails?:{tireX:(number|null)[];attachX:(number|null)[];deploy:(number|null)[];gear:(number|null)[];pitch:number|null;bank:number|null;heading:number|null;ias:number|null;mass:number|null;vso:number|null;friction:number|null;spoiler:number|null;brakeLeft:number|null;brakeRight:number|null;engineLeft:number|null;engineRight:number|null;controlFault:number|null};
+ attempt:number;stage:string;clock:number|null;sequence:number|null;sourceUs:number|null;issuedMs:number|null;epoch:number|null;ackEpoch:number|null;ackReverse:number|null;
+ active:number|null;hold:number|null;checks:number|null;fault:number|null;ground:number|null;aglFt:number|null;sinkFpm:number|null;speedKt:number|null;lat:number|null;lon:number|null;clearance:number|null;scenery:number|null;
+ reverseDemand:number|null;reverseStowed:number|null;reverseLeft:number|null;reverseRight:number|null;wheelRadius:(number|null)[];wheelGround:(number|null)[];
+}
+export interface RecoveryFlightEvidence {revision:'recovery-flight-1';samples:RecoveryFlightFrame[];overflow:boolean;}
+export interface ContactPredictionCalibration {
+ status:'measured'|'unavailable';reason:string;attempt:number|null;actualStationM:number|null;actualClock:number|null;contactBracketSeconds:number|null;constant:{samples:number;meanErrorM:number|null;meanAbsoluteErrorM:number|null;maxAbsoluteErrorM:number|null;meanTimeErrorSeconds:number|null};trend:{samples:number;meanErrorM:number|null;meanAbsoluteErrorM:number|null;maxAbsoluteErrorM:number|null;meanTimeErrorSeconds:number|null};
+}
 export interface FlightQuality {
+ contactPredictionCalibration?:ContactPredictionCalibration;
+ recoveryFlightEvidence?:RecoveryFlightEvidence;
+ recoveryFlightQualification?:LandingQualification;
+ abandonedLandingSummaries?:{attempt:number;phases:Record<string,FlightQualityPhase>;touchdown?:FlightQuality['touchdown'];gearEvidence?:FlightQuality['gearEvidence'];routeTouchdown?:FlightEvidence['touchdown'];derotationSeconds?:number;derotationSource?:FlightQuality['derotationSource']}[];
+ landingAttemptAudit?:{attempts:{attempt:number;samples:number;firstClock:number|null;lastClock:number|null;outcome:'abandoned'|'terminal'}[];goArounds:number};
+ cockpitIntegration?:{samples:number;axisMask:number|null;linkedYokeSamples:number;maxLinkedYokeRoll:number;maxLinkedYokePitch:number;landingArraySamples:number;landingArrayMatchedSamples:number;brightnessSamples:number;maxLandingBrightness:number;tillerOwnedSamples:number;tillerConflictSamples:number;maxTillerDemandDeg:number;actualTillerSamples?:number;maxActualTillerDeg?:number};
  healthContinuity?:HealthContinuityEvidence;
  fuelMission?:FuelMissionEvidence;
  sensorIntegrity?:SensorIntegrityEvidence;
@@ -635,7 +753,16 @@ export interface FlightQuality {
   handling?:HandlingEvidence;
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
-  landingControlRevision?:'flare-response-3';
+  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9'|'flare-response-10'|'flare-response-11'|'flare-response-12'|'flare-response-13'|'flare-response-14';
+  groundMotionEvidence?:GroundMotionEvidence;
+  groundMotionQualification?:LandingQualification;
+  groundMotionMetrics?:Record<string,{samples:number;seconds:number;maxPitchRate:number;maxRollRate:number;maxYawRate:number;maxNormalJerk:number;maxSpeedAcceleration:number;maxFilteredLongitudinalJerk:number;maxYawCommandSlew:number;maxBrakeCommandSlew:number;maxThrottleCommandSlew:number;maxCrossTrackM:number}>;
+  reverseThrustEvidence?:{samples:number;observedSeconds:number;peakDifferenceN:number;peakRelativeDifference:number;source:string};
+  wheelContactLoads?:Partial<Record<'left'|'right'|'nose',{clock:number;bracketMs:number;forceN:number;normalG:number;pitchRateDegS:number;peakAbsForceN:number;peakNormalG:number;peakAbsPitchRateDegS:number;samples:number;observedSeconds:number}>>;
+  landingRolloutEvidence?:LandingRolloutEvidence;
+  landingTransitionEvidence?:LandingTransitionEvidence;
+  landingRolloutQualification?:LandingQualification;
+  rolloutAudit?:{samples:number;reverseRequestedSamples:number;bothDeployedSamples:number;reverseInhibitedSamples:number;minStopMarginM:number|null;peakDecelMps2:number;stationaryVerified:boolean;lastReverseState:number|null;lastReverseStowed:number|null};
   landingTrace?:{clock:number;stage:string;aglFt:number|null;sinkFpm:number|null;iasKt:number|null;pitchDeg:number|null;pitchRate:number|null;angleOfAttack:number|null;targetPitch:number|null;targetSinkFpm:number|null;pitchCommand:number|null;pitchReadback:number|null;throttleCommand:number|null;throttleReadback:number|null;normalG:number|null;ground:boolean}[];
  aircraftHealth?:{latest:AircraftHealth;samples:number;observedSamples:number;events:{clock:number;flags:string[]}[]};
   controllerEvidenceVersion?:string;
@@ -648,7 +775,7 @@ export interface FlightQuality {
   touchdown?:{pitchDeg:number;bankDeg:number;headingErrorDeg:number;sinkFpm:number;normalG:number|null};
   derotationSeconds?:number;
   derotationSource?:'pitch proxy'|'wheel contact';
-  gearEvidence?: { layout:{nose:number;left:number;right:number}; mainContactSeconds?:number; bothMainContactSeconds?:number; noseContactSeconds?:number; bracketMs?:number; bounces:number; continuityBreaks:number; noseFirst:boolean };
+  gearEvidence?: { layout:{nose:number;left:number;right:number}; mainContactSeconds?:number; bothMainContactSeconds?:number; noseContactSeconds?:number; bracketMs?:number; noseRecontacts?:number; bounces:number; continuityBreaks:number; noseFirst:boolean };
   trim?:{samples:number;minRatio:number;maxRatio:number;verifiedWrites:number;fault:boolean};
   warnings:string[];
 }
@@ -657,6 +784,8 @@ export interface MissionExecutionEvidence {
  verdict:LandingQualification;
 }
 export interface FlightEvidence {
+ recoveryInterruption?:{leg:number;attempt:number;fuelKg:number|null;flowKgS:number|null;limitSeconds:number;epoch:number|null;fmsEpoch:number|null;fmsStaging:number|null;fmsReceived:number|null;cause:string};
+ terminalInterruption?:{category:'recovery-unavailable'|'rejected-contact'|'feedback-loss'|'control-fault'|'other';stage:string;attempt:number;reason:string};
  runtimeIdentity?:{start:RuntimeFileIdentity|null;end?:RuntimeFileIdentity|null};
  missionExecution?:MissionExecutionEvidence;
  sourceCommit?:string;
@@ -679,7 +808,13 @@ export interface FlightEvidence {
   maxAckMs:number;
   ground:boolean;
   parking:boolean;
-  surfaceMode?: 'runway-to-runway' | 'runway-to-gate' | 'gate-to-runway' | 'gate-to-gate';
+  originalArrival?:string;
+  recoveryFms?:{attempt:number;count:number;started:number;confirmed?:number;leg?:number}[];
+  normalRecovery?:{revision:'normal-recovery-1';attempts:number;decisions:{attempt:number;at:number;action:'Retry'|'Runway change'|'Divert';reason:string;from:string;selected:string;candidates:import('./incidents').RecoveryDecision['candidates']}[];fmsOriginalOnly:boolean};
+  surfaceMode?: 'runway-to-runway' | 'runway-to-gate' | 'gate-to-runway' | 'gate-to-gate' | 'runway-to-exit' | 'runway-to-pilot';
+  manualHandover?:{runway:RouteRunway;position?:SurfacePoint;speedKt?:number;handoverRequested?:boolean;handoverAttempts?:number;handoverLastIssuedMs?:number;handoverDispatchErrors?:number;terminalPosition?:SurfacePoint};
+  runwayExit?:{guidanceRevision?:'exit-profile-1';runways:RouteRunway[];position?:SurfacePoint;path?:SurfacePoint[];exit?:string;handoverRequested?:boolean;handoverAttempts?:number;handoverLastIssuedMs?:number;handoverDispatchErrors?:number;terminalPosition?:SurfacePoint};
+  pilotHandoverConfirmed?:boolean;
   arrivalGate?: string;
   taxiSamples?: number;
   maxTaxiSpeedKt?: number;
@@ -701,7 +836,12 @@ export interface FlightEvidence {
   minProjectedM?:number;
   stages:{name:string; time:number}[];
   gaps:string[];
+  /** Composite controller termination/release acknowledgement; does not imply stationary aircraft. */
   stopConfirmed:boolean;
+  terminalMotion?:{state:'stationary-on-ground'|'moving-on-ground'|'airborne'|'unverified';groundSpeedKt:number|null;paused:boolean|null};
+  /** Independent observations; the composite stop gate remains mandatory. */
+  pauseReleaseConfirmed?:boolean;
+  reverseStowConfirmed?:boolean;
 }
 export interface LiveFlightStatus {
   evidence?:FlightEvidence;
@@ -794,12 +934,18 @@ export interface PilotInputs {
   flap: number;
   spoiler: number;
   lights: number;
+  /** Simulator-only reverse request; zero/absent means no reverse. */
+  reverse?: number;
+  /** Simulator-only attempt index; 1 follows a verified recovery departure. */
+  reverseAttempt?: number;
 }
 export interface SurfacePoint { lat:number; lon:number }
 export interface SurfaceLeg { gate:string; heading:number; nodes:SurfacePoint[]; via:string[] }
+export interface RunwayExitPlan { runways:RouteRunway[]; exits:SurfaceLeg[] }
 export interface SurfacePlan { outbound:SurfaceLeg; inbound:SurfaceLeg; alternatives?:SurfaceLeg[] }
 export interface RouteFix extends SurfacePoint { altitude:number; distance:number }
 export interface RouteOperations {
+ replan?:number;
  count:number; index:number; fix?:RouteFix; engage:boolean; knots:number; selected:number;
  tow:number; moment:number; park:boolean; ground:boolean;
  mcp?: boolean; headingTrue?: number; verticalFpm?: number;
@@ -824,7 +970,9 @@ export interface AircraftHealth {
  electrical:AircraftHealthStatus;hydraulic1:AircraftHealthStatus;hydraulic2:AircraftHealthStatus;pressurization:AircraftHealthStatus;
  coverage:number;flags:string[];performance:AircraftPerformance;
 }
+export interface ExitGuidanceEvidence {revision:'exit-profile-1';phase:'decelerating'|'approach'|'turn-in'|'surface'|'hold'|'vacated'|'protection';name:string;entry:SurfacePoint;gapM:number;stationM:number;remainingM:number;targetMps:number;turnMps:number;brakingMarginM:number|null;measuredDecelMps2:number|null;candidates:number}
 export interface RouteProgress {
+  exitGuidance?:ExitGuidanceEvidence;
  controlAuthority?:ControlAuthority;
  faultControl?:FaultControlState;
  gainTrial?:GainTrialEvidence;
@@ -837,21 +985,28 @@ export interface RouteProgress {
   speedCeilingKt?:number;
   energyPriority?:'normal'|'low'|'high';
   landingReserveM?:number;
+  landingSpeedBudgetKt?:number;
+  landingSpeedBudgetFeasible?:boolean;
   releaseReason?:string;
   approachChecks?:string[];
   clearanceM?:number;
   nextTaxi?:string;
   brakingMargin?:number;
   targetGroundKt?:number;
+  handoverDwellSeconds?:number;
   exitChange?:string;
   circuitLeg?:number;
   guidance?:string;
   attempts?:number;
   recovery?:string;
+  recoveryAdaptation?:{categories:('runway'|'high-speed'|'low-speed'|'unknown-speed'|'vertical'|'configuration'|'alignment'|'disturbance'|'bounce'|'manual'|'other')[];action:'retain'|'constrain';iasKt:number|null;referenceKt:number|null};
+  landingDecision?:LandingTransitionDecision;
+  flareReferenceKt?:number;
   maxThrust?:number;
   response?:number;
   gate?:string;
   fmsCount?:number;
+  fmsOriginalOnly?:boolean;
   apRequested?:boolean;
   surfaceRemaining?:number;
   stage: string;
@@ -869,6 +1024,7 @@ export interface RouteProgress {
   inputs: PilotInputs;
   elapsed: number;
   fuelUsed?: number;
+  rolloutControl?: {decelMps2:number;targetDecelMps2:number;stopMarginM:number|null;reverse:number;brake:number;spoiler:number;stopped:boolean;reversePhase?:'waiting'|'deploying'|'deployed'|'stowing'|'stowed'|'blocked';forwardReadback?:number|null;urgent?:boolean;noseStable?:boolean};
 }
 import type { IncidentReport } from './incidents';
 export * from './incidents';

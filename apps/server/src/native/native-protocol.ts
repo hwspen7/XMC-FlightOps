@@ -16,11 +16,11 @@ export type NativeMetricField = keyof typeof NATIVE_METRIC_FIELDS;
 export type NativeMetricValues = Partial<Record<(typeof NATIVE_METRIC_FIELDS)[NativeMetricField], number>>;
 
 const channels: import('@xplane/shared').IndexedSignal[] = [];
-for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrust', 'engThrottle', 'wheelGround', 'wheelX', 'wheelRadius', 'wheelForce', 'wheelDeploy'] as const) {
+for (const key of ['engFlow', 'engEgt', 'engN1', 'engRPM', 'engPower', 'engThrust', 'engThrottle', 'wheelGround', 'wheelX', 'wheelAttachX', 'wheelRadius', 'wheelForce', 'wheelDeploy'] as const) {
   for (let i=0;i<(key.startsWith('eng')?16:10);i++) channels.push(`${key}${i}`);
 }
 export const NATIVE_FIELDS = [
-  ...channels, 'incidentCatalog','incidentAvailable', 'incidentApplied', 'incidentDirty', 'routeTrimReady', 'routeTrimState', 'routeTrimWrites', 'routeControlExpected', 'routeControlMatched', 'routeControlMismatch', 'routeSystemsExpected', 'routeSystemsMatched', 'routeSystemsMismatch', 'routeSystemsInhibited', 'routeEnvironmentReady', 'routeEnvironmentSet', 'routeSceneryStatus', 'routeMcpReady', 'routeMcpStatus', 'routeMcpSpeed', 'routeMcpAltitude', 'routeMcpHeading', 'routeMcpVertical', 'routeClockReady', 'routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet', 'routeSimTimeSec', 'routeHold', 'routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands', 'routeFault', 'routeChecks', 'routeVertical','routeRelease','routeClearance','routeFeatures','routeLoaded','routeDirector','routeNavBits','routeLeg','routeActive','routeCapability','groundTrackTrue','systemsCapability','systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
+  ...channels, 'routeFmsEpoch','routeFmsStaging','routeFmsReceived','routeCockpitAxisMask','routeLinkedYokeRoll','routeLinkedYokePitch','routeLandingSwitchCount','routeLandingSwitchMatched','routeLandingBrightness','routeNavBrightness','routeTaxiBrightness','routeTillerOwned','routeTillerConflict','routeTillerDemand','routeTillerActual','incidentCatalog','incidentAvailable', 'incidentApplied', 'incidentDirty', 'routeTrimReady', 'routeTrimState', 'routeTrimWrites', 'routeControlExpected', 'routeControlMatched', 'routeControlMismatch', 'routeReverseReady', 'routeReverseState', 'routeReverseDemand', 'routeReverseHandle', 'routeReverseAttempt', 'routeReverseStowed', 'routeReverseLeft', 'routeReverseRight', 'routeSystemsExpected', 'routeSystemsMatched', 'routeSystemsMismatch', 'routeSystemsInhibited', 'routeEnvironmentReady', 'routeEnvironmentSet', 'routeSceneryStatus', 'routeMcpReady', 'routeMcpStatus', 'routeMcpSpeed', 'routeMcpAltitude', 'routeMcpHeading', 'routeMcpVertical', 'routeClockReady', 'routeClockCorrections', 'routeBlockedCommands', 'routeSimRateSet', 'routeGroundRateSet', 'routeSimTimeSec', 'routeHold', 'routeHoldCount', 'routeLoopGapMs', 'routeCommandGapMs', 'routeLoopWorkUs', 'routeStaleCommands', 'routeFault', 'routeControlFault', 'routeFmsLegSync', 'routeFmsRequestedLeg', 'routeFmsFaultDetail', 'routeFmsFaultIndex', 'routeFmsFaultCount', 'routeFmsFaultDestination', 'routeFmsFaultFields', 'routeFmsAltitudeEvents', 'routeFmsAltitudeMismatchCount', 'routeFmsVerticalBlocked', 'routeFmsAltitudeIndex', 'routeFmsAltitudeExpected', 'routeFmsAltitudeActual', 'routeFmsAltitudeDelta', 'routeOwnershipFault', 'routeTerrainAttempts', 'routeTerrainMisses', 'routeTerrainMissingMask', 'routeChecks', 'routeVertical','routeRelease','routeClearance','routeFeatures','routeLoaded','routeDirector','routeNavBits','routeLeg','routeActive','routeCapability','groundTrackTrue','systemsCapability','systemsApplied', 'generatorNominalV', 'maxCabinDifferentialPa', 'windLayerM', 'layerShearKt', 'layerTurbulence',
   'engineCount', 'gearRetractable', 'gearSkids', 'airDensity', 'ambientPa', 'windVerticalMs', 'simRate', 'liftN', 'dragN', 'sideN', 'navLateralValid', 'navVerticalValid', 'navAidType', 'localVx', 'localAx', 'localVy', 'localAy', 'localVz', 'localAz', 'rollMomentNm', 'pitchMomentNm', 'yawMomentNm',
   'nativeSampleTimeUs', 'nativeSampleSequence', 'windSpeedKnots', 'windFromTrueDegrees', 'nativePathIssuedMs',
   'engineRunningLeft', 'engineRunningRight', 'selectedHeadingDegrees', 'selectedVerticalSpeedFpm', 'flightDirectorMode', 'autopilotHeadingMode', 'autopilotAltitudeMode', 'autopilotNavMode', 'autopilotApproachMode', 'navDeviationDots', 'glideslopeDeviationDots', 'electricalBusVolts', 'batteryVolts', 'generatorLeftOn', 'generatorRightOn', 'hydraulicPressure1Raw', 'hydraulicPressure2Raw', 'hydraulicFluid1Ratio', 'cabinAltitudeFeet', 'cabinDifferentialPsi', 'cabinVerticalSpeedFpm', 'pitotHeatOn', 'wingAntiIceOn', 'wingIceRatio', 'nativeRiskScore', 'nativeFlightPhase', 'nativeHandlingRisk', 'nativePropulsionRisk', 'nativeSystemsRisk', 'nativeApproachRisk', 'nativeAlertFlags', 'nativeEventCount', 'nativeAnalysisSamples', 'nativeIasTrendKtMin', 'nativeAltitudeTrendFpm', 'nativeBankRmsDegrees',
@@ -133,9 +133,16 @@ export function parseNativeTelemetry(packet: Buffer, token: string, onReject?: (
         ((key === 'rollOverrideState' || key === 'pitchOverrideState' || key === 'rudderOverrideState' ||
           key === 'reverseActive' || key === 'onGround' || key === 'autothrottleOn' || key === 'mouseYokeActive' ||
           key === 'mouseYokeHideAvailable') && parsed !== 0 && parsed !== 1)) return reject('invalid-field:' + key);
+    if(key==='routeCockpitAxisMask'&&(!Number.isInteger(parsed)||parsed<0||parsed>7))return reject('invalid-field:'+key);
+    if(['routeLandingSwitchCount','routeLandingSwitchMatched'].includes(key)&&(!Number.isInteger(parsed)||parsed<0||parsed>16))return reject('invalid-field:'+key);
+    if(['routeLandingBrightness','routeNavBrightness','routeTaxiBrightness'].includes(key)&&(parsed<0||parsed>1.01))return reject('invalid-field:'+key);
+    if(['routeLinkedYokeRoll','routeLinkedYokePitch'].includes(key)&&Math.abs(parsed)>1.01)return reject('invalid-field:'+key);
+    if(['routeTillerOwned','routeTillerConflict'].includes(key)&&![0,1].includes(parsed))return reject('invalid-field:'+key);
+    if(key==='routeTillerActual'&&Math.abs(parsed)>90)return reject('invalid-field:'+key);
+    if(key==='routeTillerDemand'&&Math.abs(parsed)>25.01)return reject('invalid-field:'+key);
     if(key==='routeClearance' && (!Number.isInteger(parsed)||parsed< -9000||parsed>30000))return reject('invalid-field:' + key);
-    if(key==='routeChecks'||key==='routeVertical'||key==='routeRelease'||key==='routeFeatures'||key==='routeLoaded'||key==='routeDirector'||key==='routeNavBits'||key==='routeLeg'){
-      const max={routeChecks:31,routeVertical:3,routeRelease:4,routeFeatures:7,routeLoaded:96,routeDirector:4,routeNavBits:7,routeLeg:100}[key];
+    if(key==='routeFmsEpoch'||key==='routeFmsStaging'||key==='routeFmsReceived'||key==='routeChecks'||key==='routeVertical'||key==='routeRelease'||key==='routeFeatures'||key==='routeLoaded'||key==='routeDirector'||key==='routeNavBits'||key==='routeLeg'){
+      const max={routeFmsEpoch:4,routeFmsStaging:4,routeFmsReceived:96,routeChecks:31,routeVertical:3,routeRelease:4,routeFeatures:7,routeLoaded:96,routeDirector:4,routeNavBits:7,routeLeg:100}[key];
       if(!Number.isInteger(parsed)||parsed<0||parsed>max)return reject('invalid-field:' + key);
     }
     if (key.startsWith('incident') && (!Number.isInteger(parsed) || parsed<0 || parsed>(key==='incidentAvailable'?63:2**maxEvents-1))) return reject('invalid-field:'+key);
@@ -143,6 +150,11 @@ export function parseNativeTelemetry(packet: Buffer, token: string, onReject?: (
     if (key==='regionRunwayFrictionCode' && (!Number.isInteger(parsed)||parsed<0||parsed>15)) return reject('invalid-field:'+key);
     if (['routeSystemsExpected','routeSystemsMatched','routeSystemsMismatch'].includes(key) && (!Number.isInteger(parsed)||parsed<0||parsed>1048575)) return reject('invalid-field:'+key);
     if (key==='routeSystemsInhibited' && ![0,1].includes(parsed)) return reject('invalid-field:'+key);
+    if (['routeReverseReady','routeReverseStowed'].includes(key)&&![0,1].includes(parsed))return reject('invalid-field:'+key);
+    if (key==='routeReverseAttempt'&&(!Number.isInteger(parsed)||parsed<0||parsed>4))return reject('invalid-field:'+key);
+    if (key==='routeReverseHandle'&&(parsed< -1.02||parsed>1.02))return reject('invalid-field:'+key);
+    if (key==='routeReverseState'&&(!Number.isInteger(parsed)||parsed<0||parsed>5))return reject('invalid-field:'+key);
+    if (['routeReverseDemand','routeReverseLeft','routeReverseRight'].includes(key)&&(parsed<0||parsed>1))return reject('invalid-field:'+key);
     if (key==='routeTrimReady' && ![0,1].includes(parsed)) return reject('invalid-field:'+key);
     if (key==='routeTrimState' && (!Number.isInteger(parsed)||parsed<0||parsed>4)) return reject('invalid-field:'+key);
     if (key==='routeTrimWrites' && (!Number.isSafeInteger(parsed)||parsed<0||parsed>1000000000)) return reject('invalid-field:'+key);
@@ -155,6 +167,18 @@ export function parseNativeTelemetry(packet: Buffer, token: string, onReject?: (
     if (key === 'routeSimTimeSec' && (parsed < 0 || parsed > 1000000000)) return reject('invalid-field:routeSimTimeSec');
     if (key === 'routeHold' && ![0,1].includes(parsed)) return reject('invalid-field:routeHold');
     if (['routeHoldCount','routeLoopGapMs','routeCommandGapMs','routeLoopWorkUs','routeStaleCommands'].includes(key) && (!Number.isInteger(parsed) || parsed < 0 || parsed > 1000000000)) return reject('invalid-field:' + key);
+    if (['routeFmsFaultDetail','routeFmsFaultFields','routeOwnershipFault'].includes(key) && (!Number.isInteger(parsed)||parsed<0||parsed>(key==='routeOwnershipFault'?511:key==='routeFmsFaultFields'?7:9))) return reject('invalid-field:'+key);
+    if (['routeFmsFaultIndex','routeFmsFaultCount','routeFmsFaultDestination'].includes(key) && (!Number.isInteger(parsed)||parsed< -1||parsed>1000)) return reject('invalid-field:'+key);
+    if (['routeTerrainAttempts','routeTerrainMisses','routeTerrainMissingMask'].includes(key) && (!Number.isInteger(parsed)||parsed<0||parsed>(key==='routeTerrainMissingMask'?63:1000000000))) return reject('invalid-field:'+key);
+    if (key === 'routeControlFault' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 12)) return reject('invalid-field:routeControlFault');
+    if (key==='routeFmsAltitudeEvents' && (!Number.isInteger(parsed)||parsed<0||parsed>1000000000)) return reject('invalid-field:'+key);
+    if (key==='routeFmsAltitudeMismatchCount' && (!Number.isInteger(parsed)||parsed<0||parsed>96)) return reject('invalid-field:'+key);
+    if (key==='routeFmsVerticalBlocked' && ![0,1].includes(parsed)) return reject('invalid-field:'+key);
+    if (key==='routeFmsAltitudeIndex' && (!Number.isInteger(parsed)||parsed< -1||parsed>95)) return reject('invalid-field:'+key);
+    if (key==='routeFmsAltitudeExpected' && (!Number.isInteger(parsed)||parsed< -2000||parsed>51000)) return reject('invalid-field:'+key);
+    if (['routeFmsAltitudeActual','routeFmsAltitudeDelta'].includes(key) && (!Number.isSafeInteger(parsed)||Math.abs(parsed)>2147540000)) return reject('invalid-field:'+key);
+    if (key === 'routeFmsRequestedLeg' && (!Number.isInteger(parsed)||parsed<0||parsed>96)) return reject('invalid-field:'+key);
+    if (key === 'routeFmsLegSync' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 2)) return reject('invalid-field:routeFmsLegSync');
     if (key === 'routeFault' && (!Number.isInteger(parsed) || parsed < 0 || parsed > 15)) return reject('invalid-field:routeFault');
     if(key==='routeActive' && parsed!==0 && parsed!==1)return reject('invalid-field:' + key);
     if(key==='routeCapability' && ![0,1,2].includes(parsed))return reject('invalid-field:' + key);
@@ -255,6 +279,18 @@ export function encodeRoute(token:string,session:number,at:number,command:import
     if (o.mcp && command.historicalClock) { fields[2]='ENV'; fields.push(command.historicalClock.day,command.historicalClock.seconds); }
   }
   if(weather)fields.push(...[weather.qnh,weather.seaC,weather.cloud,weather.rain,...weather.winds.flatMap(w=>[w.speed,w.direction])].map(v=>v.toFixed(5)));
+  if(p.reverse!==undefined){
+    if(!Number.isFinite(p.reverse)||p.reverse<0||p.reverse>1||(p.reverse>0&&(p.throttle!==0||p.gear!==1||initialize||o?.engage||o?.park||o?.tow||o?.moment)))throw Error('Invalid simulator reverse request');
+    fields.push('REV',p.reverse.toFixed(6));
+  }
+  if(p.reverseAttempt!==undefined){
+    if(!Number.isInteger(p.reverseAttempt)||p.reverseAttempt<0||p.reverseAttempt>4||(initialize&&p.reverseAttempt!==0))throw Error('Invalid simulator reverse attempt');
+    fields.push('RAT',p.reverseAttempt);
+  }
+  if(o?.replan!==undefined){
+    if(!Number.isSafeInteger(o.replan)||o.replan<1||o.replan>4||o.replan!==p.reverseAttempt||initialize||o.engage||o.park||o.tow||o.moment||o.ground||command.incident||p.reverse||o.count<2||o.count>96||!Number.isInteger(o.index)||o.index<0||o.index>=o.count||!o.fix)throw Error('Invalid recovery FMS transfer');
+    fields.push('RFM',o.replan);
+  }
   if(command.incident){
     const {slots,allowed,mask}=command.incident;
     fields.push(slots?'INC:'+failureDigest+':'+slots.join(','):'INC',allowed,mask);

@@ -137,7 +137,7 @@ float flight_loop(float, float, int, void*) {
         auto incoming = udp_link.receive();
         if (!incoming) break;
         if (auto command = xmc::parse_command(*incoming, config->token)) {
-            if (command->operation == xmc::Operation::Live || command->operation == xmc::Operation::LiveStop) {
+            if (command->operation == xmc::Operation::Live || command->operation == xmc::Operation::LiveStop || command->operation == xmc::Operation::LiveRelease) {
                 using namespace std::chrono;
                 const auto utc = duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
                 { InternalFlightCommand scope; live.accept(*command,control.armed(),utc,steady_clock::now()); }

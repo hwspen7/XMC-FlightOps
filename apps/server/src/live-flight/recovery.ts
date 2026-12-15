@@ -9,6 +9,9 @@ import type {
 import { delta, station, RoutePilot } from './route';
 import { nearbyRunways } from './review';
 import { shortest, wrap } from './trajectory';
+import {screenTerrain,type HgtTerrain} from './terrain-corridor';
+import {landingPlan,plannedReserve,recoveryFuel} from './landing-planning';
+import {nativeReverseFeedbackValid} from './guidance-shaping';
 
 const rad = Math.PI / 180;
 type XY = { x: number; y: number };
@@ -105,6 +108,7 @@ export function chooseRecovery(
   arrival: string,
   glide: boolean,
   runways = nearbyRunways(p.actual, glide ? 160 : 260),
+  candidateLimit=5,
 ) {
   const pos = p.actual,
     wind = t.windSpeedKnots,
@@ -116,7 +120,7 @@ export function chooseRecovery(
     .filter((r) => r.length >= minLength && r.width >= 29)
     .map((r) => ({ r, d: delta(pos, r).distance }))
     .sort((a, b) => a.d - b.d)
-    .slice(0, 48);
+    .slice(0, Math.max(48,Math.min(64,candidateLimit)));
   for (const { r } of nearest) {
     if (r.length < minLength || r.width < 29 || !Number.isFinite(r.length + r.width + r.elevation + r.course))
       continue;
@@ -147,7 +151,7 @@ export function chooseRecovery(
     });
   }
   candidates.sort((a, b) => a.summary.score - b.summary.score || a.runway.name.localeCompare(b.runway.name));
-  return candidates.slice(0, 5);
+  return candidates.slice(0,Math.max(1,Math.min(64,candidateLimit)));
 }
 
 export class RecoveryMonitor {
@@ -289,4 +293,134 @@ export class RecoveryMonitor {
     r.checklist = list;
     p.incident = { ...r, reference: undefined, trace: [] };
   }
+}
+
+export function normalRecoveryChoice(t:FlightTelemetry,p:RouteProgress,departure:RouteRunway,arrival:RouteRunway,runways:RouteRunway[],visited:ReadonlySet<string>,preferred:string|undefined){
+ const v=p.aircraftHealth?.performance,wind=t.windSpeedKnots,from=t.windFromTrueDegrees;
+ if(!v||v.massSource!=='measured'||v.fuelKg==null||v.fuelFlowKgS==null||![v.fuelKg,v.fuelFlowKgS,wind,from].every(x=>typeof x==='number'&&Number.isFinite(x))||v.fuelKg<0||v.fuelFlowKgS<0||wind!<0)return [];
+
+ const a=p.actual;
+ const finite=(x:unknown):x is number=>typeof x==='number'&&Number.isFinite(x);
+ const range=(x:unknown,min:number,max:number)=>finite(x)&&x>=min&&x<=max;
+ if(!finite(v.massKg)||v.massKg<=0||!a||!range(a.lat,-85,85)||!range(a.lon,-180,180)||!finite(a.mslM)||!finite(a.track)||!finite(a.at)||!finite(a.speedMps)||a.speedMps<=0||!range(from,0,360))return [];
+ const valid=(r:RouteRunway)=>r&&typeof r.name==='string'&&r.name.trim().length>0&&range(r.lat,-85,85)&&range(r.lon,-180,180)&&range(r.course,0,360)&&finite(r.length)&&r.length>0&&finite(r.width)&&r.width>0&&finite(r.elevation);
+ const byName=new Map<string,RouteRunway>(),conflicts=new Set<string>();
+ for(const r of runways){
+  if(!valid(r))continue;
+  const prior=byName.get(r.name);
+  if(prior&&(['lat','lon','course','length','width','elevation'] as const).some(k=>prior[k]!==r[k]))conflicts.add(r.name);
+  else byName.set(r.name,r);
+ }
+ const available=[...byName.values()].filter(r=>!conflicts.has(r.name)&&r.name!==arrival.name&&!visited.has(r.name));
+ const airport=arrival.name.split(' ')[0];
+ const tier=(r:RouteRunway)=>r.name.split(' ')[0]===airport?0:r.name===preferred?1:2;
+ // Filter all geometry-compatible candidates before truncating the result.
+ // A nearby runway can have a worse simulated stopping budget than a longer
+ // alternative. Unknown runway condition uses the same conservative
+ // simulator performance fallback as the arrival controller.
+ const vs0=t.speedVsoKnots;
+ const ref=Math.max(127,Math.min(158,(vs0&&vs0>85&&vs0<140?1.29*vs0:143)*Math.sqrt(v.massKg/65000)));
+ const suitable=(c:ReturnType<typeof chooseRecovery>[number])=>{
+  if(!finite(t.trueAirspeedKnots)||t.trueAirspeedKnots<=70||!finite(t.indicatedAirspeedKnots))return false;
+  const ratio=t.indicatedAirspeedKnots/t.trueAirspeedKnots;
+  if(!range(ratio,.35,1.15))return false;
+  const gs=((ref+5)/Math.min(1,ratio)+(c.summary.tailwindKt??0))/1.94384449;
+  const plan=landingPlan(c.runway.length,v.massKg,gs,undefined,0);
+  const reserve=plannedReserve(Math.min(350,c.runway.length*.18),c.runway.length,gs,plan);
+  const fuel=recoveryFuel(v.fuelKg,v.fuelFlowKgS,c.summary.distanceKm*1000);
+  if(reserve<=0||fuel.status!=='sufficient')return false;
+  c.summary.score+=Math.max(0,750-reserve)/50+Math.max(0,1000-fuel.marginKg)/100;
+  return true;
+ };
+ if(!Number.isFinite(v.massKg)||v.massKg<=0)return [];
+ return [0,1,2].flatMap(k=>chooseRecovery({...t,grossWeightKg:v.massKg},p,departure.name,arrival.name,false,available.filter(r=>tier(r)===k),64).filter(c=>Number.isFinite(c.summary.distanceKm)&&c.summary.distanceKm>0&&c.points.length>=4&&c.points.every(x=>[x.lat,x.lon,x.mslM,x.at,x.track,x.speedMps].every(Number.isFinite))&&suitable(c)).sort((a,b)=>a.summary.score-b.summary.score||a.runway.name.localeCompare(b.runway.name))).slice(0,10);
+}
+type RankedRecovery=ReturnType<typeof normalRecoveryChoice>;
+type TerrainCheck={attempt:number;at:number;from:string;candidate:RankedRecovery[number];terrain?:Awaited<ReturnType<typeof screenTerrain>>;error?:string};
+export class NormalRecoveryMonitor{
+ private handled=0;
+ private evaluatedAttempt=0;
+ private nextEvaluation=0;
+ private evaluations=0;
+ private visited=new Set<string>();
+ private excluded=new Set<string>();
+ private pending?:TerrainCheck;
+ private screening?:Promise<void>;
+ waitForScreening(){return this.screening;}
+ readonly decisions:{attempt:number;at:number;action:'Retry'|'Runway change'|'Divert';reason:string;from:string;selected:string;candidates:RecoveryDecision['candidates'];terrain?:{minMarginM:number;tiles:string[];segments:number};fuel?:ReturnType<typeof recoveryFuel>}[]=[];
+ constructor(private readonly runways:RouteRunway[],private readonly preferred?:string,private readonly provider?:()=>HgtTerrain,private readonly requireFms=false){}
+ update(t:FlightTelemetry,p:RouteProgress,flight:RoutePilot){
+  const attempt=flight.recoveryAttempts;
+  if(!attempt||attempt===this.handled||flight.recoveryCircuit!==2)return;
+  const {departure,arrival}=flight.plan,at=p.elapsed;
+  if(!Number.isFinite(at)||at<0)return;
+  if(this.evaluatedAttempt!==attempt){
+   this.evaluatedAttempt=attempt;this.nextEvaluation=this.evaluations=0;this.pending=undefined;this.excluded.clear();
+  }
+  if((flight.managed&&(!this.requireFms||!flight.recoveryDirect||p.apRequested!==false))||p.actual.ground||p.propulsion!=='Normal'||!p.aircraftHealth||p.aircraftHealth.flags.length||
+    t.autopilotServosOn!==0||t.autothrottleOn!==0||!Number.isFinite(t.routeClearance)||t.routeClearance!<12||
+    !Number.isFinite(t.aglFeet)||t.aglFeet!<1400||t.onGround!==0||t.routeActive!==1||!t.routeCapability||t.routeHold!==0||
+    t.routeFault!==0||t.routeControlFault!==0||!Number.isInteger(t.routeChecks)||((t.routeChecks??0)&25)!==9||
+    t.routeDirector!==0&&t.routeDirector!==3||t.routeReverseReady!==1||t.routeReverseAttempt!==flight.reverseAttempt||
+    t.routeReverseState!==0||t.routeReverseStowed!==1||t.routeReverseDemand!==0||
+    !nativeReverseFeedbackValid({state:t.routeReverseState,demand:t.routeReverseDemand,handle:t.routeReverseHandle,left:t.routeReverseLeft,right:t.routeReverseRight,stowed:true})){
+   this.pending=undefined;return;
+  }
+  const perf=p.aircraftHealth.performance;
+  const fuel=recoveryFuel(perf.fuelKg,perf.fuelFlowKgS,p.remainingM);
+  const publish=(reason:string,ranked:RankedRecovery=[],selected=arrival.name,terrain?:TerrainCheck['terrain'])=>{
+   const action=selected===arrival.name?'Retry':selected.split(' ')[0]===arrival.name.split(' ')[0]?'Runway change':'Divert';
+   const d:typeof this.decisions[number]={attempt,at,action,reason,from:arrival.name,selected,candidates:ranked.map(c=>c.summary),fuel,
+    terrain:terrain?{minMarginM:terrain.minMarginM,tiles:terrain.tiles.map(x=>x.sha256),segments:terrain.segments.length}:undefined};
+   const index=this.decisions.findIndex(x=>x.attempt===attempt);
+   if(index<0)this.decisions.push(d);else this.decisions[index]=d;
+  };
+  if(!this.pending&&(at<this.nextEvaluation||this.evaluations>=12))return;
+  const incompatible=p.recovery?.includes('Landing runway budget infeasible at modeled threshold');
+  if(attempt===1&&!incompatible&&fuel.status==='sufficient'){
+   this.handled=attempt;publish('First recovery: retry original runway with failure-adapted approach');return;
+  }
+  if(!this.provider){
+   this.handled=attempt;publish('Local HGT terrain unavailable; no runway change authorized');return;
+  }
+  if(this.requireFms&&(!Number.isInteger(t.routeFmsEpoch)||t.routeFmsEpoch!<0||t.routeFmsEpoch!>=attempt||t.routeFmsStaging!==0||t.routeFmsReceived!==0||!((t.routeChecks??0)&2))){
+   this.pending=undefined;publish('Native FMS replacement capability or readback unavailable');return;
+  }
+  this.visited.add(arrival.name);
+  const rank=()=>normalRecoveryChoice(t,p,departure,arrival,this.runways,new Set([...this.visited,...this.excluded]),this.preferred);
+  const check=this.pending;
+  if(check){
+   if(!check.error&&!check.terrain&&at-check.at<=2)return;
+   this.pending=undefined;
+   const {candidate,terrain}=check,origin=candidate.points[0];
+   if(check.error){
+    this.excluded.add(candidate.runway.name);publish('Terrain screening rejected '+candidate.runway.name+': '+check.error);this.nextEvaluation=at+.25;return;
+   }
+   // Apply only the immutable geometry screened asynchronously. Reassess live
+   // fuel, wind, aircraft state and current position before committing it.
+   const ranked=rank();
+   if(![origin.lat,origin.lon,origin.track,origin.mslM,p.actual.lat,p.actual.lon,p.actual.track,p.actual.mslM].every(Number.isFinite)||
+     !terrain||!terrain.tiles.length||!terrain.segments.length||
+     ![terrain.segments[0].plannedMinM,terrain.segments[0].terrainMaxM].every(Number.isFinite)||!Number.isFinite(terrain.minMarginM)||terrain.minMarginM<0||
+     attempt!==check.attempt||arrival.name!==check.from||at<check.at||at-check.at>2||
+     delta(origin,p.actual).distance>200||Math.abs(shortest(origin.track-p.actual.track))>8||
+     p.actual.mslM<origin.mslM-Math.min(20,terrain.segments[0].plannedMinM-terrain.segments[0].terrainMaxM-150)||
+     ranked[0]?.runway.name!==candidate.runway.name||recoveryFuel(perf.fuelKg,perf.fuelFlowKgS,candidate.summary.distanceKm*1000).status!=='sufficient'){
+    publish('Terrain result stale or candidate no longer eligible',ranked);this.nextEvaluation=at+.25;return;
+   }
+   flight.redirectAfterRecovery(candidate.runway,candidate.points,terrain);
+   this.handled=attempt;
+   publish('Verified local HGT corridor, measured wind, fuel and runway margin',ranked,candidate.runway.name,terrain);
+   return candidate.runway;
+  }
+  this.nextEvaluation=at+5;this.evaluations++;
+  const ranked=rank(),candidate=ranked[0];
+  if(!candidate){publish('No untried runway within measured wind, stopping and fuel budgets');return;}
+  const request:TerrainCheck={attempt,at,from:arrival.name,candidate};
+  this.pending=request;
+  publish('Screening local HGT corridor to '+candidate.runway.name,ranked);
+  const provider=this.provider;
+  this.screening=Promise.resolve().then(()=>screenTerrain(candidate.points,departure,candidate.runway,provider(),true))
+    .then(result=>{request.terrain=result;}).catch((e:unknown)=>{request.error=e instanceof Error?e.message:'Local DEM unavailable';});
+ }
 }

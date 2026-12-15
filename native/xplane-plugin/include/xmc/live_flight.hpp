@@ -25,7 +25,7 @@ public:
     unsigned systems_applied() const { return cockpit_.applied(); }
     void accept(const Command&, bool armed, std::uint64_t utc_ms, Clock::time_point now);
     void tick(Clock::time_point now);
-    void stop(bool failed = false);
+    void stop(bool failed = false, bool handover = false);
     std::uint64_t applied_at() const { return owned_ ? applied_ : 0; }
     bool active() const { return placing_ || owned_; }
     std::string telemetry() const;
@@ -71,6 +71,10 @@ private:
     void sample_terrain(Clock::time_point);
     Clock::time_point sampled_{};
     int clearance_{-9999};
+    unsigned terrain_misses_{},terrain_attempts_{};
+    int terrain_missing_mask_{};
+    // Retry the exact same horizontal probe location, not a fabricated height.
+    bool terrain_hit(double x,double y,double z,XPLMProbeInfo_t& info);
     Clock::time_point received_{}, started_{}, last_tick_{}, grace_{};
 };
 }

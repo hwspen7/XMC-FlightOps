@@ -40,3 +40,12 @@ node scripts/qualify-integrated.cjs campaign.json "G:\Steam\steamapps\common\X-P
 ```
 
 The JSON output contains every gate, independent reviewer results, missing/failed evidence, source SHA, campaign and report hashes, and the overall result. Exit 0 = PASS, 1 = FAIL, 2 = UNVERIFIED. All 18 evidence gates plus exact-source CI, publication, disk identity and campaign consistency must pass for QA-02. No automatic gain activation. Test fixtures never qualify actual simulator outcomes.
+
+### Physical campaign gate
+The integrated FC-01 reviewer now invokes the stricter physical landing matrix, not the legacy wind-only suite. Distinct simulator sessions, arrival airport/runway length, measured mass and CG diversity, freshly recomputed recovery results and matched runtime protocol/file identities are required. A supplied cached recovery PASS cannot satisfy the reviewer. The matrix is an offline evidence review; no simulator run, report provenance or real-aircraft certification is implied.
+
+The physical matrix also requires freshly recomputed, matched constant-rate and observed-trend touchdown forecast residuals for each eligible landing. Counts and residual consistency are validated; this establishes measurement coverage only, not calibrated confidence bounds or control-law suitability. Gain baseline and candidate trial sessions must be independent of the gain training and holdout sessions. Malformed reviewer verdicts cannot promote a campaign to PASS.
+
+### Changed-route recovery terrain evidence
+
+Set `XMC_TERRAIN_ROOT` to the independent local HGT dataset directory before running `qualify-actual-flight.cjs --physical-matrix` or `qualify-integrated.cjs`. The offline reviewer recomputes changed-route terrain evidence from exact native positions, measured MSL altitude, original and selected runway, and the observed runway switch. The full post-switch airborne trace, including the switch bracket, is screened with a buffered 1 km envelope and conservative 150 m DEM margin; tile hashes and coverage statistics are retained. Missing MSL or tiles, conflicting runway identity, or a mismatched review fingerprint cannot qualify; measured terrain conflicts fail. Serialized verdicts are not reused. This is independent post-flight observed-track screening, not preflight diversion clearance; the in-flight prohibition on replacing screened mission geometry remains unchanged. Older archives without measured MSL require new simulator evidence.

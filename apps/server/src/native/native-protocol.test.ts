@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { encodeNativeAction, encodeNativeControl, encodeNativeResume, encodeNativeSuspend, encodeNativePedal, parseNativeTelemetry } from './native-protocol';
+import { encodeRoute, encodeNativeAction, encodeNativeControl, encodeNativeResume, encodeNativeSuspend, encodeNativePedal, parseNativeTelemetry } from './native-protocol';
 
 const TOKEN = 'A_ValidPrivateToken123';
 
@@ -101,4 +101,59 @@ it('validates optional native source clock and sequence',()=>{
  const p=(s:string)=>parseNativeTelemetry(Buffer.from('XMT1|'+TOKEN+'|armed=0|'+s),TOKEN);
  expect(p('nativeSampleTimeUs=123456789|nativeSampleSequence=42')?.values).toMatchObject({nativeSampleTimeUs:123456789,nativeSampleSequence:42});
  expect(p('nativeSampleSequence=-1')).toBeNull();expect(p('nativeSampleTimeUs=1.5')).toBeNull();
+});
+
+it('decodes retained FMS and ownership subcauses and rejects out-of-range fields',()=>{
+ const packet=(s:string)=>parseNativeTelemetry(Buffer.from('XMT1|'+TOKEN+'|armed=0|'+s),TOKEN);
+ expect(packet('routeFault=9|routeControlFault=2|routeFmsFaultDetail=2|routeFmsFaultIndex=4|routeFmsFaultCount=10|routeFmsFaultDestination=4|routeFmsFaultFields=1|routeOwnershipFault=0')?.values).toMatchObject({routeFmsFaultDetail:2,routeFmsFaultIndex:4,routeFmsFaultFields:1,routeOwnershipFault:0});
+ expect(packet('routeFmsEpoch=1|routeFmsStaging=2|routeFmsReceived=12')?.values).toMatchObject({routeFmsEpoch:1,routeFmsStaging:2,routeFmsReceived:12});
+ for(const s of ['routeFmsEpoch=5','routeFmsReceived=97','routeFmsStaging=-1','routeFmsRequestedLeg=97','routeFmsFaultDetail=10','routeFmsFaultIndex=-2','routeFmsFaultFields=8','routeOwnershipFault=512'])expect(packet(s)).toBeNull();
+});
+
+it('parses observed FMS altitude divergence separately from a terminal control fault',()=>{
+ const p=(s:string)=>parseNativeTelemetry(Buffer.from('XMT1|'+TOKEN+'|armed=0|'+s),TOKEN);
+ expect(p('routeFault=0|routeFmsAltitudeEvents=1|routeFmsAltitudeMismatchCount=1|routeFmsVerticalBlocked=1|routeFmsAltitudeIndex=4|routeFmsAltitudeExpected=10500|routeFmsAltitudeActual=0|routeFmsAltitudeDelta=-10500')?.values).toMatchObject({routeFault:0,routeFmsAltitudeIndex:4,routeFmsAltitudeActual:0,routeFmsAltitudeDelta:-10500,routeFmsVerticalBlocked:1});
+ for(const s of ['routeFmsVerticalBlocked=2','routeFmsAltitudeIndex=96','routeFmsAltitudeEvents=-1','routeFmsAltitudeExpected=52000','routeFmsAltitudeDelta=1.5'])expect(p(s)).toBeNull();
+});
+
+it('parses separate native reverser deployment and rejects invalid telemetry',()=>{
+ const p=(s:string)=>parseNativeTelemetry(Buffer.from('XMT1|'+TOKEN+'|armed=0|'+s),TOKEN);
+ expect(p('routeReverseReady=1|routeReverseState=2|routeReverseDemand=0.5|routeReverseStowed=0|routeReverseLeft=1|routeReverseRight=1')?.values).toMatchObject({routeReverseState:2,routeReverseLeft:1,routeReverseRight:1});
+ for(const s of ['routeReverseState=6','routeReverseReady=2','routeReverseLeft=-.1','routeReverseRight=1.1'])expect(p(s)).toBeNull();
+});
+
+it('encodes optional simulator reverse suffix without changing the legacy packet',()=>{
+ const base={start:{lat:0,lon:0,course:90,length:3000,width:45,elevation:0,name:'test'},initialize:false,inputs:{roll:0,pitch:0,yaw:0,throttle:0,brakes:.5,gear:1,flap:.875,spoiler:1,lights:15}};
+ expect(encodeRoute(TOKEN,100,100,base).toString()).not.toContain('|REV|');
+ expect(encodeRoute(TOKEN,100,100,{...base,inputs:{...base.inputs,reverse:.5}}).toString()).toContain('|REV|0.500000');
+ expect(()=>encodeRoute(TOKEN,100,100,{...base,inputs:{...base.inputs,throttle:.2,reverse:.5}})).toThrow();
+});
+
+
+it('SYS-R01 rejects reverse during setup and accepts it only after setup retirement without weakening conflicts',()=>{
+ const command={start:{lat:0,lon:0,course:90,name:'test',elevation:0,length:3000,width:45},initialize:true,
+  inputs:{roll:0,pitch:0,yaw:0,throttle:0,brakes:0,gear:1,flap:.875,spoiler:1,lights:15,reverse:.3}};
+ expect(()=>encodeRoute(TOKEN,1,2,command)).toThrow('Invalid simulator reverse request');
+ command.initialize=false;
+ expect(encodeRoute(TOKEN,1,3,command).toString()).toContain('|REV|0.300000');
+ for(const invalid of [{throttle:.01},{gear:0},{reverse:NaN},{reverse:1.1}]){
+  expect(()=>encodeRoute(TOKEN,1,4,{...command,inputs:{...command.inputs,...invalid}})).toThrow('Invalid simulator reverse request');
+ }
+});
+
+
+it('LD-R43/44 decodes signed reverser handle without conflating it with forward throttle',()=>{
+ const p=(s:string)=>parseNativeTelemetry(Buffer.from('XMT1|'+TOKEN+'|armed=0|'+s),TOKEN);
+ expect(p('routeReverseHandle=-0.5|routeReverseDemand=0.5|routeReverseLeft=1|routeReverseRight=0.3')?.values).toMatchObject({routeReverseHandle:-.5,routeReverseDemand:.5,routeReverseLeft:1,routeReverseRight:.3});
+ for(const x of ['NaN','2','-2','Infinity'])expect(p('routeReverseHandle='+x)).toBeNull();
+});
+
+
+it('LD-R42-B carries only a bounded monotonic attempt marker on simulator packets',()=>{
+ const base={start:{lat:0,lon:0,course:90,length:3000,width:45,elevation:0,name:'test'},initialize:false,inputs:{roll:0,pitch:0,yaw:0,throttle:0,brakes:.5,gear:1,flap:.875,spoiler:1,lights:15,reverse:.5}};
+ expect(encodeRoute(TOKEN,100,100,{...base,inputs:{...base.inputs,reverseAttempt:1}}).toString()).toContain('|REV|0.500000|RAT|1');
+ expect(encodeRoute(TOKEN,100,100,{...base,inputs:{...base.inputs,reverseAttempt:4}}).toString()).toContain('|RAT|4');
+  for(const reverseAttempt of [-1,5,1.5,NaN])expect(()=>encodeRoute(TOKEN,100,100,{...base,inputs:{...base.inputs,reverseAttempt}})).toThrow();
+ const p=(s:string)=>parseNativeTelemetry(Buffer.from('XMT1|'+TOKEN+'|armed=0|'+s),TOKEN);
+ expect(p('routeReverseAttempt=1|routeControlFault=11')?.values).toMatchObject({routeReverseAttempt:1,routeControlFault:11});expect(p('routeReverseAttempt=4')?.values.routeReverseAttempt).toBe(4);expect(p('routeReverseAttempt=5')).toBeNull();
 });

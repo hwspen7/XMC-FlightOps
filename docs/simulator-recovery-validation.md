@@ -1,0 +1,54 @@
+# Simulator landing and recovery validation
+
+This workflow targets the stock Laminar 737-800 in X-Plane 12 at 1×. All limits below are project test settings. They have no operational aircraft authority.
+
+## Build and evidence
+
+Use the tracked runtime published on `feature/live-flight`. The value in `runtime/plugin/BUILD-REVISION.txt` must match the source, server, web and native commit fields in `runtime/BUILD-MANIFEST.json`. Reinstall the matching plugin with X-Plane closed. Keep each new flight JSON unmodified. The current landing controller reports `flare-response-14`. Older captures are useful for diagnostics only.
+
+For automatic recovery route changes use simulator weather, normal flight with no gain trial or incident, and installed local scenery. Set `XMC_TERRAIN_ROOT` to a directory of uncompressed signed big-endian HGT tiles covering all candidates before starting the server. Valid tile sizes are 1201 or 3601 samples per side. Missing coverage, voids or stale screening prevent a route change. The first compatible recovery normally retains the original runway. The planner can evaluate alternatives on repeated attempts, modeled runway incompatibility or a fuel constraint. It screens up to 64 local runways using measured wind, mass and fuel, then checks a candidate corridor before switching. The HGT check covers terrain only. It does not represent obstacles, ATC clearance or a published procedure.
+
+After native guidance, require independent direct control readbacks for 0.65 seconds, AP and autothrottle off, and no AP request. If an FMS was loaded, maintain direct feedback while the plugin stages the new fixes. Confirm that the transferred epoch matches the recovery attempt, the received index advances without gaps, the destination initially reads back as leg 2, and the old plan cannot satisfy confirmation. Review `normalRecovery.decisions`, `recoveryFms`, `recoveryInterruption`, and the raw recovery frames. A failed transfer or lost authority must not produce a verified landing.
+
+## Flight matrix
+
+Collect distinct flights on one source build, plugin, manifest and model. Do not mix deliberate rejection tests with the successful flight campaign. Retain failed flights separately when measuring the frequency of unintended go-arounds.
+
+| Coverage | Checks |
+| --- | --- |
+| KCMH 28L to KDAY 24L | Compare approach energy, both contact forecasts and remaining stopping reserve against the earlier negative-reserve case. Do not waive reserve checks. |
+| ZGSZ 15 to ZGSD 23 | Check late secondary sink, main-to-nose timing, nose unloading and reverse stow. |
+| VHHH 25R to ZGGG 01R | Verify continuous wheel support, bilateral reverse, braking and confirmed handover. |
+| Weather and loading | Cover calm, both crosswind directions, headwind and tailwind with measured final wind. Include two arrival airports, at least 600 m runway length span, 5000 kg mass span and 3 percentage points of CG span. |
+| Same runway | Exercise a go-around and a completed second approach. Check circuit order, sustained climb, attempt isolation and the new reverse epoch. |
+| Changed route | Include a completed alternate or runway change. Verify independent HGT review of the observed track and FMS staging when loaded. |
+| Negative tests | Isolate low or missing fuel flow, a missing tile, failed readback, unexpected AP engagement, timeout and missing wheel release. Confirm the cause and verify that no completion was recorded. |
+
+The project touchdown band is −360 to 0 ft/min. Review the measured approach and touchdown bracket, independently observed wheel sequence, normal load, rollout pitch rate, deceleration and handover as well. A completed flight can fail these criteria.
+
+## Offline checks
+
+From the repository root in PowerShell, point the report directory at a single campaign and use the same terrain dataset used in the simulator.
+
+```powershell
+$env:XMC_TERRAIN_ROOT = 'D:\XMC\HGT'
+$reports = @(Get-ChildItem -LiteralPath 'D:\XMC\campaign' -Filter 'flight-*.json' -File | Select-Object -ExpandProperty FullName)
+node scripts/qualify-actual-flight.cjs --physical-matrix @reports
+node scripts/qualify-actual-flight.cjs --prediction-confidence @reports
+```
+
+The physical matrix requires at least five qualifying sessions and all coverage above. The separate prediction check uses at least 19 landings sorted by session ID. It uses the first half, rounded down, for calibration and the remainder for held-out evaluation. Each flight contributes one maximum absolute station error across both forecast models and all matched frames. The radius is the order statistic at rank ceil(0.90 × (n + 1)). It is an offline split-conformal prediction interval under exchangeability. A very wide interval can achieve high coverage. Inspect the radius in metres and individual residuals before interpreting the result. Neither coverage nor the radius changes in-flight logic.
+
+Exit codes are 0 for PASS, 1 for FAIL and 2 for insufficient evidence or input errors. These checks evaluate supplied traces. They cannot launch X-Plane or authenticate the physical origin of a JSON file.
+
+## Repeated automatic go-arounds
+
+Run `node scripts/qualify-actual-flight.cjs --go-around-audit <files...>` on every normal approach from one test campaign, including interrupted flights. Keep deliberate rejection, incident and tuning trials separate. An incomplete archive, mixed source versions or a duplicate session suppresses the rate. The numerator counts sessions with an automatic trigger, including simultaneous console requests. Review each event against the observed runway, energy, wheel and forecast data before classifying any as unnecessary. Rejected requests are listed separately.
+
+For the current controller, compare the pitch request and measured pitch rate through the first nose contact and any rebound. Check for stable bilateral main support, one reverse cycle, and continued emergency braking capability. Review the change in optional approach speed after a long contact projection. The next approach must retain reference and wind protection. Observe the reverse stow and epoch acknowledgements on recovery, progress after final interception, and native authority through every replacement FMS frame. A deadline or attempt limit is an interruption and cannot qualify as a landing.
+
+## Longitudinal control regression
+
+The normal simulator controller captures the initial pitch, speed and sink for each flare. It follows a linear sink profile with height and retains additional support for persistent secondary descent. The nominal terminal sink target is −0.75 m/s. A constrained approach may use −0.95 m/s with measured mass and surface, sufficient entry IAS and a restrictive speed budget. The controller removes that adjustment if speed drops more than two knots below reference or measured sink exceeds 1.83 m/s below four metres. Forecast and stopping reserve checks remain independent.
+
+The simplified longitudinal plant in `route.test.ts` exercises 12 main-contact cases and six negative reserve cases. It supplies idealized wheel signals and constant load and angle of attack. It verifies the controller path through first main contact or a required go-around. It cannot validate tire rebound, reverse deployment, braking, handover or real X-Plane aerodynamic response.

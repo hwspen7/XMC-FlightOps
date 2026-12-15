@@ -44,7 +44,7 @@ export class HgtTerrain {
 export function localTerrain(root:string){
  return new HgtTerrain(async name=>{const p=join(root,name);const s=await stat(p).catch(()=>null);if(!s?.isFile()||![1201*1201*2,3601*3601*2].includes(s.size))throw Error('Missing or invalid local terrain tile '+name);return readFile(p);});
 }
-export async function screenTerrain(points:readonly LivePoint[],departure:RouteRunway,arrival:RouteRunway,terrain:HgtTerrain):Promise<TerrainRoutePlan>{
+export async function screenTerrain(points:readonly LivePoint[],departure:RouteRunway,arrival:RouteRunway,terrain:HgtTerrain,airborneRecovery=false):Promise<TerrainRoutePlan>{
  if(points.length<2||points.length>1000)throw Error('Invalid terrain route geometry');
  const segments:TerrainRoutePlan['segments']=[];let distance=0,minMarginM=Infinity;
  const mix=(a:LivePoint,b:LivePoint,f:number)=>({lat:a.lat+(b.lat-a.lat)*f,lon:shortest(a.lon+shortest(b.lon-a.lon)*f),mslM:a.mslM+(b.mslM-a.mslM)*f});
@@ -53,13 +53,14 @@ export async function screenTerrain(points:readonly LivePoint[],departure:RouteR
   if(!Number.isFinite(len)||len<=0||![a.mslM,b.mslM].every(Number.isFinite))throw Error('Invalid terrain route segment');
   const steps=Math.ceil(len/500);
   for(let k=0;k<steps;k++){
+   if(airborneRecovery&&segments.length%12===0)await new Promise<void>(resolve=>setImmediate(resolve));
    if(segments.length>=6000)throw Error('Terrain segment budget exhausted');
    const p=mix(a,b,k/steps),q=mix(a,b,(k+1)/steps);
    const dep=[p,q].map(x=>offset(departure,x,departure.course)),arr=[p,q].map(x=>offset(arrival,x,arrival.course));
-   const depNear=dep.every(x=>x.along>=-20&&x.along<=departure.length+2000&&Math.abs(x.lateral)<=50);
+   const depNear=!airborneRecovery&&dep.every(x=>x.along>=-20&&x.along<=departure.length+2000&&Math.abs(x.lateral)<=50);
    const arrNear=arr.every(x=>x.along>=-4000&&x.along<=arrival.length&&Math.abs(x.lateral)<=50);
    const near=depNear||arrNear;
-   const halfWidthM=near?60:Math.min(delta(departure,p).distance,delta(arrival,p).distance)<30000?300:1000;
+   const halfWidthM=near?60:airborneRecovery?1000:Math.min(delta(departure,p).distance,delta(arrival,p).distance)<30000?300:1000;
    const dy=halfWidthM/111195,dx=dy/Math.cos(Math.max(Math.abs(p.lat),Math.abs(q.lat))*Math.PI/180);
    const lon2=p.lon+shortest(q.lon-p.lon);
    const terrainMaxM=await terrain.max(Math.min(p.lat,q.lat)-dy,Math.min(p.lon,lon2)-dx,Math.max(p.lat,q.lat)+dy,Math.max(p.lon,lon2)+dx);

@@ -1,8 +1,13 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.FlightAudit = void 0;
+exports.pauseAndReleaseObserved = pauseAndReleaseObserved;
+exports.reverseStowObserved = reverseStowObserved;
+exports.handoverRetryAllowed = handoverRetryAllowed;
 exports.stopped = stopped;
 exports.saveEvidence = saveEvidence;
+exports.saveInterruptedEvidence = saveInterruptedEvidence;
+exports.terminalMotionObserved = terminalMotionObserved;
 const health_continuity_1 = require("./health-continuity");
 const gain_screening_1 = require("./gain-screening");
 const control_readback_1 = require("./control-readback");
@@ -14,10 +19,15 @@ const fuel_mission_1 = require("./fuel-mission");
 const mission_execution_1 = require("./mission-execution");
 const runway_audit_1 = require("./runway-audit");
 const coupled_identification_1 = require("./coupled-identification");
-const landing_qualification_1 = require("./landing-qualification");
+const landing_rollout_evidence_1 = require("./landing-rollout-evidence");
+const recovery_flight_evidence_1 = require("./recovery-flight-evidence");
+const ground_motion_evidence_1 = require("./ground-motion-evidence");
 const response_identification_1 = require("./response-identification");
 const gear_evidence_1 = require("./gear-evidence");
+const surface_1 = require("./surface");
+const manual_handover_1 = require("./manual-handover");
 const promises_1 = require("node:fs/promises");
+const node_fs_1 = require("node:fs");
 const settings_1 = require("../configuration/settings");
 const node_path_1 = require("node:path");
 const route_1 = require("./route");
@@ -40,6 +50,7 @@ class FlightAudit {
     coupledIdentifier = new coupled_identification_1.CoupledIdentifier();
     qualityPrev;
     contactClock;
+    landingSummaryAttempt = 0;
     wheelPrev;
     wheelMainClock;
     constructor(pilot, callsign, started) {
@@ -56,9 +67,11 @@ class FlightAudit {
             message: '',
             completed: false,
             ground: !!pilot.surface,
-            surfaceMode: pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
+            runwayExit: pilot.exitOnly && pilot.exitPlan ? { guidanceRevision: 'exit-profile-1', runways: pilot.exitPlan.runways } : undefined,
+            manualHandover: pilot.manualHandover ? { runway: arrival } : undefined,
+            surfaceMode: pilot.manualHandover ? 'runway-to-pilot' : pilot.exitOnly ? 'runway-to-exit' : pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
             parking: false,
-            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-3', ftcRevision: 'observed-ftc-1' },
+            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-14', ftcRevision: 'observed-ftc-1' },
             fmsExpected: pilot.fms.length,
             verified: false,
             nativeRequested: pilot.flight.managed,
@@ -76,7 +89,7 @@ class FlightAudit {
         if (!this.report.gaps.includes(reason))
             this.report.gaps.push(reason);
     }
-    record(t, p, now, issued) {
+    record(t, p, now, issued, reverseAck) {
         const r = this.report, prev = this.previous;
         const native = p.guidance === 'Native autopilot' &&
             t.routeDirector === 2 &&
@@ -87,6 +100,25 @@ class FlightAudit {
         this.responseIdentifier.observe(t);
         this.coupledIdentifier.observe(t);
         const quality = r.flightQuality;
+        // Preserve abandoned-attempt summaries; isolate the terminal landing
+        // metrics without deleting the original raw archive or global hazards.
+        if (this.pilot.manualHandover && p.attempts != null && p.attempts > this.landingSummaryAttempt) {
+            const phases = {};
+            for (const stage of ['Final approach', 'Flare', 'Rollout', 'Landing bounce'])
+                if (quality.phases[stage]) {
+                    phases[stage] = quality.phases[stage];
+                    delete quality.phases[stage];
+                }
+            (quality.abandonedLandingSummaries ??= []).push({ attempt: this.landingSummaryAttempt, phases, touchdown: quality.touchdown, gearEvidence: quality.gearEvidence, routeTouchdown: r.touchdown, derotationSeconds: quality.derotationSeconds, derotationSource: quality.derotationSource });
+            delete r.touchdown;
+            delete quality.touchdown;
+            delete quality.gearEvidence;
+            delete quality.derotationSeconds;
+            delete quality.derotationSource;
+            this.contactClock = this.wheelMainClock = undefined;
+            this.wheelPrev = this.qualityPrev = undefined;
+            this.landingSummaryAttempt = p.attempts;
+        }
         this.handling.observe(t, p);
         this.weatherAudit.observe(t, p, this.pilot.flight.plan.arrival.course);
         this.subsystemAudit.observe(t);
@@ -100,9 +132,65 @@ class FlightAudit {
             m.latest = p.fuelPlan;
             m.observedBurnKg = p.fuelUsed ?? null;
         }
+        if (t.routeCockpitAxisMask != null || t.routeLandingSwitchCount != null || t.routeTillerOwned != null) {
+            const v = quality.cockpitIntegration ??= { samples: 0, axisMask: null, linkedYokeSamples: 0, maxLinkedYokeRoll: 0, maxLinkedYokePitch: 0, landingArraySamples: 0, landingArrayMatchedSamples: 0, brightnessSamples: 0, maxLandingBrightness: 0, tillerOwnedSamples: 0, tillerConflictSamples: 0, maxTillerDemandDeg: 0 };
+            v.samples++;
+            v.axisMask = t.routeCockpitAxisMask ?? null;
+            if (Number.isFinite(t.routeLinkedYokeRoll) && Number.isFinite(t.routeLinkedYokePitch)) {
+                v.linkedYokeSamples++;
+                v.maxLinkedYokeRoll = Math.max(v.maxLinkedYokeRoll, Math.abs(t.routeLinkedYokeRoll));
+                v.maxLinkedYokePitch = Math.max(v.maxLinkedYokePitch, Math.abs(t.routeLinkedYokePitch));
+            }
+            if ((t.routeLandingSwitchCount ?? 0) > 0) {
+                v.landingArraySamples++;
+                if (t.routeLandingSwitchCount === t.routeLandingSwitchMatched)
+                    v.landingArrayMatchedSamples++;
+            }
+            if (Number.isFinite(t.routeLandingBrightness)) {
+                v.brightnessSamples++;
+                v.maxLandingBrightness = Math.max(v.maxLandingBrightness, t.routeLandingBrightness);
+            }
+            if (t.routeTillerOwned === 1)
+                v.tillerOwnedSamples++;
+            if (t.routeTillerConflict === 1)
+                v.tillerConflictSamples++;
+            if (Number.isFinite(t.routeTillerDemand))
+                v.maxTillerDemandDeg = Math.max(v.maxTillerDemandDeg, Math.abs(t.routeTillerDemand));
+            if (Number.isFinite(t.routeTillerActual)) {
+                v.actualTillerSamples = (v.actualTillerSamples ?? 0) + 1;
+                v.maxActualTillerDeg = Math.max(v.maxActualTillerDeg ?? 0, Math.abs(t.routeTillerActual));
+            }
+        }
         this.controlReadback.observe(t);
         quality.controlReadback = this.controlReadback.report;
+        if (p.rolloutControl) {
+            const q = p.rolloutControl, a = quality.rolloutAudit ??= { samples: 0, reverseRequestedSamples: 0, bothDeployedSamples: 0, reverseInhibitedSamples: 0, minStopMarginM: q.stopMarginM, peakDecelMps2: 0, stationaryVerified: false, lastReverseState: null, lastReverseStowed: null };
+            a.samples++;
+            if ((p.inputs.reverse ?? 0) > 0)
+                a.reverseRequestedSamples++;
+            if ((t.routeReverseLeft ?? -1) >= .9 && (t.routeReverseRight ?? -1) >= .9)
+                a.bothDeployedSamples++;
+            if (t.routeReverseState === 3 || t.routeReverseState === 5)
+                a.reverseInhibitedSamples++;
+            if (q.stopMarginM != null)
+                a.minStopMarginM = a.minStopMarginM == null ? q.stopMarginM : Math.min(a.minStopMarginM, q.stopMarginM);
+            a.peakDecelMps2 = Math.max(a.peakDecelMps2, q.decelMps2);
+            a.stationaryVerified ||= q.stopped;
+            a.lastReverseState = t.routeReverseState ?? null;
+            a.lastReverseStowed = t.routeReverseStowed ?? null;
+        }
+        if (r.runwayExit && p.exitGuidance) {
+            r.runwayExit.exit = p.exitGuidance.name;
+            r.runwayExit.path = this.pilot.selectedExitPath;
+        }
         const clock = t.routeSimTimeSec, air = !p.actual.ground;
+        const arrival = this.pilot.flight.plan.arrival;
+        (0, landing_rollout_evidence_1.recordLandingRollout)(quality, t, p, p.stage.startsWith('Rollout') ? arrival.length - (0, route_1.offset)(arrival, p.actual, arrival.course).along : null, reverseAck);
+        if (this.pilot.manualHandover)
+            (0, recovery_flight_evidence_1.recordRecoveryFlight)(quality, t, p, reverseAck, arrival);
+        (0, ground_motion_evidence_1.recordGroundMotion)(quality, t, p, this.pilot.ops);
+        if (p.landingDecision && (!p.stage.startsWith('Rollout') || p.landingDecision.outcome === 'touchdown'))
+            (0, landing_rollout_evidence_1.recordLandingTransition)(quality, t, p.stage, p.recovery ?? null, p.landingDecision);
         if (clock != null && Number.isFinite(clock) && (['Final approach', 'Flare', 'Landing bounce'].includes(p.stage) || p.stage.startsWith('Rollout')) && (air || this.contactClock == null || clock - this.contactClock <= 6)) {
             const trace = quality.landingTrace ??= [];
             const last = trace.at(-1);
@@ -265,14 +353,17 @@ class FlightAudit {
                                 this.wheelMainClock = undefined;
                             }
                             if (!before.nose && contact.nose) {
-                                if (m.noseContactSeconds == null)
+                                if (m.noseContactSeconds == null) {
                                     m.noseContactSeconds = clock;
-                                if (this.wheelMainClock != null && main && !m.noseFirst) {
-                                    quality.derotationSeconds = clock - this.wheelMainClock;
-                                    quality.derotationSource = 'wheel contact';
+                                    if (this.wheelMainClock != null && m.mainContactSeconds != null && main && !m.noseFirst) {
+                                        quality.derotationSeconds = clock - m.mainContactSeconds;
+                                        quality.derotationSource = 'wheel contact';
+                                    }
+                                    else if (!main)
+                                        m.noseFirst = true;
                                 }
-                                else if (!main)
-                                    m.noseFirst = true;
+                                else
+                                    m.noseRecontacts = (m.noseRecontacts ?? 0) + 1;
                             }
                         }
                         else if (dt !== 0) {
@@ -355,7 +446,7 @@ class FlightAudit {
                 r.approachCount++;
             this.lastStage = p.stage;
         }
-        if (t.routeLoaded === r.fmsExpected && r.fmsExpected > 0 && (t.routeChecks ?? 0) & 2)
+        if (!r.normalRecovery?.fmsOriginalOnly && t.routeLoaded === r.fmsExpected && r.fmsExpected > 0 && (t.routeChecks ?? 0) & 2)
             r.verified = true;
         if (p.releaseReason)
             r.nativeRelease = p.releaseReason;
@@ -364,7 +455,7 @@ class FlightAudit {
             r.maxTaxiSpeedKt = Math.max(r.maxTaxiSpeedKt ?? 0, t.groundSpeedKnots ?? 0);
             r.arrivalGate = p.gate ?? r.arrivalGate;
         }
-        if (p.stage === 'Parked' && t.onGround === 1 && (t.routeChecks ?? 0) & 4)
+        if ((p.stage === 'Parked' || p.stage === 'Runway vacated') && t.onGround === 1 && (t.routeChecks ?? 0) & 4)
             r.parking = true;
         if (!p.actual.ground && p.clearanceM != null) {
             r.terrainSamples++;
@@ -386,11 +477,28 @@ class FlightAudit {
         }
         this.previous = { at: now, air: !p.actual.ground, sink: t.verticalSpeedFpm, native };
     }
+    recordRejectedUpdate(t, reason) {
+        const decision = this.pilot.flight.latestLandingDecision;
+        const flight = this.pilot.flight;
+        if (flight.recoveryAttempts || decision?.outcome === 'go-around') {
+            const finite = (v) => typeof v === 'number' && Number.isFinite(v) ? v : null;
+            const perf = flight.progress?.aircraftHealth?.performance;
+            this.report.recoveryInterruption = { leg: flight.recoveryCircuit, attempt: flight.recoveryAttempts,
+                fuelKg: finite(t.fuelWeightKg), flowKgS: finite(perf?.fuelFlowKgS), limitSeconds: 1150,
+                epoch: finite(t.routeReverseAttempt), fmsEpoch: finite(t.routeFmsEpoch), fmsStaging: finite(t.routeFmsStaging), fmsReceived: finite(t.routeFmsReceived), cause: reason };
+        }
+        this.report.terminalInterruption = { category: decision?.outcome === 'go-around' ? 'recovery-unavailable' : decision?.outcome === 'rejected-contact' ? 'rejected-contact' : reason.startsWith('Physics feedback lost') ? 'feedback-loss' : reason.startsWith('Simulator fault-control stop') ? 'control-fault' : 'other', stage: this.pilot.progress?.stage ?? 'Unknown', attempt: this.pilot.flight.recoveryAttempts, reason };
+        (0, landing_rollout_evidence_1.recordLandingTransition)(this.report.flightQuality, t, this.pilot.progress?.stage ?? 'Unknown', reason, decision ?? null, true);
+    }
     end(now, message) {
         const r = this.report;
         r.message = message;
         r.ended = now;
         r.completed = this.pilot.finished;
+        if (this.pilot.manualHandover && this.pilot.flight.recoveryAttempts > 0) {
+            r.normalRecovery ??= { revision: 'normal-recovery-1', attempts: 0, decisions: [], fmsOriginalOnly: false };
+            r.normalRecovery.attempts = this.pilot.flight.recoveryAttempts;
+        }
         if (this.missionAudit)
             r.missionExecution = this.missionAudit.finish(r.completed, r.surfaceMode === 'gate-to-gate' || r.surfaceMode === 'runway-to-gate', r.parking);
         if (this.pilot.flight.gainTrial)
@@ -440,11 +548,15 @@ class FlightAudit {
             quality.runwayPerformance = this.runwayAudit.report;
             quality.weatherQuality = this.weatherAudit.finish(r.completed);
             quality.handling = this.handling.finish(r.completed);
-            quality.landingQualification = (0, landing_qualification_1.qualifyLanding)(quality, r.completed);
+            quality.landingQualification = (0, landing_rollout_evidence_1.qualifyLandingReport)(r);
             if (!quality.touchdown)
                 quality.warnings.push('No continuous touchdown quality bracket');
             if (quality.touchdown && Math.abs(quality.touchdown.sinkFpm) > 360)
                 quality.warnings.push('Touchdown sink exceeded project target (360 fpm)');
+            if (quality.touchdown?.normalG != null && quality.touchdown.normalG > 1.5)
+                quality.warnings.push('Touchdown normal load exceeded project target (1.5 G)');
+            if ((quality.phases.Rollout?.maxPitchRate ?? 0) > 5)
+                quality.warnings.push('Rollout pitch rate exceeded project target (5 deg/s)');
             if (quality.touchdown && Math.abs(quality.touchdown.bankDeg) > 5)
                 quality.warnings.push('Touchdown bank exceeded project target (5 deg)');
             if (quality.touchdown && quality.derotationSource !== 'wheel contact')
@@ -460,7 +572,7 @@ class FlightAudit {
     }
 }
 exports.FlightAudit = FlightAudit;
-function stopped(r, sim) {
+function pauseAndReleaseObserved(r, sim) {
     const t = sim.telemetry;
     return (sim.telemetryFresh &&
         sim.livePlugin?.session === r.session &&
@@ -471,11 +583,66 @@ function stopped(r, sim) {
         t.autopilotServosOn === 0 &&
         t.autothrottleOn === 0);
 }
+function reverseStowObserved(sim) {
+    const t = sim.telemetry;
+    if (t.routeReverseReady !== 1)
+        return undefined;
+    return sim.telemetryFresh && t.routeReverseStowed === 1 && t.routeReverseLeft != null && t.routeReverseRight != null && t.routeReverseLeft >= 0 && t.routeReverseRight >= 0 && t.routeReverseLeft <= .02 && t.routeReverseRight <= .02 && t.routeReverseHandle != null && Math.abs(t.routeReverseHandle) <= .025;
+}
+// Retry only a release of an already stationary, independently verified
+// same-session runway-exit hold. Never re-arm, resume or drive the aircraft.
+function handoverRetryAllowed(r, sim) {
+    const q = r.runwayExit, t = sim.telemetry, w = (0, gear_evidence_1.gearContact)(t);
+    if (r.surfaceMode === 'runway-to-pilot') {
+        const m = r.manualHandover;
+        return !!m?.handoverRequested && !!m.position && sim.telemetryFresh && sim.livePlugin?.session === r.session && sim.livePlugin.state === 'tracking' && sim.simPaused === false && (0, manual_handover_1.onHandoverRunway)(m.runway, m.position) && (0, manual_handover_1.manualHandoverReady)(m.runway, t);
+    }
+    return r.surfaceMode === 'runway-to-exit' && !!q?.handoverRequested && !!q.position && sim.telemetryFresh && sim.livePlugin?.session === r.session && sim.livePlugin.state === 'tracking' && sim.simPaused === false && t.routeActive === 1 && ((t.routeChecks ?? 0) & 29) === 13 && t.routeFault === 0 && t.autopilotServosOn === 0 && t.autothrottleOn === 0 && t.onGround === 1 && !!w?.nose && w.left && w.right && reverseStowObserved(sim) === true && t.routeReverseDemand === 0 && Number.isFinite(t.groundSpeedKnots) && t.groundSpeedKnots >= 0 && t.groundSpeedKnots < .35 * 1.94384449 && Number.isFinite(t.leftBrakeRatio) && t.leftBrakeRatio >= .95 && Number.isFinite(t.rightBrakeRatio) && t.rightBrakeRatio >= .95 && Number.isFinite(t.throttleRatio) && t.throttleRatio >= 0 && t.throttleRatio <= .025 && Number.isFinite(t.speedbrakeRatio) && t.speedbrakeRatio >= 0 && t.speedbrakeRatio <= .05 && (0, surface_1.runwayExitClearance)(q.runways, q.position) >= 0 && (0, surface_1.runwayExitClearance)(q.runways, { lat: t.latitudeDegrees ?? NaN, lon: t.longitudeDegrees ?? NaN }) >= 0;
+}
+function stopped(r, sim) {
+    const t = sim.telemetry;
+    if (r.surfaceMode === 'runway-to-pilot' && r.manualHandover?.handoverRequested) {
+        const m = r.manualHandover, w = (0, gear_evidence_1.gearContact)(t);
+        return sim.telemetryFresh && sim.livePlugin?.session === r.session && sim.livePlugin.state === 'stopped' && sim.simPaused === false && t.routeActive === 0 && ((t.routeChecks ?? 0) & 25) === 17 && t.autopilotServosOn === 0 && t.autothrottleOn === 0 && t.routeFault === 0 && t.onGround === 1 && t.groundSpeedKnots != null && Number.isFinite(t.groundSpeedKnots) && t.groundSpeedKnots >= 0 && t.groundSpeedKnots <= 15 && !!w?.nose && w.left && w.right && reverseStowObserved(sim) === true && !!m.position && (0, manual_handover_1.onHandoverRunway)(m.runway, m.position) && (0, manual_handover_1.onHandoverRunway)(m.runway, { lat: t.latitudeDegrees ?? NaN, lon: t.longitudeDegrees ?? NaN });
+    }
+    if (r.surfaceMode === 'runway-to-exit' && r.runwayExit?.handoverRequested) {
+        const w = (0, gear_evidence_1.gearContact)(t), q = r.runwayExit;
+        return sim.telemetryFresh && sim.livePlugin?.session === r.session && sim.livePlugin.state === 'stopped' && sim.simPaused === false && t.routeActive === 0 && ((t.routeChecks ?? 0) & 29) === 21 && t.autopilotServosOn === 0 && t.autothrottleOn === 0 && t.routeFault === 0 && t.onGround === 1 && Number.isFinite(t.groundSpeedKnots) && t.groundSpeedKnots >= 0 && t.groundSpeedKnots < .35 * 1.94384449 && !!w?.nose && w.left && w.right && reverseStowObserved(sim) === true && !!q.position && (0, surface_1.runwayExitClearance)(q.runways, q.position) >= 0 && (0, surface_1.runwayExitClearance)(q.runways, { lat: t.latitudeDegrees ?? NaN, lon: t.longitudeDegrees ?? NaN }) >= 0;
+    }
+    if (!pauseAndReleaseObserved(r, sim) || (t.routeReverseReady === 1 && t.routeReverseStowed !== 1))
+        return false;
+    if (!r.completed)
+        return true;
+    if (['flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14'].includes(r.flightQuality?.landingControlRevision ?? '') && t.routeReverseReady === 1) {
+        const w = (0, gear_evidence_1.gearContact)(t);
+        if (reverseStowObserved(sim) !== true || !w?.nose || !w.left || !w.right || sim.livePlugin?.state !== 'stopped')
+            return false;
+    }
+    return t.onGround === 1 && (t.groundSpeedKnots ?? Infinity) < 2;
+}
 async function saveEvidence(r) {
     const dir = (0, node_path_1.resolve)(settings_1.settings.projectRoot, process.env.XMC_FLIGHT_ARCHIVE_DIR || 'flight-archives', 'route-reports');
     await (0, promises_1.mkdir)(dir, { recursive: true });
     await (0, promises_1.writeFile)((0, node_path_1.resolve)(dir, 'flight-' + r.session + '.json'), JSON.stringify(r, null, 2) + '\n', {
         flag: 'wx',
     });
+}
+// Preserve an interrupted flight immediately, before waiting for native
+// release acknowledgement. This is explicitly not a finalized report.
+function saveInterruptedEvidence(r) {
+    const dir = (0, node_path_1.resolve)(settings_1.settings.projectRoot, process.env.XMC_FLIGHT_ARCHIVE_DIR || 'flight-archives', 'route-reports');
+    (0, node_fs_1.mkdirSync)(dir, { recursive: true });
+    const path = (0, node_path_1.resolve)(dir, 'flight-' + r.session + '.interrupted.json');
+    const pending = path + '.writing';
+    (0, node_fs_1.writeFileSync)(pending, JSON.stringify({ ...r, completed: false, stopConfirmed: false }, null, 2) + '\n', { flag: 'w' });
+    (0, node_fs_1.renameSync)(pending, path);
+}
+// Independent terminal motion: stopping XMC is not stopping the aircraft.
+function terminalMotionObserved(r, sim) {
+    const t = sim.telemetry;
+    const available = sim.telemetryFresh === true && sim.livePlugin?.session === r.session;
+    const speed = available && typeof t.groundSpeedKnots === 'number' && Number.isFinite(t.groundSpeedKnots) && t.groundSpeedKnots >= 0 ? t.groundSpeedKnots : null;
+    const state = !available ? 'unverified' : t.onGround === 0 ? 'airborne' : t.onGround !== 1 || speed === null ? 'unverified' : speed < .35 * 1.94384449 ? 'stationary-on-ground' : 'moving-on-ground';
+    return { state, groundSpeedKt: speed, paused: available && typeof sim.simPaused === 'boolean' ? sim.simPaused : null };
 }
 //# sourceMappingURL=evidence.js.map

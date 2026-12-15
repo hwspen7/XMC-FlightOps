@@ -8,7 +8,7 @@ import type { FlightQuality } from '@xplane/shared';
 import { describe, expect, it } from 'vitest';
 import { emptyTelemetry } from '../xplane/telemetry';
 import { encodeRoute, parseNativeTelemetry } from '../native/native-protocol';
-import { FlightRoute, RoutePilot, initialInputs, measured, onRunway, planRoute, station, smoothTarget, controlGains, flareBlend, scheduledFlap } from './route';
+import { recoveryDistance,recoveryPath,FlightRoute, RoutePilot, initialInputs, measured, onRunway, planRoute, station, smoothTarget, controlGains, flareBlend, scheduledFlap } from './route';
 import type { LivePoint, FlightTelemetry } from '@xplane/shared';
 import { RouteExecution, buildFms } from './execution';
 import { groundPlan, SurfaceDriver } from './surface';
@@ -75,10 +75,13 @@ function telemetry(): FlightTelemetry {
 
 // Simple longitudinal test plant with actuator lag. State evolves only from
 // pilot commands, with no access to targets or route progress.
-function fly(windInput: number|((seconds:number,x:number)=>number),loss=0,independent=false,generated=false) {
+type MeasuredPlantCase={length:number;mass:number;reject:boolean};
+function fly(windInput: number|((seconds:number,x:number)=>number),loss=0,independent=false,generated=false,probe?:MeasuredPlantCase) {
   const destination=generated?80000:60000;
   const planned=generated?missionRoute({origin:'AAAA',destination:'BBBB',departureRunway:'09',arrivalRunway:'09'},code=>code==='AAAA'?{...runway,name:'AAAA 09'}:{...runway,name:'BBBB 09',lon:destination/111195},1000):undefined;
-  const pilot = new RoutePilot(planned?.points??path,planned?.info.plan??plan,false,independent);
+  const modelPlan=probe?{...plan,arrival:{...plan.arrival,length:probe.length}}:plan;
+  const pilot = new RoutePilot(planned?.points??path,planned?.info.plan??modelPlan,false,independent);
+  if(probe)pilot.manualHandover=true;
   let x = 55,
     v = 0,
     alt = 0,
@@ -113,11 +116,38 @@ function fly(windInput: number|((seconds:number,x:number)=>number),loss=0,indepe
       gearDeploy1Ratio: pilot.inputs.gear,
       gearDeploy2Ratio: pilot.inputs.gear,
     });
+    if(probe){
+      // Supply the inputs required to actually select measured flare mode.
+      // The plant models neither tire dynamics nor post-contact rollout.
+      Object.assign(t,{regionRunwayFrictionCode:0,grossWeightKg:probe.mass,normalLoadG:1,angleOfAttackDegrees:3,
+        simJoystickPitchRatio:pilot.inputs.pitch,throttleRatio:pilot.inputs.throttle});
+      if(i===0)for(let j=0;j<10;j++)Object.assign(t,{['wheelRadius'+j]:j===0?.347472:j<3?.56388:0,
+        ['wheelX'+j]:j===1?-2.84988:j===2?2.84988:0,['wheelAttachX'+j]:j===1?-2.84988:j===2?2.84988:0,
+        ['wheelDeploy'+j]:1,['wheelGround'+j]:0});
+      t.wheelGround0=air||touch?0:1;t.wheelGround1=t.wheelGround2=air?0:1;
+    }
     pilot.update(t, dt);
+    if(probe&&pilot.recoveryAttempts){
+      expect(probe.reject,pilot.progress?.recovery).toBe(true);
+      expect(pilot.progress?.landingDecision?.reasons).toContain('Projected touchdown outside landing window');
+      expect(pilot.progress?.landingDecision?.performance?.limitingReserveM).toBeLessThan(0);
+      return i*dt;
+    }
+    if(probe&&touch){
+      expect(probe.reject).toBe(false);
+      expect(stages.has('Flare')).toBe(true);
+      expect(pilot.progress?.stage).toBe('Rollout');
+      expect(pilot.progress?.landingDecision?.outcome).toBe('touchdown');
+      expect(pilot.progress?.landingDecision?.performance?.actualReserveM).toBeGreaterThan(0);
+      expect(touch-destination).toBeGreaterThan(0);
+      expect(touch-destination).toBeLessThan(.45*probe.length);
+      return i*dt;
+    }
     const u = pilot.inputs;
     stages.add(pilot.progress!.stage);
     if (!Object.values(u).every(Number.isFinite)) throw Error('Invalid command');
     if (pilot.finished) {
+      expect(probe).toBeUndefined();
       expect(x).toBeGreaterThan(touch);
       expect(x).toBeLessThan(destination+3500);
       expect(touch).toBeGreaterThan(destination);
@@ -146,6 +176,7 @@ function fly(windInput: number|((seconds:number,x:number)=>number),loss=0,indepe
       vs += dt * ((v + wind) * Math.sin(((theta - 3) * Math.PI) / 180) - vs) * 0.8;
       alt += dt * vs;
       if (alt <= 0) {
+        if(probe)expect(pilot.progress?.flareReferenceKt).toBeGreaterThan(0);
         // Assert the airborne plant state before contact resets vertical velocity.
         expect(vs * 60 / 0.3048).toBeGreaterThanOrEqual(-360);
         expect(vs * 60 / 0.3048).toBeLessThanOrEqual(0);
@@ -173,6 +204,19 @@ function fly(windInput: number|((seconds:number,x:number)=>number),loss=0,indepe
   throw Error('Did not stop');
 }
 
+
+describe('Measured normal flare longitudinal regression',()=>{
+ for(const length of [2220.6,3500])for(const mass of [65000,76200])for(const wind of [-3,0,4]){
+  it('reaches verified main contact with reserve at '+length+' m, '+mass+' kg, wind '+wind+' m/s',()=>{
+   expect(fly(wind,0,true,false,{length,mass,reject:false})).toBeGreaterThan(0);
+  });
+ }
+ for(const length of [1850,2000])for(const wind of [-5,-3,0]){
+  it('preserves runway protection at '+length+' m and wind '+wind+' m/s',()=>{
+   expect(fly(wind,0,true,false,{length,mass:76200,reject:true})).toBeGreaterThan(0);
+  });
+ }
+});
 
 function identifyFixture(ResponseIdentifier:typeof import('./response-identification').ResponseIdentifier, mode='normal') {
  const id=new ResponseIdentifier(),rates=[0,0,0],angles=[0,0,0],dt=.05;
@@ -385,7 +429,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-3');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-14');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -483,6 +527,10 @@ describe('Physics flight', () => {
     expect(audit.report.flightQuality?.derotationSource).toBe('wheel contact');
     expect(audit.report.flightQuality?.derotationSeconds).toBeCloseTo(.2);
     expect(audit.report.flightQuality?.gearEvidence?.bothMainContactSeconds).toBe(10.2);
+    audit.record({...t,routeSimTimeSec:10.4,wheelGround8:1,wheelGround2:1,wheelGround5:0},rollout,1400,1350);
+    audit.record({...t,routeSimTimeSec:10.5,wheelGround8:1,wheelGround2:1,wheelGround5:1},rollout,1500,1450);
+    expect(audit.report.flightQuality?.derotationSeconds).toBeCloseTo(.2);
+    expect(audit.report.flightQuality?.gearEvidence).toMatchObject({noseContactSeconds:10.3,noseRecontacts:1});
   });
   it('prioritizes energy recovery and applies symmetric bounded decrab feedforward',()=>{
     expect(energyGuard(150,150,143,true).low).toBe(0);
@@ -835,7 +883,7 @@ describe('Simulator verification and interruptions', () => {
   });
   it('keeps departure and arrival taxi independently selectable and starts runway-to-gate on runway', () => {
     const inbound = {gate:'Arrival',heading:90,nodes:[station(plan.arrival,1400),station(plan.arrival,1455)],via:['Alpha']};
-    const outbound = {gate:'Departure',heading:90,nodes:[station(plan.departure,-100),station(plan.departure,55)],via:['Bravo']};
+    const outbound = {gate:'Departure',heading:90,nodes:[station(plan.departure,-100),station(plan.departure,-55),station(plan.departure,55)],via:['Bravo']};
     const e = new RouteExecution(new RoutePilot(path,plan),[],{inbound});
     expect(e.start.lon).toBeCloseTo(station(plan.departure,55).lon,8);
     expect(e.gate).toBe('Arrival');
@@ -888,7 +936,7 @@ describe('Simulator verification and interruptions', () => {
       nodes: [station(a, x), station(a, x + 55)],
       via: ['Alpha'],
     });
-    const surface = { inbound: inbound(1400), outbound: inbound(0), alternatives: [inbound(2190)] };
+    const surface = { inbound: inbound(1400), outbound: {...inbound(0),nodes:[station(plan.departure,-100),station(plan.departure,-55),station(plan.departure,55)]}, alternatives: [inbound(2190)] };
     const f = new RoutePilot(path, plan);
     // Enter the rollout transition with an already completed outbound taxi.
     const e = new RouteExecution(f, [], surface);
@@ -1017,3 +1065,816 @@ describe('Simulator verification and interruptions', () => {
 });
 
 it('MIS-01 executes a newly generated archive-free mission against an independent closed-loop test plant',()=>{expect(fly(0,0,true,true)).toBeGreaterThan(0);});
+
+it('LD-01–03 enters the measured-response flare before the former 350 m gate and preserves fallback without sensor evidence',()=>{
+  for(const measuredFeedback of [true,false]){
+    const pilot=new RoutePilot(path,plan,false,true);
+    const dist=450, height=25;
+    Object.assign(pilot,{rolling:true,airborne:true,final:true,pitchDemand:{value:1.58,rate:0},verticalDemand:{value:-4.18,rate:0}});
+    const s=pilot.path.total-dist-350;
+    Object.assign(pilot.path,{distance:s,index:Math.max(0,pilot.path.distances.findIndex(d=>d>s)-1)});
+    Object.assign(pilot.inputs,{pitch:.287595,throttle:.247759,gear:1,flap:.875});
+    const t={...telemetry(),longitudeDegrees:(60000-dist)/111195,groundSpeedKnots:163,indicatedAirspeedKnots:163.2384,trueAirspeedKnots:163.2384,
+      altitudeFeet:height/.3048,aglFeet:height/.3048,verticalSpeedFpm:-952.8422,pitchDegrees:1.581933,pitchRateDegreesPerSecond:-.08412066,onGround:0,
+      gearDeploy0Ratio:1,gearDeploy1Ratio:1,gearDeploy2Ratio:1,flapDeployRatio:.875,grossWeightKg:76900,
+      angleOfAttackDegrees:measuredFeedback?4.660758:null,normalLoadG:measuredFeedback?.9968038:null,simJoystickPitchRatio:measuredFeedback?.287595:null};
+    pilot.update(t,.05);
+    expect(pilot.progress!.stage).toBe(measuredFeedback?'Flare':'Final approach');
+    expect(pilot.inputs.pitch).toBeGreaterThan(0);
+    expect(pilot.inputs.throttle).toBeGreaterThan(0);
+    if(measuredFeedback)expect(pilot.progress!.targetVerticalFpm).toBeCloseTo(-952.8422,0);
+  }
+});
+
+import {coordinatedRollout,newRolloutState} from './guidance-shaping';
+describe('LD-06–11 coordinated simulator rollout',()=>{
+ const input={ground:true,main:true,nose:true,speed:70,remaining:2800,dt:.1,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseLeft:0,reverseRight:0,brakesVerified:false,spoilerVerified:true,normal:true};
+ it('separates forward power, wheel contact, reverse deployment and braking fallback',()=>{
+   const s=newRolloutState();
+   for(let i=0;i<20;i++)expect(coordinatedRollout(s,{...input,main:false}).reverse).toBe(0);
+   for(let i=0;i<10;i++)expect(coordinatedRollout(s,{...input,forward:.5}).reverse).toBe(0);
+   for(let i=0;i<15;i++)coordinatedRollout(s,input);
+   expect(s.reverse).toBeGreaterThan(0);
+   const old=s.brake;const out=coordinatedRollout(s,{...input,reverseState:5});
+   expect(out.reverse).toBe(0);expect(out.brake).toBeGreaterThanOrEqual(old);
+   const bounce=coordinatedRollout(s,{...input,ground:false,main:false});
+   expect(bounce).toMatchObject({brake:0,reverse:0,spoiler:0,stopped:false});
+ });
+ it('applies ordinary slew-limited braking and prioritizes stopping reserve when short',()=>{
+   const s=newRolloutState();
+   for(let i=0;i<10;i++){const old=s.brake;const o=coordinatedRollout(s,{...input,speed:65-i*.25,reverseReady:false});expect(o.brake-old).toBeLessThanOrEqual(.071);}
+   const o=coordinatedRollout(s,{...input,speed:65,remaining:300,reverseReady:false});
+   expect(o.brake).toBe(1);expect(o.stopMarginM).toBeLessThan(0);
+ });
+ it('runs a bounded simulator ground plant to a verified stop with and without reverse',()=>{
+   for(const available of [true,false]){
+     const s=newRolloutState();let v=72,left=3000,brake=0,reverse=0,spoiler=0,stopped=false;
+     for(let i=0;i<1400;i++){
+       const deployed=reverse>0?1:0;
+       const o=coordinatedRollout(s,{...input,speed:v,remaining:left,reverseReady:available,forward:reverse,reverseDemand:reverse,reverseState:deployed?2:0,reverseStowed:!deployed,reverseLeft:deployed,reverseRight:deployed,brakesVerified:brake>=.95,spoilerVerified:spoiler>=.95});
+       brake=o.brake;reverse=o.reverse;spoiler=o.spoiler;
+       v=Math.max(0,v-.1*(.1+4.5*brake+1.1*spoiler+1.5*reverse));left-=v*.1;
+       expect(left).toBeGreaterThan(0);
+       if(o.stopped){stopped=true;expect(v).toBeLessThan(.35);expect(reverse).toBe(0);expect(brake).toBe(1);break;}
+     }
+     expect(stopped).toBe(true);
+   }
+ });
+ it('does not mark stationary completion without independent brake and stow evidence',()=>{
+   const s=newRolloutState();
+   for(let i=0;i<30;i++)expect(coordinatedRollout(s,{...input,speed:0,reverseStowed:false,brakesVerified:true}).stopped).toBe(false);
+   for(let i=0;i<25;i++)coordinatedRollout(s,{...input,speed:0,reverseStowed:true,brakesVerified:true});
+   expect(s.stopSeconds).toBeGreaterThanOrEqual(2);
+ });
+ it('detects sustained commanded braking without a measured deceleration response',()=>{
+   const s=newRolloutState();
+   expect(()=>{for(let i=0;i<130;i++)coordinatedRollout(s,{...input,speed:60,remaining:400,reverseReady:false});}).toThrow(/braking response insufficient/);
+ });
+});
+
+it('LD-06–11 drives the actual RoutePilot and encoder from independent wheel and brake observations',()=>{
+ const pilot=new RoutePilot(path,plan,false,true);
+ Object.assign(pilot,{rolling:true,airborne:true,final:true,flare:true,touchdown:true,bothMainContactSeen:true,previousBilateralMain:true,noseContactLatched:true});
+ const t={...telemetry(),longitudeDegrees:(60000+220)/111195,groundSpeedKnots:130,indicatedAirspeedKnots:130,onGround:1,
+  flapDeployRatio:.875,throttleRatio:0,routeReverseReady:1,routeReverseState:0,routeReverseStowed:1,
+  routeReverseLeft:0,routeReverseRight:0,routeControlMatched:32767,leftBrakeRatio:1,rightBrakeRatio:1,speedbrakeRatio:1};
+ for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:0,['wheelDeploy'+i]:0,['wheelX'+i]:0,['wheelGround'+i]:0});
+ for(const [i,x] of [[0,0],[1,-3],[2,3]])Object.assign(t,{['wheelRadius'+i]:i===0?.347472:.56388,['wheelDeploy'+i]:1,['wheelX'+i]:0,['wheelAttachX'+i]:x,['wheelGround'+i]:1});
+ for(let i=0;i<15;i++)pilot.update(t,.1);
+ expect(pilot.progress?.stage).toBe('Rollout');expect(pilot.inputs.reverse).toBeGreaterThan(0);
+ expect(encodeRoute('A_ValidPrivateToken123',100,100,{start:plan.departure,initialize:false,inputs:pilot.inputs}).toString()).toContain('|REV|');
+ expect(pilot.inputs.throttle).toBe(0);
+ // Missing native reverse readiness after a positive request cannot leave it latched.
+ pilot.update({...t,routeReverseReady:null},.1);expect(pilot.inputs.reverse).toBe(0);expect(pilot.progress?.rolloutControl).toBeDefined();
+ Object.assign(t,{groundSpeedKnots:0,indicatedAirspeedKnots:0,routeReverseStowed:0,routeReverseLeft:1,routeReverseRight:1});
+ for(let i=0;i<25;i++)pilot.update(t,.1);
+ expect(pilot.finished).toBe(false);
+ Object.assign(t,{routeReverseStowed:1,routeReverseLeft:0,routeReverseRight:0});
+ for(let i=0;i<25;i++)pilot.update(t,.1);
+ expect(pilot.finished).toBe(true);expect(pilot.inputs.reverse).toBe(0);expect(pilot.inputs.brakes).toBe(1);
+});
+
+it('LD-R09 labels the initial stop margin unobserved without suppressing emergency braking or verified stationary reserve',()=>{
+ const s=newRolloutState(),input={ground:true,main:true,nose:true,speed:79.34,remaining:3277.77,dt:.06,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseLeft:0,reverseRight:0,brakesVerified:true,spoilerVerified:false,normal:true};
+ expect(coordinatedRollout(s,input).stopMarginM).toBeNull();
+ expect(coordinatedRollout(s,{...input,remaining:100}).brake).toBe(1);
+ expect(coordinatedRollout(s,{...input,speed:0,remaining:2000}).stopMarginM).toBe(1820);
+});
+
+
+// Session 1797221382071 observed a 12-second flare watchdog immediately before
+// measured bilateral main-wheel contact. Report omitted exact runway station;
+// the synthetic station below is deliberately inside the existing envelope.
+describe('LD-R12–18 simulator recovery transition regression',()=>{
+ function nearContact(along=500){
+  const pilot=new RoutePilot(path,plan,false,true);
+  Object.assign(pilot,{rolling:true,airborne:true,final:true,flare:true,adaptiveLanding:true,flareHeight:85.116*.3048,flareElapsed:12.01,flareEntrySink:-929.652*.3048/60,pitchDemand:{value:6.039,rate:0},verticalDemand:{value:-.765,rate:0}});
+  Object.assign(pilot.path,{distance:pilot.path.total,index:pilot.path.distances.length-2});
+  Object.assign(pilot.inputs,{pitch:.703,throttle:.135,gear:1,flap:.875});
+  const t:FlightTelemetry={...telemetry(),longitudeDegrees:(60000+along)/111195,groundSpeedKnots:154.6858,indicatedAirspeedKnots:153.654,trueAirspeedKnots:153.654,
+    altitudeFeet:25,aglFeet:5.357709,verticalSpeedFpm:-397.8728,pitchDegrees:4.060939,pitchRateDegreesPerSecond:-.1429878,rollDegrees:.1229221,onGround:0,flapDeployRatio:.875,grossWeightKg:76954.34,
+    normalLoadG:1.011678,angleOfAttackDegrees:6.243152,simJoystickPitchRatio:.701006,throttleRatio:.13462,routeReverseReady:1,routeReverseStowed:1,routeReverseState:0,routeReverseLeft:0,routeReverseRight:0,routeControlMatched:32767,leftBrakeRatio:0,rightBrakeRatio:0,speedbrakeRatio:0};
+  for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.347472:i<3?.56388:0,['wheelX'+i]:i===1?-2.84988:i===2?2.84988:0,['wheelAttachX'+i]:i===1?-2.84988:i===2?2.84988:0,['wheelDeploy'+i]:1,['wheelGround'+i]:0});
+  return {pilot,t};
+ }
+ it('keeps an unpaired distant projection unverified without bypassing a timely negative forecast or hard reserve',()=>{
+  const {pilot,t}=nearContact(800);pilot.manualHandover=true;t.regionRunwayFrictionCode=0;
+  Object.assign(pilot,{flareElapsed:3,contactTrend:{sink:-2,speed:80,accel:1.5,speedRate:0,observed:1}});
+  Object.assign(t,{aglFeet:10/.3048,altitudeFeet:10/.3048,verticalSpeedFpm:-2*60/.3048,groundSpeedKnots:80*kt});
+  pilot.update(t,.05);
+  expect(pilot.progress?.stage).toBe('Flare');
+  expect(pilot.progress?.landingDecision?.performance?.forecastAssessment).toMatchObject({mode:'unverified',uncertain:['trend'],disagreement:true});
+  // A subsequent independently timely violation still initiates recovery.
+  const bad=nearContact(149.96931065);bad.pilot.manualHandover=true;bad.t.regionRunwayFrictionCode=0;
+  bad.pilot.plan={...bad.pilot.plan,arrival:{...bad.pilot.plan.arrival,length:2220.595596633765}};
+  Object.assign(bad.pilot,{flareElapsed:3.85});
+  Object.assign(bad.t,{aglFeet:11.64102828/.3048,altitudeFeet:11.64102828/.3048,verticalSpeedFpm:-2.39501934*60/.3048,groundSpeedKnots:84.43571532823594*kt,grossWeightKg:76201.5});
+  bad.pilot.update(bad.t,.05);
+  expect(bad.pilot.progress?.stage).toBe('Go-around');
+  expect(bad.pilot.progress?.landingDecision?.reasons).toContain('Projected touchdown outside landing window');
+  const exhausted=nearContact(1850);exhausted.pilot.manualHandover=true;
+  exhausted.pilot.plan={...exhausted.pilot.plan,arrival:{...exhausted.pilot.plan.arrival,length:2220.595596633765}};
+  exhausted.pilot.update(exhausted.t,.05);
+  expect(exhausted.pilot.progress?.stage).toBe('Go-around');
+  expect(exhausted.pilot.progress?.landingDecision?.reasons).toContain('Landing stopping reserve exhausted');
+ });
+ it('does not apply an elapsed circuit timeout after final re-entry',()=>{
+  const {pilot,t}=nearContact();pilot.manualHandover=true;t.regionRunwayFrictionCode=0;
+  Object.assign(pilot,{circuit:6,circuitTime:1151,flareElapsed:3,attemptCount:1,reverseEpoch:1});
+  expect(()=>pilot.update(t,.05)).not.toThrow();
+  expect(pilot.progress?.stage).toBe('Flare');
+  expect(pilot.recoveryCircuit).toBe(6);
+ });
+ it('bounds stalled final re-entry separately and resets only on forward runway progress',()=>{
+  const {pilot,t}=nearContact(-5000);pilot.manualHandover=true;
+  Object.assign(pilot,{circuit:6,attemptCount:1,reverseEpoch:1,flare:false,adaptiveLanding:false,flareElapsed:0,reentryBest:-5000,reentryWait:44.99});
+  Object.assign(t,{aglFeet:910,altitudeFeet:910,regionRunwayFrictionCode:0});
+  pilot.update(t,0);
+  pilot.update({...t,longitudeDegrees:55025/111195},.05);
+  expect(pilot.recoveryCircuit).toBe(6);
+  Object.assign(pilot,{reentryWait:44.99});
+  expect(()=>pilot.update(t,.05)).toThrow(/no forward progress/);
+ });
+ it('bounds missing native stow and missing acknowledgement on separate recovery legs',()=>{
+  for(const leg of [1,2]){
+   const {pilot,t}=nearContact();pilot.manualHandover=true;
+   pilot.goAround();pilot.update(t,.05);
+   Object.assign(pilot,{circuit:leg,reverseEpoch:leg-1,rearmWait:3.99});
+   Object.assign(t,{latitudeDegrees:-9000/111195,longitudeDegrees:66000/111195,aglFeet:1500,altitudeFeet:1500,routeActive:1,routeReverseReady:1,routeReverseDemand:0,routeReverseAttempt:0,routeReverseHandle:0,routeReverseStowed:0,regionRunwayFrictionCode:0});
+   expect(()=>pilot.update(t,.05)).toThrow(leg===1?/stow verification timed out/:/epoch acknowledgement timed out/);
+   expect(pilot.recoveryCircuit).toBe(leg);
+  }
+ });
+ it('retains automatic landing guards when a console request arrives on the same frame',()=>{
+  const {pilot,t}=nearContact(1600);pilot.manualHandover=true;
+  pilot.goAround();pilot.update(t,.05);
+  expect(pilot.progress?.recovery).toContain('Console request');
+  expect(pilot.progress?.recovery).toContain('Final approach corridor');
+  expect(pilot.progress?.recoveryAdaptation?.categories).toContain('alignment');
+ });
+ it('keeps a short unverified arrest separate from a sustained one without masking reserve loss',()=>{
+  const {pilot,t}=nearContact(400);pilot.manualHandover=true;
+  Object.assign(pilot,{flareElapsed:9,contactTrend:{sink:0,speed:80,observed:1,accel:0,speedRate:0}});
+  Object.assign(t,{verticalSpeedFpm:0,regionRunwayFrictionCode:0});
+  for(let i=0;i<5;i++){pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Flare');}
+  pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Go-around');
+  expect(pilot.progress?.recovery).toContain('Measured descent arrest');
+ });
+ it('rejects unverified control handback and reseeds direct feedback on a complete observation',()=>{
+  for(const patch of [{routeChecks:17},{routeDirector:null},{simJoystickRollRatio:null},{throttleRatio:NaN},{rudderRatio:null},{}]){
+   const {pilot,t}=nearContact();pilot.manualHandover=true;
+   Object.assign(pilot,{managed:true,managedWasActive:true});
+   Object.assign(t,{routeActive:1,routeChecks:9,routeDirector:0,simJoystickRollRatio:.01,rudderRatio:0},patch);
+   if(Object.keys(patch).length)expect(()=>pilot.update(t,.05)).toThrow(/control readback/);
+   else {pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Flare');expect(Number.isFinite(pilot.inputs.pitch)).toBe(true);}
+  }
+ });
+ it('does not wait indefinitely for a verified climb after transient wheel support',()=>{
+  const {pilot,t}=nearContact();pilot.manualHandover=true;pilot.goAround();pilot.update(t,.05);
+  Object.assign(t,{onGround:1,aglFeet:1.6,wheelGround1:1,wheelGround2:1,verticalSpeedFpm:-100});
+  pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-contact');
+  Object.assign(t,{onGround:0,aglFeet:6,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:0});
+  expect(()=>{for(let i=0;i<85;i++)pilot.update(t,.05);}).toThrow(/liftoff verification timed out/);
+  expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');
+ });
+ it('diagnoses an invalid recovery origin before navigation consumes it',()=>{
+  const {pilot,t}=nearContact();
+  Object.assign(pilot,{circuit:1,final:false,flare:false,attemptCount:1});
+  expect(()=>pilot.update(t,.05)).toThrow(/recovery origin/);
+ });
+ it('does not advance two recovery legs in one accepted observation',()=>{
+  const {pilot,t}=nearContact();pilot.manualHandover=true;
+  expect(pilot.goAround()).toBe(true);
+  pilot.update(t,.05);
+  expect(pilot.recoveryCircuit).toBe(1);
+  expect(pilot.reverseAttempt).toBe(0);
+  Object.assign(t,{latitudeDegrees:-9000/111195,longitudeDegrees:66000/111195,aglFeet:1500,altitudeFeet:1500,routeReverseDemand:0,regionRunwayFrictionCode:0});
+  pilot.update(t,.05);
+  expect(pilot.recoveryCircuit).toBe(2);expect(pilot.progress?.stage).toBe('Crosswind');
+ });
+ it('does not rearm a native recovery epoch from missing, active or contradictory reverse telemetry',()=>{
+  const {pilot,t}=nearContact();pilot.manualHandover=true;
+  expect(pilot.goAround()).toBe(true);
+  pilot.update(t,.05);
+  expect(pilot.recoveryCircuit).toBe(1);
+  expect(pilot.reverseAttempt).toBe(0);
+  Object.assign(t,{latitudeDegrees:-9000/111195,longitudeDegrees:66000/111195,aglFeet:1500,altitudeFeet:1500,routeActive:1,routeReverseReady:1,routeReverseDemand:0,routeReverseAttempt:0,routeReverseHandle:0,routeReverseState:0,regionRunwayFrictionCode:0});
+  for(const patch of [{routeReverseReady:null},{routeReverseReady:0},{routeReverseAttempt:1},{routeReverseState:5},{routeReverseHandle:null},{routeReverseLeft:.4},{routeReverseStowed:0},{routeReverseDemand:null},{wheelGround1:1}]){
+   pilot.update({...t,...patch},.05);
+   expect(pilot.recoveryCircuit).toBe(1);expect(pilot.reverseAttempt).toBe(0);
+   expect(pilot.progress?.landingDecision?.reasons).toContain('Awaiting verified native reverse stow and epoch before recovery rearm');
+  }
+  pilot.update(t,0);
+  expect(pilot.recoveryCircuit).toBe(1);expect(pilot.reverseAttempt).toBe(0);
+  pilot.update(t,.05);
+  expect(pilot.recoveryCircuit).toBe(2);expect(pilot.reverseAttempt).toBe(1);
+ });
+ it('does not turn a valid imminent touchdown into a go-around solely at 12 seconds',()=>{
+  const {pilot,t}=nearContact();pilot.update(t,.05);
+  expect(pilot.progress?.stage).toBe('Flare');expect(pilot.progress?.landingDecision?.window).toBe('within-window');
+  const internal=pilot as unknown as {flareResponse:{pitch:number};pitchDemand:{value:number};verticalDemand:{value:number}};
+  expect(pilot.progress?.targetPitch).toBe(internal.flareResponse.pitch);
+  expect(internal.pitchDemand.value).toBe(internal.flareResponse.pitch);
+  expect(pilot.progress?.targetVerticalFpm).toBeCloseTo(internal.verticalDemand.value*60/.3048);
+  const refState=pilot as unknown as {flareReference?:number};
+  expect(refState.flareReference).toBeGreaterThan(0);const captured=refState.flareReference;
+  expect(pilot.progress?.flareReferenceKt).toBe(captured);
+  pilot.update({...t,grossWeightKg:77000},.05);expect(refState.flareReference).toBe(captured);expect(pilot.progress?.flareReferenceKt).toBe(captured);
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});
+  expect(()=>pilot.update(t,.05)).not.toThrow();expect(pilot.progress?.stage).toBe('Rollout');expect(pilot.finished).toBe(false);
+ });
+ it('keeps the measured late-flare boundary in landing, then accepts the observed unilateral-to-bilateral main contact',()=>{
+  const {pilot,t}=nearContact(1045.6269);pilot.manualHandover=true;t.regionRunwayFrictionCode=0;
+  Object.assign(pilot,{flareElapsed:13.58252,flareHeight:26.419,flareReference:158});
+  Object.assign(t,{aglFeet:7.037687,verticalSpeedFpm:-294.4913,groundSpeedKnots:156.0959,indicatedAirspeedKnots:154.0068,pitchDegrees:4.806843,pitchRateDegreesPerSecond:-.4091744});
+  pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Flare');
+  Object.assign(t,{onGround:1,aglFeet:1.63,longitudeDegrees:(60000+1189.037)/111195,wheelGround1:1,wheelGround2:0});
+  pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Rollout');expect(pilot.inputs.brakes).toBe(0);
+  Object.assign(t,{wheelGround2:1});pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Rollout');expect(pilot.finished).toBe(false);
+ });
+ it('accepts only bounded asymmetric main contact in a commanded normal near-ground recovery',()=>{
+  const {pilot,t}=nearContact();pilot.manualHandover=true;pilot.goAround();pilot.update(t,.05);
+  Object.assign(t,{onGround:1,aglFeet:1.63,wheelGround1:1,wheelGround2:0});
+  pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-contact');expect(pilot.inputs).toMatchObject({brakes:0,spoiler:0,gear:1});
+  Object.assign(t,{wheelGround2:1});pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Go-around');expect(pilot.finished).toBe(false);
+  Object.assign(t,{onGround:0,aglFeet:5,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:100});pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovering');
+  Object.assign(t,{onGround:1,aglFeet:1.6,wheelGround1:1,wheelGround2:1,verticalSpeedFpm:-100});pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-contact');
+  Object.assign(t,{onGround:0,aglFeet:6,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:200});
+  pilot.update(t,0);
+  for(let i=0;i<6;i++)pilot.update(t,.05);
+  expect(pilot.progress?.landingDecision?.outcome).toBe('recovering');
+  pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-airborne');
+  const bad=nearContact();bad.pilot.manualHandover=true;bad.pilot.goAround();bad.pilot.update(bad.t,.05);
+  Object.assign(bad.t,{onGround:1,aglFeet:1.63,wheelGround1:1,wheelGround2:0});
+  for(let i=0;i<6;i++)bad.pilot.update(bad.t,.05);
+  expect(()=>bad.pilot.update(bad.t,.05)).toThrow(/Unexpected ground contact/);expect(bad.pilot.latestLandingDecision?.reasons).toContain('Recovery main-wheel support not verified');
+ });
+ it('rejects contradictory main-wheel or late contact before declaring measured touchdown',()=>{
+  for(const bad of ['none','nose','late','missing']){
+   const {pilot,t}=nearContact();pilot.update(t,.05);
+   Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});
+   if(bad==='none')Object.assign(t,{wheelGround1:0,wheelGround2:0});
+   if(bad==='nose')Object.assign(t,{wheelGround0:1});
+   if(bad==='late')t.longitudeDegrees=(60000+1600)/111195;
+   if(bad==='missing')Object.assign(t,{wheelGround2:null});
+   expect(()=>pilot.update(t,.05)).toThrow('Measured simulator touchdown outside contact conditions');
+   expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');expect(pilot.finished).toBe(false);
+  }
+ });
+ it('LD-R36 rejects a changed independently verified wheel identity between native frames',()=>{
+  const {pilot,t}=nearContact();pilot.update(t,.05);
+  Object.assign(t,{wheelX1:2.84988,wheelX2:-2.84988,wheelAttachX1:2.84988,wheelAttachX2:-2.84988});
+  expect(()=>pilot.update(t,.05)).toThrow('Measured simulator wheel identity changed.');
+  expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');expect(pilot.finished).toBe(false);
+ });
+ it('LD-R36 rejects missing wheel observations during a measured flare before touchdown',()=>{
+  const {pilot,t}=nearContact();pilot.update(t,.05);Object.assign(t,{wheelGround2:null});
+  expect(()=>pilot.update(t,.05)).toThrow('Measured simulator touchdown outside contact conditions');
+  expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');expect(pilot.finished).toBe(false);
+ });
+ it('maintains runway control through nose-only unloading and rejects main support loss',()=>{
+  const {pilot,t}=nearContact();pilot.update(t,.05);
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});pilot.update(t,.05);pilot.update(t,.05);
+  Object.assign(t,{wheelGround0:1});pilot.update(t,.05);
+  Object.assign(t,{wheelGround0:0,groundSpeedKnots:145.9,pitchDegrees:-.39,pitchRateDegreesPerSecond:2});
+  for(let i=0;i<18;i++){
+   expect(()=>pilot.update(t,.05)).not.toThrow();expect(pilot.finished).toBe(false);expect(pilot.progress?.stage).toBe('Rollout');
+   expect(pilot.inputs.throttle).toBe(0);
+  }
+  Object.assign(t,{wheelGround0:1});for(let i=0;i<10;i++)pilot.update(t,.05);
+  expect(pilot.finished).toBe(false);
+  for(const airborne of [false,true]){
+   const {pilot:bad,t:q}=nearContact();bad.update(q,.05);
+   Object.assign(q,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});bad.update(q,.05);bad.update(q,.05);
+   Object.assign(q,{wheelGround0:1});bad.update(q,.05);
+   Object.assign(q,{wheelGround0:0,wheelGround2:0});if(airborne)Object.assign(q,{onGround:0,wheelGround1:0});
+   for(let i=0;i<6;i++){
+    expect(()=>bad.update(q,.05)).not.toThrow();expect(bad.inputs.reverse??0).toBe(0);expect(bad.inputs.brakes).toBe(0);expect(bad.inputs.spoiler).toBe(0);expect(bad.finished).toBe(false);
+   }
+   expect(()=>bad.update(q,.05)).toThrow('Measured simulator settled wheel support lost.');expect(bad.finished).toBe(false);
+  }
+ });
+ it('LD-R36/38 holds the derotation clock on a single main and rejects premature nose contact',()=>{
+  const {pilot,t}=nearContact();pilot.update(t,.05);
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:0});
+  pilot.update(t,.05);
+  const state=pilot as unknown as {contactElapsed:number;bothMainContactSeen:boolean;noseContactLatched:boolean};
+  expect(state.contactElapsed).toBe(0);expect(state.bothMainContactSeen).toBe(false);
+  Object.assign(t,{wheelGround0:1,wheelGround2:1});
+  expect(()=>pilot.update(t,.05)).toThrow(/nose contact outside contact conditions/);
+  expect(pilot.finished).toBe(false);
+ });
+ it('LD-R36/40 permits asymmetric main contact, then bilateral support and continuous pitch request',()=>{
+  const {pilot,t}=nearContact();pilot.update(t,.05);const prior=pilot.inputs.pitch;
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:0});pilot.update(t,.05);
+  expect(Math.abs(pilot.inputs.pitch-prior)).toBeLessThanOrEqual(.85*.05+1e-9);
+  const state=pilot as unknown as {contactElapsed:number;bothMainContactSeen:boolean;noseContactLatched:boolean};
+  Object.assign(t,{wheelGround2:1});pilot.update(t,.05);expect(state.contactElapsed).toBe(0);
+  pilot.update(t,.05);expect(state.contactElapsed).toBeCloseTo(.05);
+  Object.assign(t,{wheelGround0:1});pilot.update(t,.05);expect(state.noseContactLatched).toBe(true);
+ });
+ it('LD-R37 does not erase the measured bounce budget on a brief recontact',()=>{
+  const {pilot,t}=nearContact();pilot.update(t,.05);
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});pilot.update(t,.05);
+  const state=pilot as unknown as {bounceTime:number;contactElapsed:number};
+  pilot.update(t,.05);const contactTime=state.contactElapsed;expect(contactTime).toBeCloseTo(.05);
+  Object.assign(t,{onGround:0,aglFeet:3,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:0});
+  pilot.update(t,.1);pilot.update(t,.1);expect(state.bounceTime).toBeCloseTo(.2);expect(state.contactElapsed).toBe(contactTime);
+  expect(pilot.progress?.stage).toBe('Landing bounce');expect(pilot.inputs.brakes).toBe(0);expect(pilot.inputs.spoiler).toBe(0);
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});pilot.update(t,.05);expect(state.bounceTime).toBeCloseTo(.2);expect(state.contactElapsed).toBe(contactTime);
+  Object.assign(t,{onGround:0,aglFeet:3,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:0});pilot.update(t,.1);
+  expect(state.bounceTime).toBeCloseTo(.3);expect(pilot.finished).toBe(false);
+ });
+ it('retains stopping reserve and watchdog rejection for an excessive float',()=>{
+  const {pilot,t}=nearContact(1450);
+  Object.assign(t,{aglFeet:12,verticalSpeedFpm:-90});
+  pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Go-around');expect(pilot.progress?.landingDecision?.outcome).toBe('go-around');
+  expect(pilot.progress?.recovery).toMatch(/Flare watchdog|Projected touchdown/);
+ });
+ it('handles immediate observed bilateral contact during a commanded go-around without declaring touchdown',()=>{
+  const {pilot,t}=nearContact();expect(pilot.goAround()).toBe(true);pilot.update(t,.05);
+  expect(pilot.progress?.stage).toBe('Go-around');expect(pilot.progress?.landingDecision?.reasons).toEqual(['Console request']);
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});
+  expect(()=>pilot.update(t,.05)).not.toThrow();
+  expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-contact');
+  expect(pilot.progress?.stage).toBe('Go-around');expect(pilot.finished).toBe(false);
+  expect(pilot.inputs).toMatchObject({brakes:0,spoiler:0,gear:1});expect(pilot.inputs.reverse??0).toBe(0);
+  Object.assign(t,{onGround:0,aglFeet:5,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:100});
+  pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-airborne');
+ });
+ it('bounds persistent ground contact without a confirmed departure from the runway',()=>{
+  const {pilot,t}=nearContact();pilot.goAround();pilot.update(t,.05);
+  Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});
+  expect(()=>{for(let i=0;i<60;i++)pilot.update(t,.05);}).toThrow(/Unexpected ground contact during go-around/);
+  expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');expect(pilot.finished).toBe(false);
+ });
+ it('never disguises unverified or off-runway recovery contact as valid',()=>{
+  for(const bad of ['one-wheel','outside','reverse','expired','nose']){
+   const {pilot,t}=nearContact();pilot.goAround();pilot.update(t,.05);
+   Object.assign(t,{onGround:1,aglFeet:2,wheelGround1:1,wheelGround2:1});
+   if(bad==='one-wheel')Object.assign(t,{wheelGround2:0});
+   if(bad==='outside')t.longitudeDegrees=(60000+3600)/111195;
+   if(bad==='reverse')t.routeReverseLeft=.5;
+   if(bad==='expired')Object.assign(pilot,{recoveryContactStart:-100});
+   if(bad==='nose')Object.assign(t,{wheelGround0:1});
+   expect(()=>pilot.update(t,.05)).toThrow(/Unexpected ground contact/);
+   expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');
+  }
+ });
+});
+
+
+import {reverseFrameIssue,feedbackIssue} from './feedback';
+it('LD-R44/45 rejects independent source and ACK regressions during deterministic delayed and dropped-frame sequences',()=>{
+ let seq=10,source=1000000,issued=1000,priorSeq=9,priorSource=950000;
+ for(let i=0;i<6000;i++){
+  seq+=1+i%3;source+=[25000,50000,100000,200000,400000][i%5];issued+=25;
+  const t={...telemetry(),nativeSampleSequence:seq,nativeSampleTimeUs:source,nativePathIssuedMs:issued,routeActive:1,routeCapability:2,routeReverseAttempt:0,routeReverseDemand:.4};
+  const sent=new Map([[issued,{}]]),ack={reverse:.4,attempt:0};
+  expect(feedbackIssue(t,issued+100,100,sent,priorSeq)).toBe('');expect(reverseFrameIssue(t,priorSeq,priorSource,ack)).toBe('');
+  expect(reverseFrameIssue({...t,nativeSampleTimeUs:priorSource},priorSeq,priorSource,ack)).toMatch(/clock discontinuity/);
+  expect(reverseFrameIssue({...t,nativeSampleTimeUs:null},priorSeq,priorSource,ack)).toMatch(/identity unavailable/);
+  expect(reverseFrameIssue(t,priorSeq,priorSource,{...ack,reverse:.1})).toMatch(/demand acknowledgement mismatch/);
+  expect(feedbackIssue(t,issued+451,100,sent,priorSeq)).toMatch(/acknowledgement stale/);
+  priorSeq=seq;priorSource=source;
+ }
+ const t={...telemetry(),nativeSampleSequence:seq+1,nativeSampleTimeUs:source+500000,routeReverseAttempt:0,routeReverseDemand:.4};
+ expect(reverseFrameIssue(t,seq,source,{reverse:.4,attempt:0})).toMatch(/clock discontinuity/);
+});
+
+
+it('LD-R50 seeds arrival taxi with preceding commands and holds parking against drift',()=>{
+ const leg={nodes:[station(runway,0),station(runway,80)],heading:90,gate:'Test',via:[]};
+ const d=new SurfaceDriver(leg,false,{...initialInputs(),yaw:.4,pitch:.2,roll:-.2,brakes:.4});
+ const actual={...path[0],...leg.nodes[0],ground:true,speedMps:3,heading:90};
+ d.step(telemetry(),actual,.1);expect(Math.abs(d.input.yaw-.4)).toBeLessThanOrEqual(.07+1e-9);expect(d.input.pitch).toBeCloseTo(.15);expect(d.input.roll).toBeCloseTo(-.15);expect(d.input.throttle).toBe(0);
+ const parked={...actual,...leg.nodes[1],speedMps:0};
+ for(let i=0;i<28;i++)d.step({...telemetry(),routeChecks:13},parked,.1);
+ expect(d.done).toBe(true);expect(d.input.throttle).toBe(0);expect(d.input.brakes).toBe(1);
+ expect(()=>d.step(telemetry(),{...parked,speedMps:.4},.1)).toThrow(/moved after docking/);
+});
+
+
+it('LD-R48/50 holds native taxi power until actual wheel brakes and reverse are released',()=>{
+ const leg={nodes:[station(runway,0),station(runway,100)],heading:90,gate:'Test',via:[]};
+ const d=new SurfaceDriver(leg,false,{...initialInputs(),brakes:.2});
+ const p={...path[0],...leg.nodes[0],ground:true,speedMps:0,heading:90};
+ const t={...telemetry(),routeActive:1,routeReverseReady:1,routeReverseStowed:1,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,leftBrakeRatio:1,rightBrakeRatio:1,speedbrakeRatio:0};
+ for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.4:i<3?.6:0,['wheelX'+i]:i===1?-3:i===2?3:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:i<3?1:0,['wheelGround'+i]:i<3?1:0});
+ for(let i=0;i<30;i++){d.step(t,p,.1);expect(d.input.throttle).toBe(0);}
+ t.leftBrakeRatio=t.rightBrakeRatio=0;
+ for(let i=0;i<30;i++)d.step(t,p,.1);
+ expect(d.input.throttle).toBeGreaterThan(0);expect(d.input.brakes).toBe(0);
+ t.speedbrakeRatio=1;d.step(t,p,.1);expect(d.input.throttle).toBe(0);
+ t.speedbrakeRatio=0;t.routeChecks=13;d.step(t,p,.1);expect(d.input.throttle).toBe(0);
+ t.routeChecks=9;t.routeReverseStowed=0;d.step(t,p,.1);expect(d.input.throttle).toBe(0);
+ expect(()=>d.step({...t,wheelGround2:0},p,.1)).toThrow(/wheel support/);
+});
+
+
+it('LD-R46/50 continuously retracts the exit spoiler and does not request propulsion before its command is stowed',()=>{
+ const s={decel:0,brake:0,throttle:0,spoiler:1};
+ for(let i=0;i<12;i++){
+  const old=s.spoiler,o=exitControl(s,3,150,900,.1,true);
+  expect(old-o.spoiler).toBeLessThanOrEqual(.12+1e-9);
+  if(o.spoiler>.05)expect(o.throttle).toBe(0);
+ }
+ expect(s.spoiler).toBe(0);expect(s.throttle).toBeGreaterThan(0);
+});
+
+import {pauseAndReleaseObserved,reverseStowObserved,handoverRetryAllowed,stopped as terminalStopped} from './evidence';
+it('separates high-speed pause/release from a verified completed runway stop',()=>{
+ const r={session:7,completed:false,flightQuality:{landingControlRevision:'flare-response-11'}} as import('@xplane/shared').FlightEvidence;
+ const t={...telemetry(),routeActive:0,routeChecks:17,autopilotServosOn:0,autothrottleOn:0,onGround:1,groundSpeedKnots:145.1,routeReverseReady:1,routeReverseStowed:0,routeReverseHandle:0,routeReverseLeft:.809,routeReverseRight:.809};
+ for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.347472:i<3?.56388:0,['wheelX'+i]:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:1,['wheelGround'+i]:i<3?1:0});
+ const sim={telemetryFresh:true,simPaused:true,livePlugin:{session:7,state:'stopped'},telemetry:t} as unknown as import('@xplane/shared').SimulatorStatus;
+ expect(pauseAndReleaseObserved(r,sim)).toBe(true);expect(reverseStowObserved(sim)).toBe(false);expect(terminalStopped(r,sim)).toBe(false);
+ r.completed=true;Object.assign(t,{routeReverseStowed:1,routeReverseLeft:0,routeReverseRight:0});
+ expect(reverseStowObserved(sim)).toBe(true);expect(terminalStopped(r,sim)).toBe(false);
+ t.groundSpeedKnots=0;expect(terminalStopped(r,sim)).toBe(true);
+ Object.assign(t,{wheelGround0:0});expect(terminalStopped(r,sim)).toBe(false);
+});
+
+import {planRunwayExits,runwayExitClearance} from './surface';
+it('plans a directed runway exit without any gate and requires whole-aircraft buffer',()=>{
+ const r={name:'TEST 09',lat:0,lon:0,course:90,width:45,length:3335,elevation:0};
+ const apt=['100 45 1 0 0 0 0 0 09 0 0 0 0 0 0 0 0 27 0 .03 0 0 0 0 0 0',
+ '1201 0 .01 both A','1201 0 .02 both B','1201 .0005 .0102 both C','1201 .0015 .0104 both D',
+ '1202 A B twoway runway 09','1202 A C oneway taxiway_d E1','1202 C D oneway taxiway_d E1'].join('\n');
+ const p=planRunwayExits(apt,r);
+ expect(p.exits).toHaveLength(1);expect(p.exits[0].nodes).toHaveLength(3);
+ expect(runwayExitClearance(p.runways,p.exits[0].nodes[0])).toBeLessThan(0);
+ expect(runwayExitClearance(p.runways,p.exits[0].nodes.at(-1)!)).toBeGreaterThan(0);
+ expect(()=>planRunwayExits(apt.replace('A C oneway','C A oneway'),r)).toThrow(/No locally/);
+});
+
+it('only recognizes an unpaused same-session handover with independently measured clearance',()=>{
+ const r={session:8,completed:true,surfaceMode:'runway-to-exit',runwayExit:{runways:[{name:'TEST 09',lat:0,lon:0,width:45,course:90,length:3335,elevation:0}],position:{lat:.002,lon:.01},handoverRequested:true}} as import('@xplane/shared').FlightEvidence;
+ const t={...telemetry(),routeActive:0,routeChecks:21,routeFault:0,autopilotServosOn:0,autothrottleOn:0,onGround:1,groundSpeedKnots:0,latitudeDegrees:.002,longitudeDegrees:.01,routeReverseReady:1,routeReverseStowed:1,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0};
+ for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.347472:i<3?.56388:0,['wheelX'+i]:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:1,['wheelGround'+i]:i<3?1:0});
+ const sim={telemetryFresh:true,simPaused:false,livePlugin:{session:8,state:'stopped'},telemetry:t} as unknown as import('@xplane/shared').SimulatorStatus;
+ expect(terminalStopped(r,sim)).toBe(true);expect(terminalStopped(r,{...sim,simPaused:true})).toBe(false);expect(terminalStopped(r,{...sim,telemetryFresh:false})).toBe(false);
+ Object.assign(t,{latitudeDegrees:0});expect(terminalStopped(r,sim)).toBe(false);Object.assign(t,{latitudeDegrees:.002,routeChecks:17});expect(terminalStopped(r,sim)).toBe(false);
+});
+
+import {chooseRunwayExit,exitApproachTarget,newExitTravel,travelToExit} from './exit-guidance';
+it('uses measured reachability to reconsider a nearer exit without oscillating near commitment',()=>{
+ const r=plan.arrival,leg=(x:number)=>({gate:'E'+x,heading:0,nodes:[station(r,x),{lat:.002,lon:station(r,x).lon}],via:['E'+x]});
+ const near=leg(2100),far=leg(3000),legs=[near,far],at=station(r,1000);
+ const first=chooseRunwayExit(r,legs,at,72,null)!;
+ expect(first.leg).toBe(far);expect(first.decel).toBeNull();
+ const improved=chooseRunwayExit(r,legs,station(r,1250),55,3.4,far)!;
+ expect(improved.leg).toBe(near);
+ expect(chooseRunwayExit(r,legs,station(r,2040),4,null,near)?.leg).toBe(near);
+ expect(chooseRunwayExit(r,legs,station(r,3050),4,null,far)).toBeUndefined();
+ expect(exitApproachTarget(500,3)).toBe(11);
+ expect(exitApproachTarget(10,3)).toBe(3);
+});
+it('runs a closed-loop distance-dependent ground approach and tapers to the turn speed',()=>{
+ let gap=600,speed=4,peak=0,elapsed=0,brake=0,spoiler=1;
+ const s=newExitTravel({...initialInputs(),brakes:0,spoiler:1});
+ for(let i=0;i<2400&&gap>7;i++){
+  const o=travelToExit(s,{speed,gap,turnSpeed:3.2,dt:.1,powerAllowed:brake<=.05&&spoiler<=.05,remaining:gap+600,emergency:false});
+  expect(o.stop).toBe(false);expect(o.brake*o.throttle).toBe(0);
+  if(spoiler>.05||brake>.05)expect(o.throttle).toBe(0);
+  brake=o.brake;spoiler=o.spoiler;
+  speed=Math.max(0,speed+.1*(5*o.throttle-4*brake-.08-.02*speed));
+  gap-=speed*.1;peak=Math.max(peak,speed);elapsed+=.1;
+ }
+ expect(gap).toBeLessThanOrEqual(7);expect(peak).toBeGreaterThan(8);expect(speed).toBeLessThan(3.55);expect(elapsed).toBeLessThan(100);
+ const stop=travelToExit(s,{speed,gap,turnSpeed:3.2,dt:.1,powerAllowed:true,remaining:10,emergency:true});
+ expect(stop).toMatchObject({stop:true,brake:1,throttle:0});
+});
+it('keeps early landing commands intact before stable nose support, then reaches a clear taxiway and holds',()=>{
+ const a=plan.arrival,entry=station(a,2100),bend={lat:.0008,lon:entry.lon+.0008},end={lat:.0021,lon:bend.lon};
+ const leg={gate:'Exit E',heading:0,nodes:[entry,bend,end],via:['E']};
+ const pilot=new RoutePilot(path,plan),e=new RouteExecution(pilot,[],{inbound:leg,alternatives:[leg]},false,null,undefined,true,{runways:[a],exits:[leg]});
+ let speed=72,heading=90,lat=0,lon=station(a,1200).lon,stable=false,stage='Rollout',brake=0,power=0,spoiler=0,yawRate=0;
+ const t={...telemetry(),routeFeatures:4,routeActive:1,routeReverseReady:1,routeReverseStowed:1,routeReverseState:0,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,routeControlMatched:32767,routeControlExpected:32767,leftBrakeRatio:0,rightBrakeRatio:0,speedbrakeRatio:0,throttleRatio:0};
+ for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.4:i<3?.6:0,['wheelX'+i]:i===1?-3:i===2?3:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:1,['wheelGround'+i]:i===0?0:i<3?1:0});
+ const actual=()=>({...path[0],lat,lon,ground:true,speedMps:speed,heading,track:heading,pitch:0,roll:0});
+ Object.assign(pilot,{update:()=>{
+  const p=actual();Object.assign(pilot.inputs,{brakes:.10,spoiler:stable?0:.18,throttle:0,reverse:0});
+  Object.assign(pilot,{progress:{stage:'Rollout',actual:p,distanceM:pilot.path.total,remainingM:0,lateralM:0,verticalM:0,targetKt:0,targetBank:0,targetPitch:0,elapsed:0,inputs:{...pilot.inputs},rolloutControl:{decelMps2:2.2,targetDecelMps2:2,stopMarginM:1000,reverse:0,brake:.1,spoiler:.18,stopped:false,noseStable:stable,urgent:false}}});
+  return p;
+ }});
+ Object.assign(t,{latitudeDegrees:lat,longitudeDegrees:lon,groundSpeedKnots:speed*kt,indicatedAirspeedKnots:speed*kt,pitchRateDegreesPerSecond:-4});
+ e.update(t,.1);expect(e.inputs.brakes).toBe(.1);expect(e.inputs.spoiler).toBe(.18);expect(e.finished).toBe(false);
+ stable=true;speed=4;lon=station(a,1500).lon;Object.assign(t,{wheelGround0:1,pitchRateDegreesPerSecond:0});
+ const phases=new Set<string>();
+ for(let i=0;i<2600&&!e.finished;i++){
+  Object.assign(t,{latitudeDegrees:lat,longitudeDegrees:lon,groundSpeedKnots:speed*kt,indicatedAirspeedKnots:speed*kt,headingDegrees:heading,groundTrackTrue:heading,yawRateDegreesPerSecond:yawRate,leftBrakeRatio:brake,rightBrakeRatio:brake,speedbrakeRatio:spoiler,throttleRatio:power,routeChecks:e.ops?.park?13:9});
+  e.update(t,.1);stage=e.progress!.stage;phases.add(e.progress!.exitGuidance?.phase??stage);
+  const u=e.inputs;expect(u.brakes*u.throttle).toBe(0);expect(u.reverse??0).toBe(0);
+  power=u.throttle;brake=u.brakes;spoiler=u.spoiler;
+  speed=Math.max(0,speed+.1*(5*power-4*brake-.08-.02*speed));
+  yawRate+=.1/(.3+.1)*((speed>.2?u.yaw*20:0)-yawRate);heading=(heading+yawRate*.1+360)%360;
+  lat+=speed*.1*Math.cos(heading*Math.PI/180)/111195;
+  lon+=speed*.1*Math.sin(heading*Math.PI/180)/111195;
+ }
+ expect(e.finished).toBe(true);expect(stage).toBe('Runway vacated');for(const phase of ['approach','turn-in','surface','hold','vacated'])expect(phases.has(phase)).toBe(true);
+ expect(runwayExitClearance([a],{lat,lon})).toBeGreaterThan(0);expect(speed).toBeLessThan(.35);
+});
+
+it('permits a bounded handover retry only while the same aircraft remains in the verified exit hold',()=>{
+ const r={session:9,completed:false,surfaceMode:'runway-to-exit',runwayExit:{runways:[runway],position:{lat:.002,lon:.01},handoverRequested:true}} as import('@xplane/shared').FlightEvidence;
+ const t={...telemetry(),routeActive:1,routeChecks:13,routeFault:0,groundSpeedKnots:0,latitudeDegrees:.002,longitudeDegrees:.01,routeReverseReady:1,routeReverseStowed:1,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,leftBrakeRatio:1,rightBrakeRatio:1,throttleRatio:0,speedbrakeRatio:0};
+ for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.4:i<3?.6:0,['wheelX'+i]:i===1?-3:i===2?3:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:1,['wheelGround'+i]:i<3?1:0});
+ const sim={telemetryFresh:true,simPaused:false,livePlugin:{session:9,state:'tracking'},telemetry:t} as unknown as import('@xplane/shared').SimulatorStatus;
+ expect(handoverRetryAllowed(r,sim)).toBe(true);expect(terminalStopped(r,sim)).toBe(false);
+ for(const patch of [{groundSpeedKnots:1},{routeReverseDemand:.1},{leftBrakeRatio:0},{throttleRatio:.1},{routeChecks:9},{latitudeDegrees:0},{wheelGround0:0}])expect(handoverRetryAllowed(r,{...sim,telemetry:{...t,...patch}})).toBe(false);
+ expect(handoverRetryAllowed(r,{...sim,simPaused:true})).toBe(false);expect(handoverRetryAllowed(r,{...sim,telemetryFresh:false})).toBe(false);
+ Object.assign(sim.livePlugin!,{session:10});expect(handoverRetryAllowed(r,sim)).toBe(false);
+});
+
+import {manualHandoverReady} from './manual-handover';
+it('requires measured low-speed runway handover, not automatic exit or a full stop',()=>{
+ const a=plan.arrival,point=station(a,1900),pilot=new RoutePilot(path,plan),e=new RouteExecution(pilot,[],undefined,false,null,undefined,false,undefined,true);
+ let speed=6.8,stable=true;
+ const t={...telemetry(),latitudeDegrees:point.lat,longitudeDegrees:point.lon,groundSpeedKnots:speed*kt,routeActive:1,routeChecks:9,routeFault:0,routeReverseReady:1,routeReverseStowed:1,routeReverseState:0,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,leftBrakeRatio:0,rightBrakeRatio:0,speedbrakeRatio:0,throttleRatio:0};
+ for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.4:i<3?.6:0,['wheelX'+i]:i===1?-3:i===2?3:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:1,['wheelGround'+i]:i<3?1:0});
+ Object.assign(pilot,{update:()=>{
+  const p={...path[0],...point,ground:true,speedMps:speed,heading:90,track:90,pitch:0,roll:0};
+  Object.assign(pilot.inputs,{brakes:.1,spoiler:0,throttle:0,reverse:0});
+  Object.assign(pilot,{progress:{stage:'Rollout',actual:p,distanceM:pilot.path.total,remainingM:0,lateralM:0,verticalM:0,targetKt:0,targetBank:0,targetPitch:0,elapsed:0,inputs:{...pilot.inputs},rolloutControl:{decelMps2:1,targetDecelMps2:2,stopMarginM:1000,reverse:0,brake:.1,spoiler:0,stopped:false,noseStable:stable,urgent:false}}});
+  return p;
+ }});
+ expect(e.surface).toBeUndefined();expect(pilot.manualHandover).toBe(true);
+ for(const patch of [{groundSpeedKnots:20},{wheelGround0:0},{routeReverseStowed:0},{speedbrakeRatio:.5},{leftBrakeRatio:.5},{pitchRateDegreesPerSecond:3},{longitudeDegrees:station(a,a.length-10).lon},{routeChecks:13}])expect(manualHandoverReady(a,{...t,...patch})).toBe(false);
+ stable=false;for(let i=0;i<8;i++)e.update(t,.1);expect(e.finished).toBe(false);
+ stable=true;for(let i=0;i<4;i++)e.update(t,.1);expect(e.finished).toBe(false);
+ t.leftBrakeRatio=.5;e.update(t,.1);expect(e.progress?.handoverDwellSeconds).toBe(0);t.leftBrakeRatio=0;
+ for(let i=0;i<6;i++)e.update(t,.1);
+ expect(e.finished).toBe(true);expect(e.progress?.stage).toBe('Rollout · pilot handover');expect(e.inputs.throttle).toBe(0);expect(e.inputs.reverse).toBe(0);expect(e.inputs.brakes).toBeLessThanOrEqual(.12);
+ const r={session:9,completed:false,surfaceMode:'runway-to-pilot',manualHandover:{runway:a,position:point,handoverRequested:true}} as import('@xplane/shared').FlightEvidence;
+ const sim={telemetryFresh:true,simPaused:false,livePlugin:{session:9,state:'tracking'},telemetry:t} as unknown as import('@xplane/shared').SimulatorStatus;
+ expect(handoverRetryAllowed(r,sim)).toBe(true);expect(terminalStopped(r,sim)).toBe(false);
+ Object.assign(sim.livePlugin!,{state:'stopped'});Object.assign(t,{routeActive:0,routeChecks:17});
+ expect(terminalStopped(r,sim)).toBe(true);expect(terminalStopped(r,{...sim,simPaused:true})).toBe(false);expect(terminalStopped(r,{...sim,telemetry:{...t,groundSpeedKnots:20}})).toBe(false);
+});
+
+import {terminalMotionObserved} from './evidence';
+it('distinguishes paused automatic interruption from actual stationary or moving aircraft',()=>{
+ const r={session:9,completed:false,stopConfirmed:true} as import('@xplane/shared').FlightEvidence;
+ const sim={telemetryFresh:true,simPaused:true,livePlugin:{session:9,state:'stopped'},telemetry:{onGround:1,groundSpeedKnots:157.2631}} as unknown as import('@xplane/shared').SimulatorStatus;
+ expect(terminalMotionObserved(r,sim)).toEqual({state:'moving-on-ground',groundSpeedKt:157.2631,paused:true});
+ expect(terminalMotionObserved(r,{...sim,telemetry:{...sim.telemetry,groundSpeedKnots:0}}).state).toBe('stationary-on-ground');
+ expect(terminalMotionObserved(r,{...sim,telemetry:{...sim.telemetry,onGround:0,groundSpeedKnots:0}}).state).toBe('airborne');
+ expect(terminalMotionObserved(r,{...sim,telemetryFresh:false})).toEqual({state:'unverified',groundSpeedKt:null,paused:null});
+ expect(terminalMotionObserved(r,{...sim,telemetry:{...sim.telemetry,groundSpeedKnots:-1}}).state).toBe('unverified');
+});
+
+import {assessApproach,newApproachGuard} from './approach-guard';
+import {discardReorderedFrame} from './feedback';
+it('distinguishes temporary approach deviations from persistent, severe and late conditions',()=>{
+ const t={hard:[],moderate:['Speed'],height:110,distance:1300,flaring:false,dt:.1};
+ const s=newApproachGuard();
+ for(let i=0;i<5;i++)expect(assessApproach(s,t).mode).toBe('correcting');
+ for(let i=0;i<10;i++)assessApproach(s,{...t,moderate:[]});
+ expect(s.seconds).toBe(0);
+ for(let i=0;i<12;i++)expect(assessApproach(s,t).mode).toBe('correcting');
+ expect(assessApproach(s,t).mode).toBe('go-around');
+ for(const patch of [{hard:['Terrain']},{height:40},{distance:600},{flaring:true}])expect(assessApproach(newApproachGuard(),{...t,...patch}).mode).toBe('go-around');
+ const alternate=newApproachGuard();
+ for(let i=0;i<8;i++)assessApproach(alternate,t);
+ assessApproach(alternate,{...t,moderate:[]});
+ for(let i=0;i<6;i++)assessApproach(alternate,{...t,moderate:['Vertical path']});
+ expect(assessApproach(alternate,t).mode).toBe('go-around');
+ const duplicate=newApproachGuard();for(let i=0;i<100;i++)expect(assessApproach(duplicate,{...t,dt:0}).mode).toBe('correcting');
+ expect(duplicate.seconds).toBe(0);
+});
+it('discards only bounded older simulator datagrams without forgiving identity or ownership failures',()=>{
+ const t={...telemetry(),routeActive:1,routeCapability:2,routeFault:0,routeHold:0,routeChecks:9,routeDirector:0,autopilotServosOn:0,autothrottleOn:0,nativeSampleSequence:19,nativeSampleTimeUs:950000,nativePathIssuedMs:980};
+ const x={now:1100,age:30,lastFeedback:1050,lastSequence:20,lastSource:1000000,lastApplied:1000,sent:new Map([[980,{}],[1000,{}]]),activeReverse:false};
+ expect(discardReorderedFrame(t,x)).toBe(true);
+ for(const patch of [{nativeSampleSequence:20},{nativeSampleTimeUs:1000001},{nativeSampleTimeUs:800000},{nativePathIssuedMs:981},{nativePathIssuedMs:1001},{routeFault:1},{routeChecks:17},{routeDirector:1},{routeHold:1}])expect(discardReorderedFrame({...t,...patch},x)).toBe(false);
+ for(const patch of [{now:1230},{age:151},{activeReverse:true},{lastSource:null}])expect(discardReorderedFrame(t,{...x,...patch})).toBe(false);
+});
+
+import {deferContactDisagreement} from './feedback';
+it('isolates contradictory contact bits only with verified near-ground geometry and inactive deceleration',()=>{
+ const t={...telemetry(),onGround:0,aglFeet:2,pitchDegrees:4,rollDegrees:0,routeActive:1,routeCapability:2,routeFault:0,routeHold:0,routeChecks:9,routeDirector:0,autopilotServosOn:0,autothrottleOn:0,routeReverseStowed:1,routeReverseDemand:0,routeReverseLeft:0,routeReverseRight:0,routeReverseHandle:0,leftBrakeRatio:0,rightBrakeRatio:0,speedbrakeRatio:0};
+ for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.4:i<3?.6:0,['wheelX'+i]:i===1?-3:i===2?3:0,['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:1,['wheelGround'+i]:i===1?1:0});
+ const x={stage:'Flare',now:1100,lastFeedback:1050,age:20,activeReverse:false,brakeRequest:0,spoilerRequest:0};
+ expect(deferContactDisagreement(t,x)).toBe(true);
+ for(const patch of [{onGround:1},{wheelGround1:0},{wheelGround2:null},{wheelGround0:1},{aglFeet:50},{routeChecks:17},{routeReverseStowed:0},{leftBrakeRatio:.5},{routeFault:1}])expect(deferContactDisagreement({...t,...patch},x)).toBe(false);
+ for(const patch of [{stage:'Cruise'},{now:1230},{activeReverse:true},{brakeRequest:.5},{spoilerRequest:1}])expect(deferContactDisagreement(t,{...x,...patch})).toBe(false);
+});
+
+it('prices the remaining recovery fixes from the actual position on both sides of the arrival',()=>{
+ for(const side of [-1,1]){
+  const fixes=recoveryPath(plan.arrival,side);
+  const near=recoveryDistance(plan.arrival,fixes,1);
+  const far=recoveryDistance(station(plan.arrival,-18000),fixes,1);
+  expect(far-near).toBeCloseTo(18000,2);
+  expect(recoveryDistance(fixes[4],fixes,5)).toBe(11850);
+  expect(recoveryDistance(fixes[1],fixes,3)).toBeLessThan(near);
+  const fuel=recoveryFuel(10000,2,near).requiredKg!;
+  expect(recoveryFuel(fuel,2,far).status).toBe('low');
+  expect(()=>recoveryDistance(plan.arrival,fixes,6)).toThrow();
+ }
+});
+
+it('permits repeated normal simulator recovery attempts with a bounded measured fuel budget',()=>{
+ const pilot=new RoutePilot(path,plan);pilot.manualHandover=true;
+ const q=pilot as unknown as {retry:(reason:string,p:LivePoint)=>void;circuit:number;circuitTime:number;final:boolean;airborne:boolean;touchdown:boolean;attemptCount:number;retryFuelKg:number|null;retryFlowKgS:number|null;reverseEpoch:number};
+ Object.assign(q,{airborne:true,final:true,retryFuelKg:8000,retryFlowKgS:2});
+ const p={...path[100],ground:false};
+ for(let i=1;i<=4;i++){q.final=true;q.circuit=i===1?0:6;q.circuitTime=800;expect(pilot.goAround()).toBe(true);q.retry('test',p);expect(pilot.recoveryAttempts).toBe(i);expect(q.circuit).toBe(1);expect(q.circuitTime).toBe(0);}
+ q.circuit=6;q.final=true;expect(()=>q.retry('test',p)).toThrow(/attempt budget exhausted/);
+ const low=new RoutePilot(path,plan);low.manualHandover=true;
+ const a=low as unknown as typeof q;Object.assign(a,{airborne:true,final:true,circuit:6,attemptCount:1,retryFuelKg:1000,retryFlowKgS:2});
+ expect(()=>a.retry('test',p)).toThrow(/fuel insufficient/);
+ for(const [fuel,flow] of [[NaN,2],[Infinity,2],[8000,NaN],[8000,-1],[8000,Infinity]]){
+  Object.assign(a,{retryFuelKg:fuel,retryFlowKgS:flow});expect(()=>a.retry('test',p)).toThrow(/fuel insufficient/);
+ }
+});
+
+import {HgtTerrain} from './terrain-corridor';
+const flatTerrain=()=>new HgtTerrain(async()=>Buffer.alloc(1201*1201*2));
+import {normalRecoveryChoice,NormalRecoveryMonitor} from './recovery';
+it('filters normal recovery candidates using measured fuel and wind and prior runway visits',()=>{
+ const a={...plan.arrival,name:'BBBB 09'},b={...a,name:'BBBB 27',course:270,lon:a.lon+.02},c={...a,name:'CCCC 09',lon:a.lon+.3};
+ const p={actual:{...path[100],mslM:1000,ground:false,speedMps:95,track:90},elapsed:100,aircraftHealth:{performance:{massSource:'measured',massKg:65000,fuelKg:9000,fuelFlowKgS:2}}} as unknown as import('@xplane/shared').RouteProgress;
+ const t={...telemetry(),windSpeedKnots:0,windFromTrueDegrees:90,grossWeightKg:65000,indicatedAirspeedKnots:180,trueAirspeedKnots:185};
+ for(const patch of [{trueAirspeedKnots:null},{trueAirspeedKnots:0},{indicatedAirspeedKnots:0},{trueAirspeedKnots:NaN}]){
+  expect(normalRecoveryChoice({...t,...patch},p,plan.departure,a,[b,c],new Set(),c.name)).toEqual([]);
+ }
+ const ranked=normalRecoveryChoice(t,p,plan.departure,a,[a,b,c],new Set([a.name]),c.name);
+ expect(ranked.length).toBeGreaterThan(0);expect(ranked.every(x=>x.runway.name!==a.name)).toBe(true);
+ expect(normalRecoveryChoice(t,{...p,actual:{...p.actual,lat:NaN}},plan.departure,a,[b],new Set(),undefined)).toEqual([]);
+ expect(normalRecoveryChoice(t,p,plan.departure,a,[{...b,course:NaN}],new Set(),undefined)).toEqual([]);
+ expect(normalRecoveryChoice(t,p,plan.departure,a,[b,{...b,lon:b.lon+.01}],new Set(),undefined)).toEqual([]);
+ expect(normalRecoveryChoice(t,p,plan.departure,a,[b,b],new Set(),undefined).length).toBeLessThanOrEqual(1);
+ expect(normalRecoveryChoice(t,p,plan.departure,a,[a,b,c],new Set([a.name,b.name,c.name]),undefined)).toEqual([]);
+ expect(normalRecoveryChoice({...t,windSpeedKnots:null},p,plan.departure,a,[b],new Set(),undefined)).toEqual([]);
+ expect(normalRecoveryChoice(t,{...p,aircraftHealth:{...p.aircraftHealth!,performance:{...p.aircraftHealth!.performance,fuelKg:50}}},plan.departure,a,[b],new Set(),undefined)).toEqual([]);
+});
+
+import {normalLightMask} from './execution';
+it('schedules the five exterior lighting channels across preparation, takeoff, climb, approach, rollout and handover',()=>{
+ expect(normalLightMask('Preparing',true,0,0)).toBe(19);
+ expect(normalLightMask('Takeoff roll',true,0,70)).toBe(15);
+ expect(normalLightMask('Climb',false,12000,250)).toBe(7);
+ expect(normalLightMask('Final approach',false,1000,150)).toBe(15);
+ expect(normalLightMask('Go-around',false,50,150)).toBe(15);
+ expect(normalLightMask('Rollout',true,0,100)).toBe(15);
+ expect(normalLightMask('Rollout · pilot handover',true,0,12)).toBe(23);
+});
+
+it('does not let alternating valid and moderate approach observations erase risk or duplicate time create exposure',()=>{
+ const state=newApproachGuard(),t={hard:[],moderate:['Speed'],height:110,distance:1300,flaring:false,dt:.1};
+ let result=assessApproach(state,{...t,moderate:[]});
+ for(let i=0;i<60;i++){
+  result=assessApproach(state,i%2===0?t:{...t,moderate:[]});
+  if(result.mode==='go-around')break;
+ }
+ expect(result.mode).toBe('go-around');
+ const s=newApproachGuard();assessApproach(s,{...t,moderate:[]});
+ for(let i=0;i<20;i++)assessApproach(s,{...t,dt:0});
+ expect(s.seconds).toBe(0);expect(s.previous).toBe(false);
+ expect(assessApproach(s,{...t,hard:['Gear'],dt:0}).mode).toBe('go-around');
+});
+
+it('reassesses missing recovery candidate data only in bounded active crosswind and publishes one decision per attempt',async()=>{
+ const a={...plan.arrival,name:'BBBB 09'},b={...a,name:'BBBB 27',course:270,lon:a.lon+.02};
+ const redirect=(_runway:typeof a,_points:LivePoint[])=>{redirects++;};let redirects=0;
+ const flight={recoveryAttempts:2,recoveryCircuit:2,reverseAttempt:2,managed:false,plan:{...plan,arrival:a},redirectAfterRecovery:redirect} as unknown as RoutePilot;
+ const p={actual:{...path[100],mslM:1000,ground:false,speedMps:95,track:90},propulsion:'Normal',remainingM:67000,elapsed:100,aircraftHealth:{flags:[],performance:{massSource:'measured',massKg:65000,fuelKg:9000,fuelFlowKgS:2}}} as unknown as import('@xplane/shared').RouteProgress;
+ const t={...telemetry(),onGround:0,windSpeedKnots:0,windFromTrueDegrees:90,grossWeightKg:65000,indicatedAirspeedKnots:180,trueAirspeedKnots:185,autopilotServosOn:0,autothrottleOn:0,routeDirector:0,routeActive:1,routeCapability:1,routeHold:0,routeFault:0,routeControlFault:0,routeChecks:9,routeClearance:50,aglFeet:2000,routeReverseReady:1,routeReverseState:0,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,routeReverseAttempt:2,routeReverseStowed:1};
+ const monitor=new NormalRecoveryMonitor([b],undefined,flatTerrain);
+ for(const patch of [{routeReverseReady:null},{routeReverseAttempt:1},{routeReverseLeft:null},{routeReverseLeft:.9},{routeHold:1},{routeChecks:1},{routeFault:1},{routeDirector:4}]){
+  expect(monitor.update({...t,...patch},p,flight)).toBeUndefined();
+ }
+ expect(monitor.decisions).toHaveLength(0);
+ expect(monitor.update({...t,windSpeedKnots:null},p,flight)).toBeUndefined();
+ expect(monitor.decisions).toHaveLength(1);expect(monitor.decisions[0].action).toBe('Retry');
+ expect(monitor.update(t,{...p,elapsed:101},flight)).toBeUndefined();
+ expect(monitor.update(t,{...p,elapsed:105},flight)).toBeUndefined();
+ expect(monitor.decisions[0].reason).toMatch(/Screening/);
+ await monitor.waitForScreening();
+ expect(monitor.update(t,{...p,elapsed:105.1},flight)?.name).toBe(b.name);
+ expect(monitor.decisions[0].terrain?.segments).toBeGreaterThan(5);
+ expect(monitor.decisions).toHaveLength(1);expect(monitor.decisions[0].action).toBe('Runway change');
+ expect(monitor.update(t,{...p,elapsed:110},flight)).toBeUndefined();expect(redirects).toBe(1);
+});
+
+it('considers an untried runway after the first modeled runway incompatibility but never from an unobserved wind',async()=>{
+ const a={...plan.arrival,name:'BBBB 09'},b={...a,name:'BBBB 27',course:270,lon:a.lon+.02};
+ const flight={recoveryAttempts:1,recoveryCircuit:2,reverseAttempt:1,managed:false,plan:{...plan,arrival:a},redirectAfterRecovery:()=>{}} as unknown as RoutePilot;
+ const p={actual:{...path[100],mslM:1000,ground:false,speedMps:95,track:90},propulsion:'Normal',remainingM:67000,elapsed:100,recovery:'Landing runway budget infeasible at modeled threshold',aircraftHealth:{flags:[],performance:{massSource:'measured',massKg:65000,fuelKg:9000,fuelFlowKgS:2}}} as unknown as import('@xplane/shared').RouteProgress;
+ const t={...telemetry(),onGround:0,windSpeedKnots:0,windFromTrueDegrees:90,grossWeightKg:65000,indicatedAirspeedKnots:180,trueAirspeedKnots:185,autopilotServosOn:0,autothrottleOn:0,routeDirector:0,routeActive:1,routeCapability:1,routeHold:0,routeFault:0,routeControlFault:0,routeChecks:9,routeClearance:50,aglFeet:2000,routeReverseReady:1,routeReverseState:0,routeReverseDemand:0,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,routeReverseAttempt:1,routeReverseStowed:1};
+ const missing=new NormalRecoveryMonitor([b]);
+ expect(missing.update(t,p,flight)).toBeUndefined();
+ expect(missing.decisions[0].reason).toMatch(/HGT terrain unavailable/);
+ const conflict=new NormalRecoveryMonitor([b],undefined,()=>new HgtTerrain(async()=>Buffer.alloc(1201*1201*2,8)));
+ conflict.update(t,p,flight);await conflict.waitForScreening();
+ expect(conflict.update(t,{...p,elapsed:100.1},flight)).toBeUndefined();
+ expect(conflict.decisions[0].reason).toMatch(/corridor conflict/);
+ for(const patch of [{routeHold:1},{windSpeedKnots:40},{routeDirector:1},{routeReverseState:3}]){
+  const lost=new NormalRecoveryMonitor([b],undefined,flatTerrain);
+  lost.update(t,p,flight);await lost.waitForScreening();
+  expect(lost.update({...t,...patch},{...p,elapsed:100.1},flight)).toBeUndefined();
+  expect(lost.decisions[0].action).toBe('Retry');
+ }
+ const monitor=new NormalRecoveryMonitor([b],undefined,flatTerrain);
+ expect(monitor.update({...t,windSpeedKnots:null},p,flight)).toBeUndefined();
+ expect(monitor.update(t,{...p,elapsed:105},flight)).toBeUndefined();
+ expect(monitor.decisions[0].reason).toMatch(/Screening/);
+ await monitor.waitForScreening();
+ expect(monitor.update(t,{...p,elapsed:105.1},flight)?.name).toBe(b.name);
+ expect(monitor.decisions[0].terrain?.segments).toBeGreaterThan(5);
+});
+
+import {recoveryFuel} from './landing-planning';
+import {RecoveryFms} from './recovery-fms';
+it('reserves fuel for the complete remaining path and rejects zero flow',()=>{
+ expect(recoveryFuel(4800,2,80000).status).toBe('low');
+ expect(recoveryFuel(6000,2,80000).status).toBe('sufficient');
+ expect(recoveryFuel(6000,2,150000).status).toBe('low');
+ for(const flow of [null,0,-1,NaN,Infinity])expect(recoveryFuel(8000,flow,65000).status).toBe('unknown');
+});
+it('requires distinct transfer evidence for an equal-count replacement and keeps AP out',()=>{
+ const fixes=[0,1,2].map(i=>({lat:i,lon:i+10,altitude:1000,distance:1000*i}));
+ const ops:import('@xplane/shared').RouteOperations={count:3,index:0,engage:false,knots:200,selected:1000,tow:0,moment:0,park:false,ground:false};
+ const t={...telemetry(),onGround:0,routeActive:1,routeDirector:0,autopilotServosOn:0,autothrottleOn:0,routeChecks:11,routeReverseAttempt:2,routeFmsEpoch:0,routeFmsStaging:0,routeFmsReceived:0,routeLoaded:3,routeLeg:2,
+  routeHold:0,routeFault:0,routeControlFault:0,routeClearance:60,aglFeet:2300,routeCapability:1,routeReverseReady:1,routeReverseState:0,
+  routeReverseDemand:0,routeReverseStowed:1,routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0};
+ const x=new RecoveryFms(2,0,100,3,3);
+ expect(x.step(t,100,ops,fixes)).toBe(false);
+ const command={start:runway,inputs:{...initialInputs(),reverseAttempt:2},initialize:false,ops};
+ expect(encodeRoute('secret',1,2,command).toString()).toMatch(/RAT\|2\|RFM\|2$/);
+ expect(()=>encodeRoute('secret',1,2,{...command,ops:{...ops,engage:true}})).toThrow();
+ for(const patch of [{routeFmsEpoch:2},{routeFmsReceived:2,routeFmsStaging:2},{routeFmsStaging:1},{routeDirector:2},{routeChecks:9},{routeReverseAttempt:1},{onGround:1}])
+  expect(()=>x.step({...t,...patch},101,ops,fixes)).toThrow();
+ for(const patch of [{routeChecks:11.5},{routeHold:1},{routeControlFault:7},{routeFault:1},{routeReverseRight:.6},{routeReverseStowed:0},
+   {routeReverseState:1},{routeReverseReady:0},{routeClearance:NaN},{routeClearance:10},{aglFeet:1100},{autothrottleOn:1},{autopilotServosOn:1}]){
+  expect(()=>x.step({...t,...patch},101,ops,fixes)).toThrow(/authority lost/);
+ }
+ for(const n of [1,1,2]){
+  expect(x.step({...t,routeFmsReceived:n,routeFmsStaging:2},101+n,ops,fixes)).toBe(false);
+  expect(ops.fix).toBe(fixes[n]);
+ }
+ expect(()=>x.step({...t,routeFmsEpoch:2},102,ops,fixes)).toThrow(/timed out/);
+ expect(()=>x.step({...t,routeFmsEpoch:2,routeHold:1},104,ops,fixes)).toThrow(/authority lost/);
+ expect(()=>x.step(t,104,ops,fixes)).toThrow();
+ expect(()=>x.step({...t,routeFmsEpoch:2,routeLeg:1},104,ops,fixes)).toThrow();
+ expect(()=>x.step(t,121,ops,fixes)).toThrow(/timed out/);
+ expect(x.step({...t,routeFmsEpoch:2},105,ops,fixes)).toBe(true);
+ expect(ops.replan).toBeUndefined();
+});
+
+it('rebuilds the recovery FMS after verified AP release without letting the old leg sequencer take back the transfer',async()=>{
+ const a={...plan.arrival,name:'BBBB 09'},b={...a,name:'BBBB 27',course:270,lon:a.lon+.02};
+ const flight=new RoutePilot(path,{...plan,arrival:a},true,true);
+ const fixes=buildFms(flight.path);
+ const exec=new RouteExecution(flight,fixes,undefined,true,null,undefined,false,undefined,true);
+ const t={...telemetry(),routeFeatures:7,routeLoaded:fixes.length,routeChecks:11,routeDirector:0,routeActive:1,routeCapability:1,
+  routeHold:0,routeFault:0,routeControlFault:0,routeClearance:70,routeReverseReady:1,routeReverseState:0,routeReverseDemand:0,
+  routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,routeReverseAttempt:2,routeReverseStowed:1,
+  routeFmsEpoch:0,routeFmsStaging:0,routeFmsReceived:0,routeLeg:2,throttleRatio:.4,simJoystickPitchRatio:.2,simJoystickRollRatio:0,rudderRatio:0,
+  windSpeedKnots:0,windFromTrueDegrees:90,grossWeightKg:65000,indicatedAirspeedKnots:185,trueAirspeedKnots:185};
+ Object.assign(t,{onGround:0,groundSpeedKnots:185,latitudeDegrees:-1000/111195,longitudeDegrees:66000/111195,aglFeet:2400,altitudeFeet:2400});
+ Object.assign(flight,{airborne:true,rolling:true,circuit:2,attemptCount:2,side:1,reverseEpoch:2,managedWasActive:true});
+ exec.update(t,.1);expect(flight.recoveryDirect).toBe(false);
+ for(let i=0;i<7;i++)exec.update(t,.1);
+ expect(flight.recoveryDirect).toBe(true);
+ const monitor=new NormalRecoveryMonitor([b],undefined,flatTerrain,true);
+ const p={...exec.progress!,propulsion:'Normal' as const,aircraftHealth:{...exec.progress!.aircraftHealth!,flags:[],performance:{...exec.progress!.aircraftHealth!.performance,massSource:'measured' as const,massKg:65000,fuelKg:9000,fuelFlowKgS:2}}};
+ expect(monitor.update(t,{...p,apRequested:true},flight)).toBeUndefined();expect(monitor.decisions).toHaveLength(0);
+ expect(monitor.update(t,p,flight)).toBeUndefined();await monitor.waitForScreening();
+ expect(monitor.update(t,{...p,elapsed:p.elapsed+.05},flight)?.name).toBe(b.name);
+ exec.recoveryRouteChanged(t);
+ expect(exec.ops).toMatchObject({replan:2,index:0,engage:false});
+ const count=exec.ops!.count;
+ for(let i=1;i<count;i++){
+  exec.update({...t,routeFmsStaging:2,routeFmsReceived:i},.05);
+  expect(exec.ops).toMatchObject({replan:2,index:i,engage:false});
+  expect(exec.progress?.fmsOriginalOnly).toBe(true);
+ }
+ exec.update({...t,routeFmsEpoch:2,routeLoaded:count},.05);
+ expect(exec.ops?.replan).toBeUndefined();expect(exec.fmsPending).toBe(false);
+ expect(exec.fmsTransfers[0].confirmed).toBeGreaterThan(exec.fmsTransfers[0].started);
+ expect(exec.progress?.fmsOriginalOnly).toBe(false);
+ expect(()=>exec.update({...t,routeDirector:2,routeChecks:19},.05)).toThrow(/Unexpected autopilot/);
+});

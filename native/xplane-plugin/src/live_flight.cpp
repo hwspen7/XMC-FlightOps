@@ -15,7 +15,7 @@ constexpr auto command_freshness = std::chrono::milliseconds(450);
 bool safe_preparation(const LiveFrame& f) {
     const auto& p=f.pilot;
     return f.physics && p.throttle==0 && p.brakes==1 && p.gear==1 &&
-        p.spoiler==0 && !f.ops.engage && !f.ops.park &&
+        p.spoiler==0 && p.reverse==0 && !f.ops.engage && !f.ops.park &&
         f.ops.tow==0 && f.ops.moment==0;
 }
 std::uint32_t gap_ms(std::chrono::steady_clock::duration d) {
@@ -117,8 +117,16 @@ bool LiveFlight::set_environment() {
     return XPLMGetDatai(system_time_)==0 && XPLMGetDatai(utc_day_)==frame_.utc_day &&
         std::abs(XPLMGetDataf(utc_seconds_)-frame_.utc_seconds)<2;
 }
+bool LiveFlight::terrain_hit(double x,double y,double z,XPLMProbeInfo_t& info) {
+    if(!probe_ || !std::isfinite(x+y+z))return false;
+    for(double offset:{6000.,3000.,12000.}){
+        info={};info.structSize=sizeof(info);
+        if(XPLMProbeTerrainXYZ(probe_,float(x),float(y+offset),float(z),&info)==xplm_ProbeHitTerrain && std::isfinite(info.locationY))return true;
+    }
+    return false;
+}
 void LiveFlight::sample_ground(Clock::time_point now) {
-    if(ground_probe_at_.time_since_epoch().count() && now-ground_probe_at_<std::chrono::milliseconds(500)) return;
+    if(ground_probe_at_.time_since_epoch().count() && now-ground_probe_at_<std::chrono::milliseconds(scenery_status_==0?50:500)) return;
     ground_probe_at_=now;
     scenery_status_=0;
     if(!probe_)probe_=XPLMCreateProbe(xplm_ProbeY);
@@ -126,8 +134,7 @@ void LiveFlight::sample_ground(Clock::time_point now) {
     const auto x=XPLMGetDatad(refs_[0]), y=XPLMGetDatad(refs_[1]), z=XPLMGetDatad(refs_[2]);
     if(!std::isfinite(x+y+z))return;
     XPLMProbeInfo_t info{};
-    info.structSize=sizeof(info);
-    if(XPLMProbeTerrainXYZ(probe_,float(x),float(y+6000),float(z),&info)!=xplm_ProbeHitTerrain || !std::isfinite(info.locationY)) return;
+    if(!terrain_hit(x,y,z,info))return;
     scenery_status_=info.is_wet?2:1;
 }
 bool LiveFlight::stationary_lease(Clock::time_point now) const {
@@ -143,6 +150,10 @@ void LiveFlight::enter_hold() {
 }
 void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock::time_point now) {
     const auto& f = cmd.live;
+    if (cmd.operation == Operation::LiveRelease) {
+        if(active()&&f.session==frame_.session&&frame_.physics&&owned_&&player()==player_&&!XPLMGetDatai(paused_)&&(route_.handover_ready()||!frame_.ops.ground&&route_.moving_handover_ready()))stop(false,true);
+        return;
+    }
     if (cmd.operation == Operation::LiveStop) {
         if (f.session == frame_.session) stop();
         // Remember a stop that overtook its first position packet.
@@ -155,8 +166,8 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     }
     if (active()) {
         if (f.session != frame_.session || f.issued <= frame_.issued) return;
-        if (armed || f.slots!=frame_.slots || f.incident_allowed!=frame_.incident_allowed || (frame_.incident_mask & ~f.incident_mask) || f.physics!=frame_.physics || (f.physics && (f.initialize!=frame_.initialize ||
-            f.ops.enabled!=frame_.ops.enabled || f.ops.mcp!=frame_.ops.mcp || f.historical_clock!=frame_.historical_clock || f.utc_day!=frame_.utc_day || f.utc_seconds!=frame_.utc_seconds || f.ops.count!=frame_.ops.count || f.ops.ground!=frame_.ops.ground ||
+        if (armed || f.slots!=frame_.slots || f.incident_allowed!=frame_.incident_allowed || (frame_.incident_mask & ~f.incident_mask) || f.physics!=frame_.physics || (f.physics && ((f.initialize!=frame_.initialize && !(frame_.initialize&&!f.initialize&&owned_&&!placing_&&applied_!=0)) ||
+            f.ops.enabled!=frame_.ops.enabled || f.ops.mcp!=frame_.ops.mcp || f.historical_clock!=frame_.historical_clock || f.utc_day!=frame_.utc_day || f.utc_seconds!=frame_.utc_seconds || (f.ops.count!=frame_.ops.count && !(frame_.ops.count && f.ops.replan>frame_.ops.replan && f.ops.index==0 && owned_ && !placing_)) || f.ops.ground!=frame_.ops.ground ||
             f.lat!=frame_.lat || f.lon!=frame_.lon || f.track!=frame_.track)) || f.cockpit!=frame_.cockpit || f.weather!=frame_.weather || f.pose!=frame_.pose) return fail(12);
         if (frame_.physics) {
             command_gap_ms_=std::max(command_gap_ms_,gap_ms(now-received_));
@@ -183,7 +194,8 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     preparing_=false; hold_=false; hold_count_=stale_commands_=loop_gap_ms_=command_gap_ms_=0;
     route_tick_=now;
     clock_corrections_=blocked_commands_=0;
-    environment_set_=false; scenery_status_=0; ground_probe_at_={};
+    environment_set_=false; scenery_status_=0; ground_probe_at_={}; sampled_={}; clearance_=-9999;
+    terrain_misses_=terrain_attempts_=0;terrain_missing_mask_=0;
     failed_ = true;
     player_=player();
     if (player_.path.empty()) return;
@@ -221,29 +233,34 @@ std::string LiveFlight::operations() const {
          "|routeGroundRateSet="+std::to_string(XPLMGetDatai(ground_speed_)) : "")+
         (clock_ready_ && std::isfinite(XPLMGetDataf(sim_clock_)) && XPLMGetDataf(sim_clock_)>=0?
          "|routeSimTimeSec="+std::to_string(XPLMGetDataf(sim_clock_)) : "")+
+        "|routeTerrainAttempts="+std::to_string(terrain_attempts_)+
+        "|routeTerrainMisses="+std::to_string(terrain_misses_)+
+        "|routeTerrainMissingMask="+std::to_string(terrain_missing_mask_)+
         (active && clearance_!=-9999?"|routeClearance="+std::to_string(clearance_):"");
 }
 
 // Sparse scenery probes along the current velocity vector. Never write the
 // position. A missing sample invalidates the entire look-ahead interval.
 void LiveFlight::sample_terrain(Clock::time_point now) {
-    if(now-sampled_<std::chrono::milliseconds(200))return;
+    if(now-sampled_<std::chrono::milliseconds(terrain_missing_mask_?50:200))return;
     sampled_=now;
-    clearance_=-9999;
+    clearance_=-9999;terrain_missing_mask_=63;
+    if(terrain_attempts_<1000000000)++terrain_attempts_;
+    const auto missed=[&]{if(terrain_misses_<1000000000)++terrain_misses_;};
     const double vx=XPLMGetDataf(refs_[3]),vy=XPLMGetDataf(refs_[4]),vz=XPLMGetDataf(refs_[5]);
-    if(!std::isfinite(vx+vy+vz) || std::hypot(vx,vz)<35)return;
+    if(!std::isfinite(vx+vy+vz)){missed();return;}
     if(!probe_)probe_=XPLMCreateProbe(xplm_ProbeY);
-    if(!probe_)return;
+    if(!probe_){missed();return;}
     const double x=XPLMGetDatad(refs_[0]),y=XPLMGetDatad(refs_[1]),z=XPLMGetDatad(refs_[2]);
-    if(!std::isfinite(x+y+z))return;
+    if(!std::isfinite(x+y+z)){missed();return;}
     double lowest=30000;
+    terrain_missing_mask_=0;
     for(int seconds=2;seconds<=12;seconds+=2){
         XPLMProbeInfo_t info{};
-        info.structSize=sizeof(info);
-        if(XPLMProbeTerrainXYZ(probe_,float(x+seconds*vx),float(y+6000),float(z+seconds*vz),&info)
-           !=xplm_ProbeHitTerrain || !std::isfinite(info.locationY))return;
+        if(!terrain_hit(x+seconds*vx,y,z+seconds*vz,info)){terrain_missing_mask_|=1<<(seconds/2-1);continue;}
         lowest=std::min(lowest,y+seconds*vy-info.locationY);
     }
+    if(terrain_missing_mask_){missed();return;}
     clearance_=int(std::floor(std::clamp(lowest,-9000.,30000.)));
 }
 
@@ -370,9 +387,9 @@ bool LiveFlight::apply(double dt) {
     if (frame_.cockpit) cockpit_.apply(frame_);
     return true;
 }
-void LiveFlight::stop(bool failed) {
+void LiveFlight::stop(bool failed, bool handover) {
     if (!active()) return;
-    if (!XPLMGetDatai(paused_)) XPLMCommandOnce(pause_);
+    if (!handover && !XPLMGetDatai(paused_)) XPLMCommandOnce(pause_);
     weather_.restore();
     if(environment_set_ && system_time_) XPLMSetDatai(system_time_,saved_system_time_);
     environment_set_=false;

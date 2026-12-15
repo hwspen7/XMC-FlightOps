@@ -31,6 +31,9 @@ int flap_detents = 9;
 float flap_handle = 0.375f;
 float flap_actual = 0.22f;
 float gear_ratios[3] = {1.0f, 0.55f, 0.0f};
+float wheel_radius[10]={.4f,.6f,.6f};
+float wheel_x[10]={0,-3,3};
+int wheel_ground[10]={0,1,1};
 char aircraft_icao[] = "B738";
 }
 XPLMDataRef XPLMFindDataRef(const char* name) {
@@ -64,6 +67,9 @@ XPLMDataRef XPLMFindDataRef(const char* name) {
     if (std::strcmp(name, "sim/cockpit2/controls/flap_handle_request_ratio") == 0) return &flap_handle;
     if (std::strcmp(name, "sim/cockpit2/controls/flap_system_deploy_ratio") == 0) return &flap_actual;
     if (std::strcmp(name, "sim/aircraft/view/acf_ICAO") == 0) return aircraft_icao;
+    if (!std::strcmp(name,"sim/flightmodel2/gear/tire_radius_mtrs"))return wheel_radius;
+    if (!std::strcmp(name,"sim/flightmodel/parts/tire_x_no_deflection"))return wheel_x;
+    if (!std::strcmp(name,"sim/flightmodel2/gear/on_ground"))return wheel_ground;
     if (std::strcmp(name, "sim/flightmodel2/gear/deploy_ratio") == 0) return gear_ratios;
     if (std::strcmp(name, "sim/joystick/yoke_roll_ratio") == 0) return &raw_roll;
     if (std::strcmp(name, "sim/cockpit2/controls/yoke_roll_ratio") == 0) return &pilot_roll;
@@ -71,11 +77,12 @@ XPLMDataRef XPLMFindDataRef(const char* name) {
     if (std::strcmp(name, "sim/operation/override/override_joystick_roll") == 0) return &override_roll;
     return nullptr;
 }
-int XPLMGetDataRefTypes(XPLMDataRef ref) { return ref==thrust ? xplmType_FloatArray : ref==&engines ? xplmType_Int : ref == &override_roll || ref == &flap_detents ? xplmType_Int : ref == generator_states ? xplmType_IntArray : ref == aircraft_icao ? xplmType_Data : (ref == gear_ratios || ref == egt_pair || ref == elevators || ref == ailerons || ref == rudders) ? xplmType_FloatArray : xplmType_Float; }
+int XPLMGetDataRefTypes(XPLMDataRef ref) { return (ref==thrust||ref==wheel_radius||ref==wheel_x) ? xplmType_FloatArray : ref==&engines ? xplmType_Int : ref == &override_roll || ref == &flap_detents ? xplmType_Int : (ref == generator_states||ref==wheel_ground) ? xplmType_IntArray : ref == aircraft_icao ? xplmType_Data : (ref == gear_ratios || ref == egt_pair || ref == elevators || ref == ailerons || ref == rudders) ? xplmType_FloatArray : xplmType_Float; }
 int XPLMGetDatai(XPLMDataRef ref) { return *static_cast<int*>(ref); }
 float XPLMGetDataf(XPLMDataRef ref) { return *static_cast<float*>(ref); }
 double XPLMGetDatad(XPLMDataRef) { return 0.0; }
 int XPLMGetDatavf(XPLMDataRef ref, float* out, int index, int count) {
+    if(out&&index==0&&count==10&&(ref==wheel_radius||ref==wheel_x)){std::memcpy(out,ref,10*sizeof(float));return 10;}
     if (ref==thrust && count<=4 && !index) {std::memcpy(out,thrust,sizeof(float)*count);return count;}
     if (out && count==1 && index>=0 && index<12 && (ref==elevators||ref==ailerons||ref==rudders)) {
         if(ref==rudders&&index>=rudder_array_length)return 0;
@@ -87,7 +94,7 @@ int XPLMGetDatavf(XPLMDataRef ref, float* out, int index, int count) {
     *out = ref == gear_ratios ? gear_ratios[index] : egt_pair[index];
     return 1;
 }
-int XPLMGetDatavi(XPLMDataRef ref, int* out, int index, int count) { if (ref != generator_states || !out || index < 0 || index >= 2 || count != 1) return 0; *out = generator_states[index]; return 1; }
+int XPLMGetDatavi(XPLMDataRef ref, int* out, int index, int count) { if(ref==wheel_ground&&out&&index==0&&count==10){std::memcpy(out,ref,10*sizeof(int));return 10;} if (ref != generator_states || !out || index < 0 || index >= 2 || count != 1) return 0; *out = generator_states[index]; return 1; }
 int XPLMGetDatab(XPLMDataRef ref, void* out, int offset, int max) { if (ref != aircraft_icao || offset != 0 || max < 5) return 0; std::memcpy(out, aircraft_icao, 5); return 5; }
 
 int main() {
@@ -132,6 +139,11 @@ int main() {
     assert(snapshot.find("|flapDetentCount=9") != std::string::npos);
     assert(snapshot.find("|flapHandleRatio=0.375") != std::string::npos);
     assert(snapshot.find("|flapDeployRatio=0.22") != std::string::npos);
+    assert(snapshot.find("|wheelRadius0=0.4|")!=std::string::npos);
+    assert(snapshot.find("|wheelRadius1=0.6|")!=std::string::npos);
+    assert(snapshot.find("|wheelX1=-3|")!=std::string::npos);
+    assert(snapshot.find("|wheelGround0=0|")!=std::string::npos);
+    assert(snapshot.find("|wheelGround1=1|")!=std::string::npos);
     assert(snapshot.find("|gearDeploy0Ratio=1") != std::string::npos);
     assert(snapshot.find("|gearDeploy1Ratio=0.55") != std::string::npos);
     assert(snapshot.find("|gearDeploy2Ratio=0") != std::string::npos);

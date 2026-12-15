@@ -1,4 +1,5 @@
 import type { FlightTelemetry } from '@xplane/shared';
+import {landingContactObservation} from './gear-evidence';
 
 export function feedbackIssue(t: FlightTelemetry, now: number, age: number | null | undefined, sent: ReadonlyMap<number, unknown>, lastStamp: number): string {
     if (t.routeActive !== 1) return 'Native physics state not active';
@@ -27,15 +28,17 @@ export function startupMayWait(t: FlightTelemetry, age: number | null | undefine
          issue.startsWith('Command acknowledgement does not match sent commands'));
 }
 
+export function stationaryLease(t:FlightTelemetry,safeCommand:boolean):boolean {
+ return safeCommand&&t.routeActive===1&&!!t.routeCapability&&(t.routeFault??0)===0&&((t.routeChecks??0)&25)===9&&t.onGround===1&&t.groundSpeedKnots!=null&&Number.isFinite(t.groundSpeedKnots)&&t.groundSpeedKnots>=0&&t.groundSpeedKnots<4&&t.autopilotServosOn===0&&t.autothrottleOn===0;
+}
+
 export function recoveryMode(t: FlightTelemetry, age: number | null | undefined, elapsed: number, sinceGood: number, problem: string, initial: boolean, safeCommand: boolean): 'stop' | 'brake-hold' | 'observe-only' {
     if (!problem || age == null || !Number.isFinite(age) || age < 0 || elapsed < 0 || sinceGood < 0) return 'stop';
     const transient = problem.startsWith('Heartbeat stale') || problem.startsWith('Command acknowledgement stale') || problem === 'Native stationary hold awaiting fresh command';
     const initialAck = initial && (problem === 'Command acknowledgement missing' || problem.startsWith('Command acknowledgement does not match sent commands'));
     if (!transient && !initialAck) return 'stop';
     if (t.routeActive !== 1 || !t.routeCapability || !((t.routeChecks ?? 0) & 1) || (t.routeFault ?? 0) !== 0) return 'stop';
-    const stationary = safeCommand && ((t.routeChecks ?? 0) & 25) === 9 && t.onGround === 1 &&
-        t.groundSpeedKnots != null && t.groundSpeedKnots >= 0 && t.groundSpeedKnots < 4 &&
-        t.autopilotServosOn === 0 && t.autothrottleOn === 0;
+    const stationary = stationaryLease(t,safeCommand);
     if (stationary && age <= 1800 && elapsed < (initial ? 2500 : 1800) && (initial || sinceGood < 1800))
         return 'brake-hold';
     // No new command is transmitted during a moving-aircraft recovery.
@@ -49,9 +52,87 @@ export function nativeFaultName(code: number | null | undefined): string {
     return ['none','aircraft-or-automation-changed','path-override-conflict','initialization-timeout','initial-command-timeout','input-acquisition-failed','simulator-paused','command-watchdog-expired','weather-application-failed','control-application-failed','start-rejected','runway-initialization-failed','session-command-conflict','simulator-clock-lock-failed','historical-environment-initialization-failed','incident-write-or-readback-failed'][code] ?? 'unknown';
 }
 
+export function nativeControlFaultName(code:number|null|undefined):string {
+    return code==null?'unavailable':['none','input-ownership-conflict','fms-load-or-integrity','mcp-or-fms-entry-integrity','input-reacquisition','post-handoff-ownership-conflict','ground-tow','parking-interlock','external-tug','handoff-clock','foreign-reverse-state','reverse-stow-timeout','reverse-attempt-unverified'][code]??'unknown';
+}
+
 export function flightClockStep(current: number | null | undefined, previous: number | null, reset: boolean): number {
     if (current == null || !Number.isFinite(current) || current < 0) throw Error('Simulator flight clock unavailable.');
     if (previous != null && current < previous) throw Error('Simulator flight clock reset during route.');
     if (previous == null || reset) return 0;
     return Math.min(0.2, current - previous);
+}
+
+
+/** Independent native clock and command acknowledgement for active reverse. */
+export function reverseFrameIssue(t:FlightTelemetry,lastSequence:number,lastSource:number|null,sent:{reverse:number;attempt:number}|undefined):string{
+ const seq=t.nativeSampleSequence,source=t.nativeSampleTimeUs;
+ if(seq==null||source==null||!Number.isSafeInteger(seq)||!Number.isSafeInteger(source)||seq<0||source<0)return 'Native reverse source identity unavailable';
+ if(seq<lastSequence||(lastSource!==null&&seq===lastSequence&&source!==lastSource))return 'Native reverse source identity regressed';
+ if(lastSource!==null&&seq>lastSequence&&(source<=lastSource||source-lastSource>450000))return 'Native reverse source clock discontinuity';
+ if(!sent)return 'Native reverse acknowledgement has no matching request';
+ if(t.routeReverseAttempt!==sent.attempt)return 'Native reverse attempt acknowledgement mismatch';
+ if((t.routeReverseDemand??0)>0&&(!Number.isFinite(t.routeReverseDemand)||sent.reverse<=0||Math.abs(t.routeReverseDemand!-sent.reverse)>.025))return 'Native reverse demand acknowledgement mismatch';
+ return '';
+}
+
+/** All physics phases require independent native capture identity. A server
+ * acknowledgement is not a substitute for a native observation. */
+export function nativeFrameIdentityIssue(t:FlightTelemetry,lastSequence:number,lastSource:number|null,stationaryResync=false):string {
+  const sequence=t.nativeSampleSequence,source=t.nativeSampleTimeUs;
+  if(typeof sequence!=='number'||typeof source!=='number'||!Number.isSafeInteger(sequence)||!Number.isSafeInteger(source)||sequence<0||source<0)
+    return 'Native physics source identity unavailable';
+  if(sequence<lastSequence)return 'Native physics sequence regressed';
+  if(lastSource!==null){
+    if(sequence===lastSequence)return source===lastSource?'':'Native physics duplicate sequence changed source time';
+    if(source<=lastSource)return 'Native physics source clock regressed';
+    if(source-lastSource>450000&&!stationaryResync)return 'Native physics source clock discontinuity';
+  }
+  return '';
+}
+
+/** A derivative observation must use its own physical interval. Do not
+ * manufacture intermediate samples or silently compress an excessive gap.
+ * A stationary preparation lease may rebase without accruing dwell. */
+export function controllerClockStep(current:number|null|undefined,previous:number|null,stationaryRebase:boolean):number {
+  if(current==null||!Number.isFinite(current)||current<0)throw Error('Simulator flight clock unavailable.');
+  if(previous!==null&&(!Number.isFinite(previous)||previous<0||current<previous))throw Error('Simulator flight clock reset during route.');
+  if(previous===null||stationaryRebase)return 0;
+  const dt=current-previous;
+  // The simulator clock is exposed through a float DataRef.
+  if(dt>.2005)throw Error('Simulator control interval exceeds observed controller limit.');
+  return Math.min(.2,dt);
+}
+
+export function requireControlDt(dt:number):number {
+  if(!Number.isFinite(dt)||dt<0||dt>.2)throw Error('Invalid simulator controller time step.');
+  return dt;
+}
+
+
+// A genuinely older datagram may be discarded without advancing the
+// controller, refreshing the native lease or treating it as a valid sample.
+// Inconsistent identities, unknown ACKs, active reverse and lost ownership
+// are not eligible. The wall and source budgets cannot renew on repeats.
+export function discardReorderedFrame(t:FlightTelemetry,x:{now:number;age:number|null|undefined;lastFeedback:number;lastSequence:number;lastSource:number|null;lastApplied:number;sent:ReadonlyMap<number,unknown>;activeReverse:boolean}){
+ const {now,age,lastFeedback,lastSequence,lastSource,lastApplied,sent,activeReverse}=x;
+ const seq=t.nativeSampleSequence,source=t.nativeSampleTimeUs,ack=t.nativePathIssuedMs;
+ if(activeReverse||t.routeActive!==1||!t.routeCapability||t.routeFault!==0||t.routeHold!==0||t.routeDirector===1||t.routeDirector===2||((t.routeChecks??0)&25)!==9||t.autopilotServosOn!==0||t.autothrottleOn!==0)return false;
+ if(age==null||!Number.isFinite(age)||age<0||age>150||!Number.isFinite(now)||!Number.isFinite(lastFeedback)||lastFeedback<=0||now<lastFeedback||now-lastFeedback>=180)return false;
+ if(!Number.isSafeInteger(lastSequence)||lastSource===null||!Number.isSafeInteger(lastSource)||!Number.isSafeInteger(lastApplied)||seq==null||source==null||ack==null||!Number.isSafeInteger(seq)||!Number.isSafeInteger(source)||!Number.isSafeInteger(ack))return false;
+ return seq>=0&&seq<lastSequence&&source>=0&&source<lastSource&&lastSource-source<=150000&&ack>=0&&ack<=lastApplied&&ack<=now&&now-ack<=450&&sent.has(ack);
+}
+
+/** A short observe-only interval for contradictory contact bits with verified
+ * geometry. Never refresh the native watchdog or infer a contact state. */
+export function deferContactDisagreement(t:FlightTelemetry,x:{stage:string|undefined;now:number;lastFeedback:number;age:number|null|undefined;activeReverse:boolean;brakeRequest:number;spoilerRequest:number}){
+ const {stage,now,lastFeedback,age,activeReverse,brakeRequest,spoilerRequest}=x;
+ const within=(v:number|null|undefined,lo:number,hi:number)=>typeof v==='number'&&Number.isFinite(v)&&v>=lo&&v<=hi;
+ if(!['Flare','Rollout','Landing bounce','Go-around'].includes(stage??''))return false;
+ if(activeReverse||!within(now-lastFeedback,0,179)||!within(lastFeedback,1,Number.MAX_SAFE_INTEGER)||!within(age,0,150))return false;
+ if(t.routeActive!==1||!t.routeCapability||t.routeFault!==0||t.routeHold!==0||t.routeDirector===1||t.routeDirector===2||((t.routeChecks??0)&25)!==9||t.autopilotServosOn!==0||t.autothrottleOn!==0)return false;
+ if(!within(t.aglFeet,0,20)||!within(t.pitchDegrees,-2,10)||!within(t.rollDegrees,-8,8)||!within(brakeRequest,0,.12)||!within(spoilerRequest,0,.2)||!within(t.leftBrakeRatio,0,.12)||!within(t.rightBrakeRatio,0,.12)||!within(t.speedbrakeRatio,0,.2))return false;
+ if(t.routeReverseStowed!==1||t.routeReverseDemand!==0||!within(t.routeReverseLeft,0,.02)||!within(t.routeReverseRight,0,.02)||!within(t.routeReverseHandle,-.025,.025))return false;
+ const observation=landingContactObservation(t);
+ return observation.status==='contradictory'&&!!observation.wheels&&!observation.wheels.nose;
 }

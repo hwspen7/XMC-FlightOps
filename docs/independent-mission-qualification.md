@@ -16,3 +16,5 @@ node scripts/qualify-mission-fuel.cjs --train train1.json train2.json train3.jso
 ```
 
 The mission matrix needs distinct geometry and airway sessions and at least one full alternate terrain profile, on one recorded source revision. Fuel validation needs distinct complete training and held-out missions with measured phase coverage. Missing coverage is UNVERIFIED, a measured violation is FAIL. Test fixtures are not actual simulator reports. Runtime manifest and report labels do not authenticate report provenance.
+
+Independent offline terrain review additionally checks actual geographic segment length, connection of adjacent geographic endpoints, declared minimum margin against recomputed margins, and the original synthetic-terminal/obstacle-unverified scope. This rejects disconnected or stationary segment archives with plausible cumulative distance labels. It does not independently authenticate DEM tile bytes or qualify a dynamically changed route.

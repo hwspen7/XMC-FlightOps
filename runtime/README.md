@@ -14,3 +14,7 @@ Node.js 24 or newer and network access to the npm registry are required for inst
 ## Simulator scenarios
 
 Open **Historical Flight**. For [scheduled failures and accident reconstruction](Live-Flight.md#failure-scenarios-and-accident-reconstruction), install this plugin even if the previous build also reported protocol 7. The plugin checks 409 candidate selectors. Open **Physics flight → Scheduled failures** to inspect available channels, load one of 12 editable scenarios or export the availability CSV. Automatic rerouting is opt-in. Leave the simulator supervised and confirm release and pause after stopping. In-simulator acceptance remains pending.
+
+## Current physics flight scope
+
+Runway-to-runway only: automatic takeoff, airborne flight, approach, landing, reverse thrust, braking and full stop on the arrival runway. The mission panel no longer offers gate or taxi options. Legacy recorded reports remain readable.

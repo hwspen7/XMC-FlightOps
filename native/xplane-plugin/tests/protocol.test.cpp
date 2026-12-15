@@ -36,5 +36,23 @@ int main() {
     assert(!parse_command("XMC1|A_ValidPrivateToken123|RUDDER|1.01", token));
     assert(!parse_command("XMC1|A_ValidPrivateToken123|BRAKES|-0.1", token));
     assert(!parse_command("XMC1|A_ValidPrivateToken123|REVERSE|nan", token));
+    const std::string fly="XMC1|A_ValidPrivateToken123|FLY|100|100|0|10|90|0|0|0|0|0|0.4|1|0.875|1|15";
+    assert(parse_command(fly+"|REV|0.5",token)->live.pilot.reverse==.5);
+    assert(parse_command(fly,token)->live.pilot.reverse==0);
+    assert(parse_command(fly+"|REV|0.5|RAT|1",token)->live.pilot.reverse_attempt==1);
+    assert(parse_command(fly+"|RAT|2",token)->live.pilot.reverse_attempt==2);assert(parse_command(fly+"|RAT|4",token)->live.pilot.reverse_attempt==4);assert(!parse_command(fly+"|RAT|5",token));assert(!parse_command(fly+"|RAT|-1",token));
+    assert(!parse_command("XMC1|A_ValidPrivateToken123|ARM|RAT|1",token));
+    assert(!parse_command(fly+"|REV|1.1",token));
+    assert(!parse_command(fly+"|REV|nan",token));
+    assert(!parse_command("XMC1|A_ValidPrivateToken123|ARM|REV|0.5",token));
+    assert(parse_command("XMC1|A_ValidPrivateToken123|LRELEASE|100",token)->operation==Operation::LiveRelease);
+    assert(!parse_command("XMC1|A_ValidPrivateToken123|LRELEASE|0",token));
+    assert(!parse_command("XMC1|A_ValidPrivateToken123|LRELEASE|100|extra",token));
+    auto ops=fly;ops.replace(ops.find("|FLY|"),5,"|OPS|");
+    ops+="|3|0|30|110|2000|0|200|2000|0|0|0|0|RAT|2|RFM|";
+    const auto replacement=parse_command(ops+"2",token);
+    assert(replacement && replacement->live.ops.replan==2);
+    for(auto bad:{"0","1","3","5","-1","2|RFM|2"})assert(!parse_command(ops+bad,token));
+    assert(!parse_command(fly+"|RAT|2|RFM|2",token));
     std::cout << "Protocol tests passed\n";
 }

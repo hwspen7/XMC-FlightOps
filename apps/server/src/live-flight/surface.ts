@@ -12,6 +12,9 @@ import type {
 } from '@xplane/shared';
 import { delta, offset, station, initialInputs } from './route';
 import { shortest } from './trajectory';
+import { nearbyRunways } from './review';
+import { groundHeadingError,groundSlew,newTaxiMotion,taxiMotion } from './ground-motion';
+import { gearContact } from './gear-evidence';
 
 type Location = { file: string; start: number; size: number };
 // Keep byte offsets only. Parsing every taxiway in Global Airports would
@@ -172,6 +175,13 @@ export async function addSurface(info: FlightLeg, points: LivePoint[]) {
   } catch (e) {
     info.surfaceError = options.departureError = options.arrivalError = message(e);
   }
+  await addRunwaySceneryCoverage(info,points);
+}
+
+/** Active runway-only missions do not resolve stands or taxi graphs. */
+export async function addRunwaySceneryCoverage(info:FlightLeg,points:LivePoint[]) {
+  const root=process.env.XMC_SIM_ROOT;
+  if(!info.plan||!root)return;
   const inventory = routeSceneryTiles(points);
   const signed = (x: number, width: number) => (x < 0 ? '-' : '+') + String(Math.abs(x)).padStart(width, '0');
   const missing: string[] = [];
@@ -317,6 +327,9 @@ export class SurfaceDriver {
   private pushing: boolean;
   private stopped = 0;
   private turning = false;
+  private turnBest=Infinity;
+  private turnSeconds=0;
+  private pushBrake=0;
   readonly input: PilotInputs = initialInputs();
   tow = 0;
   moment = 0;
@@ -325,15 +338,31 @@ export class SurfaceDriver {
   speed = 0;
   private brakeTime = 0;
   private stoppedAtGoal = false;
+  private motion=newTaxiMotion();
+  private towCommand=0;
+  private momentCommand=0;
+  private previousAxes={roll:0,pitch:0};
+  private wheelLayout?:string;
   stage = '';
   constructor(
     readonly leg: SurfaceLeg,
     readonly outbound: boolean,
+    seed?:PilotInputs,
   ) {
+    if(leg.nodes.length<(outbound?3:2)||leg.nodes.some(n=>!Number.isFinite(n.lat)||!Number.isFinite(n.lon)))throw Error('Invalid simulator surface path.');
     this.pushing = outbound;
+    if(seed){this.motion=newTaxiMotion(seed);this.previousAxes={roll:seed.roll,pitch:seed.pitch};Object.assign(this.input,seed,{reverse:0});}
   }
   step(t: FlightTelemetry, p: LivePoint, dt: number) {
-    if (!p.ground || p.speedMps > 13) throw Error('Unexpected ground motion.');
+    if (!p.ground || ![p.speedMps,p.heading,t.yawRateDegreesPerSecond,dt].every(Number.isFinite)||p.speedMps<0||p.speedMps > 13||dt<0||dt>.2) throw Error('Unexpected ground motion.');
+    if(t.routeActive===1){
+      const w=gearContact(t);
+      if(t.onGround!==1||!w?.nose||!w.left||!w.right)throw Error('Verified wheel support lost during simulator surface motion.');
+      const key=[w.layout.nose,w.layout.left,w.layout.right].join('/');
+      if(this.wheelLayout&&this.wheelLayout!==key)throw Error('Surface wheel identity changed.');
+      this.wheelLayout=key;
+    }
+    if(dt===0&&!this.starting)return this.leg.nodes[this.index];
     const points = this.leg.nodes,
       u = this.input;
     if (
@@ -351,14 +380,18 @@ export class SurfaceDriver {
     let goal = points[this.index],
       d = delta(p, goal);
     this.tow = this.moment = 0;
-    Object.assign(u, initialInputs(), { flap: 0, lights: 19 });
+    Object.assign(u, initialInputs(), { flap: 0, lights: 19,reverse:0 });
+    this.previousAxes.roll=groundSlew(this.previousAxes.roll,0,.5,dt);
+    this.previousAxes.pitch=groundSlew(this.previousAxes.pitch,0,.5,dt);
+    u.roll=this.previousAxes.roll;u.pitch=this.previousAxes.pitch;
     const next = points[this.index + 1];
     const turn = next
       ? Math.abs(shortest(delta(goal, next).course - delta(points[this.index - 1], goal).course))
       : 0;
     // Steering radius depends on geometry even at low taxi speed.
     const lead = clip(17 * Math.tan((Math.min(90, turn) * Math.PI) / 360), 5, 17);
-    if (!this.pushing && next && d.distance < lead) {
+    const projection=offset(points[this.index-1],p,delta(points[this.index-1],goal).course);
+    if (!this.pushing && next && (d.distance < lead||projection.along>=delta(points[this.index-1],goal).distance&&Math.abs(projection.lateral)<15)) {
       this.index++;
       this.best = Infinity;
       this.wait = 0;
@@ -385,30 +418,41 @@ export class SurfaceDriver {
       if (d.distance < 4) this.turning = true;
       const heading = this.turning ? delta(goal, points[2]).course : shortest(d.course + 180);
       const err = shortest(heading - p.heading!);
+      if(this.turning){
+        this.turnSeconds+=dt;
+        if(Math.abs(err)<this.turnBest-.5){this.turnBest=Math.abs(err);this.wait=0;}
+        if(this.turnSeconds>55)throw Error('Simulator pushback turn timed out.');
+      }
       if (!this.turning) {
         const desired = clip((d.distance - 2) * 0.26, 0.4, 1.65);
         this.speed = -desired;
-        const signed = p.speedMps * Math.cos((shortest(t.groundTrackTrue! - p.heading!) * Math.PI) / 180);
+        const signed = p.speedMps<.1?0:p.speedMps * Math.cos((shortest(t.groundTrackTrue! - p.heading!) * Math.PI) / 180);
         this.tow = clip((desired + signed) * 0.45 * (t.grossWeightKg ?? 65000) + 13000, -30000, 60000);
         u.brakes = clip((p.speedMps - desired) * 0.6, 0, 0.5);
       } else u.brakes = p.speedMps > 0.3 ? 0.6 : 0.02;
       this.moment = clip(22000 * err - 70000 * t.yawRateDegreesPerSecond!, -450000, 450000);
-      if (this.turning && Math.abs(err) < 7 && p.speedMps < 0.5) {
+      this.pushBrake=groundSlew(this.pushBrake,u.brakes,.6,dt);u.brakes=this.pushBrake;
+      const brakesReleased=t.routeActive!==1||((t.routeChecks??0)&4)===0&&t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio>=0&&t.rightBrakeRatio>=0&&t.leftBrakeRatio<=.05&&t.rightBrakeRatio<=.05&&t.routeReverseReady===1&&t.routeReverseStowed===1&&t.routeReverseDemand===0;
+      // Do not drive the simulated tug against a held wheel/parking brake.
+      const towDemand=u.brakes>.05||!brakesReleased?0:this.tow;
+      const momentDemand=u.brakes>.05||!brakesReleased?0:this.moment;
+      this.towCommand=groundSlew(this.towCommand,towDemand,65000,dt);this.momentCommand=groundSlew(this.momentCommand,momentDemand,350000,dt);
+      if(!brakesReleased||u.brakes>.05)this.towCommand=this.momentCommand=0;
+      this.tow=this.towCommand;this.moment=this.momentCommand;
+      if (this.turning && Math.abs(err) < 7 && p.speedMps < 0.5&&Math.abs(this.tow)<100&&Math.abs(this.moment)<35000) {
         this.pushing = false;
         this.index++;
         this.wait = 0;
         this.best = Infinity;
-        this.moment = 0;
+        this.moment = this.momentCommand=0;
+        this.tow=this.towCommand=0;this.motion=newTaxiMotion(u);
       }
     } else {
       this.stage = this.outbound ? (last ? 'Line up' : 'Taxi out') : last ? 'Docking' : 'Taxi in';
       const axis = delta(points[this.index - 1], goal).course;
-      const aim =
-        last && d.distance < 60
-          ? (this.outbound ? axis : this.leg.heading) -
-            clip(offset(goal, p, this.outbound ? axis : this.leg.heading).lateral * 1.8, -18, 18)
-          : d.course;
-      const angle = shortest(aim - p.heading!);
+      const approachAxis=last&&d.distance<60?(this.outbound?axis:this.leg.heading):axis;
+      const cross=offset(last&&d.distance<60?goal:points[this.index-1],p,approachAxis).lateral;
+      const angle=groundHeadingError(approachAxis,p.heading!,cross,p.speedMps,Math.max(12,p.speedMps*3.5));
       let speed = last
         ? clip((d.distance - 1) * 0.22, 0.85, 3.5)
         : clip(6.5 - Math.abs(angle) * 0.08, 1.6, 6.5);
@@ -417,23 +461,28 @@ export class SurfaceDriver {
         const limit = clip(6.5 - upcoming * 0.045, 2, 6.5);
         speed = Math.min(speed, Math.sqrt(limit * limit + 1.4 * Math.max(0, d.distance - 13)));
       }
-      this.speed = speed;
-      u.yaw = clip(angle * 0.035 - t.yawRateDegreesPerSecond! * 0.055, -0.93, 0.93);
-      u.throttle = clip((speed - p.speedMps) * 0.065 + 0.035, 0, 0.25);
-      u.brakes = clip((p.speedMps - speed) * 0.25, 0, 0.8);
-      if (u.brakes > 0) u.throttle = 0;
-      if (last && (d.distance < 3 || this.stoppedAtGoal)) {
+      const stop=last&&(d.distance<3||this.stoppedAtGoal);
+      // The endpoint taper must account for the current measured speed, not
+      // just the target speed. This avoids carrying the earlier cruise target
+      // all the way into the gate's stopping region.
+      if(last)speed=Math.min(speed,Math.sqrt(1.6*Math.max(0,d.distance-2)));
+      // Use the actual native brake feedback before releasing taxi power.
+      const nativeStowed=t.routeReverseReady===1&&t.routeReverseStowed===1&&t.routeReverseDemand===0&&t.routeReverseHandle!=null&&t.routeReverseHandle>=-.02&&t.routeReverseHandle<=1.02&&t.routeReverseLeft!=null&&t.routeReverseLeft>=0&&t.routeReverseLeft<=.02&&t.routeReverseRight!=null&&t.routeReverseRight>=0&&t.routeReverseRight<=.02&&t.speedbrakeRatio!=null&&t.speedbrakeRatio>=0&&t.speedbrakeRatio<=.05;
+      const powerAllowed=t.routeActive!==1||(nativeStowed&&((t.routeChecks??0)&4)===0&&Number.isFinite(t.leftBrakeRatio)&&Number.isFinite(t.rightBrakeRatio)&&t.leftBrakeRatio!>=0&&t.rightBrakeRatio!>=0&&t.leftBrakeRatio!<=.05&&t.rightBrakeRatio!<=.05);
+      const motion=taxiMotion(this.motion,{speed:p.speedMps,target:speed,headingError:angle,yawRate:t.yawRateDegreesPerSecond!,dt,stop,powerAllowed});
+      this.speed=stop?0:motion.target;u.yaw=motion.yaw;u.throttle=motion.throttle;u.brakes=motion.brake;
+      if (stop) {
         this.stoppedAtGoal = true;
         this.speed = 0;
         u.throttle = 0;
-        u.yaw = 0;
-        u.brakes = 1;
+        if(p.speedMps<.35)u.brakes=1;
         if (d.distance > 7) throw Error('Missed surface stop.');
         this.stopped = p.speedMps < 0.35 ? this.stopped + dt : 0;
         if (this.park && p.speedMps >= 0.35) throw Error('Aircraft moved after docking.');
         if (!this.outbound && this.stopped > 0.5) {
           this.park = true;
-          this.brakeTime = (t.routeChecks ?? 0) & 4 ? this.brakeTime + dt : 0;
+          const readback=((t.routeChecks??0)&4)!==0&&(t.routeActive!==1||(t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio>=.95&&t.rightBrakeRatio>=.95&&t.throttleRatio!=null&&t.throttleRatio>=0&&t.throttleRatio<=.025&&nativeStowed&&((t.routeControlMatched??0)&112)===112));
+          this.brakeTime = readback ? this.brakeTime + dt : 0;
           this.stage = this.brakeTime >= 0.75 ? 'Parked' : 'Verifying parking brake';
           if (this.stopped > 6 && this.brakeTime < 0.75) throw Error('Parking brake did not remain set.');
           if (this.brakeTime < 0.75) return goal;
@@ -467,4 +516,103 @@ export function routeSceneryTiles(points:readonly {lat:number;lon:number}[]){
   for(let j=1;j<t.length;j++){const k=(t[j-1]+t[j])*.5;add(a.lat+dy*k,a.lon+dx*k);}
  }
  return {tiles:[...tiles.values()],invalidPoints};
+}
+
+// Simulator-only conservative geometric buffer; not an ATC clearance or
+// surveyed runway holding-position boundary.
+export function runwayExitClearance(runways:readonly RouteRunway[],p:SurfacePoint){
+ if(!Array.isArray(runways)||!runways.length||!valid(p))return -Infinity;
+ return Math.min(...runways.map(r=>{
+  if(!r||!valid(r)||![r.course,r.length,r.width].every(Number.isFinite)||r.length<=0||r.width<=0)return -Infinity;
+  const q=offset(r,p,r.course);
+  return Math.hypot(Math.max(0,-q.along,q.along-r.length),Math.max(0,Math.abs(q.lateral)-r.width/2))-100;
+ }));
+}
+export function planRunwayExits(text:string,r:RouteRunway):import('@xplane/shared').RunwayExitPlan{
+ const rows=text.split(/\r?\n/).map(x=>x.trim().split(/\s+/)),nodes=new Map<string,SurfacePoint>(),graph=new Map<string,Edge[]>(),runwayNodes=new Set<string>();
+ const runways:RouteRunway[]=[];
+ for(const a of rows){
+  if(a[0]==='100'){
+   const from={lat:+a[9],lon:+a[10]},to={lat:+a[18],lon:+a[19]},w=+a[1],d=delta(from,to);
+   if(!valid(from)||!valid(to)||!Number.isFinite(w)||w<=0||d.distance<100)throw Error('Invalid airport runway footprint');
+   runways.push({...from,name:a[8]+' / '+a[17],course:d.course,length:d.distance,width:w,elevation:r.elevation});
+  }
+  if(a[0]==='1201'){const q={lat:+a[1],lon:+a[2]};if(valid(q)&&a[4])nodes.set(a[4],q);}
+  if(a[0]!=='1202')continue;
+  if(a[4]==='runway'){runwayNodes.add(a[1]);runwayNodes.add(a[2]);continue;}
+  if(!/^taxiway(?:_[c-f])?$/i.test(a[4])||!['oneway','twoway'].includes(a[3]))continue;
+  const edge=(x:string,y:string)=>{const e=graph.get(x)??[];e.push({to:y,via:a.slice(5).join(' ')});graph.set(x,e);};
+  edge(a[1],a[2]);if(a[3]==='twoway')edge(a[2],a[1]);
+ }
+ if(!runways.length||!nodes.size||nodes.size>30000)throw Error('Local runway/taxi graph unavailable');
+ const exits:SurfaceLeg[]=[];
+ for(const id of runwayNodes){
+  const start=nodes.get(id);if(!start)continue;
+  const d=offset(r,start,r.course);
+  if(Math.abs(d.lateral)>Math.min(13,r.width*.3)||d.along<600||d.along>r.length-40)continue;
+  const pending=[{id,path:[id],via:[] as string[],cost:0}],seen=new Set<string>();
+  while(pending.length&&seen.size<400){
+   pending.sort((a,b)=>a.cost-b.cost);const q=pending.shift()!;
+   if(seen.has(q.id))continue;seen.add(q.id);
+   const point=nodes.get(q.id)!;
+   if(q.path.length>=2&&runwayExitClearance(runways,point)>=12){
+    const points=q.path.map(x=>nodes.get(x)!);
+    exits.push({gate:q.via[0]||'Runway exit',via:q.via,heading:delta(points.at(-2)!,point).course,nodes:points});break;
+   }
+   for(const e of graph.get(q.id)??[]){
+    const next=nodes.get(e.to);if(!next||runwayNodes.has(e.to)||seen.has(e.to))continue;
+    const leg=delta(point,next),cost=q.cost+leg.distance;
+    if(leg.distance<2||leg.distance>350||cost>650)continue;
+    const before=q.path.length===1?r.course:delta(nodes.get(q.path.at(-2)!)!,point).course;
+    if(Math.abs(shortest(leg.course-before))>110)continue;
+    let crosses=false;
+    for(const other of runways){
+     const same=Math.abs(shortest(other.course-r.course))<3||Math.abs(shortest(other.course-r.course))>177;
+     const on=offset(other,start,other.course);
+     if(same&&Math.abs(on.lateral)<other.width/2&&on.along>=-5&&on.along<=other.length+5)continue;
+     for(let k=0;k<=Math.ceil(leg.distance/5);k++){
+      const z=station({...r,...point,course:leg.course},Math.min(leg.distance,k*5)),o=offset(other,z,other.course);
+      if(o.along>=-30&&o.along<=other.length+30&&Math.abs(o.lateral)<=other.width/2+30)crosses=true;
+     }
+    }
+    if(!crosses)pending.push({id:e.to,path:[...q.path,e.to],via:[...q.via,e.via],cost});
+   }
+  }
+ }
+ exits.sort((a,b)=>offset(r,a.nodes[0],r.course).along-offset(r,b.nodes[0],r.course).along);
+ if(!exits.length)throw Error('No locally verified directed runway exit to a clear taxiway point');
+ return {runways,exits:exits.slice(0,32)};
+}
+export async function addRunwayExit(info:FlightLeg){
+ if(!info.plan)return;
+ const root=process.env.XMC_SIM_ROOT;
+ if(!root){info.runwayExitError='Local airport scenery unavailable';return;}
+ try{
+  if(!roots.has(root))roots.set(root,scenery(root));
+  const r=info.plan.arrival;
+  info.runwayExit=planRunwayExits(await airport(r.name.split(' ')[0],await roots.get(root)!),r);
+ }catch(e){info.runwayExitError=e instanceof Error?e.message:'Runway exit data unavailable';}
+}
+
+export async function preloadRecoveryRunways(info:FlightLeg,root=process.env.XMC_SIM_ROOT):Promise<RouteRunway[]>{
+ if(!root||!info.plan)return [];
+ if(!roots.has(root))roots.set(root,scenery(root));
+ const files=await roots.get(root)!;
+ const {departure,arrival}=info.plan;
+ const preferred=info.missionAlternate?.runway?.split(' ')[0];
+ const close=nearbyRunways(arrival,180).sort((a,b)=>delta(arrival,a).distance-delta(arrival,b).distance);
+ const codes=[...new Set([arrival.name.split(' ')[0],preferred,departure.name.split(' ')[0],...close.map(r=>r.name.split(' ')[0])].filter((x):x is string=>typeof x==='string'&&/^[A-Z0-9]{4}$/.test(x)))].slice(0,24);
+ const out:RouteRunway[]=[];
+ for(const code of codes){
+  try{
+   const data=await airport(code,files);
+   const ids=[...new Set(data.split(/\r?\n/).flatMap(line=>{const r=line.trim().split(/\s+/);return r[0]==='100'?[r[8],r[17]]:[];}))];
+   for(const id of ids){
+    if(!/^(0[1-9]|[12][0-9]|3[0-6])[LCR]?$/.test(id))continue;
+    try{out.push(parseLocalRunway(data,code,id));}catch{/* unsupported local geometry */}
+   }
+  }catch{/* unavailable candidate scenery */}
+  if(out.length>=64)break;
+ }
+ return out.slice(0,64);
 }
