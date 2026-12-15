@@ -731,3 +731,65 @@ it('retains bounded late-flare reserve during measured deficit, not during float
   }
  }
 });
+
+
+import {flareArrestReserve} from './guidance-shaping';
+it('arrests premature release on the measured ZGSZ-ZGSD flare while preserving command and power boundaries',()=>{
+ // Sparse observations from fd11868's completed ZGSZ–ZGSD flight:
+ // seconds, AGL ft, sink fpm, target sink fpm, pitch deg, pitch rate, G, IAS kt.
+ // Interpolate the observations; this is an input regression, not a flight prediction.
+ const measured=[
+ [0,86.53104,-938.5994,-938.5994,.72423,-.063866,.994244,163.147],
+ [.459839,78.71363,-943.6662,-867.142138,.742468,.226655,.992923,163.1786],
+ [.966492,70.13063,-949.3523,-788.686784,1.008687,.822678,1.010297,163.1949],
+ [1.465576,61.656,-950.7205,-711.222015,1.543255,1.269703,1.041648,163.1488],
+ [1.970825,53.51003,-938.3773,-636.761458,2.232765,1.404029,1.071656,163.0069],
+ [2.460022,46.18225,-905.4553,-569.779799,2.891127,1.238366,1.094273,162.779],
+ [2.964722,39.34961,-848.2097,-507.324108,3.4449,.959131,1.107317,162.4875],
+ [3.454041,33.94459,-772.3484,-457.917983,3.83533,.623827,1.109053,162.1903],
+ [3.951904,29.48243,-681.2122,-417.13034,4.04332,.204119,1.099173,161.896],
+ [4.449585,25.9618,-585.0646,-384.949019,4.021085,-.283469,1.076778,161.6181],
+ [4.922913,23.56075,-498.4747,-363.001538,3.795084,-.641692,1.053631,161.3738],
+ [5.424866,20.97232,-420.151,-339.341257,3.419436,-.808895,1.017405,161.1272],
+ [5.931519,17.83503,-364.1168,-310.663964,3.022401,-.719429,.988457,160.8679],
+ [6.405457,15.0108,-336.3604,-284.848286,2.735923,-.477239,.972663,160.5886],
+ [6.916016,12.11896,-330.9914,-258.414599,2.5736,-.157856,.968595,160.2259],
+ [7.431824,9.006989,-344.0439,-229.968742,2.574094,.150062,.977022,159.7861],
+ [7.903931,6.362207,-363.3517,-205.79336,2.718782,.46412,.9925,159.3259],
+ [8.400696,3.581076,-381.9601,-180.37164,3.037993,.799752,1.021773,158.7937],
+ [8.707092,1.886345,-388.1148,-164.880469,3.301054,.902639,1.045871,158.4567]
+ ];
+ const state=newFlareResponse();
+ const frame=(a:number[],dt:number)=>({dt,height:a[1]*.3048,start:86.53104*.3048,sink:a[2]*.00508,target:a[3]*.00508,pitch:a[4],rate:a[5],g:a[6],ias:a[7],reference:158,power:.246454,command:.189581,normalLanding:true});
+ let out=measuredFlare(state,frame(measured[0],.06));
+ for(let i=1;i<measured.length;i++){
+  const a=measured[i-1],b=measured[i],steps=Math.ceil((b[0]-a[0])/.05),dt=(b[0]-a[0])/steps;
+  for(let j=1;j<=steps;j++){
+   const before={...state};
+   out=measuredFlare(state,frame(a.map((v,k)=>v+(b[k]-v)*j/steps),dt));
+   expect(out.command-before.command).toBeLessThanOrEqual(.9*dt+1e-8);
+   expect(before.command-out.command).toBeLessThanOrEqual(.45*dt+1e-8);
+   expect(out.power-before.power).toBeLessThanOrEqual(.35*dt+1e-8);
+   expect(before.power-out.power).toBeLessThanOrEqual(.12*dt+1e-8);
+   expect(out.pitch-before.pitch).toBeLessThanOrEqual(4*dt+1e-8);
+   expect(out.command).toBeGreaterThanOrEqual(-.45);
+   expect(out.command).toBeLessThanOrEqual(.8);
+   expect(out.power).toBeGreaterThanOrEqual(0);
+   expect(out.power).toBeLessThanOrEqual(.55);
+  }
+  if(i===10){
+   // The previous revision released its pitch target to approximately 3.4 deg
+   // here. Require a materially earlier reserve, not merely a later correction.
+   expect(out.pitch).toBeGreaterThan(3.9);
+   expect(out.command).toBeGreaterThan(.47);
+   expect(out.power).toBeGreaterThan(.19);
+  }
+ }
+ expect(flareArrestReserve(7,-2.53,.7,.8,-.64,161.4,158)).toBeGreaterThan(.9);
+ for(const sink of [-1.27,-.8,0,1])expect(flareArrestReserve(7,sink,.7,.8,-.64,161.4,158)).toBe(0);
+ expect(flareArrestReserve(7,-2.53,-.1,.8,-.64,161.4,158)).toBe(0);
+ expect(flareArrestReserve(7,-2.53,.7,.8,.35,161.4,158)).toBe(0);
+ expect(flareArrestReserve(7,-2.53,.7,.8,-.64,167,158)).toBe(0);
+ expect(flareArrestReserve(14,-2.53,.7,.8,-.64,161.4,158)).toBe(0);
+ expect(flareArrestReserve(7,NaN,.7,.8,-.64,161.4,158)).toBe(0);
+});

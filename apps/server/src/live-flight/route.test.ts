@@ -176,7 +176,12 @@ function fly(windInput: number|((seconds:number,x:number)=>number),loss=0,indepe
       vs += dt * ((v + wind) * Math.sin(((theta - 3) * Math.PI) / 180) - vs) * 0.8;
       alt += dt * vs;
       if (alt <= 0) {
-        if(probe)expect(pilot.progress?.flareReferenceKt).toBeGreaterThan(0);
+        if(probe){
+          expect(pilot.progress?.flareReferenceKt).toBeGreaterThan(0);
+          // Report the independently evolved plant result; never substitute
+          // a recorded target or post-contact reset for the actual sink.
+          console.info('NORMAL_FLARE_CONTACT',JSON.stringify({runwayM:probe.length,massKg:probe.mass,windMps:wind,verticalFpm:vs*60/.3048,pitchDeg:theta,stationM:x-destination}));
+        }
         // Assert the airborne plant state before contact resets vertical velocity.
         expect(vs * 60 / 0.3048).toBeGreaterThanOrEqual(-360);
         expect(vs * 60 / 0.3048).toBeLessThanOrEqual(0);

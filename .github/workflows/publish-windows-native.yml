@@ -1,16 +1,16 @@
 name: Publish Windows adaptive flight-control runtime
 on:
   push:
-    branches: [feature/live-flight]
+    branches: [feature/live-flight, feature/landing-quality]
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: windows-native-live-flight
+  group: windows-native-${{ github.ref_name }}
   cancel-in-progress: true
 jobs:
   publish:
-    if: github.ref == 'refs/heads/feature/live-flight'
+    if: github.ref == 'refs/heads/feature/live-flight' || github.ref == 'refs/heads/feature/landing-quality'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -111,5 +111,6 @@ jobs:
           git add -A runtime/apps/server/dist runtime/vendor/xplane-shared/dist runtime/apps/web/dist runtime/plugin/64/win.xpl runtime/plugin/BUILD-REVISION.txt runtime/plugin/FEEDBACK-PROTOCOL.txt runtime/BUILD-MANIFEST.json
           git commit -m "Publish tested Windows native feedback runtime"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git push origin HEAD:refs/heads/feature/live-flight
+          if ($env:GITHUB_REF -notin @('refs/heads/feature/live-flight','refs/heads/feature/landing-quality')) { throw 'Unexpected publication branch' }
+          git push origin "HEAD:$env:GITHUB_REF"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
