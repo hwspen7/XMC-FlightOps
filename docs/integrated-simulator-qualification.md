@@ -40,3 +40,6 @@ node scripts/qualify-integrated.cjs campaign.json "G:\Steam\steamapps\common\X-P
 ```
 
 The JSON output contains every gate, independent reviewer results, missing/failed evidence, source SHA, campaign and report hashes, and the overall result. Exit 0 = PASS, 1 = FAIL, 2 = UNVERIFIED. All 18 evidence gates plus exact-source CI, publication, disk identity and campaign consistency must pass for QA-02. No automatic gain activation. Test fixtures never qualify actual simulator outcomes.
+
+### Physical campaign gate
+The integrated FC-01 reviewer now invokes the stricter physical landing matrix, not the legacy wind-only suite. Distinct simulator sessions, arrival airport/runway length, measured mass and CG diversity, freshly recomputed recovery results and matched runtime protocol/file identities are required. A supplied cached recovery PASS cannot satisfy the reviewer. The matrix is an offline evidence review; no simulator run, report provenance or real-aircraft certification is implied.

@@ -27,7 +27,18 @@ function review(r,qualifyLanding=defaultQualifier()){
  }
  if(!q||!q.phases||!Array.isArray(q.warnings))missing.push('Flight quality evidence');
  else {
-  try{const verdict=qualifyLanding(r);failures.push(...verdict.failures);missing.push(...verdict.missing);}catch{missing.push('Malformed landing evidence');}
+  // Recompute the recovery verdict; a supplied report may contain a stale
+  // cached PASS from a different reviewer or a previously reviewed archive.
+  delete q.recoveryFlightQualification;
+  try{
+   const verdict=qualifyLanding(r);
+   if(!verdict||!Array.isArray(verdict.failures)||!Array.isArray(verdict.missing)||![...verdict.failures,...verdict.missing].every(x=>typeof x==='string'&&x.trim()))missing.push('Malformed independent landing verdict');
+   else{
+    failures.push(...verdict.failures);missing.push(...verdict.missing);
+    if(verdict.status==='fail')failures.push('Independent landing reviewer failed');
+    else if(verdict.status!=='pass')missing.push('Independent landing reviewer did not pass');
+   }
+  }catch{missing.push('Malformed landing evidence');}
  }
  const env=q?.observedEnvironment,wind=[];
  if(env&&Number.isFinite(env.finalSamples)&&env.finalSamples>=100&&['minCrosswindKt','maxCrosswindKt','minHeadwindKt','maxHeadwindKt'].every(k=>Number.isFinite(env[k]))&&env.minCrosswindKt<=env.maxCrosswindKt&&env.minHeadwindKt<=env.maxHeadwindKt){
@@ -68,9 +79,11 @@ function physicalMatrix(reports,qualifyLanding=defaultQualifier()){
   if(flare.length<20||!flare.every(s=>finite(s.clock)&&finite(s.flareContext?.massKg)&&s.flareContext.massKg>0&&finite(s.flareContext?.cgMac))||flare.at(-1).clock-flare[0].clock<1){missing.push('Session '+r.session+': measured terminal flare mass/CG coverage unavailable');continue;}
   const identity=r.runtimeIdentity;
   const validHash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
-  if(!identity?.start||!identity.end||identity.start.sourceCommit!==r.sourceCommit||identity.end.sourceCommit!==r.sourceCommit||!validHash(identity.start.manifestSha256)||!validHash(identity.start.installedPluginSha256)||identity.start.manifestSha256!==identity.end.manifestSha256||identity.start.installedPluginSha256!==identity.end.installedPluginSha256){missing.push('Session '+r.session+': matching runtime file identity unavailable');continue;}
+  if(!identity?.start||!identity.end||identity.start.sourceCommit!==r.sourceCommit||identity.end.sourceCommit!==r.sourceCommit||identity.start.protocol!==7||identity.end.protocol!==7||!validHash(identity.start.manifestSha256)||!validHash(identity.start.installedPluginSha256)||identity.start.manifestSha256!==identity.end.manifestSha256||identity.start.installedPluginSha256!==identity.end.installedPluginSha256){missing.push('Session '+r.session+': matching runtime file identity unavailable');continue;}
   const decisions=Array.isArray(r.normalRecovery?.decisions)?r.normalRecovery.decisions:[];
-  const recovered=attempt>0&&q.recoveryFlightQualification?.status==='pass';
+  const recovery=q.recoveryFlightQualification;
+  const recovered=attempt>0&&recovery?.status==='pass'&&Array.isArray(recovery.failures)&&recovery.failures.length===0&&Array.isArray(recovery.missing)&&recovery.missing.length===0;
+  if(attempt>0&&!recovered)missing.push('Session '+r.session+': freshly qualified recovery required');
   eligible.push({session:r.session,runway:runway.name,lengthM:runway.length,massKg:median(flare.map(s=>s.flareContext.massKg)),cgMac:median(flare.map(s=>s.flareContext.cgMac)),attempt,recovered,changed:recovered&&decisions.some(d=>d.action==='Runway change'||d.action==='Divert'),sameRunway:recovered&&decisions.some(d=>d.action==='Retry'),manifest:identity.start.manifestSha256,plugin:identity.start.installedPluginSha256});
  }
  const coverage={sessions:eligible.length,airports:[...new Set(eligible.map(x=>x.runway.split(' ')[0]))],runwayLengthSpanM:span(eligible.map(x=>x.lengthM)),massSpanKg:span(eligible.map(x=>x.massKg)),cgSpanPercentMac:span(eligible.map(x=>x.cgMac)),sameRunwayRecoverySessions:eligible.filter(x=>x.sameRunway).length,changedRouteRecoverySessions:eligible.filter(x=>x.changed).length};

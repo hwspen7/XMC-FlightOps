@@ -3,7 +3,7 @@
 // simulator launch, network access, or attestation of report provenance.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {check}=require('./check-maturity-release.cjs');
-const {review,suite}=require('./qualify-actual-flight.cjs');
+const {review,physicalMatrix}=require('./qualify-actual-flight.cjs');
 const GATES=['FC-01','FC-02','FC-03','FC-04','SYS-01','SYS-02','SYS-03','FTC-01','FTC-02','FTC-03','PERF-01','PERF-02','PERF-03','PERF-04','PERF-05','MIS-01','MIS-02','QA-01'];
 const ROLES=['normal','weather','systems','health','ftc','performanceTrain','performanceHoldout','fuelTrain','fuelHoldout','gainTrain','gainHoldout','gainBaseline','gainTrial','mission'];
 const sha=(s,n=40)=>typeof s==='string'&&s.length===n&&/^[a-f0-9]+$/.test(s);
@@ -18,7 +18,7 @@ const combine=(rows)=>gate(rows.flatMap(r=>r.missing),rows.flatMap(r=>r.failures
 function loadReviewers(root){
  const get=(file)=>require(path.resolve(root,file+'.js'));
  const landing=get('landing-rollout-evidence').qualifyLandingReport;
- return {landing:r=>review(r,landing),landingMatrix:r=>suite(r,landing),weather:get('weather-audit').weatherMatrix,ftc:get('ftc-qualification').qualifyFtcMatrix,
+ return {landing:r=>review(r,landing),landingMatrix:r=>physicalMatrix(r,landing),weather:get('weather-audit').weatherMatrix,ftc:get('ftc-qualification').qualifyFtcMatrix,
   performance:get('performance-calibration').calibratePerformance,fuel:get('fuel-mission').calibrateMissionFuel,coupled:get('coupled-screening').qualifyCoupledCandidates,
   trial:get('gain-trial').reviewGainTrial,mission:get('mission-execution').qualifyMissionMatrix,
   controls:get('control-readback').requestNames,systems:get('subsystem-audit').subsystemNames,healthFlags:get('health-continuity').healthFlags};
