@@ -753,7 +753,7 @@ export interface FlightQuality {
   handling?:HandlingEvidence;
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
-  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9'|'flare-response-10'|'flare-response-11';
+  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9'|'flare-response-10'|'flare-response-11'|'flare-response-12';
   groundMotionEvidence?:GroundMotionEvidence;
   groundMotionQualification?:LandingQualification;
   groundMotionMetrics?:Record<string,{samples:number;seconds:number;maxPitchRate:number;maxRollRate:number;maxYawRate:number;maxNormalJerk:number;maxSpeedAcceleration:number;maxFilteredLongitudinalJerk:number;maxYawCommandSlew:number;maxBrakeCommandSlew:number;maxThrottleCommandSlew:number;maxCrossTrackM:number}>;
@@ -784,6 +784,7 @@ export interface MissionExecutionEvidence {
  verdict:LandingQualification;
 }
 export interface FlightEvidence {
+ recoveryInterruption?:{leg:number;attempt:number;fuelKg:number|null;flowKgS:number|null;limitSeconds:number;epoch:number|null;fmsEpoch:number|null;fmsStaging:number|null;fmsReceived:number|null;cause:string};
  terminalInterruption?:{category:'recovery-unavailable'|'rejected-contact'|'feedback-loss'|'control-fault'|'other';stage:string;attempt:number;reason:string};
  runtimeIdentity?:{start:RuntimeFileIdentity|null;end?:RuntimeFileIdentity|null};
  missionExecution?:MissionExecutionEvidence;

@@ -385,7 +385,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-11');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-12');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -1160,6 +1160,31 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   expect(()=>pilot.update(t,.05)).not.toThrow();
   expect(pilot.progress?.stage).toBe('Flare');
   expect(pilot.recoveryCircuit).toBe(6);
+ });
+ it('keeps a short unverified arrest separate from a sustained one without masking reserve loss',()=>{
+  const {pilot,t}=nearContact(400);pilot.manualHandover=true;
+  Object.assign(pilot,{flareElapsed:9,contactTrend:{sink:0,speed:80,observed:1,accel:0,speedRate:0}});
+  Object.assign(t,{verticalSpeedFpm:0,regionRunwayFrictionCode:0});
+  for(let i=0;i<5;i++){pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Flare');}
+  pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Go-around');
+  expect(pilot.progress?.recovery).toContain('Measured descent arrest');
+ });
+ it('rejects unverified control handback and reseeds direct feedback on a complete observation',()=>{
+  for(const patch of [{routeChecks:17},{routeDirector:null},{simJoystickRollRatio:null},{throttleRatio:NaN},{rudderRatio:null},{}]){
+   const {pilot,t}=nearContact();pilot.manualHandover=true;
+   Object.assign(pilot,{managed:true,managedWasActive:true});
+   Object.assign(t,{routeActive:1,routeChecks:9,routeDirector:0,simJoystickRollRatio:.01,rudderRatio:0},patch);
+   if(Object.keys(patch).length)expect(()=>pilot.update(t,.05)).toThrow(/control readback/);
+   else {pilot.update(t,.05);expect(pilot.progress?.stage).toBe('Flare');expect(Number.isFinite(pilot.inputs.pitch)).toBe(true);}
+  }
+ });
+ it('does not wait indefinitely for a verified climb after transient wheel support',()=>{
+  const {pilot,t}=nearContact();pilot.manualHandover=true;pilot.goAround();pilot.update(t,.05);
+  Object.assign(t,{onGround:1,aglFeet:1.6,wheelGround1:1,wheelGround2:1,verticalSpeedFpm:-100});
+  pilot.update(t,.05);expect(pilot.progress?.landingDecision?.outcome).toBe('recovery-contact');
+  Object.assign(t,{onGround:0,aglFeet:6,wheelGround1:0,wheelGround2:0,verticalSpeedFpm:0});
+  expect(()=>{for(let i=0;i<85;i++)pilot.update(t,.05);}).toThrow(/liftoff verification timed out/);
+  expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');
  });
  it('diagnoses an invalid recovery origin before navigation consumes it',()=>{
   const {pilot,t}=nearContact();

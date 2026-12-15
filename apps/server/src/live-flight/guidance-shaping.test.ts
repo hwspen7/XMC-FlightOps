@@ -611,3 +611,25 @@ it('separates excess and deficient speed during simulator reapproach adaptation'
  expect(recoveryAdaptation('Landing reference and configured speed ceiling incompatible',170,150).action).toBe('retain');
  expect(recoveryAdaptation('Console request',170,150).action).toBe('retain');
 });
+
+it('responds to a persistent second descent, bounds each step and drops the lead on arrest',()=>{
+ for(const dt of [.02,.05,.1,.2]){
+  const response=newFlareResponse();
+  const frame={dt,height:7,start:26,sink:-.8,target:-.78,pitch:4,rate:0,g:1,ias:155,reference:156,power:.2,command:.3,normalLanding:true};
+  measuredFlare(response,frame);
+  for(let i=1;i<=Math.round(1/dt);i++){
+   const prev={...response};
+   const x=measuredFlare(response,{...frame,sink:-.8-i*dt});
+   expect(Math.abs(x.command-prev.command)).toBeLessThanOrEqual(.9*dt+1e-8);
+   expect(Math.abs(x.power-prev.power)).toBeLessThanOrEqual(.35*dt+1e-8);
+   expect(x.command).toBeLessThanOrEqual(.8);
+   expect(x.pitch-prev.pitch).toBeLessThanOrEqual(4*dt+1e-8);
+  }
+  expect(response.secondarySeconds).toBeGreaterThan(.35);
+  const frozen={...response};
+  measuredFlare(response,{...frame,dt:0,sink:2});
+  expect(response).toEqual(frozen);
+  measuredFlare(response,{...frame,sink:.2});
+  expect(response.secondarySeconds).toBe(0);
+ }
+});

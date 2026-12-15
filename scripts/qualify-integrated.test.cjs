@@ -98,6 +98,8 @@ test('current flight reviewer requires the new landing controller revision, not 
  r.flightQuality.landingControlRevision='flare-response-9';
  assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
  r.flightQuality.landingControlRevision='flare-response-11';
+ assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
+ r.flightQuality.landingControlRevision='flare-response-12';
  assert.ok(!review(r,ok).missing.includes('Current landing-control revision unavailable'));
 });
 
@@ -108,7 +110,7 @@ test('physical simulator matrix requires actual raw terminal contexts rather tha
   r.surfaceMode='runway-to-pilot';r.pilotHandoverConfirmed=true;r.terrainSamples=100;
   r.feedbackDiagnostics={finalSimRateSet:1,finalGroundRateSet:1,finalNativeFault:'none'};
   const q=r.flightQuality;
-  q.landingControlRevision='flare-response-11';q.landingRolloutEvidence={revision:'ld12-2',samples:[]};q.groundMotionEvidence={revision:'ground-motion-2'};q.phases={};q.warnings=[];
+  q.landingControlRevision='flare-response-12';q.landingRolloutEvidence={revision:'ld12-2',samples:[]};q.groundMotionEvidence={revision:'ground-motion-2'};q.phases={};q.warnings=[];
   const winds=[[0,0],[10,0],[-10,0],[0,10],[0,-5]],w=winds[i];q.observedEnvironment={finalSamples:100,minCrosswindKt:w[0],maxCrosswindKt:w[0],minHeadwindKt:w[1],maxHeadwindKt:w[1]};
  }
  assert.equal(physicalMatrix(reports,ok).status,'UNVERIFIED');
@@ -124,6 +126,22 @@ test('physical simulator matrix requires actual raw terminal contexts rather tha
  assert.equal(physicalMatrix(reports,stub).status,'PASS');
  assert.equal(physicalMatrix(reports,ok).status,'UNVERIFIED');
  assert.equal(physicalMatrix(reports,stub).status,'PASS');
+ const {predictionConfidence}=require('./qualify-actual-flight.cjs');
+ assert.equal(predictionConfidence(reports,stub).radiusM,null);
+ const campaign=Array.from({length:19},(_,i)=>{
+  const r=structuredClone(reports[i%5]);r.session=i+1;
+  for(const sample of r.flightQuality.landingRolloutEvidence.samples)Object.assign(sample,{latitude:i,longitude:0,speedKt:155,sinkFpm:-200,pitchDeg:3,bankDeg:0});
+  return r;
+ });
+ const score=r=>{stub(r);r.flightQuality.contactPredictionCalibration.trend.maxAbsoluteErrorM=r.session<=9?5+r.session:10;return ok();};
+ const result=predictionConfidence(campaign.slice().reverse(),score);
+ assert.equal(result.status,'PASS');assert.equal(result.radiusM,14);assert.equal(result.observedCoverage,1);
+ const bad=r=>{score(r);if(r.session>=18)r.flightQuality.contactPredictionCalibration.constant.maxAbsoluteErrorM=100;return ok();};
+ const drift=predictionConfidence(campaign,bad);
+ assert.equal(drift.radiusM,14);assert.equal(drift.status,'FAIL');assert.equal(drift.observedCoverage,.8);
+ campaign[18].flightQuality.landingRolloutEvidence=structuredClone(campaign[0].flightQuality.landingRolloutEvidence);
+ campaign[18].normalRecovery=structuredClone(campaign[0].normalRecovery);
+ assert.equal(predictionConfidence(campaign,score).status,'UNVERIFIED');
  const invalid=r=>{stub(r);r.flightQuality.contactPredictionCalibration.trend.samples=0;return ok();};
  assert.equal(physicalMatrix(reports,invalid).status,'UNVERIFIED');
  const inconsistent=r=>{stub(r);r.flightQuality.contactPredictionCalibration.constant.meanErrorM=99;return ok();};

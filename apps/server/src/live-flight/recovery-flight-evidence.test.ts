@@ -128,6 +128,21 @@ it('qualifies a synthetic changed-route interval only with a fresh independent D
  const audit=await auditChangedRecoveryTerrain(full,decision,provider());
  expect(audit.status).toBe('pass');expect(audit.boxes).toBeGreaterThan(1);expect(audit.minMarginM).toBe(450);expect(audit.tiles).toHaveLength(1);
  expect(qualifyRecoveryFlight(r,segments,1,new Map([[1,audit]]))).toMatchObject({status:'pass',missing:[],failures:[]});
+ const verify=()=>qualifyRecoveryFlight(r,segments,1,new Map([[1,audit]]));
+ r.fmsExpected=3;r.verified=true;
+ expect(verify().missing).toContain('Verified replacement FMS transfer unavailable');
+ r.recoveryFms=[{attempt:1,count:3,started:60,confirmed:60.6,leg:2}];
+ expect(verify().missing).toContain('Recovery FMS raw readback unavailable');
+ const sw=full.findIndex(s=>s.runway?.name===destination.name);
+ full.forEach((s,j)=>{
+  s.checks=11;
+  const n=j-sw;
+  s.fms={epoch:n>=2?1:0,staging:n===0||n===1?1:0,received:n===0||n===1?n+1:0,loaded:3,leg:2,director:0,servos:0,throttle:0};
+ });
+ expect(verify().status).toBe('pass');
+ full[sw+1].fms!.received=0;expect(verify().status).toBe('fail');full[sw+1].fms!.received=2;
+ full[sw+3].fms!.epoch=0;expect(verify().status).toBe('fail');full[sw+3].fms!.epoch=1;
+ full[sw].fms!.servos=1;expect(verify().status).toBe('fail');full[sw].fms!.servos=0;
  last.mslM=601;expect(qualifyRecoveryFlight(r,segments,1,new Map([[1,audit]])).status).toBe('unverified');last.mslM=600;
  last.mslM=null;expect((await auditChangedRecoveryTerrain(full,decision,provider())).status).toBe('unverified');last.mslM=600;
  expect((await auditChangedRecoveryTerrain(full,decision,new HgtTerrain(async()=>{throw Error('Missing tile');}))).status).toBe('unverified');

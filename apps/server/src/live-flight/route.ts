@@ -427,6 +427,7 @@ export class RoutePilot {
     this.installRecoveryRoute(arrival,points);
     this.plan.terrain=terrain;
     this.plan.navigation=undefined;
+    this.plan.missionEvidence=undefined;
     this.approachFailureLevel=this.repetitions=0;this.lastFailureKey='';
     this.circuit=0;this.circuitTime=0;this.recoveryContactStart=undefined;this.recoveryGroundSeen=false;this.reason='Replanned arrival · '+arrival.name;
   }
@@ -457,6 +458,11 @@ export class RoutePilot {
     }
     const p = measured(t, 0, this.managed);
     this.elapsed += dt;
+    if(this.manualHandover&&t.routeActive===1&&this.airborne&&!p.ground&&this.managedWasActive&&
+      t.routeDirector!==1&&t.routeDirector!==2&&
+      (t.routeDirector!==0&&t.routeDirector!==3||((t.routeChecks??0)&25)!==9||
+       ![t.throttleRatio,t.simJoystickPitchRatio,t.simJoystickRollRatio,t.rudderRatio].every(Number.isFinite)))
+      throw Error('Unverified native autopilot release or control readback.');
     const nativeActive=this.managed && (t.routeDirector===1 || t.routeDirector===2);
     if(this.managedWasActive && !nativeActive && !p.ground){
       // Re-seed the feedback states from measured motion at the authority boundary.
@@ -598,6 +604,9 @@ export class RoutePilot {
         if(t.routeReverseStowed!==1||!quiet(t.routeReverseLeft,.02)||!quiet(t.routeReverseRight,.02)||t.routeReverseDemand!=null&&t.routeReverseDemand!==0)reject.push('Recovery reversers not stowed');
         if(!quiet(t.speedbrakeRatio,.05)||!quiet(t.leftBrakeRatio,.025)||!quiet(t.rightBrakeRatio,.025))reject.push('Recovery spoilers or wheel brakes active');
         if(Math.abs(shortest(arrival.course-p.heading!))>=12||Math.abs(p.roll!)>=8||ias<reference-16)reject.push('Recovery alignment or energy outside envelope');
+        if(this.manualHandover&&t.routeActive===1&&(t.routeReverseReady!==1||t.routeReverseState!==0||t.routeReverseAttempt!==this.reverseEpoch||
+          !nativeReverseFeedbackValid({state:t.routeReverseState,demand:t.routeReverseDemand,handle:t.routeReverseHandle,left:t.routeReverseLeft,right:t.routeReverseRight,stowed:true})))
+          reject.push('Recovery reverse feedback or attempt contradicted');
         if(this.manualHandover&&(agl>3||p.pitch!<0||p.pitch!>10||p.climbMps< -4||p.climbMps>3))reject.push('Recovery contact attitude, height or sink outside envelope');
         recoveryContact=reject.length===0;
         if(!recoveryContact){

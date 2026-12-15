@@ -18,7 +18,7 @@ function review(r,qualifyLanding=defaultQualifier()){
  if(r?.gainTrial)failures.push('Experimental gain trials excluded from normal-flight qualification');
  const requireTrue=(v,label)=>{if(v===false)failures.push(label);else if(v!==true)missing.push(label);};
  const q=r?.flightQuality,d=r?.feedbackDiagnostics;
- if(q?.landingControlRevision!=='flare-response-11')missing.push('Current landing-control revision unavailable');
+ if(q?.landingControlRevision!=='flare-response-12')missing.push('Current landing-control revision unavailable');
  if(q?.landingRolloutEvidence?.revision!=='ld12-2')missing.push('Current full native capture continuity evidence unavailable');
  if(['gate-to-gate','gate-to-runway','runway-to-gate','runway-to-exit','runway-to-pilot'].includes(r?.surfaceMode)&&q?.groundMotionEvidence?.revision!=='ground-motion-2')missing.push('Current independent ground capture continuity evidence unavailable');
  if(!Number.isSafeInteger(r?.session)||r.session<=0)missing.push('Distinct session identity unavailable');
@@ -116,13 +116,47 @@ function physicalMatrix(reports,qualifyLanding=defaultQualifier()){
  if(!coverage.changedRouteRecoverySessions)missing.push('Qualified changed-route recovery session required');
  return {status:base.status==='FAIL'?'FAIL':missing.length?'UNVERIFIED':'PASS',base,coverage,eligible,missing,scope:'Offline supplied-report coverage only; source origin, aircraft dynamics and simulator execution are not independently authenticated'};
 }
-module.exports={review,suite,physicalMatrix,prepareTerrainReviews,terrainReviewSummary};
+// One nonconformity score per complete landing, never one per correlated
+// frame. The maximum covers both models and every matched forecast together.
+// Coverage assumes exchangeable simulator sessions within this build.
+function predictionConfidence(reports,qualifyLanding=defaultQualifier()){
+ const matrix=physicalMatrix(reports,qualifyLanding);
+ const missing=[],rows=[],seen=new Set();
+ for(const entry of matrix.eligible){
+  const r=reports.find(v=>v.session===entry.session);
+  const q=r.flightQuality,c=q.contactPredictionCalibration;
+  const trace=q.landingRolloutEvidence.samples.filter(v=>v.attempt===entry.attempt&&v.stage==='Flare'&&v.ground===0);
+  const observed=trace.map(v=>[v.clock,v.latitude,v.longitude,v.speedKt,v.sinkFpm,v.pitchDeg,v.bankDeg]);
+  if(!observed.length||observed.some(row=>!row.every(Number.isFinite))){
+   missing.push('Missing raw prediction motion in session '+r.session);continue;
+  }
+  const fingerprint=require('node:crypto').createHash('sha256').update(JSON.stringify(observed)).digest('hex');
+  if(seen.has(fingerprint)){missing.push('Duplicate terminal flare observations');continue;}
+  seen.add(fingerprint);
+  rows.push({session:r.session,constant:c.constant.maxAbsoluteErrorM,trend:c.trend.maxAbsoluteErrorM});
+ }
+ rows.sort((a,b)=>a.session-b.session);
+ const n=Math.floor(rows.length/2),rank=Math.ceil((n+1)*.9);
+ const fit=rows.slice(0,n),heldOut=rows.slice(n);
+ if(matrix.status!=='PASS')missing.push('Qualified physical campaign required');
+ if(rows.length!==reports.length||n<9||heldOut.length<10)missing.push('At least 9 calibration and 10 independent validation landings required');
+ const summary={target:.9,calibration:fit.map(v=>v.session),validation:heldOut.map(v=>v.session),missing,
+  scope:'Offline simultaneous absolute station error in metres across matched forecasts. Chronological split by session ID. Requires exchangeable flights. No simulator control authority.'};
+ if(missing.length)return {...summary,status:matrix.status==='FAIL'?'FAIL':'UNVERIFIED',radiusM:null,observedCoverage:null};
+ const score=row=>Math.max(row.constant,row.trend);
+ const radiusM=fit.map(score).sort((a,b)=>a-b)[rank-1];
+ const misses=heldOut.filter(x=>score(x)>radiusM).map(x=>x.session);
+ const observedCoverage=(heldOut.length-misses.length)/heldOut.length;
+ return {...summary,status:observedCoverage>=summary.target?'PASS':'FAIL',radiusM,observedCoverage,misses};
+}
+module.exports={predictionConfidence,review,suite,physicalMatrix,prepareTerrainReviews,terrainReviewSummary};
 async function main(args){
- const physical=args[0]==='--physical-matrix';if(physical)args.shift();
- if(!args.length)throw Error('Usage: node scripts/qualify-actual-flight.cjs [--physical-matrix] <flight-report.json> [more reports...]');
+ const confidence=args[0]==='--prediction-confidence';
+ const physical=args[0]==='--physical-matrix';if(physical||confidence)args.shift();
+ if(!args.length)throw Error('Usage: node scripts/qualify-actual-flight.cjs [--physical-matrix|--prediction-confidence] <flight-report.json> [more reports...]');
  const reports=args.map(x=>JSON.parse(fs.readFileSync(x,'utf8'))),root=require('node:path').resolve(__dirname,'../runtime/apps/server/dist/live-flight');
  const terrain=await prepareTerrainReviews(reports,root),qualify=defaultQualifier();
- const result=(physical?physicalMatrix:suite)(reports,r=>qualify(r,terrain.get(r)));
+ const result=(confidence?predictionConfidence:physical?physicalMatrix:suite)(reports,r=>qualify(r,terrain.get(r)));
  console.log(JSON.stringify({...result,recoveryTerrainReviews:terrainReviewSummary(reports,terrain)},null,2));process.exitCode=result.status==='PASS'?0:result.status==='FAIL'?1:2;
 }
 if(require.main===module)main(process.argv.slice(2)).catch(e=>{console.error(e.message);process.exitCode=2;});
