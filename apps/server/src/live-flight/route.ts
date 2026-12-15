@@ -526,7 +526,9 @@ export class RoutePilot {
     const window=dynamic??flareContactWindow(landingGeometry);
     const watchdogWindow=dynamic?{...window,seconds:dynamic.watchdogSeconds}:window;
     const forecast=dynamic?assessContactForecast(dynamic,arrival.length,agl):undefined;
+    const decisionState={recoveryInitiated:false};
     const observeLandingDecision=(outcome:LandingTransitionDecision['outcome'],reasons:string[],approachGuard?:LandingTransitionDecision['approachGuard'])=>{
+      if(outcome==='go-around')decisionState.recoveryInitiated=true;
       this.latestLandingDecision={clock:this.latestFaultClock??null,alongM:arr.along,lateralM:arr.lateral,runwayLengthM:arrival.length,aglM:agl,sinkMps:p.climbMps,speedMps:gs,flareSeconds:this.flareElapsed,projectedContactM:window.stationM,projectedReserveM:window.reserveM,contactSeconds:window.seconds,window:window.status,outcome,reasons:[...reasons],approachGuard,attempt:this.attemptCount,performance:this.manualHandover?{...performance,trendContactM:dynamic?.trendStationM??null,trendReserveM:dynamic?.trendReserveM??null,trendSeconds:dynamic?.trendSeconds??null,trendSpeedMps:dynamic?.trendSpeedMps??null,watchdogSeconds:dynamic?.watchdogSeconds??null,limitingReserveM:dynamic?.limitingReserveM??null,limitingBasis:dynamic?.limitingBasis??'unverified',trendObserved:dynamic?.trendObserved??false,forecastAssessment:forecast,sinkAcceleration:dynamic?.accel??null}:undefined};
     };
     // Native measured landing: never promote an absent or contradictory wheel
@@ -751,7 +753,7 @@ export class RoutePilot {
       this.circuitTime += dt;
       if (this.circuitTime > 1150 || Math.hypot(arr.along, arr.lateral) > 43000)
         throw Error('Unable to rejoin final approach.');
-      if (this.circuit === 1 && arr.along > 5500 && agl > 410 && this.latestLandingDecision?.outcome!=='go-around'){
+      if (this.circuit === 1 && arr.along > 5500 && agl > 410 && !decisionState.recoveryInitiated){
         const eligible=!this.manualHandover||t.routeReverseReady!==1||t.routeReverseStowed===1&&t.routeReverseDemand===0&&gearObservation(t).raw.ground.every(v=>v===0);
         if(eligible){if(this.manualHandover)this.reverseEpoch++;this.circuit++;}
       }
