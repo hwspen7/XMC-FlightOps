@@ -8,6 +8,8 @@ exports.dynamicContact = dynamicContact;
 exports.approachAdaptation = approachAdaptation;
 exports.plannedFlareSink = plannedFlareSink;
 exports.arrivalBudgetContext = arrivalBudgetContext;
+exports.assessContactForecast = assessContactForecast;
+exports.retainApproachConstraint = retainApproachConstraint;
 // X-Plane simulator planning only, not a certified aircraft performance model.
 // Retain the existing stopping allowance as an upper bound on assumed braking
 // capability. Never credit an unobserved reverse or improve reserve on prediction.
@@ -121,5 +123,28 @@ function arrivalBudgetContext(ias, tas, wind, from, course) {
     if (ratio < .35 || ratio > 1.15)
         return null;
     return { ratio, headwind: wind * Math.cos((from - course) * Math.PI / 180) };
+}
+// Keep model time, station and reserve paired. A distant/unverified
+// prediction cannot borrow the other model's finite near-contact time.
+// No additional grace is granted near the ground, and the existing
+// physical stopping and flare watchdog checks remain independent.
+function assessContactForecast(w, length, height) {
+    const models = [{ basis: 'constant', time: w.seconds, station: w.stationM, reserve: w.reserveM }, { basis: 'trend', time: w.trendSeconds, station: w.trendStationM, reserve: w.trendReserveM }];
+    const valid = (m) => m.time !== null && Number.isFinite(m.time) && m.time >= 0 && m.station !== null && Number.isFinite(m.station) && m.reserve !== null && Number.isFinite(m.reserve);
+    const outside = (m) => valid(m) && (m.station < 0 || m.station > length * .45 || m.reserve < 0);
+    const timely = (m) => valid(m) && m.time <= 8;
+    const verified = Number.isFinite(length) && length > 0 && Number.isFinite(height) && height >= 0;
+    const unsafe = verified ? models.filter(m => timely(m) && outside(m)).map(m => m.basis) : [];
+    const uncertain = verified ? models.filter(m => !timely(m)).map(m => m.basis) : models.map(m => m.basis);
+    const disagreement = verified && models.some(outside) && models.some(m => timely(m) && !outside(m));
+    // The final near-ground gate retains conservative cross-model rejection.
+    const nearGroundConflict = verified && height <= 3.5 && models.some(outside) && models.some(timely);
+    const mode = !verified ? 'unverified' : unsafe.length || nearGroundConflict ? 'outside' : uncertain.length || w.status !== 'within-window' ? 'unverified' : 'within';
+    return { mode, unsafe, uncertain, disagreement, nearGroundConflict };
+}
+// A short-runway schedule cannot toggle back to its higher-energy mode
+// within one approach just because instantaneous speed crossed a boundary.
+function retainApproachConstraint(plan, latched) {
+    return { ...plan, short: plan.short || latched };
 }
 //# sourceMappingURL=landing-planning.js.map
