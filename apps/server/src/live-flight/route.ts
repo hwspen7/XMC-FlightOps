@@ -1,6 +1,6 @@
 import { requireControlDt } from './feedback';
 import {assessApproach,newApproachGuard} from './approach-guard';
-import {recoveryFuel,landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink,arrivalBudgetContext,assessContactForecast,retainApproachConstraint,assessLandingBudget,recoveryAdaptation} from './landing-planning';
+import {retrySchedule,recoveryFuel,landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink,arrivalBudgetContext,assessContactForecast,retainApproachConstraint,assessLandingBudget,recoveryAdaptation} from './landing-planning';
 import { boundedBias,nativeReverseFeedbackValid } from './guidance-shaping';
 import { AircraftMonitor } from './aircraft-health';
 import { AirDataVoter } from './air-data';
@@ -8,7 +8,7 @@ import { AuthorityIdentifier } from './control-authority';
 import { FaultController } from './fault-control';
 import { GainTrial } from './gain-trial';
 import { gearContact, gearObservation, landingContactObservation } from './gear-evidence';
-import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage, coordinatedRollout, newRolloutState, adaptiveFlareEntry, adaptiveFlareSink, adaptiveFlarePitch, adaptiveFlarePower, landingPitchCommand, derotationTarget, newFlareResponse, measuredFlare, contactPitchCommand, flareContactWindow, flareTimeExceeded, flareAttemptReference, normalContactPitch, normalDerotationTarget, normalFlareTimeExceeded, recoveryPitchDemand } from './guidance-shaping';
+import { smoothTarget, controlGains, flareBlend, scheduledFlap, energyGuard, crosswindBlend, speedEnvelope, limitSpeedTarget, landingReserve, energyAllocation, goAroundFlap, disturbanceStep, rolloutBrake, bounceRecoverable, boundTarget, flapExtensionAllowed, verticalDisturbanceStep, flareEntryHeight, flareSinkTarget, flarePower, independentSpeedTarget, enrouteStage, type EnrouteStage, coordinatedRollout, newRolloutState, adaptiveFlareEntry, adaptiveFlareSink, adaptiveFlarePitch, adaptiveFlarePower, landingPitchCommand, derotationTarget, newFlareResponse, measuredFlare, contactPitchCommand, flareContactWindow, flareTimeExceeded, flareAttemptReference, normalContactPitch, rolloutPitchStep, normalDerotationTarget, normalFlareTimeExceeded, recoveryPitchDemand } from './guidance-shaping';
 export { smoothTarget, controlGains, flareBlend, scheduledFlap } from './guidance-shaping';
 import type {
   FlightTelemetry,
@@ -43,6 +43,17 @@ export function station(r: RouteRunway, m: number) {
     lat: r.lat + (m * Math.cos(r.course * rad)) / 111195,
     lon: shortest(r.lon + (m * Math.sin(r.course * rad)) / 111195 / Math.cos(r.lat * rad)),
   };
+}
+// One runway-relative path for steering, reporting and fuel checks.
+export function recoveryPath(arrival:RouteRunway,side:number){
+  return [[8500,0],[8000,11500],[-22000,11000],[-20700,0],[-11500,0]].map(([along,cross])=>
+    station({...arrival,...station(arrival,along),course:arrival.course+90},cross*side));
+}
+export function recoveryDistance(p:Position,points:Position[],leg:number){
+  if(!Number.isInteger(leg)||leg<1||leg>points.length)throw Error('Invalid simulator recovery leg.');
+  let remaining=delta(p,points[leg-1]).distance+11500+350;
+  for(let i=leg;i<points.length;i++)remaining+=delta(points[i-1],points[i]).distance;
+  return remaining;
 }
 export function planRoute(points: LivePoint[]): { plan?: RoutePlan; planError?: string } {
   const { begin: first, end: last, before, after, duration } = airborne(points);
@@ -338,7 +349,10 @@ export class RoutePilot {
   private recoveryAirWait=0;
   private arrestSeconds=0;
   get repeatedFailure(){return this.repetitions>=2;}
-  get recoveryFuelBudget(){return recoveryFuel(this.retryFuelKg,this.retryFlowKgS,80000);}
+  private retryStation?:number;
+  private rearmWait=0;
+  private reentryBest?:number;
+  private reentryWait=0;
   private recoveryAdaptation?:ReturnType<typeof recoveryAdaptation>;
   private contactCommand=0;
   private recoveryContactStart?:number;
@@ -373,20 +387,31 @@ export class RoutePilot {
   private retry(reason: string, p: LivePoint,ias?:number,reference?:number) {
     if (this.loss===3) throw Error('No powered recovery available during glide. '+reason);
     if ((this.circuit&&!(this.manualHandover&&this.circuit===6)) || this.touchdown || p.ground) throw Error('Approach retry unavailable in current state. ' + reason);
+    if(!Number.isFinite(p.lat)||!Number.isFinite(p.lon))throw Error('Invalid simulator recovery origin.');
+    const side=offset(this.plan.arrival,p,this.plan.arrival.course).lateral<0?-1:1;
     // Normal missions can fly more than one recovery circuit, with bounded
     // attempts and measured fuel. The first necessary recovery is preserved.
     if(this.manualHandover&&this.attemptCount>0){
       if(this.attemptCount>=4)throw Error('Simulator recovery attempt budget exhausted. '+reason);
-      if(this.recoveryFuelBudget.status!=='sufficient')throw Error('Measured fuel insufficient or unavailable for another simulator recovery. '+reason);
+      const distance=recoveryDistance(p,recoveryPath(this.plan.arrival,side),1);
+      if(recoveryFuel(this.retryFuelKg,this.retryFlowKgS,distance).status!=='sufficient')throw Error('Measured fuel insufficient or unavailable for another simulator recovery. '+reason);
     }
-    if(!Number.isFinite(p.lat)||!Number.isFinite(p.lon))throw Error('Invalid simulator recovery origin.');
+    this.rearmWait=this.reentryWait=0;this.reentryBest=undefined;
     this.attemptCount++;this.circuitTime=0;
     this.recoveryAirWait=this.arrestSeconds=0;
     if(this.manualHandover){
       this.recoveryAdaptation=recoveryAdaptation(reason,ias,reference);
       const categories=this.recoveryAdaptation.categories;
-      const key=this.plan.arrival.name+'|'+[...categories].sort().join('/');
-      this.repetitions=categories.includes('manual')?0:key===this.lastFailureKey?this.repetitions+1:1;
+      const automatic=categories.filter(c=>c!=='manual');
+      const key=this.plan.arrival.name+'|'+automatic.sort().join('/');
+      this.repetitions=!automatic.length?0:key===this.lastFailureKey?this.repetitions+1:1;
+      const d=this.latestLandingDecision;
+      this.retryStation=undefined;
+      if(this.recoveryAdaptation.action==='constrain'&&categories.includes('runway')&&d?.outcome==='go-around'&&d.attempt===this.attemptCount-1){
+        const trend=d.performance;
+        const valid=(time:number|null|undefined,m:number|null|undefined)=>time!=null&&time>=0&&time<=8&&m!=null&&Number.isFinite(m)?m:0;
+        this.retryStation=Math.max(valid(d.contactSeconds,d.projectedContactM),trend?.trendObserved?valid(trend.trendSeconds,trend.trendContactM):0);
+      }
       this.lastFailureKey=key;
       // Do not carry a previous high-energy speed trim into a low-energy retry.
       if(categories.some(x=>x==='low-speed'||x==='disturbance'||x==='unknown-speed')||
@@ -399,7 +424,7 @@ export class RoutePilot {
     this.recoveryEntryCommand=this.inputs.pitch;this.recoveryWheelLayout=this.landingWheelLayout;
     this.reason = reason;
     this.requested = false;
-    this.side = offset(this.plan.arrival, p, this.plan.arrival.course).lateral < 0 ? -1 : 1;
+    this.side = side;
     this.circuit = 1;
     this.missedFrom = {lat:p.lat,lon:p.lon};
     this.terrainTime = 0;
@@ -430,7 +455,7 @@ export class RoutePilot {
     this.plan.terrain=terrain;
     this.plan.navigation=undefined;
     this.plan.missionEvidence=undefined;
-    this.approachFailureLevel=this.repetitions=0;this.lastFailureKey='';
+    this.retryStation=undefined;this.approachFailureLevel=this.repetitions=0;this.lastFailureKey='';
     this.circuit=0;this.circuitTime=0;this.recoveryContactStart=undefined;this.recoveryGroundSeen=false;this.reason='Replanned arrival · '+arrival.name;
   }
   private installRecoveryRoute(arrival:RouteRunway,points:LivePoint[]){
@@ -800,7 +825,7 @@ export class RoutePilot {
         if(this.flare||guard.mode!=='stable'){
           observeLandingDecision(guard.mode==='go-around'?'go-around':'continue',guard.reasons,guard);
         }
-        if(guard.mode==='go-around')this.retry(this.requested?'Console request':guard.reasons.join(', '),p,ias,reference);
+        if(guard.mode==='go-around')this.retry(guard.reasons.join(', '),p,ias,reference);
       }else{
         if(this.flare)observeLandingDecision('continue',checks);
         this.bleedSeconds = checks.length ? this.bleedSeconds + dt : 0;
@@ -822,6 +847,14 @@ export class RoutePilot {
         if (this.circuitTime > 1150 || Math.hypot(arr.along, arr.lateral) > 43000)
           throw Error('Unable to rejoin final approach. Attempt '+this.attemptCount+', leg '+this.circuit+', elapsed '+this.circuitTime.toFixed(1)+' s. '+this.reason);
       }
+      if(this.circuit===6&&this.final&&!this.touchdown&&!p.ground&&dt>0){
+        // Use runway station, since the original enroute cursor is frozen.
+        if(this.reentryBest==null||arr.along>this.reentryBest+20){
+          this.reentryBest=arr.along;this.reentryWait=0;
+        }else if((this.reentryWait+=dt)>45){
+          throw Error('Recovery final approach made no forward progress. Attempt '+this.attemptCount+'. '+this.reason);
+        }
+      }
       if (this.circuit === 1 && arr.along > 5500 && agl > 410 && !decisionState.recoveryInitiated && !this.recoveryGroundSeen){
         // A missing reverse-capability observation is not permission to advance
         // the native epoch. Match the plugin's independent stow, airborne
@@ -831,12 +864,17 @@ export class RoutePilot {
           t.onGround===0&&t.routeReverseReady===1&&t.routeReverseAttempt===this.reverseEpoch&&t.routeReverseState===0&&t.routeReverseStowed===1&&t.routeReverseDemand===0&&
           nativeReverseFeedbackValid({state:t.routeReverseState,demand:t.routeReverseDemand,handle:t.routeReverseHandle,left:t.routeReverseLeft,right:t.routeReverseRight,stowed:true})&&gearObservation(t).raw.ground.every(v=>v===0):
           t.routeReverseReady!==1||t.routeReverseStowed===1&&t.routeReverseDemand===0&&gearObservation(t).raw.ground.every(v=>v===0));
-        if(eligible){if(this.manualHandover)this.reverseEpoch++;this.circuit++;}
+        if(eligible){if(this.manualHandover)this.reverseEpoch++;this.circuit++;this.rearmWait=0;}
+        else if(native&&(this.rearmWait+=dt)>4)throw Error('Recovery reverse stow verification timed out. Attempt '+this.attemptCount+'. '+this.reason);
         else if(native&&!this.latestLandingDecision)observeLandingDecision('recovering',[this.reason,'Awaiting verified native reverse stow and epoch before recovery rearm']);
+      }
+      else if(this.circuit===2&&this.manualHandover&&t.routeActive===1&&t.routeReverseAttempt!==this.reverseEpoch){
+        if((this.rearmWait+=dt)>4)throw Error('Native recovery epoch acknowledgement timed out. Attempt '+this.attemptCount+'. '+this.reason);
       }
       else if (this.circuit === 2 && arr.lateral * this.side > 8000) {
         if(this.manualHandover&&t.routeActive===1){
-          const budget=recoveryFuel(this.retryFuelKg,this.retryFlowKgS,65000);
+          const distance=recoveryDistance(p,recoveryPath(arrival,this.side),3);
+          const budget=recoveryFuel(this.retryFuelKg,this.retryFlowKgS,distance);
           if(budget.status!=='sufficient')throw Error('Recovery circuit fuel '+budget.status+' at crosswind exit. Attempt '+this.attemptCount+'. '+this.reason);
           if(this.repetitions>=3)throw Error('Repeated approach failure on '+arrival.name+' without a verified alternate. '+this.reason);
         }
@@ -960,20 +998,8 @@ export class RoutePilot {
       aimAltitude = arrival.elevation + Math.max(2.5, 15.24 - dist * slope);
     }
     if (missed) {
-      const points = [
-        [8500, 0],
-        [8000, 11500],
-        [-22000, 11000],
-        [-20700, 0],
-        [-11500, 0],
-      ];
-      const fix = (i: number) => {
-        const [along, cross] = points[i];
-        return station(
-          { ...arrival, ...station(arrival, along), course: arrival.course + 90 },
-          cross * this.side,
-        );
-      };
+      const points=recoveryPath(arrival,this.side);
+      const fix=(i:number)=>points[i];
       const aim = fix(this.circuit - 1);
       const from = this.circuit === 1 ? this.missedFrom! : fix(this.circuit - 2);
       const axis = delta(from, aim),
@@ -990,9 +1016,8 @@ export class RoutePilot {
         track: axis.course,
         ground: false,
       };
-      remaining = delta(p, aim).distance;
-      for (let i = this.circuit; i < points.length; i++) remaining += delta(fix(i - 1), fix(i)).distance;
-      remaining += 11500 + 350;
+      if(this.circuit===1&&arr.along>=8500)course=arrival.course;
+      remaining=recoveryDistance(p,points,this.circuit);
     } else if (this.circuit) target.mslM = aimAltitude;
     if(recoveryContact){course=arrival.course;lateral=arr.lateral;}
     // Simulation heuristic only. Drift down instead of chasing a cruise
@@ -1015,7 +1040,7 @@ export class RoutePilot {
     const budgetContext=this.manualHandover&&!degraded&&approach&&!this.touchdown?arrivalBudgetContext(ias,t.trueAirspeedKnots,t.windSpeedKnots,t.windFromTrueDegrees,arrival.course):null;
     const planningDistance=this.final?Math.max(0,dist):remaining;
     if(this.manualHandover&&this.final&&!missed&&!this.touchdown&&performance.short)this.approachConstraint=true;
-    const schedulePlan=this.manualHandover?retainApproachConstraint(performance,this.approachConstraint):performance;
+    const schedulePlan=this.manualHandover?retrySchedule(retainApproachConstraint(performance,this.approachConstraint),arrival.length,this.retryStation):performance;
     // Give a repeated tracking/configuration problem more settling distance.
     // Retain the reference and all independent wind / stopping constraints.
     const earlySetup=this.manualHandover&&this.repeatedFailure&&this.recoveryAdaptation?.categories.some(x=>['alignment','configuration','high-speed','vertical','runway'].includes(x));
@@ -1195,8 +1220,7 @@ export class RoutePilot {
     const input = this.inputs;
     const slew = (old: number, next: number, rate: number) => clamp(next, old - rate * dt, old + rate * dt);
     input.roll = slew(input.roll, roll, this.final?.85:1.2);
-    input.pitch = slew(
-      input.pitch,
+    const pitchRequest = (
       departureRoll && ias < rotation
         ? 0
         : this.adaptiveLanding && (this.flare||this.touchdown)
@@ -1207,9 +1231,11 @@ export class RoutePilot {
             faultControl.pitchGain*(.065*gains.p*trial.pitchP*pitchError-.08*gains.d*trial.pitchD*t.pitchRateDegreesPerSecond!)+(this.touchdown?0:this.pitchBias),
             -0.75,
             0.8,
-          ),
-      this.adaptiveLanding&&(this.flare||this.touchdown)?(this.touchdown?(this.manualHandover&&!this.noseContactLatched?.9:.60):.85):0.6,
+          )
     );
+    input.pitch=this.adaptiveLanding&&this.touchdown&&this.manualHandover
+      ? rolloutPitchStep(input.pitch,pitchRequest,t.pitchRateDegreesPerSecond!,dt,this.noseContactLatched,!!p.ground&&nativeContact&&this.previousBilateralMain)
+      : slew(input.pitch,pitchRequest,this.adaptiveLanding&&this.flare&&!this.touchdown?.85:.6);
     // Reduce low-speed ground steering sensitivity without changing the
     // existing airborne/yaw envelope or runway-boundary rejection.
     if(this.touchdown&&p.ground){const limit=clamp(.22+gs*.012,.22,.72);rudder=clamp(rudder,-limit,limit);}

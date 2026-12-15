@@ -633,3 +633,49 @@ it('responds to a persistent second descent, bounds each step and drops the lead
   expect(response.secondarySeconds).toBe(0);
  }
 });
+
+import {rolloutPitchStep} from './guidance-shaping';
+import {retrySchedule} from './landing-planning';
+it('releases residual aft input on rebound without increasing nose-down slew or chasing static tilt',()=>{
+ expect(normalContactPitch(0,-1.5,0,.75,3,true,false)).toBe(0);
+ expect(rolloutPitchStep(.55,-.25,2,.1,true,true)).toBeCloseTo(.40);
+ expect(rolloutPitchStep(.55,-.25,2,.1,true,false)).toBeCloseTo(.49);
+ expect(rolloutPitchStep(.55,-.25,-3,.1,true,true)).toBeCloseTo(.49);
+ expect(rolloutPitchStep(.55,-.25,2,0,true,true)).toBe(.55);
+ expect(rolloutPitchStep(.02,-.25,2,.1,true,true)).toBeCloseTo(-.04);
+ for(const dt of [.02,.05,.1,.2]){
+  let request=.65;
+  for(let i=0;i<Math.round(.4/dt);i++){
+   const next=rolloutPitchStep(request,normalContactPitch(0,-1.5,2,.75,2,true,false),2,dt,true,true);
+   expect(Math.abs(request-next)).toBeLessThanOrEqual(1.5*dt+1e-9);
+   request=next;
+  }
+  expect(request).toBeCloseTo(.05);
+ }
+});
+it('holds a new reverse cycle through positive rebound and permits it once pitch settles',()=>{
+ const base={ground:true,main:true,nose:true,noseStable:true,speed:72,remaining:3100,dt:.1,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseLeft:0,reverseRight:0,brakesVerified:true,spoilerVerified:true,normal:true,manualHandover:true};
+ for(const rate of [2.45,-4.37,NaN,undefined]){
+  const s=newRolloutState();
+  for(let i=0;i<8;i++){
+   const x=coordinatedRollout(s,{...base,pitchRate:rate});
+   expect(x.reverse).toBe(0);expect(x.brake).toBeLessThanOrEqual(.1);expect(x.spoiler).toBeLessThanOrEqual(.12);
+  }
+  expect(coordinatedRollout(s,{...base,pitchRate:.1}).reverse).toBeGreaterThan(0);
+  expect(coordinatedRollout(newRolloutState(),{...base,pitchRate:rate,remaining:200}).brake).toBe(1);
+ }
+});
+it('limits only optional retry energy and removes the short-runway sink adjustment near contact',()=>{
+ const base=landingPlan(2300,76000,84,0,1),retry=retrySchedule(base,2300,670);
+ expect(retry.speedBudgetMps).toBeLessThan(base.speedBudgetMps);
+ expect(plannedReserve(670,2300,retry.speedBudgetMps,retry)).toBeCloseTo(0);
+ for(const m of [NaN,undefined,200])expect(retrySchedule(base,2300,m)).toBe(base);
+ const nominal=landingPlan(2300,76000,84,0,0);
+ expect(retrySchedule(nominal,2300,670)).toBe(nominal);
+ for(const wind of [-10,0,20]){
+  const a=approachAdaptation(base,155,6000,wind,.97),b=approachAdaptation(retry,155,6000,wind,.97);
+  expect(b.targetKt).toBeGreaterThanOrEqual(156);expect(b.targetKt).toBeLessThanOrEqual(a.targetKt);
+  expect(b.windAddition).toBe(a.windAddition);
+ }
+ for(const h of [0,1,2,4,6.5])expect(plannedFlareSink(-.9,-4.8,h,26,.35)).toBe(-.9);
+});

@@ -92,6 +92,18 @@ describe('Live Flight ownership and native acknowledgments',()=>{
     sim.livePlugin=null;expect(session.start(owner,row.hex)).toMatch(/plugin/);
     expect(liveFrame).not.toHaveBeenCalled();
   });
+  it('interrupts and releases twice when the native encoder rejects the first flight packet',async()=>{
+    const {session,owner,advance,liveFrame}=harness();
+    await session.directory(owner);
+    expect(session.start(owner,row.hex)).toBe('');
+    liveFrame.mockImplementationOnce(()=>{throw Error('Invalid simulator reverse request');});
+    await advance(9);
+    expect(session.active).toBe(false);
+    expect(session.status(owner).message).toMatch(/Native frame dispatch failed: Invalid simulator reverse request/);
+    expect(liveFrame.mock.calls.slice(1)).toEqual([[time+9000,time+9000,null],[time+9000,time+9000,null]]);
+    await advance(1);
+    expect(liveFrame).toHaveBeenCalledTimes(3);
+  });
   it('buffers two positions, waits for player confirmation and stops on loss',async()=>{
     const {session,owner,sim,liveFrame,advance}=harness();
     await session.directory(owner);

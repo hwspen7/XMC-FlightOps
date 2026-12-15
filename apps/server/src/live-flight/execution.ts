@@ -82,13 +82,15 @@ export class RouteExecution {
     if(this.transfer||!this.flight.recoveryDirect||ops.engage||this.loading)throw Error('Recovery FMS replacement unavailable.');
     const fixes=buildFms(this.flight.path);
     const attempt=this.flight.reverseAttempt;
-    this.transfer=new RecoveryFms(attempt,this.committedEpoch,this.elapsed,fixes.length,this.fms.length);
+    const transfer=new RecoveryFms(attempt,this.committedEpoch,this.elapsed,fixes.length,this.fms.length);
+    const staged={...ops,count:fixes.length};
+    if(transfer.step(t,this.elapsed,staged,fixes))throw Error('Unexpected initial FMS commit.');
+    this.transfer=transfer;
     this.fmsTransfers.push({attempt,count:fixes.length,started:this.elapsed});
     this.fms.splice(0,this.fms.length,...fixes);
-    ops.count=fixes.length;
+    Object.assign(ops,staged);
     this.originalFmsOnly=true;
     this.released='Replanned arrival · awaiting native FMS readback';
-    this.transfer.step(t,this.elapsed,ops,fixes);
   }
   private waiting = 0;
   private releasing = 0;

@@ -18,7 +18,7 @@ function review(r,qualifyLanding=defaultQualifier()){
  if(r?.gainTrial)failures.push('Experimental gain trials excluded from normal-flight qualification');
  const requireTrue=(v,label)=>{if(v===false)failures.push(label);else if(v!==true)missing.push(label);};
  const q=r?.flightQuality,d=r?.feedbackDiagnostics;
- if(q?.landingControlRevision!=='flare-response-12')missing.push('Current landing-control revision unavailable');
+ if(q?.landingControlRevision!=='flare-response-13')missing.push('Current landing-control revision unavailable');
  if(q?.landingRolloutEvidence?.revision!=='ld12-2')missing.push('Current full native capture continuity evidence unavailable');
  if(['gate-to-gate','gate-to-runway','runway-to-gate','runway-to-exit','runway-to-pilot'].includes(r?.surfaceMode)&&q?.groundMotionEvidence?.revision!=='ground-motion-2')missing.push('Current independent ground capture continuity evidence unavailable');
  if(!Number.isSafeInteger(r?.session)||r.session<=0)missing.push('Distinct session identity unavailable');
@@ -102,7 +102,7 @@ function physicalMatrix(reports,qualifyLanding=defaultQualifier()){
   const recovery=q.recoveryFlightQualification;
   const recovered=attempt>0&&recovery?.status==='pass'&&Array.isArray(recovery.failures)&&recovery.failures.length===0&&Array.isArray(recovery.missing)&&recovery.missing.length===0;
   if(attempt>0&&!recovered)missing.push('Session '+r.session+': freshly qualified recovery required');
-  eligible.push({session:r.session,runway:runway.name,lengthM:runway.length,massKg:median(flare.map(s=>s.flareContext.massKg)),cgMac:median(flare.map(s=>s.flareContext.cgMac)),attempt,forecastSamples:{constant:calibration.constant.samples,trend:calibration.trend.samples},recovered,changed:recovered&&decisions.some(d=>d.action==='Runway change'||d.action==='Divert'),sameRunway:recovered&&decisions.some(d=>d.action==='Retry'),manifest:identity.start.manifestSha256,plugin:identity.start.installedPluginSha256});
+  eligible.push({session:r.session,runway:runway.name,lengthM:runway.length,massKg:median(flare.map(s=>s.flareContext.massKg)),cgMac:median(flare.map(s=>s.flareContext.cgMac)),attempt,forecastSamples:{constant:calibration.constant.samples,trend:calibration.trend.samples},recovered,changed:recovered&&decisions.some(d=>d.action==='Runway change'||d.action==='Divert'),sameRunway:recovered&&decisions.length===attempt&&decisions.every(d=>d?.action==='Retry'),manifest:identity.start.manifestSha256,plugin:identity.start.installedPluginSha256});
  }
  const coverage={sessions:eligible.length,airports:[...new Set(eligible.map(x=>x.runway.split(' ')[0]))],runwayLengthSpanM:span(eligible.map(x=>x.lengthM)),massSpanKg:span(eligible.map(x=>x.massKg)),cgSpanPercentMac:span(eligible.map(x=>x.cgMac)),sameRunwayRecoverySessions:eligible.filter(x=>x.sameRunway).length,changedRouteRecoverySessions:eligible.filter(x=>x.changed).length};
  if(base.status!=='PASS')missing.push('Base normal landing and wind matrix not passed');
@@ -149,12 +149,52 @@ function predictionConfidence(reports,qualifyLanding=defaultQualifier()){
  const observedCoverage=(heldOut.length-misses.length)/heldOut.length;
  return {...summary,status:observedCoverage>=summary.target?'PASS':'FAIL',radiusM,observedCoverage,misses};
 }
-module.exports={predictionConfidence,review,suite,physicalMatrix,prepareTerrainReviews,terrainReviewSummary};
+// Include interrupted normal runs. Automatic events need independent review
+// before anyone can label them unnecessary.
+function goAroundAudit(reports){
+ const sessions=new Set(),rows=[],issues=[];
+ const first=reports[0]?.sourceCommit;
+ if(!/^[a-f0-9]{40}$/.test(first)||reports.some(r=>r?.sourceCommit!==first))issues.push('Single source build required');
+ for(const r of reports){
+  const id=r?.session,q=r?.flightQuality,a=q?.landingTransitionEvidence;
+  if(!Number.isSafeInteger(id)||id<=0||sessions.has(id)){issues.push('Invalid or duplicate session '+id);continue;}
+  sessions.add(id);
+  if(r.incident||r.gainTrial||r.surfaceMode!=='runway-to-pilot'||q?.landingControlRevision!=='flare-response-13'||typeof r.completed!=='boolean')issues.push('Incompatible session '+id);
+  const raw=Array.isArray(a?.samples)?a.samples:[];
+  const events=raw.filter(s=>s?.decision?.outcome==='go-around');
+  const n=r.normalRecovery?.attempts;
+  if(!raw.length||a.overflow!==false||a.revision!=='ld-r12-18-1'||!Number.isInteger(n)||n<0||n>4||events.length!==n||
+    !raw.some(s=>['Final approach','Flare','Go-around'].includes(s?.stage)))issues.push('Incomplete approach history '+id);
+  const triggers=events.map(({stage,decision:d,clock},i)=>{
+   const reasons=Array.isArray(d.reasons)?d.reasons:[];
+   if(d.attempt!==i||stage!=='Go-around'||!Number.isFinite(clock)||i&&clock<=events[i-1].clock||
+     !reasons.length||reasons.some(v=>typeof v!=='string'||!v.trim()))issues.push('Ambiguous trigger '+id+' attempt '+(i+1));
+   const automatic=reasons.filter(v=>v!=='Console request');
+   return {attempt:i+1,clock,requested:reasons.includes('Console request'),automatic,
+     heightM:d.aglM,projectedReserveM:d.projectedReserveM,trendReserveM:d.performance?.trendReserveM,
+     forecast:d.performance?.forecastAssessment?.mode,disagreement:d.performance?.forecastAssessment?.disagreement};
+  });
+  const automatic=triggers.filter(t=>t.automatic.length);
+  const repeated=[...new Set(automatic.flatMap(t=>t.automatic))].filter(v=>automatic.filter(t=>t.automatic.includes(v)).length>1);
+  rows.push({session:id,source:r.sourceCommit,completed:r.completed,triggers,repeated,
+    rejected:a?.rejected?.decision?.outcome==='go-around'?a.rejected.decision.reasons:null});
+ }
+ const affected=rows.filter(r=>r.triggers.some(t=>t.automatic.length)).length;
+ const valid=!issues.length&&rows.length>0;
+ return {status:valid?'OBSERVED':'UNVERIFIED',sessions:rows.length,interrupted:rows.filter(r=>r.completed===false).length,
+  automaticSessions:affected,automaticSessionFraction:valid?affected/rows.length:null,repeatedSessions:rows.filter(r=>r.repeated.length).length,
+  issues,rows,scope:'Supplied sessions only. Includes completed and interrupted runs. Automatic triggers do not establish false go-arounds.'};
+}
+module.exports={goAroundAudit,predictionConfidence,review,suite,physicalMatrix,prepareTerrainReviews,terrainReviewSummary};
 async function main(args){
+ const audit=args[0]==='--go-around-audit';
  const confidence=args[0]==='--prediction-confidence';
- const physical=args[0]==='--physical-matrix';if(physical||confidence)args.shift();
- if(!args.length)throw Error('Usage: node scripts/qualify-actual-flight.cjs [--physical-matrix|--prediction-confidence] <flight-report.json> [more reports...]');
+ const physical=args[0]==='--physical-matrix';if(physical||confidence||audit)args.shift();
+ if(!args.length)throw Error('Usage: node scripts/qualify-actual-flight.cjs [--physical-matrix|--prediction-confidence|--go-around-audit] <flight-report.json> [more reports...]');
  const reports=args.map(x=>JSON.parse(fs.readFileSync(x,'utf8'))),root=require('node:path').resolve(__dirname,'../runtime/apps/server/dist/live-flight');
+ if(audit){
+  const result=goAroundAudit(reports);console.log(JSON.stringify(result,null,2));process.exitCode=result.status==='OBSERVED'?0:2;return;
+ }
  const terrain=await prepareTerrainReviews(reports,root),qualify=defaultQualifier();
  const result=(confidence?predictionConfidence:physical?physicalMatrix:suite)(reports,r=>qualify(r,terrain.get(r)));
  console.log(JSON.stringify({...result,recoveryTerrainReviews:terrainReviewSummary(reports,terrain)},null,2));process.exitCode=result.status==='PASS'?0:result.status==='FAIL'?1:2;

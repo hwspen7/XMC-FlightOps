@@ -321,7 +321,8 @@ export function normalRecoveryChoice(t:FlightTelemetry,p:RouteProgress,departure
  const vs0=t.speedVsoKnots;
  const ref=Math.max(127,Math.min(158,(vs0&&vs0>85&&vs0<140?1.29*vs0:143)*Math.sqrt(v.massKg/65000)));
  const suitable=(c:ReturnType<typeof chooseRecovery>[number])=>{
-  const ratio=t.trueAirspeedKnots&&t.indicatedAirspeedKnots?t.indicatedAirspeedKnots/t.trueAirspeedKnots:1;
+  if(!finite(t.trueAirspeedKnots)||t.trueAirspeedKnots<=70||!finite(t.indicatedAirspeedKnots))return false;
+  const ratio=t.indicatedAirspeedKnots/t.trueAirspeedKnots;
   if(!range(ratio,.35,1.15))return false;
   const gs=((ref+5)/Math.min(1,ratio)+(c.summary.tailwindKt??0))/1.94384449;
   const plan=landingPlan(c.runway.length,v.massKg,gs,undefined,0);
@@ -366,7 +367,7 @@ export class NormalRecoveryMonitor{
    this.pending=undefined;return;
   }
   const perf=p.aircraftHealth.performance;
-  const fuel=recoveryFuel(perf.fuelKg,perf.fuelFlowKgS,65000);
+  const fuel=recoveryFuel(perf.fuelKg,perf.fuelFlowKgS,p.remainingM);
   const publish=(reason:string,ranked:RankedRecovery=[],selected=arrival.name,terrain?:TerrainCheck['terrain'])=>{
    const action=selected===arrival.name?'Retry':selected.split(' ')[0]===arrival.name.split(' ')[0]?'Runway change':'Divert';
    const d:typeof this.decisions[number]={attempt,at,action,reason,from:arrival.name,selected,candidates:ranked.map(c=>c.summary),fuel,
@@ -398,7 +399,9 @@ export class NormalRecoveryMonitor{
    // Apply only the immutable geometry screened asynchronously. Reassess live
    // fuel, wind, aircraft state and current position before committing it.
    const ranked=rank();
-   if(!terrain||!terrain.tiles.length||!terrain.segments.length||!Number.isFinite(terrain.minMarginM)||terrain.minMarginM<0||
+   if(![origin.lat,origin.lon,origin.track,origin.mslM,p.actual.lat,p.actual.lon,p.actual.track,p.actual.mslM].every(Number.isFinite)||
+     !terrain||!terrain.tiles.length||!terrain.segments.length||
+     ![terrain.segments[0].plannedMinM,terrain.segments[0].terrainMaxM].every(Number.isFinite)||!Number.isFinite(terrain.minMarginM)||terrain.minMarginM<0||
      attempt!==check.attempt||arrival.name!==check.from||at<check.at||at-check.at>2||
      delta(origin,p.actual).distance>200||Math.abs(shortest(origin.track-p.actual.track))>8||
      p.actual.mslM<origin.mslM-Math.min(20,terrain.segments[0].plannedMinM-terrain.segments[0].terrainMaxM-150)||

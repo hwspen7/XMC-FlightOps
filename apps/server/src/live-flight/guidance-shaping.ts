@@ -284,8 +284,11 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  const c=(v:number,a:number,b:number)=>Math.max(a,Math.min(b,v));
  observeStop(s,speed,dt);s.contact=t.main?s.contact+dt:0;s.groundSeconds+=dt;s.noseSeen ||= t.nose;
  const settled=t.noseStable??s.noseSeen;
- const rapidDerotation=t.pitchRate!=null&&Number.isFinite(t.pitchRate)&&t.pitchRate< -2;
- const stableForNewReverse=settled&&!rapidDerotation;
+ // A compressed nose strut can rebound while wheel contact is still true.
+ const unstablePitch=t.manualHandover
+   ? !Number.isFinite(t.pitchRate)||Math.abs(t.pitchRate!)>2||!t.nose
+   : t.pitchRate!=null&&Number.isFinite(t.pitchRate)&&t.pitchRate< -2;
+ const stableForNewReverse=settled&&!unstablePitch;
  const feedbackValid=!t.strictReverse||nativeReverseFeedbackValid({state:t.reverseState,demand:t.reverseDemand,handle:t.reverseHandle,left:t.reverseLeft,right:t.reverseRight,stowed:t.reverseStowed});
  const forward=feedbackValid?forwardThrottleObservation(t.forward,t.reverseState,t.reverseDemand,t.strictReverse?t.reverseHandle??null:undefined):null;
  const acknowledged=(t.reverseState===1||t.reverseState===2)&&forward===0;
@@ -332,7 +335,7 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  }
  if(s.reversePhase==='waiting'||s.reversePhase==='stowed'||s.reversePhase==='blocked')s.reverse=0;
  // Shape initial contact only with adequate stopping reserve.
- const gentle=(!settled||rapidDerotation)&&!urgent&&needed<2.3;
+ const gentle=(!settled||unstablePitch)&&!urgent&&needed<2.3;
  // Moderate lift dumping during derotation; never retract already deployed
  // spoilers solely because the nose unloads with bilateral mains verified.
  const spoilerGoal=speed<=5?0:gentle?Math.max(s.spoiler,t.manualHandover?.12:.18):1;
@@ -469,9 +472,26 @@ export function boundedBias(value:number,error:number,dt:number,gain:number,limi
 export function normalContactPitch(target:number,actual:number,rate:number,entry:number,elapsed:number,nose:boolean,recovering:boolean){
  if(![target,actual,rate,entry,elapsed].every(Number.isFinite)||elapsed<0||Math.abs(entry)>1)throw Error('Invalid normal contact feedback');
  const c=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
- if(nose||recovering)return c(.22*(c(target,-.25,.35)-actual)-.31*rate,-.25,.65);
+ if(nose||recovering){
+  // Do not chase the negative static deck angle back to zero with sustained
+  // aft elevator. Retain damping through compression and nose-wheel unload.
+  const attitude=c(target,-.25,.35)-actual;
+  const restoring=attitude>0?attitude*c(-rate/2,0,1):attitude;
+  return c(.22*restoring-.31*rate,-.25,.65);
+ }
  const hold=c(entry,0,.9)*Math.max(0,1-elapsed/5);
  return c(hold+.16*(target-actual)-.32*rate,-.30,.95);
+}
+
+// Increase only the release of residual aft demand, with bilateral support.
+export function rolloutPitchStep(previous:number,desired:number,rate:number,dt:number,noseLatched:boolean,bilateral:boolean){
+ if(![previous,desired,rate,dt].every(Number.isFinite)||dt<0||dt>.2)throw Error('Invalid rollout pitch transition');
+ const base=noseLatched?.6:.9;
+ const release=noseLatched&&bilateral&&previous>0&&desired<previous
+   ? .9*Math.max(0,Math.min(1,(rate+2)/2)) : 0;
+ // Extra slew can reach neutral but cannot add nose-down authority.
+ const lower=Math.max(previous-(base+release)*dt,Math.min(0,previous-base*dt));
+ return Math.max(lower,Math.min(previous+base*dt,desired));
 }
 
 export function normalDerotationTarget(contactPitch:number,elapsed:number,nose:boolean){

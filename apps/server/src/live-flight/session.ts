@@ -793,6 +793,14 @@ export class LiveSession {
       if (now - run.session > 3000 && plugin?.session !== run.session)
         return this.stop('Plugin did not acknowledge positioning. Check the clocks and plugin version.');
     }
+    // A rejected encoder input must never escape the periodic callback or
+    // appear in the acknowledgement history as a dispatched control frame.
+    try{
+      if(run.route)this.bridge.liveFrame(run.session,now,target,run.route.command);
+      else this.bridge.liveFrame(run.session,now,target);
+    }catch(e){
+      return this.stop('Native frame dispatch failed: '+(e instanceof Error?e.message:String(e)),true);
+    }
     run.lastSent = now;
     run.sent.set(now, target);
     if (run.sent.size > 100) run.sent.delete(run.sent.keys().next().value!);
@@ -800,9 +808,7 @@ export class LiveSession {
       const inputs=run.route.command.inputs;
       run.sentReverse.set(now,{reverse:inputs.reverse??0,attempt:inputs.reverseAttempt??0});
       if(run.sentReverse.size>100)run.sentReverse.delete(run.sentReverse.keys().next().value!);
-      this.bridge.liveFrame(run.session, now, target, run.route.command);
     }
-    else this.bridge.liveFrame(run.session, now, target);
   }
 }
 

@@ -100,6 +100,8 @@ test('current flight reviewer requires the new landing controller revision, not 
  r.flightQuality.landingControlRevision='flare-response-11';
  assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
  r.flightQuality.landingControlRevision='flare-response-12';
+ assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
+ r.flightQuality.landingControlRevision='flare-response-13';
  assert.ok(!review(r,ok).missing.includes('Current landing-control revision unavailable'));
 });
 
@@ -110,7 +112,7 @@ test('physical simulator matrix requires actual raw terminal contexts rather tha
   r.surfaceMode='runway-to-pilot';r.pilotHandoverConfirmed=true;r.terrainSamples=100;
   r.feedbackDiagnostics={finalSimRateSet:1,finalGroundRateSet:1,finalNativeFault:'none'};
   const q=r.flightQuality;
-  q.landingControlRevision='flare-response-12';q.landingRolloutEvidence={revision:'ld12-2',samples:[]};q.groundMotionEvidence={revision:'ground-motion-2'};q.phases={};q.warnings=[];
+  q.landingControlRevision='flare-response-13';q.landingRolloutEvidence={revision:'ld12-2',samples:[]};q.groundMotionEvidence={revision:'ground-motion-2'};q.phases={};q.warnings=[];
   const winds=[[0,0],[10,0],[-10,0],[0,10],[0,-5]],w=winds[i];q.observedEnvironment={finalSamples:100,minCrosswindKt:w[0],maxCrosswindKt:w[0],minHeadwindKt:w[1],maxHeadwindKt:w[1]};
  }
  assert.equal(physicalMatrix(reports,ok).status,'UNVERIFIED');
@@ -124,6 +126,9 @@ test('physical simulator matrix requires actual raw terminal contexts rather tha
  const residual={samples:3,meanErrorM:2,meanAbsoluteErrorM:3,maxAbsoluteErrorM:5,meanTimeErrorSeconds:.1};
  const stub=r=>{if(r.normalRecovery.attempts)r.flightQuality.recoveryFlightQualification=ok();r.flightQuality.contactPredictionCalibration={status:'measured',attempt:r.normalRecovery.attempts,actualClock:2.1,actualStationM:300,contactBracketSeconds:.1,constant:{...residual},trend:{...residual}};return ok();};
  assert.equal(physicalMatrix(reports,stub).status,'PASS');
+ const mixed=structuredClone(reports);
+ mixed[3].normalRecovery.decisions=[{action:'Retry'},{action:'Divert'}];
+ assert.equal(physicalMatrix(mixed,stub).coverage.sameRunwayRecoverySessions,0);
  assert.equal(physicalMatrix(reports,ok).status,'UNVERIFIED');
  assert.equal(physicalMatrix(reports,stub).status,'PASS');
  const {predictionConfidence}=require('./qualify-actual-flight.cjs');
@@ -165,4 +170,22 @@ test('offline review rejects an empty unverified verdict or a failed verdict wit
  review(r,ok);
  assert.equal(r.flightQuality.recoveryFlightQualification,undefined);
  assert.equal(r.flightQuality.contactPredictionCalibration,undefined);
+});
+
+test('go-around frequency includes interruptions and distinguishes console, mixed, and rejected requests',()=>{
+ const {goAroundAudit}=require('./qualify-actual-flight.cjs');
+ const make=(session,causes)=>({session,sourceCommit:revision,surfaceMode:'runway-to-pilot',completed:session!==2,
+  normalRecovery:{attempts:causes.length},flightQuality:{landingControlRevision:'flare-response-13',landingTransitionEvidence:{
+   revision:'ld-r12-18-1',overflow:false,samples:[{stage:'Final approach'},...causes.map((reasons,attempt)=>({
+    stage:'Go-around',clock:100+attempt,decision:{outcome:'go-around',attempt,reasons}}))]}}});
+ const rows=[make(1,[]),make(2,[['Speed'],['Speed','Console request']]),make(3,[['Console request']])];
+ rows[1].flightQuality.landingTransitionEvidence.rejected={decision:{outcome:'go-around',reasons:['Gear']}};
+ const result=goAroundAudit(rows);
+ assert.equal(result.automaticSessionFraction,1/3);assert.equal(result.interrupted,1);assert.equal(result.repeatedSessions,1);
+ assert.deepEqual(result.rows[1].rejected,['Gear']);assert.deepEqual(result.rows[1].repeated,['Speed']);
+ assert.equal(goAroundAudit([...rows,rows[0]]).automaticSessionFraction,null);
+ for(const mutate of [r=>r.normalRecovery.attempts++,r=>r.flightQuality.landingTransitionEvidence.overflow=true,
+   r=>r.sourceCommit='b'.repeat(40),r=>r.flightQuality.landingTransitionEvidence.samples[1].decision.attempt=2]){
+  const input=structuredClone(rows);mutate(input[1]);assert.equal(goAroundAudit(input).automaticSessionFraction,null);
+ }
 });

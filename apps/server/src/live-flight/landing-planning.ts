@@ -13,9 +13,19 @@ export function landingPlan(length:number,mass:number,speed:number,friction:numb
  const decel=2.7*c(77000/mass,.8,1)*((degradedSurface||!surfaceObserved)? .75 : 1);
  const retryLevel=c(Math.floor(retries),0,4);
  const touchdownBudgetM=Math.min(length*.45,Math.max(0,length-speed*speed/(2*decel)-2*speed-180));
- const available=Math.max(0,length-Math.min(350,length*.18)-180);
- const speedBudgetMps=Math.max(0,-2*decel+Math.sqrt(4*decel*decel+2*decel*available));
+ const speedBudgetMps=stationSpeedBudget(length,Math.min(350,length*.18),decel);
  return {decel,touchdownBudgetM,speedBudgetMps,short:touchdownBudgetM<850||length<2600,degradedSurface,retryLevel,surfaceObserved};
+}
+function stationSpeedBudget(length:number,station:number,decel:number){
+ const available=Math.max(0,length-station-180);
+ return Math.max(0,-2*decel+Math.sqrt(4*decel*decel+2*decel*available));
+}
+// Previous attempt information only trims optional approach energy. It cannot
+// alter the current attempt's stopping checks, forecast or wind protection.
+export function retrySchedule(plan:LandingPlan,length:number,station:number|undefined){
+ if(station==null||!Number.isFinite(station)||station<=350||plan.retryLevel===0)return plan;
+ const cap=stationSpeedBudget(length,Math.min(station,length*.45),plan.decel);
+ return {...plan,short:true,speedBudgetMps:Math.min(plan.speedBudgetMps,cap)};
 }
 export function plannedReserve(along:number,length:number,speed:number,plan:LandingPlan){
  return length-Math.max(0,along)-speed*speed/(2*plan.decel)-2*speed-180;
@@ -87,7 +97,9 @@ export function approachAdaptation(plan:LandingPlan,reference:number,remaining:n
 export function plannedFlareSink(base:number,entry:number,height:number,start:number,blend:number){
  if(![base,entry,height,start,blend].every(Number.isFinite)||start<=0)throw Error('Invalid planned simulator flare sink');
  const f=c(height/start,0,1);
- return Math.min(-.75,base+Math.min(0,entry-base)*c(blend,0,.35)*4*f*(1-f));
+ // Wash out the runway adjustment before the last quarter of the flare.
+ const x=c((f-.25)/.25,0,1);
+ return Math.min(-.75,base+Math.min(0,entry-base)*c(blend,0,.35)*4*f*(1-f)*x*x*(3-2*x));
 }
 
 /** Simulator planning: use the destination runway axis, not the aircraft
