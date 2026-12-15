@@ -992,6 +992,7 @@ export interface RouteProgress {
   guidance?:string;
   attempts?:number;
   recovery?:string;
+  recoveryAdaptation?:{categories:('runway'|'high-speed'|'low-speed'|'unknown-speed'|'vertical'|'configuration'|'alignment'|'disturbance'|'bounce'|'manual'|'other')[];action:'retain'|'constrain';iasKt:number|null;referenceKt:number|null};
   landingDecision?:LandingTransitionDecision;
   flareReferenceKt?:number;
   maxThrust?:number;

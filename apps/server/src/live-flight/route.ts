@@ -1,6 +1,6 @@
 import { requireControlDt } from './feedback';
 import {assessApproach,newApproachGuard} from './approach-guard';
-import {landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink,arrivalBudgetContext,assessContactForecast,retainApproachConstraint,assessLandingBudget} from './landing-planning';
+import {landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink,arrivalBudgetContext,assessContactForecast,retainApproachConstraint,assessLandingBudget,recoveryAdaptation} from './landing-planning';
 import { boundedBias } from './guidance-shaping';
 import { AircraftMonitor } from './aircraft-health';
 import { AirDataVoter } from './air-data';
@@ -333,6 +333,7 @@ export class RoutePilot {
   private flareResponse=newFlareResponse();
   private contactTrend=newContactTrend();
   private approachFailureLevel=0;
+  private recoveryAdaptation?:ReturnType<typeof recoveryAdaptation>;
   private contactCommand=0;
   private recoveryContactStart?:number;
   private recoveryGroundSeconds=0;
@@ -361,7 +362,7 @@ export class RoutePilot {
     this.requested = true;
     return true;
   }
-  private retry(reason: string, p: LivePoint) {
+  private retry(reason: string, p: LivePoint,ias?:number,reference?:number) {
     if (this.loss===3) throw Error('No powered recovery available during glide. '+reason);
     if ((this.circuit&&!(this.manualHandover&&this.circuit===6)) || this.touchdown || p.ground) throw Error('Approach retry unavailable in current state. ' + reason);
     // Normal missions can fly more than one recovery circuit, with bounded
@@ -371,7 +372,10 @@ export class RoutePilot {
       if(this.retryFuelKg===null||this.retryFlowKgS===null||this.retryFuelKg<Math.max(2,this.retryFlowKgS)*2400)throw Error('Measured fuel insufficient or unavailable for another simulator recovery. '+reason);
     }
     this.attemptCount++;this.circuitTime=0;
-    if(this.manualHandover&&/touchdown|stopping reserve|runway budget|Flare watchdog|Speed|Sink rate|Vertical path/i.test(reason))this.approachFailureLevel=Math.min(4,this.approachFailureLevel+1);
+    if(this.manualHandover){
+      this.recoveryAdaptation=recoveryAdaptation(reason,ias,reference);
+      if(this.recoveryAdaptation.action==='constrain')this.approachFailureLevel=Math.min(4,this.approachFailureLevel+1);
+    }
     this.contactTrend=newContactTrend();
     this.recoveryContactStart=this.final&&this.flare&&this.adaptiveLanding?this.elapsed:undefined;
     this.recoveryGroundSeconds=0;this.recoveryGroundSeen=false;this.recoverySingleSeconds=0;this.recoveryClimbSeconds=0;this.recoveryClimbPrevious=false;
@@ -750,7 +754,7 @@ export class RoutePilot {
         if(this.flare||guard.mode!=='stable'){
           observeLandingDecision(guard.mode==='go-around'?'go-around':'continue',guard.reasons,guard);
         }
-        if(guard.mode==='go-around')this.retry(this.requested?'Console request':guard.reasons.join(', '),p);
+        if(guard.mode==='go-around')this.retry(this.requested?'Console request':guard.reasons.join(', '),p,ias,reference);
       }else{
         if(this.flare)observeLandingDecision('continue',checks);
         this.bleedSeconds = checks.length ? this.bleedSeconds + dt : 0;
@@ -1205,6 +1209,7 @@ export class RoutePilot {
       circuitLeg: this.circuit || undefined,
       approachChecks: this.final && !this.touchdown ? checks : undefined,
       recovery: this.reason || undefined,
+      recoveryAdaptation:this.manualHandover?this.recoveryAdaptation:undefined,
       landingDecision:this.latestLandingDecision,
       maxThrust: this.availableThrust ? this.availableThrust / 1000 : undefined,
       response: this.response,

@@ -598,3 +598,16 @@ it('distinguishes a constrained nominal budget from a modeled threshold impossib
  expect(assessLandingBudget(dry,1000,150,null,true,162,true).status).toBe('unverified');
  expect(assessLandingBudget(dry,1000,150,context,false,162,true).status).toBe('unverified');
 });
+
+import {recoveryAdaptation} from './landing-planning';
+it('separates excess and deficient speed during simulator reapproach adaptation',()=>{
+ expect(recoveryAdaptation('Speed',185,150)).toMatchObject({categories:['high-speed'],action:'constrain'});
+ expect(recoveryAdaptation('Speed',130,150)).toMatchObject({categories:['low-speed'],action:'retain'});
+ expect(recoveryAdaptation('Speed')).toMatchObject({categories:['unknown-speed'],action:'retain'});
+ expect(recoveryAdaptation('Speed, Sink rate',130,150).action).toBe('retain');
+ expect(recoveryAdaptation('Projected touchdown outside landing window',130,150).action).toBe('retain');
+ expect(recoveryAdaptation('Projected touchdown outside landing window',170,150).action).toBe('constrain');
+ expect(recoveryAdaptation('Observed rapid wind / airspeed loss, Speed',170,150).action).toBe('retain');
+ expect(recoveryAdaptation('Landing reference and configured speed ceiling incompatible',170,150).action).toBe('retain');
+ expect(recoveryAdaptation('Console request',170,150).action).toBe('retain');
+});
