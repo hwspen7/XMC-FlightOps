@@ -6,6 +6,7 @@ exports.captureLandingTerminal = captureLandingTerminal;
 exports.qualifyRollout = qualifyRollout;
 exports.qualifyLandingReport = qualifyLandingReport;
 const landing_attempts_1 = require("./landing-attempts");
+const recovery_flight_evidence_1 = require("./recovery-flight-evidence");
 const gear_evidence_1 = require("./gear-evidence");
 const landing_qualification_1 = require("./landing-qualification");
 const ground_motion_evidence_1 = require("./ground-motion-evidence");
@@ -110,9 +111,15 @@ function qualifyRollout(r) {
             r.flightQuality.landingAttemptAudit = { attempts: attempts.segments.map((s, i) => ({ attempt: i, samples: s.length, firstClock: s[0]?.clock ?? null, lastClock: s.at(-1)?.clock ?? null, outcome: i < attempts.segments.length - 1 ? 'abandoned' : 'terminal' })), goArounds: attempts.boundaryCount };
         if (attempts.segments.length > 1) {
             a = { ...all, samples: attempts.segments.at(-1) };
-            // This landing-only verdict cannot attest the full circuit or a changed
-            // independent route. Keep that limitation explicit rather than inventing PASS.
-            miss('Repeated recovery flight requires separate full mission qualification');
+            // Recompute the observed interval rather than assuming that a final landing
+            // proves a completed circuit. HGT changed-route screening stays independent.
+            const recovery = (0, recovery_flight_evidence_1.qualifyRecoveryFlight)(r, attempts.segments, attempts.boundaryCount);
+            if (r.flightQuality)
+                r.flightQuality.recoveryFlightQualification = recovery;
+            recovery.failures.forEach(fail);
+            recovery.missing.forEach(miss);
+            if (recovery.status !== 'pass')
+                miss('Repeated recovery flight requires separate full mission qualification');
         }
     }
     if (!a || (a.revision !== 'ld12-1' && a.revision !== 'ld12-2') || !Array.isArray(a.samples) || a.samples.length === 0) {

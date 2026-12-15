@@ -1,0 +1,155 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.recordRecoveryFlight = recordRecoveryFlight;
+exports.qualifyRecoveryFlight = qualifyRecoveryFlight;
+const gear_evidence_1 = require("./gear-evidence");
+const finite = (v) => typeof v === 'number' && Number.isFinite(v);
+const integer = (v) => finite(v) && Number.isSafeInteger(v) && v >= 0;
+const n = (v) => finite(v) ? v : null;
+const range = (v, a, b) => finite(v) && v >= a && v <= b;
+const CAP = 120000;
+const scope = 'Continuous observed X-Plane recovery interval only; not independent terrain corridor, procedure or aircraft certification.';
+function recordRecoveryFlight(q, t, p, ack) {
+    const attempt = p.attempts ?? 0;
+    if (!Number.isSafeInteger(attempt) || attempt < 1 || attempt > 4)
+        return;
+    const prior = q.recoveryFlightEvidence?.samples.at(-1);
+    if (prior?.attempt === attempt && prior.stage === 'Final approach')
+        return;
+    const e = q.recoveryFlightEvidence ??= { revision: 'recovery-flight-1', samples: [], overflow: false };
+    if (e.samples.length >= CAP) {
+        e.overflow = true;
+        return;
+    }
+    const raw = (0, gear_evidence_1.gearObservation)(t).raw;
+    e.samples.push({ attempt, stage: p.stage, clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), sourceUs: n(t.nativeSampleTimeUs), issuedMs: n(t.nativePathIssuedMs), epoch: n(t.routeReverseAttempt), ackEpoch: n(ack?.attempt), ackReverse: n(ack?.reverse), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), fault: n(t.routeFault), ground: n(t.onGround), aglFt: n(t.aglFeet), sinkFpm: n(t.verticalSpeedFpm), speedKt: n(t.groundSpeedKnots), lat: n(t.latitudeDegrees), lon: n(t.longitudeDegrees), clearance: n(t.routeClearance), scenery: n(t.routeSceneryStatus), reverseDemand: n(t.routeReverseDemand), reverseStowed: n(t.routeReverseStowed), reverseLeft: n(t.routeReverseLeft), reverseRight: n(t.routeReverseRight), wheelRadius: raw.radius, wheelGround: raw.ground });
+}
+function landingIdentity(s) { return { clock: s.clock, sequence: s.sequence, sourceUs: s.reverseSource?.sourceUs ?? null, issuedMs: s.reverseSource?.issuedMs ?? null }; }
+function validIdentity(s) { return finite(s.clock) && s.clock >= 0 && integer(s.sequence) && integer(s.sourceUs) && integer(s.issuedMs); }
+function same(a, b) { return validIdentity(a) && validIdentity(b) && a.clock === b.clock && a.sequence === b.sequence && a.sourceUs === b.sourceUs && a.issuedMs === b.issuedMs; }
+function continuous(a, b) { return validIdentity(a) && validIdentity(b) && b.clock > a.clock && b.clock - a.clock <= .3 + 1e-8 && b.sequence > a.sequence && b.sourceUs > a.sourceUs && b.sourceUs - a.sourceUs <= 450000 && b.issuedMs >= a.issuedMs; }
+function airborneWheels(s) {
+    if (!Array.isArray(s.wheelRadius) || s.wheelRadius.length !== 10 || !s.wheelRadius.every(x => finite(x) && x >= 0) || !Array.isArray(s.wheelGround) || s.wheelGround.length !== 10)
+        return false;
+    const ids = s.wheelRadius.flatMap((v, i) => v > .05 ? [i] : []);
+    return ids.length === 3 && ids.every(i => s.wheelGround[i] === 0);
+}
+function positionValid(s) { return range(s.lat, -90, 90) && range(s.lon, -180, 180); }
+function traveled(a, b) {
+    const rad = Math.PI / 180, dlat = (b.lat - a.lat) * rad, dlon = (b.lon - a.lon) * rad;
+    const h = Math.sin(dlat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dlon / 2) ** 2;
+    return 2 * 6371000 * Math.asin(Math.sqrt(Math.max(0, Math.min(1, h))));
+}
+const circuitStages = ['Go-around', 'Crosswind', 'Downwind', 'Base', 'Final intercept', 'Final approach'];
+const replanStages = new Set(['Go-around', 'Crosswind', 'Route rejoin', 'Initial climb', 'Climb', 'Cruise', 'Descent', 'Approach', 'Final approach']);
+function qualifyRecoveryFlight(r, segments, count) {
+    const fail = new Set(), missing = new Set();
+    const result = () => ({ status: fail.size ? 'fail' : missing.size ? 'unverified' : 'pass', failures: [...fail], missing: [...missing], scope });
+    const e = r.flightQuality?.recoveryFlightEvidence;
+    if (!integer(count) || count < 1 || count > 4 || segments.length !== count + 1) {
+        missing.add('Complete recovery attempt boundaries required');
+        return result();
+    }
+    if (!e || e.revision !== 'recovery-flight-1' || e.overflow !== false || !Array.isArray(e.samples) || !e.samples.length || e.samples.length > CAP) {
+        missing.add('Continuous recovery observation archive unavailable');
+        return result();
+    }
+    const raw = r.flightQuality?.landingTransitionEvidence?.samples;
+    const boundaries = Array.isArray(raw) ? raw.filter(x => x?.stage === 'Go-around' && x.decision?.outcome === 'go-around') : [];
+    if (boundaries.length !== count)
+        missing.add('Recovery decision boundaries unavailable');
+    const groups = Array.from({ length: count }, () => []);
+    let lastAttempt = 1;
+    for (const s of e.samples) {
+        if (!s || !integer(s.attempt) || s.attempt < 1 || s.attempt > count || typeof s.stage !== 'string') {
+            missing.add('Invalid recovery observation');
+            continue;
+        }
+        if (s.attempt < lastAttempt || s.attempt > lastAttempt + 1)
+            fail.add('Recovery archive attempt sequence contradicted');
+        lastAttempt = s.attempt;
+        groups[s.attempt - 1].push(s);
+    }
+    for (let i = 0; i < count; i++) {
+        const g = groups[i], start = g[0], end = g.at(-1), b = boundaries[i], before = segments[i]?.at(-1), after = segments[i + 1]?.[0];
+        if (!start || !end || !before || !after || !b) {
+            missing.add('Recovery initiation or subsequent final approach unavailable');
+            continue;
+        }
+        if (start.stage !== 'Go-around' || end.stage !== 'Final approach' || after.stage !== 'Final approach' || start.clock !== b.clock || start.sequence !== b.sequence || !continuous(landingIdentity(before), start) || !same(end, landingIdentity(after)))
+            missing.add('Recovery archive does not bridge exact landing boundaries');
+        let prev, climb = 0, peakClimb = 0, low = 0, epoch = i, travel = 0, speedIntegral = 0, phase = -1;
+        const decisions = Array.isArray(r.normalRecovery?.decisions) ? r.normalRecovery.decisions.filter(d => d?.attempt === i + 1) : [];
+        if (decisions.length > 1)
+            fail.add('Conflicting recovery route decisions');
+        const decision = decisions[0], changed = decision?.action === 'Runway change' || decision?.action === 'Divert';
+        if (changed && (!decision.from || !decision.selected || decision.from === decision.selected))
+            fail.add('Recovery route change identity contradicted');
+        for (const s of g) {
+            if (!validIdentity(s))
+                missing.add('Recovery native capture identity unavailable');
+            if (prev && !continuous(prev, s))
+                missing.add('Recovery native observation continuity break');
+            if (s.active !== 1 || s.hold !== 0 || s.fault !== 0 || !integer(s.checks) || (s.checks & 25) !== 9)
+                missing.add('Continuous recovery native ownership unverified');
+            if (!range(s.aglFt, 0, 60000) || !range(s.speedKt, 0, 600) || !finite(s.sinkFpm) || !range(s.lat, -90, 90) || !range(s.lon, -180, 180))
+                missing.add('Measured recovery motion unavailable');
+            if (s.ground !== 0 || !airborneWheels(s))
+                missing.add('Recovery airborne wheel continuity unverified');
+            if (!range(s.reverseDemand, 0, 0) || s.reverseStowed !== 1 || !range(s.reverseLeft, 0, .02) || !range(s.reverseRight, 0, .02) || !range(s.ackReverse, 0, 0))
+                missing.add('Recovery reverse stow or acknowledgement unavailable');
+            if ((s.reverseDemand ?? 0) > 0 || (s.reverseLeft ?? 0) > .02 || (s.reverseRight ?? 0) > .02 || (s.ackReverse ?? 0) > 0)
+                fail.add('Reverse active during recovery flight');
+            if (!integer(s.epoch) || !integer(s.ackEpoch))
+                missing.add('Recovery reverse epoch unavailable');
+            else if (s.epoch !== s.ackEpoch || s.epoch < epoch || s.epoch > i + 1)
+                fail.add('Recovery reverse epoch or acknowledgement contradicted');
+            else
+                epoch = s.epoch;
+            if (s.stage === 'Final approach' && s !== end)
+                fail.add('Recovery archive continued beyond final re-entry');
+            if (changed) {
+                if (!replanStages.has(s.stage))
+                    missing.add('Unexpected changed-route recovery stage');
+            }
+            else {
+                const next = circuitStages.indexOf(s.stage);
+                if (next < phase || next < 0)
+                    fail.add('Recovery circuit stage order contradicted');
+                if (next > phase + 1)
+                    missing.add('Recovery circuit stage coverage incomplete');
+                phase = Math.max(phase, next);
+            }
+            if (!finite(s.clearance) || s.scenery !== 1 && s.scenery !== 2)
+                missing.add('Recovery terrain observation unavailable');
+            const dt = prev && continuous(prev, s) ? s.clock - prev.clock : 0;
+            if (prev && dt > 0 && positionValid(prev) && positionValid(s) && range(prev.speedKt, 0, 600) && range(s.speedKt, 0, 600)) {
+                const distance = traveled(prev, s), expected = .5 * (prev.speedKt + s.speedKt) * .514444 * dt;
+                if (distance > Math.max(20, expected * 4 + 10))
+                    fail.add('Recovery position discontinuity');
+                travel += distance;
+                speedIntegral += expected;
+            }
+            const rising = (x) => x.ground === 0 && range(x.aglFt, 115, 60000) && finite(x.sinkFpm) && x.sinkFpm > 0;
+            climb = prev && rising(prev) && rising(s) ? climb + dt : 0;
+            peakClimb = Math.max(peakClimb, climb);
+            const conflict = (x) => range(x.aglFt, 115, 60000) && finite(x.clearance) && x.clearance < 12;
+            low = prev && conflict(prev) && conflict(s) ? low + dt : 0;
+            if (low >= .4 - 1e-8)
+                fail.add('Sustained measured recovery terrain conflict');
+            prev = s;
+        }
+        if (!changed && phase !== circuitStages.length - 1)
+            missing.add('Recovery circuit stage coverage incomplete');
+        if (speedIntegral <= 0 || travel < .6 * speedIntegral || travel > 1.4 * speedIntegral)
+            missing.add('Recovery measured motion inconsistent with observed speed');
+        if (epoch !== i + 1 || end.epoch !== i + 1)
+            missing.add('Recovery reverse epoch rearm not observed');
+        if (peakClimb < 2 - 1e-8)
+            missing.add('Continuous positive recovery climb unavailable');
+    }
+    if (!r.completed)
+        missing.add('Recovery mission did not complete');
+    return result();
+}
+//# sourceMappingURL=recovery-flight-evidence.js.map

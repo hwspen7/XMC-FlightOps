@@ -20,6 +20,7 @@ const mission_execution_1 = require("./mission-execution");
 const runway_audit_1 = require("./runway-audit");
 const coupled_identification_1 = require("./coupled-identification");
 const landing_rollout_evidence_1 = require("./landing-rollout-evidence");
+const recovery_flight_evidence_1 = require("./recovery-flight-evidence");
 const ground_motion_evidence_1 = require("./ground-motion-evidence");
 const response_identification_1 = require("./response-identification");
 const gear_evidence_1 = require("./gear-evidence");
@@ -165,6 +166,8 @@ class FlightAudit {
         const clock = t.routeSimTimeSec, air = !p.actual.ground;
         const arrival = this.pilot.flight.plan.arrival;
         (0, landing_rollout_evidence_1.recordLandingRollout)(quality, t, p, p.stage.startsWith('Rollout') ? arrival.length - (0, route_1.offset)(arrival, p.actual, arrival.course).along : null, reverseAck);
+        if (this.pilot.manualHandover)
+            (0, recovery_flight_evidence_1.recordRecoveryFlight)(quality, t, p, reverseAck);
         (0, ground_motion_evidence_1.recordGroundMotion)(quality, t, p, this.pilot.ops);
         if (p.landingDecision && (!p.stage.startsWith('Rollout') || p.landingDecision.outcome === 'touchdown'))
             (0, landing_rollout_evidence_1.recordLandingTransition)(quality, t, p.stage, p.recovery ?? null, p.landingDecision);
