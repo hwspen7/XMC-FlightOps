@@ -32,18 +32,22 @@ export function calibrateContactPredictions(r:FlightEvidence,rawRolloutPassed:bo
  const td=e.samples.filter(s=>s?.decision?.outcome==='touchdown'&&s.decision.attempt===attempt);
  if(td.length!==1||td[0].clock!==after.clock||td[0].sequence!==after.sequence||td[0].ground!==1||td[0].latitude!==after.latitude||td[0].longitude!==after.longitude)return unavailable('Touchdown transition does not match raw contact');
  const map=new Map(samples.slice(0,i).filter(s=>integer(s.sequence)).map(s=>[s.sequence!,s]));
+ const sameMotion=(a:{speedKt:number|null;sinkFpm:number|null;pitchDeg:number|null;bankDeg:number|null},b:typeof a)=>[a.speedKt,a.sinkFpm,a.pitchDeg,a.bankDeg,b.speedKt,b.sinkFpm,b.pitchDeg,b.bankDeg].every(finite)&&a.speedKt===b.speedKt&&a.sinkFpm===b.sinkFpm&&a.pitchDeg===b.pitchDeg&&a.bankDeg===b.bankDeg;
+ if(!sameMotion(td[0],after))return unavailable('Touchdown motion differs from raw contact');
  const constant:Residual[]=[],trend:Residual[]=[],seen=new Set<number>();
  for(const f of e.samples){
   const d=f?.decision;
-  if(!d||d.outcome!=='continue'||d.attempt!==attempt||f.stage!=='Flare'||f.ground!==0||!integer(f.sequence)||!finite(f.clock)||f.clock>=after.clock||seen.has(f.sequence))continue;
+  if(!d||d.outcome!=='continue'||d.attempt!==attempt||f.stage!=='Flare'||f.ground!==0||!integer(f.sequence)||!finite(f.clock)||f.clock>=after.clock)continue;
+  if(seen.has(f.sequence))return unavailable('Duplicate forecast capture identity');
+  seen.add(f.sequence);
   const raw=map.get(f.sequence);
   if(!raw||raw.clock!==f.clock||raw.stage!=='Flare'||raw.ground!==0||raw.latitude!==f.latitude||raw.longitude!==f.longitude||!finite(raw.latitude)||!finite(raw.longitude))continue;
+  if(!sameMotion(f,raw))return unavailable('Forecast motion differs from raw landing observation');
   const elapsed=after.clock-f.clock;
   if(elapsed>8)continue;
   const add=(station:unknown,time:unknown,out:Residual[])=>{
    if(finite(station)&&finite(time)&&time>=0&&time<=8)out.push({station:station-observed.along,time:time-elapsed});
   };
-  seen.add(f.sequence);
   add(d.projectedContactM,d.contactSeconds,constant);
   if(d.performance?.trendObserved===true)add(d.performance.trendContactM,d.performance.trendSeconds,trend);
  }

@@ -1,7 +1,7 @@
 import { requireControlDt } from './feedback';
 import {assessApproach,newApproachGuard} from './approach-guard';
 import {landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink,arrivalBudgetContext,assessContactForecast,retainApproachConstraint,assessLandingBudget,recoveryAdaptation} from './landing-planning';
-import { boundedBias } from './guidance-shaping';
+import { boundedBias,nativeReverseFeedbackValid } from './guidance-shaping';
 import { AircraftMonitor } from './aircraft-health';
 import { AirDataVoter } from './air-data';
 import { AuthorityIdentifier } from './control-authority';
@@ -369,7 +369,7 @@ export class RoutePilot {
     // attempts and measured fuel. The first necessary recovery is preserved.
     if(this.manualHandover&&this.attemptCount>0){
       if(this.attemptCount>=4)throw Error('Simulator recovery attempt budget exhausted. '+reason);
-      if(this.retryFuelKg===null||this.retryFlowKgS===null||this.retryFuelKg<Math.max(2,this.retryFlowKgS)*2400)throw Error('Measured fuel insufficient or unavailable for another simulator recovery. '+reason);
+      if(this.retryFuelKg===null||this.retryFlowKgS===null||!Number.isFinite(this.retryFuelKg)||!Number.isFinite(this.retryFlowKgS)||this.retryFuelKg<0||this.retryFlowKgS<0||this.retryFuelKg<Math.max(2,this.retryFlowKgS)*2400)throw Error('Measured fuel insufficient or unavailable for another simulator recovery. '+reason);
     }
     this.attemptCount++;this.circuitTime=0;
     if(this.manualHandover){
@@ -775,8 +775,16 @@ export class RoutePilot {
           throw Error('Unable to rejoin final approach.');
       }
       if (this.circuit === 1 && arr.along > 5500 && agl > 410 && !decisionState.recoveryInitiated){
-        const eligible=!this.manualHandover||t.routeReverseReady!==1||t.routeReverseStowed===1&&t.routeReverseDemand===0&&gearObservation(t).raw.ground.every(v=>v===0);
+        // A missing reverse-capability observation is not permission to advance
+        // the native epoch. Match the plugin's independent stow, airborne
+        // wheel and attempt checks before requesting the next epoch.
+        const native=t.routeActive===1;
+        const eligible=!this.manualHandover||(native?
+          t.onGround===0&&t.routeReverseReady===1&&t.routeReverseAttempt===this.reverseEpoch&&t.routeReverseState===0&&t.routeReverseStowed===1&&t.routeReverseDemand===0&&
+          nativeReverseFeedbackValid({state:t.routeReverseState,demand:t.routeReverseDemand,handle:t.routeReverseHandle,left:t.routeReverseLeft,right:t.routeReverseRight,stowed:true})&&gearObservation(t).raw.ground.every(v=>v===0):
+          t.routeReverseReady!==1||t.routeReverseStowed===1&&t.routeReverseDemand===0&&gearObservation(t).raw.ground.every(v=>v===0));
         if(eligible){if(this.manualHandover)this.reverseEpoch++;this.circuit++;}
+        else if(native&&!this.latestLandingDecision)observeLandingDecision('recovering',[this.reason,'Awaiting verified native reverse stow and epoch before recovery rearm']);
       }
       else if (this.circuit === 2 && arr.lateral * this.side > 8000) this.circuit++;
       else if (this.circuit === 3 && dist > 18600) this.circuit++;

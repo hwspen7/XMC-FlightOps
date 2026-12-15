@@ -1168,6 +1168,18 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   pilot.update(t,.05);
   expect(pilot.recoveryCircuit).toBe(2);expect(pilot.progress?.stage).toBe('Crosswind');
  });
+ it('does not rearm a native recovery epoch from missing, active or contradictory reverse telemetry',()=>{
+  const {pilot,t}=nearContact();pilot.manualHandover=true;
+  Object.assign(pilot,{circuit:1,circuitTime:1,final:false,flare:false,attemptCount:1,side:1,reverseEpoch:0});
+  Object.assign(t,{latitudeDegrees:-9000/111195,longitudeDegrees:66000/111195,aglFeet:1500,altitudeFeet:1500,routeActive:1,routeReverseReady:1,routeReverseDemand:0,routeReverseAttempt:0,routeReverseHandle:0,routeReverseState:0,regionRunwayFrictionCode:0});
+  for(const patch of [{routeReverseReady:null},{routeReverseReady:0},{routeReverseAttempt:1},{routeReverseState:5},{routeReverseHandle:null},{routeReverseLeft:.4},{routeReverseStowed:0},{routeReverseDemand:null},{wheelGround1:1}]){
+   pilot.update({...t,...patch},.05);
+   expect(pilot.recoveryCircuit).toBe(1);expect(pilot.reverseAttempt).toBe(0);
+   expect(pilot.progress?.landingDecision?.reasons).toContain('Awaiting verified native reverse stow and epoch before recovery rearm');
+  }
+  pilot.update(t,.05);
+  expect(pilot.recoveryCircuit).toBe(2);expect(pilot.reverseAttempt).toBe(1);
+ });
  it('does not turn a valid imminent touchdown into a go-around solely at 12 seconds',()=>{
   const {pilot,t}=nearContact();pilot.update(t,.05);
   expect(pilot.progress?.stage).toBe('Flare');expect(pilot.progress?.landingDecision?.window).toBe('within-window');
@@ -1566,6 +1578,9 @@ it('permits repeated normal simulator recovery attempts with a bounded measured 
  const low=new RoutePilot(path,plan);low.manualHandover=true;
  const a=low as unknown as typeof q;Object.assign(a,{airborne:true,final:true,circuit:6,attemptCount:1,retryFuelKg:1000,retryFlowKgS:2});
  expect(()=>a.retry('test',p)).toThrow(/fuel insufficient/);
+ for(const [fuel,flow] of [[NaN,2],[Infinity,2],[8000,NaN],[8000,-1],[8000,Infinity]]){
+  Object.assign(a,{retryFuelKg:fuel,retryFlowKgS:flow});expect(()=>a.retry('test',p)).toThrow(/fuel insufficient/);
+ }
 });
 
 import {normalRecoveryChoice,NormalRecoveryMonitor} from './recovery';
