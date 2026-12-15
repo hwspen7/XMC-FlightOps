@@ -11,6 +11,7 @@ exports.arrivalBudgetContext = arrivalBudgetContext;
 exports.assessContactForecast = assessContactForecast;
 exports.retainApproachConstraint = retainApproachConstraint;
 exports.assessLandingBudget = assessLandingBudget;
+exports.recoveryAdaptation = recoveryAdaptation;
 // X-Plane simulator planning only, not a certified aircraft performance model.
 // Retain the existing stopping allowance as an upper bound on assumed braking
 // capability. Never credit an unobserved reverse or improve reserve on prediction.
@@ -164,5 +165,82 @@ function assessLandingBudget(plan, length, reference, context, massObserved, cei
     const constrained = gs > plan.speedBudgetMps || configured && ceiling < floor;
     const status = thresholdReserveM < 0 || ceilingConflict ? 'infeasible' : constrained ? 'constrained' : 'feasible';
     return { status, thresholdReserveM, referenceFloorKt: floor, ceilingConflict };
+}
+/** Existing simulator adaptation schedule selection, not new flight gains.
+ * A low-speed or wind-loss event cannot be used as evidence to trim the
+ * optional speed margin on the next approach. Retain independent runway
+ * and reference constraints; no credit for an unobserved speed direction. */
+function recoveryAdaptation(reason, ias, reference) {
+    const reasons = reason.split(',').map(s => s.trim());
+    const categories = new Set();
+    const measured = typeof ias === 'number' && Number.isFinite(ias) && typeof reference === 'number' && Number.isFinite(reference) && reference > 0;
+    let eligible = false;
+    for (const r of reasons) {
+        switch (r) {
+            case 'Projected touchdown outside landing window':
+            case 'Landing stopping reserve exhausted':
+            case 'Landing runway budget infeasible at modeled threshold':
+                categories.add('runway');
+                eligible = true;
+                break;
+            case 'Speed':
+                if (!measured || ias === reference)
+                    categories.add('unknown-speed');
+                else if (ias < reference)
+                    categories.add('low-speed');
+                else {
+                    categories.add('high-speed');
+                    eligible = true;
+                }
+                break;
+            case 'Flare energy / sink margin':
+                if (!measured)
+                    categories.add('unknown-speed');
+                else if (ias < reference)
+                    categories.add('low-speed');
+                else if (ias > reference)
+                    categories.add('high-speed');
+                else
+                    categories.add('vertical');
+                break;
+            case 'Flare watchdog: imminent valid contact unverified':
+            case 'Sink rate':
+            case 'Vertical path':
+                categories.add('vertical');
+                eligible = true;
+                break;
+            case 'Observed abnormal approach descent':
+            case 'Measured descent arrest; contact projection unverified':
+                categories.add('vertical');
+                break;
+            case 'Observed rapid wind / airspeed loss':
+                categories.add('disturbance');
+                break;
+            case 'Gear':
+            case 'Flaps':
+            case 'Landing reference and configured speed ceiling incompatible':
+                categories.add('configuration');
+                break;
+            case 'Alignment':
+            case 'Bank':
+            case 'No aligned final approach.':
+            case 'Final approach corridor':
+                categories.add('alignment');
+                break;
+            case 'Sustained bounce · conditional recovery':
+                categories.add('bounce');
+                break;
+            case 'Console request':
+                categories.add('manual');
+                break;
+            default: categories.add('other');
+        }
+    }
+    // Keep the prior schedule for ambiguous or contradictory energy indications.
+    // Also reject a known low-energy observation even if the triggering reason
+    // was a runway or vertical-path violation.
+    const lowObserved = measured && ias < reference;
+    const constrain = eligible && !lowObserved && !categories.has('low-speed') && !categories.has('unknown-speed') && !categories.has('disturbance') && !categories.has('configuration');
+    return { categories: [...categories], action: constrain ? 'constrain' : 'retain', iasKt: measured ? ias : null, referenceKt: measured ? reference : null };
 }
 //# sourceMappingURL=landing-planning.js.map

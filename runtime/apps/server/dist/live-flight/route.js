@@ -318,6 +318,7 @@ class RoutePilot {
     flareResponse = (0, guidance_shaping_2.newFlareResponse)();
     contactTrend = (0, landing_planning_1.newContactTrend)();
     approachFailureLevel = 0;
+    recoveryAdaptation;
     contactCommand = 0;
     recoveryContactStart;
     recoveryGroundSeconds = 0;
@@ -348,7 +349,7 @@ class RoutePilot {
         this.requested = true;
         return true;
     }
-    retry(reason, p) {
+    retry(reason, p, ias, reference) {
         if (this.loss === 3)
             throw Error('No powered recovery available during glide. ' + reason);
         if ((this.circuit && !(this.manualHandover && this.circuit === 6)) || this.touchdown || p.ground)
@@ -363,8 +364,11 @@ class RoutePilot {
         }
         this.attemptCount++;
         this.circuitTime = 0;
-        if (this.manualHandover && /touchdown|stopping reserve|runway budget|Flare watchdog|Speed|Sink rate|Vertical path/i.test(reason))
-            this.approachFailureLevel = Math.min(4, this.approachFailureLevel + 1);
+        if (this.manualHandover) {
+            this.recoveryAdaptation = (0, landing_planning_1.recoveryAdaptation)(reason, ias, reference);
+            if (this.recoveryAdaptation.action === 'constrain')
+                this.approachFailureLevel = Math.min(4, this.approachFailureLevel + 1);
+        }
         this.contactTrend = (0, landing_planning_1.newContactTrend)();
         this.recoveryContactStart = this.final && this.flare && this.adaptiveLanding ? this.elapsed : undefined;
         this.recoveryGroundSeconds = 0;
@@ -854,7 +858,7 @@ class RoutePilot {
                     observeLandingDecision(guard.mode === 'go-around' ? 'go-around' : 'continue', guard.reasons, guard);
                 }
                 if (guard.mode === 'go-around')
-                    this.retry(this.requested ? 'Console request' : guard.reasons.join(', '), p);
+                    this.retry(this.requested ? 'Console request' : guard.reasons.join(', '), p, ias, reference);
             }
             else {
                 if (this.flare)
@@ -1393,6 +1397,7 @@ class RoutePilot {
             circuitLeg: this.circuit || undefined,
             approachChecks: this.final && !this.touchdown ? checks : undefined,
             recovery: this.reason || undefined,
+            recoveryAdaptation: this.manualHandover ? this.recoveryAdaptation : undefined,
             landingDecision: this.latestLandingDecision,
             maxThrust: this.availableThrust ? this.availableThrust / 1000 : undefined,
             response: this.response,
