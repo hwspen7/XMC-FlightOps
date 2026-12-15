@@ -1,7 +1,7 @@
 {
-  "sourceCommit": "3d9386492fb3d45b388554ae9670d5eccbaeac04",
-  "nativeSourceCommit": "3d9386492fb3d45b388554ae9670d5eccbaeac04",
-  "webSourceCommit": "3d9386492fb3d45b388554ae9670d5eccbaeac04",
+  "sourceCommit": "65b9e5915d4d1bf63d61189db3ab741febe9f134",
+  "nativeSourceCommit": "65b9e5915d4d1bf63d61189db3ab741febe9f134",
+  "webSourceCommit": "65b9e5915d4d1bf63d61189db3ab741febe9f134",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "serverUpdate": "Strict landing evidence validation; full source-aligned runtime rebuild pending publication.",
@@ -206,9 +206,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/guidance-shaping.js",
-      "bytes": 45320,
-      "crc32": "84a04b33",
-      "sha256": "40a7b8cb9fb6c9421372f337ad63247645e88a1d049a2e60fb221f935b465557"
+      "bytes": 46035,
+      "crc32": "c9dc6944",
+      "sha256": "ec3afcb01114685a6833df22e8cc949a9bff5e5d876e98039e9f17566ac312ee"
     },
     {
       "path": "apps/server/dist/live-flight/handling-audit.js",
@@ -585,14 +585,14 @@
     {
       "path": "plugin/64/win.xpl",
       "bytes": 278528,
-      "crc32": "fa7ba4d6",
-      "sha256": "784a130335e34a9ed271978e39c85065d5321a9acfaaaf422d43c4122b13fab7"
+      "crc32": "fb4c6c09",
+      "sha256": "f7b3e053d053cb095d0e47d1a970948461b5632d41734d1724538510c8d724f6"
     },
     {
       "path": "plugin/BUILD-REVISION.txt",
       "bytes": 41,
-      "crc32": "ef62d5f8",
-      "sha256": "0d21442064f9bbde097931f32d042af89031bd49971697534df6faa14a44511a"
+      "crc32": "8dbad762",
+      "sha256": "3d05aed74a59b785302ffe0a2f41f0b3dc446b422bd3c24c06e077b879b9e7fb"
     },
     {
       "path": "plugin/FEEDBACK-PROTOCOL.txt",
@@ -656,5 +656,5 @@
     }
   ],
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverSourceCommit": "3d9386492fb3d45b388554ae9670d5eccbaeac04"
+  "serverSourceCommit": "65b9e5915d4d1bf63d61189db3ab741febe9f134"
 }
