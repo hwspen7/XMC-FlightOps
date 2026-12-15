@@ -750,17 +750,21 @@ export class RoutePilot {
     // Each bounded simulated circuit uses runway-relative geometry. No position
     // reset or clock seek is performed. The aircraft must fly each leg.
     if (this.circuit) {
-      this.circuitTime += dt;
-      if (this.circuitTime > 1150 || Math.hypot(arr.along, arr.lateral) > 43000)
-        throw Error('Unable to rejoin final approach.');
+      // Circuit 6 retains the runway-relative final geometry, not the
+      // active recovery timer. A completed circuit must not time out in rollout.
+      if(this.circuit<6){
+        this.circuitTime += dt;
+        if (this.circuitTime > 1150 || Math.hypot(arr.along, arr.lateral) > 43000)
+          throw Error('Unable to rejoin final approach.');
+      }
       if (this.circuit === 1 && arr.along > 5500 && agl > 410 && !decisionState.recoveryInitiated){
         const eligible=!this.manualHandover||t.routeReverseReady!==1||t.routeReverseStowed===1&&t.routeReverseDemand===0&&gearObservation(t).raw.ground.every(v=>v===0);
         if(eligible){if(this.manualHandover)this.reverseEpoch++;this.circuit++;}
       }
-      if (this.circuit === 2 && arr.lateral * this.side > 8000) this.circuit++;
-      if (this.circuit === 3 && dist > 18600) this.circuit++;
-      if (this.circuit === 4 && arr.lateral * this.side < 2600) this.circuit++;
-      if (
+      else if (this.circuit === 2 && arr.lateral * this.side > 8000) this.circuit++;
+      else if (this.circuit === 3 && dist > 18600) this.circuit++;
+      else if (this.circuit === 4 && arr.lateral * this.side < 2600) this.circuit++;
+      else if (
         this.circuit === 5 &&
         Math.abs(arr.lateral) < 650 &&
         Math.abs(shortest(arrival.course - p.track)) < 25 &&

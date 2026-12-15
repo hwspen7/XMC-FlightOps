@@ -10,9 +10,10 @@ function fixture(){
  return {r,frames,segments};
 }
 describe('continuous simulator recovery interval qualification',()=>{
- it('accepts complete synthetic airborne recovery and rejects a missing archive or a truncated boundary',()=>{
+ it('rejects a label-only synthetic recovery, missing archive or truncated boundary',()=>{
   const {r,frames,segments}=fixture();
-  expect(qualifyRecoveryFlight(r,segments,1).status).toBe('pass');
+  expect(qualifyRecoveryFlight(r,segments,1).status).toBe('unverified');
+  expect(qualifyRecoveryFlight(r,segments,1).missing).toContain('Recovery runway geometry unavailable');
   frames.splice(15,4);expect(qualifyRecoveryFlight(r,segments,1).missing).toContain('Recovery native observation continuity break');
   frames.pop();expect(qualifyRecoveryFlight(r,segments,1).missing).toContain('Recovery archive does not bridge exact landing boundaries');
   delete r.flightQuality!.recoveryFlightEvidence;expect(qualifyRecoveryFlight(r,segments,1).status).toBe('unverified');
@@ -47,4 +48,13 @@ it('requires observed traversal of each circuit leg and consistent motion',()=>{
  expect(qualifyRecoveryFlight(r,segments,1).missing).toContain('Recovery measured motion inconsistent with observed speed');
  frames[10].lon=-83;
  expect(qualifyRecoveryFlight(r,segments,1).failures).toContain('Recovery position discontinuity');
+});
+
+it('does not qualify a short straight-line recording even with runway labels attached',()=>{
+ const {r,frames,segments}=fixture();
+ const runway={name:'TEST 36',lat:40,lon:-84,course:0,length:3500,width:45,elevation:0};
+ for(const f of frames){f.runway=runway;f.trackTrue=0;}
+ const result=qualifyRecoveryFlight(r,segments,1);
+ expect(result.status).toBe('unverified');
+ expect(result.missing).toContain('Recovery circuit geometric gate unverified');
 });

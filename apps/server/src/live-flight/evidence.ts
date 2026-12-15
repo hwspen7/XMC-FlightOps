@@ -42,6 +42,7 @@ export class FlightAudit {
   private readonly coupledIdentifier=new CoupledIdentifier();
   private qualityPrev: { clock:number; stage:string; rates:number[]; g:number|null; axes:number[]; air:boolean; sink:number|null } | undefined;
   private contactClock?:number;
+  private landingSummaryAttempt=0;
   private wheelPrev?:{clock:number;contact:NonNullable<ReturnType<typeof gearContact>>};
   private wheelMainClock?:number;
   constructor(
@@ -95,6 +96,16 @@ export class FlightAudit {
     this.responseIdentifier.observe(t);
     this.coupledIdentifier.observe(t);
     const quality=r.flightQuality!;
+    // Preserve abandoned-attempt summaries; isolate the terminal landing
+    // metrics without deleting the original raw archive or global hazards.
+    if(this.pilot.manualHandover&&p.attempts!=null&&p.attempts>this.landingSummaryAttempt){
+      const phases:Record<string,FlightQualityPhase>={};
+      for(const stage of ['Final approach','Flare','Rollout','Landing bounce'])if(quality.phases[stage]){phases[stage]=quality.phases[stage];delete quality.phases[stage];}
+      (quality.abandonedLandingSummaries??=[]).push({attempt:this.landingSummaryAttempt,phases,touchdown:quality.touchdown,gearEvidence:quality.gearEvidence,derotationSeconds:quality.derotationSeconds,derotationSource:quality.derotationSource});
+      delete quality.touchdown;delete quality.gearEvidence;delete quality.derotationSeconds;delete quality.derotationSource;
+      this.contactClock=this.wheelMainClock=undefined;this.wheelPrev=this.qualityPrev=undefined;
+      this.landingSummaryAttempt=p.attempts;
+    }
     this.handling.observe(t,p);
     this.weatherAudit.observe(t,p,this.pilot.flight.plan.arrival.course);
     this.subsystemAudit.observe(t);
@@ -131,7 +142,7 @@ export class FlightAudit {
     const clock=t.routeSimTimeSec, air=!p.actual.ground;
     const arrival=this.pilot.flight.plan.arrival;
     recordLandingRollout(quality,t,p,p.stage.startsWith('Rollout')?arrival.length-offset(arrival,p.actual,arrival.course).along:null,reverseAck);
-    if(this.pilot.manualHandover)recordRecoveryFlight(quality,t,p,reverseAck);
+    if(this.pilot.manualHandover)recordRecoveryFlight(quality,t,p,reverseAck,arrival);
     recordGroundMotion(quality,t,p,this.pilot.ops);
     if(p.landingDecision&&(!p.stage.startsWith('Rollout')||p.landingDecision.outcome==='touchdown'))recordLandingTransition(quality,t,p.stage,p.recovery??null,p.landingDecision);
     if(clock!=null&&Number.isFinite(clock)&&(['Final approach','Flare','Landing bounce'].includes(p.stage)||p.stage.startsWith('Rollout'))&&(air||this.contactClock==null||clock-this.contactClock<=6)){
