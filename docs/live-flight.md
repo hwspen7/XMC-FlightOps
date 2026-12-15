@@ -334,3 +334,5 @@ The landing budget uses the destination runway wind component and an unclipped o
 
 ### Independent simulator recovery interval audit
 Normal feedback missions record accepted native observations from each recovery initiation through the first subsequent final approach, including source/command identities, reverse epoch and readback, ownership, observed motion, raw tire contact and terrain probe. The reviewer reconciles the archive with exact abandoned-attempt and re-entry boundaries. Capture gaps, invalid acknowledgements, missing climb or unresolved ground contact cannot yield PASS. Retracted gear is evaluated using native wheel-radius and ground arrays rather than requiring the landing geometry to be deployed. This is distinct from independently screening a changed route using HGT terrain or verifying cockpit FMS reprogramming.
+
+Recovery qualification also requires ordered circuit stages on a same-runway retry and compares cumulative observed geographic movement with integrated native groundspeed. A changed-route recovery is identified separately from the original circuit; it still cannot substitute for independent corridor screening.

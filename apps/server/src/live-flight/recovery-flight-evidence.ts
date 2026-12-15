@@ -25,6 +25,14 @@ function airborneWheels(s:RecoveryFlightFrame){
  const ids=s.wheelRadius.flatMap((v,i)=>v!>.05?[i]:[]);
  return ids.length===3&&ids.every(i=>s.wheelGround[i]===0);
 }
+function positionValid(s:RecoveryFlightFrame){return range(s.lat,-90,90)&&range(s.lon,-180,180);}
+function traveled(a:RecoveryFlightFrame,b:RecoveryFlightFrame){
+ const rad=Math.PI/180,dlat=(b.lat!-a.lat!)*rad,dlon=(b.lon!-a.lon!)*rad;
+ const h=Math.sin(dlat/2)**2+Math.cos(a.lat!*rad)*Math.cos(b.lat!*rad)*Math.sin(dlon/2)**2;
+ return 2*6371000*Math.asin(Math.sqrt(Math.max(0,Math.min(1,h))));
+}
+const circuitStages=['Go-around','Crosswind','Downwind','Base','Final intercept','Final approach'];
+const replanStages=new Set(['Go-around','Crosswind','Route rejoin','Initial climb','Climb','Cruise','Descent','Approach','Final approach']);
 export function qualifyRecoveryFlight(r:FlightEvidence,segments:LandingRolloutSample[][],count:number):LandingQualification{
  const fail=new Set<string>(),missing=new Set<string>();
  const result=():LandingQualification=>({status:fail.size?'fail':missing.size?'unverified':'pass',failures:[...fail],missing:[...missing],scope});
@@ -45,7 +53,11 @@ export function qualifyRecoveryFlight(r:FlightEvidence,segments:LandingRolloutSa
   const g=groups[i],start=g[0],end=g.at(-1),b=boundaries[i],before=segments[i]?.at(-1),after=segments[i+1]?.[0];
   if(!start||!end||!before||!after||!b){missing.add('Recovery initiation or subsequent final approach unavailable');continue;}
   if(start.stage!=='Go-around'||end.stage!=='Final approach'||after.stage!=='Final approach'||start.clock!==b.clock||start.sequence!==b.sequence||!continuous(landingIdentity(before),start)||!same(end,landingIdentity(after)))missing.add('Recovery archive does not bridge exact landing boundaries');
-  let prev:RecoveryFlightFrame|undefined,climb=0,peakClimb=0,low=0,epoch=i;
+  let prev:RecoveryFlightFrame|undefined,climb=0,peakClimb=0,low=0,epoch=i,travel=0,speedIntegral=0,phase=-1;
+  const decisions=Array.isArray(r.normalRecovery?.decisions)?r.normalRecovery!.decisions.filter(d=>d?.attempt===i+1):[];
+  if(decisions.length>1)fail.add('Conflicting recovery route decisions');
+  const decision=decisions[0],changed=decision?.action==='Runway change'||decision?.action==='Divert';
+  if(changed&&(!decision.from||!decision.selected||decision.from===decision.selected))fail.add('Recovery route change identity contradicted');
   for(const s of g){
    if(!validIdentity(s))missing.add('Recovery native capture identity unavailable');
    if(prev&&!continuous(prev,s))missing.add('Recovery native observation continuity break');
@@ -58,8 +70,20 @@ export function qualifyRecoveryFlight(r:FlightEvidence,segments:LandingRolloutSa
    else if(s.epoch!==s.ackEpoch||s.epoch<epoch||s.epoch>i+1)fail.add('Recovery reverse epoch or acknowledgement contradicted');
    else epoch=s.epoch;
    if(s.stage==='Final approach'&&s!==end)fail.add('Recovery archive continued beyond final re-entry');
+   if(changed){if(!replanStages.has(s.stage))missing.add('Unexpected changed-route recovery stage');}
+   else {
+    const next=circuitStages.indexOf(s.stage);
+    if(next<phase||next<0)fail.add('Recovery circuit stage order contradicted');
+    if(next>phase+1)missing.add('Recovery circuit stage coverage incomplete');
+    phase=Math.max(phase,next);
+   }
    if(!finite(s.clearance)||s.scenery!==1&&s.scenery!==2)missing.add('Recovery terrain observation unavailable');
    const dt=prev&&continuous(prev,s)?s.clock!-prev.clock!:0;
+   if(prev&&dt>0&&positionValid(prev)&&positionValid(s)&&range(prev.speedKt,0,600)&&range(s.speedKt,0,600)){
+    const distance=traveled(prev,s),expected=.5*(prev.speedKt+s.speedKt)*.514444*dt;
+    if(distance>Math.max(20,expected*4+10))fail.add('Recovery position discontinuity');
+    travel+=distance;speedIntegral+=expected;
+   }
    const rising=(x:RecoveryFlightFrame)=>x.ground===0&&range(x.aglFt,115,60000)&&finite(x.sinkFpm)&&x.sinkFpm>0;
    climb=prev&&rising(prev)&&rising(s)?climb+dt:0;peakClimb=Math.max(peakClimb,climb);
    const conflict=(x:RecoveryFlightFrame)=>range(x.aglFt,115,60000)&&finite(x.clearance)&&x.clearance<12;
@@ -67,6 +91,8 @@ export function qualifyRecoveryFlight(r:FlightEvidence,segments:LandingRolloutSa
    if(low>=.4-1e-8)fail.add('Sustained measured recovery terrain conflict');
    prev=s;
   }
+  if(!changed&&phase!==circuitStages.length-1)missing.add('Recovery circuit stage coverage incomplete');
+  if(speedIntegral<=0||travel<.6*speedIntegral||travel>1.4*speedIntegral)missing.add('Recovery measured motion inconsistent with observed speed');
   if(epoch!==i+1||end.epoch!==i+1)missing.add('Recovery reverse epoch rearm not observed');
   if(peakClimb<2-1e-8)missing.add('Continuous positive recovery climb unavailable');
  }
