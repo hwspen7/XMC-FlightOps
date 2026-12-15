@@ -196,7 +196,7 @@ class FlightAudit {
             const last = trace.at(-1);
             if (last == null || clock > last.clock) {
                 const value = (v) => v != null && Number.isFinite(v) ? v : null;
-                trace.push({ clock, stage: p.stage, aglFt: value(t.aglFeet), sinkFpm: value(t.verticalSpeedFpm), iasKt: value(t.indicatedAirspeedKnots), pitchDeg: value(t.pitchDegrees), pitchRate: value(t.pitchRateDegreesPerSecond), angleOfAttack: value(t.angleOfAttackDegrees), targetPitch: value(p.targetPitch), targetSinkFpm: value(p.targetVerticalFpm), pitchCommand: value(p.inputs.pitch), pitchReadback: value(t.simJoystickPitchRatio), throttleCommand: value(p.inputs.throttle), throttleReadback: value(t.throttleRatio), normalG: value(t.normalLoadG), ground: !air });
+                trace.push({ clock, stage: p.stage, aglFt: value(t.aglFeet), sinkFpm: value(t.verticalSpeedFpm), iasKt: value(t.indicatedAirspeedKnots), pitchDeg: value(t.pitchDegrees), pitchRate: value(t.pitchRateDegreesPerSecond), angleOfAttack: value(t.angleOfAttackDegrees), targetPitch: value(p.targetPitch), targetSinkFpm: value(p.targetVerticalFpm), pitchCommand: value(p.inputs.pitch), pitchReadback: value(t.simJoystickPitchRatio), throttleCommand: value(p.inputs.throttle), throttleReadback: value(t.throttleRatio), normalG: value(t.normalLoadG), ground: !air, ...(p.flareController ? { flareController: { ...p.flareController } } : {}) });
                 if (trace.length > 2400)
                     trace.splice(0, trace.length - 2400);
             }

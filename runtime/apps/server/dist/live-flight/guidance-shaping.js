@@ -560,6 +560,8 @@ function measuredFlare(s, t) {
     if (![t.dt, t.height, t.start, t.sink, t.target, t.pitch, t.rate, t.g, t.ias, t.reference, t.power, t.command].every(Number.isFinite) || t.dt < 0 || t.dt > .2 || t.start <= 0 || t.height < 0 || t.ias < 0 || t.reference <= 0 || t.power < 0 || t.power > 1 || Math.abs(t.command) > 1)
         throw Error('Invalid measured simulator flare feedback');
     const c = (x, a, b) => Math.max(a, Math.min(b, x));
+    if (t.previousRequest && (!Number.isFinite(t.previousRequest.pitch) || Math.abs(t.previousRequest.pitch) > 1 || !Number.isFinite(t.previousRequest.power) || t.previousRequest.power < 0 || t.previousRequest.power > 1))
+        throw Error('Invalid previous simulator flare request');
     // Duplicate/zero-duration observations must not initialize or replace the derivative baseline.
     if (t.dt === 0)
         return { pitch: s.initialized ? s.pitch : t.pitch, command: s.initialized ? s.command : t.command, power: c(s.initialized ? s.power : t.power, 0, .55), accel: s.accel, sinkBias: s.sinkBias };
@@ -570,6 +572,14 @@ function measuredFlare(s, t) {
             s.entryThrustN = t.thrustN;
     }
     const dt = t.dt, blend = c(1 - t.height / t.start, 0, 1), err = t.target - t.sink;
+    // Track the previous issued request, not a delayed actuator readback. The
+    // outer route limiter remains authoritative and can never be bypassed.
+    const sync = t.normalLanding === true && t.previousRequest !== undefined;
+    s.requestSync = sync;
+    if (sync && t.previousRequest) {
+        s.command = t.previousRequest.pitch;
+        s.power = t.previousRequest.power;
+    }
     if (dt > 0)
         s.accel += dt / (.45 + dt) * (c((t.sink - s.lastSink) / dt, -5, 5) - s.accel);
     s.lastSink = t.sink;
@@ -600,7 +610,15 @@ function measuredFlare(s, t) {
     // short response horizon. Temporary sink-target agreement is not an
     // arrested descent. Use measured state and preserve the float protections.
     const profileRise = Math.max(0, (-.75 - (s.entrySink ?? t.sink)) / t.start) * Math.max(0, -t.sink);
-    const projectedError = err + .9 * (profileRise - s.accel);
+    // Track the actual scheduled sink profile (including constrained and
+    // blended schedules) instead of treating the nominal linear slope as
+    // exact. Seed from geometry, filter, and bound a schedule discontinuity.
+    const previousRate = s.targetRate ?? profileRise;
+    const targetRate = s.lastTarget === undefined ? profileRise : c((t.target - s.lastTarget) / dt, -1.5, 1.5);
+    s.targetRate = previousRate + dt / (.3 + dt) * (targetRate - previousRate);
+    s.lastTarget = t.target;
+    const projectedError = err + .9 * ((sync ? c(s.targetRate, 0, 1.5) : profileRise) - s.accel);
+    s.projectedError = projectedError;
     const pitchDecay = .65 * Math.max(0, -t.rate);
     const terminalNeed = t.normalLanding
         ? c((12 - t.height) / 5, 0, 1) * c((-t.sink - .75) / .5, 0, 1) * c((Math.min(err, s.filteredError) + .35) / .35, 0, 1)
@@ -610,16 +628,21 @@ function measuredFlare(s, t) {
     s.terminalSupport = terminalNeed;
     // Reduce only premature unloading, never the correction for worsening sink.
     const target = c(base + 1.15 * (.65 * err + .35 * s.filteredError) - .38 * (s.accel - .65 * terminalNeed * Math.max(0, s.accel)) + .8 * loadResidual, .5, 8);
-    const instantArrest = t.normalLanding ? flareArrestReserve(t.height, t.sink, err, s.filteredError, t.rate, t.ias, t.reference) : 0;
+    // All supplemental reserve branches must share the same hard exit
+    // conditions. In particular a high load must not leave instant reserve
+    // active after the memory hold gate has closed.
+    const reserveAllowed = t.normalLanding === true && t.sink < -.75 && t.ias < t.reference + 8 && t.rate < 1.5 && t.g < 1.15 && Math.min(err, s.filteredError) > -.35;
+    const instantArrest = reserveAllowed ? flareArrestReserve(t.height, t.sink, err, s.filteredError, t.rate, t.ias, t.reference) : 0;
     // Do not withdraw the acquired reserve just because the moving target catches
     // up with the descent. Retain bounded support through the terminal descent;
     // measured arrest, float, excessive pitch response or speed clear the memory.
-    const holdGate = t.normalLanding && t.height < 14
+    const holdGate = reserveAllowed && t.height < 14
         ? c((-t.sink - .75) / .5, 0, 1) * c((Math.min(err, s.filteredError) + .35) / .35, 0, 1) * c((t.reference + 8 - t.ias) / 4, 0, 1) * c((1.5 - t.rate) / .75, 0, 1) * c((1.14 - t.g) / .10, 0, 1)
         : 0;
-    s.arrestMemory = holdGate > 0 ? Math.max(instantArrest, Math.max(0, (s.arrestMemory ?? 0) - .10 * dt)) : instantArrest;
+    s.arrestMemory = holdGate > 0 ? Math.max(instantArrest, Math.max(0, (s.arrestMemory ?? 0) - .10 * dt)) : 0;
     const arrest = Math.max(instantArrest, s.arrestMemory * holdGate);
-    const reserve = t.normalLanding ? Math.max(arrest, lateFlareSupport(t.height, err, s.filteredError, t.rate, t.ias, s.iasRate, t.reference)) : 0;
+    const reserve = reserveAllowed ? Math.max(arrest, lateFlareSupport(t.height, err, s.filteredError, t.rate, t.ias, s.iasRate, t.reference)) : 0;
+    s.reserve = reserve;
     const rawGoal = c(Math.max(t.normalLanding && err < 0 ? base - .5 : base, target) + .55 * reserve + .30 * arrest, .5, 8);
     const terminalPitch = c(t.pitch + .5 * Math.max(0, -t.rate), .5, 6.3);
     const pitchGoal = c(rawGoal + terminalNeed * Math.max(0, terminalPitch - rawGoal), .5, 8);
@@ -648,7 +671,8 @@ function measuredFlare(s, t) {
     s.secondarySeconds = worsening ? Math.min(.6, (s.secondarySeconds ?? 0) + dt) : 0;
     const lead = c((s.secondarySeconds - .15) / .35, 0, 1) * c(-s.accel * .65 + err * .3, 0, 1);
     const desired = c(s.entryCommand + .13 * (s.pitch - t.pitch) - .12 * t.rate + .12 * projectedDeficit - .035 * s.accel + s.sinkBias - .08 * floatRelief + responseLead + .055 * lead + .035 * reserve + .025 * arrest + .06 * terminalNeed * c(-t.rate / .6, 0, 1), -.45, .8);
-    s.command = c(desired, s.command - .45 * dt, s.command + .9 * dt);
+    s.desiredCommand = desired;
+    s.command = c(desired, s.command - .45 * dt, s.command + (sync ? .85 : .9) * dt);
     // Do not cut the captured energy solely on elapsed flare time. The
     // height-based taper retains modest support while downward acceleration
     // or underspeed is observed, with a bounded low-height idle transition.
@@ -676,6 +700,7 @@ function measuredFlare(s, t) {
         ? c((.85 - t.thrustN / s.entryThrustN) / .35, 0, 1) : null;
     const terminalPower = c(s.entryPower * (measuredThrust === null ? .65 : .55 + .15 * measuredThrust) * terminalNeed, 0, .28);
     const pGoal = Math.max(nominal, support, retention, lateSupport, secondary, earlyReserve, terminalPower);
+    s.powerGoal = pGoal;
     s.power = c(pGoal, s.power - .12 * dt, s.power + .35 * dt);
     return { pitch: s.pitch, command: s.command, power: c(s.power, 0, .55), accel: s.accel, sinkBias: s.sinkBias };
 }
