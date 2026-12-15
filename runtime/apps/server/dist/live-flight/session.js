@@ -938,6 +938,12 @@ class LiveSession {
             if (now - run.session > 3000 && plugin?.session !== run.session)
                 return this.stop('Plugin did not acknowledge positioning. Check the clocks and plugin version.');
         }
+        // Let tick() archive rejected frames. Only successfully dispatched
+        // requests may participate in subsequent acknowledgement matching.
+        if (run.route)
+            this.bridge.liveFrame(run.session, now, target, run.route.command);
+        else
+            this.bridge.liveFrame(run.session, now, target);
         run.lastSent = now;
         run.sent.set(now, target);
         if (run.sent.size > 100)
@@ -947,10 +953,7 @@ class LiveSession {
             run.sentReverse.set(now, { reverse: inputs.reverse ?? 0, attempt: inputs.reverseAttempt ?? 0 });
             if (run.sentReverse.size > 100)
                 run.sentReverse.delete(run.sentReverse.keys().next().value);
-            this.bridge.liveFrame(run.session, now, target, run.route.command);
         }
-        else
-            this.bridge.liveFrame(run.session, now, target);
     }
 }
 exports.LiveSession = LiveSession;

@@ -79,13 +79,16 @@ class RouteExecution {
             throw Error('Recovery FMS replacement unavailable.');
         const fixes = buildFms(this.flight.path);
         const attempt = this.flight.reverseAttempt;
-        this.transfer = new recovery_fms_1.RecoveryFms(attempt, this.committedEpoch, this.elapsed, fixes.length, this.fms.length);
+        const transfer = new recovery_fms_1.RecoveryFms(attempt, this.committedEpoch, this.elapsed, fixes.length, this.fms.length);
+        const staged = { ...ops, count: fixes.length };
+        if (transfer.step(t, this.elapsed, staged, fixes))
+            throw Error('Unexpected initial FMS commit.');
+        this.transfer = transfer;
         this.fmsTransfers.push({ attempt, count: fixes.length, started: this.elapsed });
         this.fms.splice(0, this.fms.length, ...fixes);
-        ops.count = fixes.length;
+        Object.assign(ops, staged);
         this.originalFmsOnly = true;
         this.released = 'Replanned arrival · awaiting native FMS readback';
-        this.transfer.step(t, this.elapsed, ops, fixes);
     }
     waiting = 0;
     releasing = 0;
