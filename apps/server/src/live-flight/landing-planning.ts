@@ -97,3 +97,29 @@ export function arrivalBudgetContext(ias:number,tas:number|null|undefined,wind:n
  if(ratio<.35||ratio>1.15)return null;
  return {ratio,headwind:wind*Math.cos((from-course)*Math.PI/180)};
 }
+
+
+// Keep model time, station and reserve paired. A distant/unverified
+// prediction cannot borrow the other model's finite near-contact time.
+// No additional grace is granted near the ground, and the existing
+// physical stopping and flare watchdog checks remain independent.
+export function assessContactForecast(w:ReturnType<typeof dynamicContact>,length:number,height:number){
+ const models=[{basis:'constant' as const,time:w.seconds,station:w.stationM,reserve:w.reserveM},{basis:'trend' as const,time:w.trendSeconds,station:w.trendStationM,reserve:w.trendReserveM}];
+ const valid=(m:typeof models[number])=>m.time!==null&&Number.isFinite(m.time)&&m.time>=0&&m.station!==null&&Number.isFinite(m.station)&&m.reserve!==null&&Number.isFinite(m.reserve);
+ const outside=(m:typeof models[number])=>valid(m)&&(m.station!<0||m.station!>length*.45||m.reserve!<0);
+ const timely=(m:typeof models[number])=>valid(m)&&m.time!<=8;
+ const verified=Number.isFinite(length)&&length>0&&Number.isFinite(height)&&height>=0;
+ const unsafe=verified?models.filter(m=>timely(m)&&outside(m)).map(m=>m.basis):[];
+ const uncertain=verified?models.filter(m=>!timely(m)).map(m=>m.basis):models.map(m=>m.basis);
+ const disagreement=verified&&models.some(outside)&&models.some(m=>timely(m)&&!outside(m));
+ // The final near-ground gate retains conservative cross-model rejection.
+ const nearGroundConflict=verified&&height<=3.5&&models.some(outside)&&models.some(timely);
+ const mode=!verified?'unverified' as const:unsafe.length||nearGroundConflict?'outside' as const:uncertain.length||w.status!=='within-window'?'unverified' as const:'within' as const;
+ return {mode,unsafe,uncertain,disagreement,nearGroundConflict};
+}
+
+// A short-runway schedule cannot toggle back to its higher-energy mode
+// within one approach just because instantaneous speed crossed a boundary.
+export function retainApproachConstraint(plan:LandingPlan,latched:boolean){
+ return {...plan,short:plan.short||latched};
+}

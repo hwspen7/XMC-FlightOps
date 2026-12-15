@@ -1,6 +1,6 @@
 import { requireControlDt } from './feedback';
 import {assessApproach,newApproachGuard} from './approach-guard';
-import {landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink,arrivalBudgetContext} from './landing-planning';
+import {landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink,arrivalBudgetContext,assessContactForecast,retainApproachConstraint} from './landing-planning';
 import { boundedBias } from './guidance-shaping';
 import { AircraftMonitor } from './aircraft-health';
 import { AirDataVoter } from './air-data';
@@ -298,6 +298,7 @@ export class RoutePilot {
   private response = 1;
   private bleedSeconds = 0;
   private approachGuard=newApproachGuard();
+  private approachConstraint=false;
   private side = 1;
   private missedFrom?: Position;
   private terrainTime = 0;
@@ -382,7 +383,7 @@ export class RoutePilot {
     this.missedFrom = p;
     this.terrainTime = 0;
     this.final = this.flare = false;this.adaptiveLanding=false;this.flareResponse=newFlareResponse();this.flareReference=undefined;
-    this.bleedSeconds=0;this.flareElapsed=0;this.approachGuard=newApproachGuard();
+    this.bleedSeconds=0;this.flareElapsed=0;this.approachGuard=newApproachGuard();this.approachConstraint=false;
     this.noseContactLatched=false;this.noseStableSeconds=this.noseRecoverySeconds=0;this.noseRecovery=false;this.nosePreviousVerified=false;this.mainUnstableSeconds=this.mainStableSeconds=0;this.bothMainContactSeen=false;this.previousBilateralMain=false;this.landingWheelLayout=undefined;this.contactElapsed=0;this.bounceTime=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
     this.pitchBias = this.speedBias = this.noProgress = 0;
     this.lastSpeed=undefined;this.acceleration=0;
@@ -524,8 +525,9 @@ export class RoutePilot {
     // Keep the original constant projection as a diagnostic and independent guard.
     const window=dynamic??flareContactWindow(landingGeometry);
     const watchdogWindow=dynamic?{...window,seconds:dynamic.watchdogSeconds}:window;
+    const forecast=dynamic?assessContactForecast(dynamic,arrival.length,agl):undefined;
     const observeLandingDecision=(outcome:LandingTransitionDecision['outcome'],reasons:string[],approachGuard?:LandingTransitionDecision['approachGuard'])=>{
-      this.latestLandingDecision={clock:this.latestFaultClock??null,alongM:arr.along,lateralM:arr.lateral,runwayLengthM:arrival.length,aglM:agl,sinkMps:p.climbMps,speedMps:gs,flareSeconds:this.flareElapsed,projectedContactM:window.stationM,projectedReserveM:window.reserveM,contactSeconds:window.seconds,window:window.status,outcome,reasons:[...reasons],approachGuard,attempt:this.attemptCount,performance:this.manualHandover?{...performance,trendContactM:dynamic?.trendStationM??null,trendReserveM:dynamic?.trendReserveM??null,trendSeconds:dynamic?.trendSeconds??null,trendSpeedMps:dynamic?.trendSpeedMps??null,watchdogSeconds:dynamic?.watchdogSeconds??null,limitingReserveM:dynamic?.limitingReserveM??null,limitingBasis:dynamic?.limitingBasis??'unverified',trendObserved:dynamic?.trendObserved??false,sinkAcceleration:dynamic?.accel??null}:undefined};
+      this.latestLandingDecision={clock:this.latestFaultClock??null,alongM:arr.along,lateralM:arr.lateral,runwayLengthM:arrival.length,aglM:agl,sinkMps:p.climbMps,speedMps:gs,flareSeconds:this.flareElapsed,projectedContactM:window.stationM,projectedReserveM:window.reserveM,contactSeconds:window.seconds,window:window.status,outcome,reasons:[...reasons],approachGuard,attempt:this.attemptCount,performance:this.manualHandover?{...performance,trendContactM:dynamic?.trendStationM??null,trendReserveM:dynamic?.trendReserveM??null,trendSeconds:dynamic?.trendSeconds??null,trendSpeedMps:dynamic?.trendSpeedMps??null,watchdogSeconds:dynamic?.watchdogSeconds??null,limitingReserveM:dynamic?.limitingReserveM??null,limitingBasis:dynamic?.limitingBasis??'unverified',trendObserved:dynamic?.trendObserved??false,forecastAssessment:forecast,sinkAcceleration:dynamic?.accel??null}:undefined};
     };
     // Native measured landing: never promote an absent or contradictory wheel
     // observation into ground authority. Legacy SDK-free plants retain their
@@ -708,7 +710,7 @@ export class RoutePilot {
       if(verticalLoss)checks.push('Observed abnormal approach descent');
       if(arr.along>0&&this.flare){
         if((this.manualHandover?plannedReserve(arr.along,arrival.length,gs,performance):landingReserve(arr.along,arrival.length,gs))<0)checks.push('Landing stopping reserve exhausted');
-        else if(this.adaptiveLanding&&window.status==='outside-window'&&(window.seconds!=null&&window.seconds<=8||this.manualHandover&&dynamic?.trendSeconds!=null&&dynamic.trendSeconds<=8))checks.push('Projected touchdown outside landing window');
+        else if(this.adaptiveLanding&&(this.manualHandover?forecast?.mode==='outside':window.status==='outside-window'&&window.seconds!=null&&window.seconds<=8))checks.push('Projected touchdown outside landing window');
         else if(this.manualHandover&&this.adaptiveLanding&&dynamic?.trendSeconds===null&&this.contactTrend.observed>=.35&&agl<8&&this.flareElapsed>8)checks.push('Measured descent arrest; contact projection unverified');
         else if(this.adaptiveLanding?(this.manualHandover?normalFlareTimeExceeded(this.flareElapsed,watchdogWindow,agl,p.climbMps):flareTimeExceeded(this.flareElapsed,window)):this.flareElapsed>12)checks.push('Flare watchdog: imminent valid contact unverified');
       }
@@ -924,7 +926,9 @@ export class RoutePilot {
     if ((t.machNumber ?? 0) > 0.01) targetKt = Math.min(targetKt, (ias * 0.79) / t.machNumber!);
     const budgetContext=this.manualHandover&&!degraded&&approach&&!this.touchdown?arrivalBudgetContext(ias,t.trueAirspeedKnots,t.windSpeedKnots,t.windFromTrueDegrees,arrival.course):null;
     const planningDistance=this.final?Math.max(0,dist):remaining;
-    const approachSchedule=approachAdaptation(performance,reference,planningDistance,budgetContext?.headwind??(Number.isFinite(observedHeadwind)?observedHeadwind:headwind),budgetContext?.ratio);
+    if(this.manualHandover&&approach&&!missed&&!this.touchdown&&performance.short)this.approachConstraint=true;
+    const schedulePlan=this.manualHandover?retainApproachConstraint(performance,this.approachConstraint):performance;
+    const approachSchedule=approachAdaptation(schedulePlan,reference,planningDistance,budgetContext?.headwind??(Number.isFinite(observedHeadwind)?observedHeadwind:headwind),budgetContext?.ratio);
     if (approach) targetKt = this.manualHandover&&!degraded?approachSchedule.targetKt:clamp(reference + 5 + (remaining - 6000) * 0.0035, reference + 5, 220);
     if (departureRoll || initial) targetKt = rotation + 18 + clamp((agl - 120) / 4, 0, 48);
     if (missed) targetKt = this.circuit === 1 ? reference + 30 : 205;

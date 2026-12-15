@@ -1555,3 +1555,17 @@ it('schedules the five exterior lighting channels across preparation, takeoff, c
  expect(normalLightMask('Rollout',true,0,100)).toBe(15);
  expect(normalLightMask('Rollout · pilot handover',true,0,12)).toBe(23);
 });
+
+it('does not let alternating valid and moderate approach observations erase risk or duplicate time create exposure',()=>{
+ const state=newApproachGuard(),t={hard:[],moderate:['Speed'],height:110,distance:1300,flaring:false,dt:.1};
+ let result=assessApproach(state,{...t,moderate:[]});
+ for(let i=0;i<60;i++){
+  result=assessApproach(state,i%2===0?t:{...t,moderate:[]});
+  if(result.mode==='go-around')break;
+ }
+ expect(result.mode).toBe('go-around');
+ const s=newApproachGuard();assessApproach(s,{...t,moderate:[]});
+ for(let i=0;i<20;i++)assessApproach(s,{...t,dt:0});
+ expect(s.seconds).toBe(0);expect(s.previous).toBe(false);
+ expect(assessApproach(s,{...t,hard:['Gear'],dt:0}).mode).toBe('go-around');
+});

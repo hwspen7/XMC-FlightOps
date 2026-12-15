@@ -544,3 +544,25 @@ it('identifies the limiting forecast and rejects invalid trend or performance in
  expect(dynamicContact(t,{...trend,accel:NaN},p).status).toBe('unverified');
  expect(dynamicContact(t,trend,{...p,decel:0}).status).toBe('unverified');
 });
+
+import {assessContactForecast,retainApproachConstraint} from './landing-planning';
+it('does not combine the time of one forecast with the runway violation of another',()=>{
+ const w=dynamicContact({height:10,sink:-2,speed:80,along:0,length:2600},newContactTrend(),landingPlan(2600,76000,80,0,0));
+ const mixed={...w,status:'outside-window' as const,seconds:5,stationM:400,reserveM:500,trendSeconds:10,trendStationM:1400,trendReserveM:-30};
+ expect(assessContactForecast(mixed,2600,10)).toMatchObject({mode:'unverified',unsafe:[],uncertain:['trend'],disagreement:true,nearGroundConflict:false});
+ expect(assessContactForecast(mixed,2600,3)).toMatchObject({mode:'outside',nearGroundConflict:true});
+ expect(assessContactForecast({...mixed,trendSeconds:7},2600,10)).toMatchObject({mode:'outside',unsafe:['trend']});
+ expect(assessContactForecast({...mixed,seconds:9,stationM:1400,reserveM:-30,trendSeconds:6,trendStationM:400,trendReserveM:500},2600,10)).toMatchObject({mode:'unverified',uncertain:['constant']});
+ expect(assessContactForecast({...mixed,seconds:5,stationM:400,reserveM:-.001},2600,10)).toMatchObject({mode:'outside',unsafe:['constant']});
+ expect(assessContactForecast(mixed,NaN,10).mode).toBe('unverified');
+ // A model conflict cannot grant a watchdog extension.
+ expect(normalFlareTimeExceeded(13,{...mixed,seconds:10},2,-1)).toBe(true);
+});
+it('retains the short-runway schedule during an approach without increasing stopping capability',()=>{
+ const plan=landingPlan(3000,76000,75,0,0);
+ const constrained=retainApproachConstraint({...plan,short:false},true);
+ expect(constrained.short).toBe(true);
+ expect(constrained.decel).toBe(plan.decel);expect(constrained.speedBudgetMps).toBe(plan.speedBudgetMps);
+ expect(approachAdaptation(constrained,150,12000,0).targetKt).toBeLessThanOrEqual(approachAdaptation({...plan,short:false},150,12000,0).targetKt);
+ expect(retainApproachConstraint({...plan,short:false},false).short).toBe(false);
+});
