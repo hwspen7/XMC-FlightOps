@@ -665,7 +665,8 @@ export class RoutePilot {
       const canRecover=!!wheels&&!wheels.nose&&!wheels.left&&!wheels.right&&bounceRecoverable(ias,reference,agl,p.climbMps,arrival.length-arr.along,gs,p.roll!,p.pitch!,t.speedbrakeRatio??NaN,this.noseContactLatched,this.circuit,gearDown,shortest(arrival.course-p.heading!),arr.lateral,arrival.width);
       if(!canRecover)throw Error('Sustained bounce after touchdown: recovery conditions unverified.');
       this.touchdown=false;this.contactElapsed=this.bounceTime=this.stopped=0;
-      this.rolloutState={decel:0};this.coordinatedState=newRolloutState();this.retry('Sustained bounce · conditional recovery',p);
+      this.rolloutState={decel:0};this.coordinatedState=newRolloutState();
+      observeLandingDecision('go-around',['Sustained bounce · conditional recovery']);this.retry('Sustained bounce · conditional recovery',p);
     }
     if (this.airborne && !this.touchdown && ias < reference * 0.72)
       throw Error('Airspeed outside the flight envelope.');
@@ -680,8 +681,9 @@ export class RoutePilot {
       Math.abs(shortest(arrival.course - p.track)) < 42
     )
       this.final = true;
-    if (!this.final && this.airborne && !this.circuit && remaining < 1000)
-      this.retry('No aligned final approach.', p);
+    if (!this.final && this.airborne && !this.circuit && remaining < 1000){
+      observeLandingDecision('go-around',['No aligned final approach.']);this.retry('No aligned final approach.',p);
+    }
     const checks: string[] = [];
     const wind=t.windSpeedKnots,windFrom=t.windFromTrueDegrees;
     const observedHeadwind=wind!=null&&windFrom!=null&&Number.isFinite(wind+windFrom)?wind*Math.cos((windFrom-arrival.course)*rad):NaN;
@@ -749,7 +751,7 @@ export class RoutePilot {
       this.circuitTime += dt;
       if (this.circuitTime > 1150 || Math.hypot(arr.along, arr.lateral) > 43000)
         throw Error('Unable to rejoin final approach.');
-      if (this.circuit === 1 && arr.along > 5500 && agl > 410){
+      if (this.circuit === 1 && arr.along > 5500 && agl > 410 && this.latestLandingDecision?.outcome!=='go-around'){
         const eligible=!this.manualHandover||t.routeReverseReady!==1||t.routeReverseStowed===1&&t.routeReverseDemand===0&&gearObservation(t).raw.ground.every(v=>v===0);
         if(eligible){if(this.manualHandover)this.reverseEpoch++;this.circuit++;}
       }
@@ -926,7 +928,7 @@ export class RoutePilot {
     if ((t.machNumber ?? 0) > 0.01) targetKt = Math.min(targetKt, (ias * 0.79) / t.machNumber!);
     const budgetContext=this.manualHandover&&!degraded&&approach&&!this.touchdown?arrivalBudgetContext(ias,t.trueAirspeedKnots,t.windSpeedKnots,t.windFromTrueDegrees,arrival.course):null;
     const planningDistance=this.final?Math.max(0,dist):remaining;
-    if(this.manualHandover&&approach&&!missed&&!this.touchdown&&performance.short)this.approachConstraint=true;
+    if(this.manualHandover&&this.final&&!missed&&!this.touchdown&&performance.short)this.approachConstraint=true;
     const schedulePlan=this.manualHandover?retainApproachConstraint(performance,this.approachConstraint):performance;
     const approachSchedule=approachAdaptation(schedulePlan,reference,planningDistance,budgetContext?.headwind??(Number.isFinite(observedHeadwind)?observedHeadwind:headwind),budgetContext?.ratio);
     if (approach) targetKt = this.manualHandover&&!degraded?approachSchedule.targetKt:clamp(reference + 5 + (remaining - 6000) * 0.0035, reference + 5, 220);
