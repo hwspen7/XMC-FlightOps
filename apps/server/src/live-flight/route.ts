@@ -357,6 +357,8 @@ export class RoutePilot {
   private lastFlapDemand = 3;
   private gearLatched = true;
   private managedWasActive = false;
+  private directSeconds=0;
+  get recoveryDirect(){return !this.managed||this.directSeconds>=.65-1e-9;}
   resetPreparation() {
     if (!this.rolling) this.readyTime = 0;
   }
@@ -423,7 +425,7 @@ export class RoutePilot {
   }
   redirectAfterRecovery(arrival:RouteRunway,points:LivePoint[],terrain:NonNullable<RoutePlan['terrain']>){
     if(!terrain?.tiles?.length||!terrain.segments?.length||!Number.isFinite(terrain.minMarginM)||terrain.minMarginM<0)throw Error('Recovery terrain evidence unavailable.');
-    if(!this.manualHandover||!this.airborne||this.final||this.circuit!==2||this.touchdown||this.managed||!this.progress||this.progress.actual.ground||points.length<4)throw Error('Normal simulator diversion unavailable in current state.');
+    if(!this.manualHandover||!this.airborne||this.final||this.circuit!==2||this.touchdown||!this.recoveryDirect||!this.progress||this.progress.actual.ground||points.length<4)throw Error('Normal simulator diversion unavailable in current state.');
     this.installRecoveryRoute(arrival,points);
     this.plan.terrain=terrain;
     this.plan.navigation=undefined;
@@ -479,6 +481,12 @@ export class RoutePilot {
       if(t.rudderRatio!=null && Number.isFinite(t.rudderRatio))this.inputs.yaw=clamp(t.rudderRatio,-.72,.72);
     }
     this.managedWasActive=nativeActive;
+    const directRecovery=this.manualHandover&&this.managed&&this.circuit>0&&this.circuit<=2&&!p.ground&&
+      t.routeActive===1&&t.routeHold===0&&t.routeFault===0&&t.routeControlFault===0&&
+      (t.routeDirector===0||t.routeDirector===3)&&((t.routeChecks??0)&27)===11&&
+      t.autopilotServosOn===0&&t.autothrottleOn===0&&
+      [t.throttleRatio,t.simJoystickPitchRatio,t.simJoystickRollRatio,t.rudderRatio].every(Number.isFinite);
+    this.directSeconds=directRecovery?this.directSeconds+dt:0;
     const agl = t.aglFeet! * ft,
       ias = t.indicatedAirspeedKnots!,
       gs = p.speedMps;

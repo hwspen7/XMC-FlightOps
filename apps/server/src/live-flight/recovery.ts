@@ -120,7 +120,7 @@ export function chooseRecovery(
     .filter((r) => r.length >= minLength && r.width >= 29)
     .map((r) => ({ r, d: delta(pos, r).distance }))
     .sort((a, b) => a.d - b.d)
-    .slice(0, 48);
+    .slice(0, Math.max(48,Math.min(64,candidateLimit)));
   for (const { r } of nearest) {
     if (r.length < minLength || r.width < 29 || !Number.isFinite(r.length + r.width + r.elevation + r.course))
       continue;
@@ -151,7 +151,7 @@ export function chooseRecovery(
     });
   }
   candidates.sort((a, b) => a.summary.score - b.summary.score || a.runway.name.localeCompare(b.runway.name));
-  return candidates.slice(0,Math.max(1,Math.min(48,candidateLimit)));
+  return candidates.slice(0,Math.max(1,Math.min(64,candidateLimit)));
 }
 
 export class RecoveryMonitor {
@@ -332,7 +332,7 @@ export function normalRecoveryChoice(t:FlightTelemetry,p:RouteProgress,departure
   return true;
  };
  if(!Number.isFinite(v.massKg)||v.massKg<=0)return [];
- return [0,1,2].flatMap(k=>chooseRecovery({...t,grossWeightKg:v.massKg},p,departure.name,arrival.name,false,available.filter(r=>tier(r)===k),48).filter(c=>Number.isFinite(c.summary.distanceKm)&&c.summary.distanceKm>0&&c.points.length>=4&&c.points.every(x=>[x.lat,x.lon,x.mslM,x.at,x.track,x.speedMps].every(Number.isFinite))&&suitable(c)).sort((a,b)=>a.summary.score-b.summary.score||a.runway.name.localeCompare(b.runway.name))).slice(0,10);
+ return [0,1,2].flatMap(k=>chooseRecovery({...t,grossWeightKg:v.massKg},p,departure.name,arrival.name,false,available.filter(r=>tier(r)===k),64).filter(c=>Number.isFinite(c.summary.distanceKm)&&c.summary.distanceKm>0&&c.points.length>=4&&c.points.every(x=>[x.lat,x.lon,x.mslM,x.at,x.track,x.speedMps].every(Number.isFinite))&&suitable(c)).sort((a,b)=>a.summary.score-b.summary.score||a.runway.name.localeCompare(b.runway.name))).slice(0,10);
 }
 type RankedRecovery=ReturnType<typeof normalRecoveryChoice>;
 type TerrainCheck={attempt:number;at:number;from:string;candidate:RankedRecovery[number];terrain?:Awaited<ReturnType<typeof screenTerrain>>;error?:string};
@@ -356,7 +356,7 @@ export class NormalRecoveryMonitor{
   if(this.evaluatedAttempt!==attempt){
    this.evaluatedAttempt=attempt;this.nextEvaluation=this.evaluations=0;this.pending=undefined;this.excluded.clear();
   }
-  if(flight.managed||p.actual.ground||p.propulsion!=='Normal'||!p.aircraftHealth||p.aircraftHealth.flags.length||
+  if((flight.managed&&(!this.requireFms||!flight.recoveryDirect||p.apRequested!==false))||p.actual.ground||p.propulsion!=='Normal'||!p.aircraftHealth||p.aircraftHealth.flags.length||
     t.autopilotServosOn!==0||t.autothrottleOn!==0||!Number.isFinite(t.routeClearance)||t.routeClearance!<12||
     !Number.isFinite(t.aglFeet)||t.aglFeet!<1400||t.onGround!==0||t.routeActive!==1||!t.routeCapability||t.routeHold!==0||
     t.routeFault!==0||t.routeControlFault!==0||!Number.isInteger(t.routeChecks)||((t.routeChecks??0)&25)!==9||

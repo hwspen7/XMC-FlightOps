@@ -1741,3 +1741,38 @@ it('requires distinct transfer evidence for an equal-count replacement and keeps
  expect(x.step({...t,routeFmsEpoch:2},105,ops,fixes)).toBe(true);
  expect(ops.replan).toBeUndefined();
 });
+
+it('rebuilds the recovery FMS after verified AP release without letting the old leg sequencer take back the transfer',async()=>{
+ const a={...plan.arrival,name:'BBBB 09'},b={...a,name:'BBBB 27',course:270,lon:a.lon+.02};
+ const flight=new RoutePilot(path,{...plan,arrival:a},true,true);
+ const fixes=buildFms(flight.path);
+ const exec=new RouteExecution(flight,fixes,undefined,true,null,undefined,false,undefined,true);
+ const t={...telemetry(),routeFeatures:7,routeLoaded:fixes.length,routeChecks:11,routeDirector:0,routeActive:1,routeCapability:1,
+  routeHold:0,routeFault:0,routeControlFault:0,routeClearance:70,routeReverseReady:1,routeReverseState:0,routeReverseDemand:0,
+  routeReverseHandle:0,routeReverseLeft:0,routeReverseRight:0,routeReverseAttempt:2,routeReverseStowed:1,
+  routeFmsEpoch:0,routeFmsStaging:0,routeFmsReceived:0,routeLeg:2,throttleRatio:.4,simJoystickPitchRatio:.2,simJoystickRollRatio:0,rudderRatio:0,
+  windSpeedKnots:0,windFromTrueDegrees:90,grossWeightKg:65000,indicatedAirspeedKnots:185,trueAirspeedKnots:185};
+ Object.assign(t,{onGround:0,groundSpeedKnots:185,latitudeDegrees:-1000/111195,longitudeDegrees:66000/111195,aglFeet:2400,altitudeFeet:2400});
+ Object.assign(flight,{airborne:true,rolling:true,circuit:2,attemptCount:2,side:1,reverseEpoch:2,managedWasActive:true});
+ exec.update(t,.1);expect(flight.recoveryDirect).toBe(false);
+ for(let i=0;i<7;i++)exec.update(t,.1);
+ expect(flight.recoveryDirect).toBe(true);
+ const monitor=new NormalRecoveryMonitor([b],undefined,flatTerrain,true);
+ const p={...exec.progress!,propulsion:'Normal' as const,aircraftHealth:{...exec.progress!.aircraftHealth!,flags:[],performance:{...exec.progress!.aircraftHealth!.performance,massSource:'measured' as const,massKg:65000,fuelKg:9000,fuelFlowKgS:2}}};
+ expect(monitor.update(t,{...p,apRequested:true},flight)).toBeUndefined();expect(monitor.decisions).toHaveLength(0);
+ expect(monitor.update(t,p,flight)).toBeUndefined();await monitor.waitForScreening();
+ expect(monitor.update(t,{...p,elapsed:p.elapsed+.05},flight)?.name).toBe(b.name);
+ exec.recoveryRouteChanged(t);
+ expect(exec.ops).toMatchObject({replan:2,index:0,engage:false});
+ const count=exec.ops!.count;
+ for(let i=1;i<count;i++){
+  exec.update({...t,routeFmsStaging:2,routeFmsReceived:i},.05);
+  expect(exec.ops).toMatchObject({replan:2,index:i,engage:false});
+  expect(exec.progress?.fmsOriginalOnly).toBe(true);
+ }
+ exec.update({...t,routeFmsEpoch:2,routeLoaded:count},.05);
+ expect(exec.ops?.replan).toBeUndefined();expect(exec.fmsPending).toBe(false);
+ expect(exec.fmsTransfers[0].confirmed).toBeGreaterThan(exec.fmsTransfers[0].started);
+ expect(exec.progress?.fmsOriginalOnly).toBe(false);
+ expect(()=>exec.update({...t,routeDirector:2,routeChecks:19},.05)).toThrow(/Unexpected autopilot/);
+});

@@ -322,7 +322,7 @@ export class LiveSession {
       pilot: execution,
       audit: new FlightAudit(execution, callsign, run.started),
       scenario,recovery:scenario?new RecoveryMonitor():undefined,
-      normalRecovery:manualHandover&&!native&&!weather?new NormalRecoveryMonitor(leg.info.recoveryRunways??[],leg.info.missionAlternate?.runway,process.env.XMC_TERRAIN_ROOT?()=>localTerrain(process.env.XMC_TERRAIN_ROOT!):undefined,fms):undefined,
+      normalRecovery:manualHandover&&!weather?new NormalRecoveryMonitor(leg.info.recoveryRunways??[],leg.info.missionAlternate?.runway,process.env.XMC_TERRAIN_ROOT?()=>localTerrain(process.env.XMC_TERRAIN_ROOT!):undefined,fms):undefined,
       command: { incident:scenario?.command, start, initialize, inputs: initialInputs(), ops, historicalClock },
     };
     if(scenario)run.route.audit.report.incident=scenario.report;
