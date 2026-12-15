@@ -718,7 +718,7 @@ export interface GroundMotionSample {
 }
 export interface GroundMotionEvidence {revision:'ld-r46-50-1'|'ground-motion-2';samples:GroundMotionSample[];overflow:boolean;}
 export interface RecoveryFlightFrame {
- runway?:RouteRunway;trackTrue?:number|null;
+ runway?:RouteRunway;trackTrue?:number|null;mslM?:number|null;
  contactDetails?:{tireX:(number|null)[];attachX:(number|null)[];deploy:(number|null)[];gear:(number|null)[];pitch:number|null;bank:number|null;heading:number|null;ias:number|null;mass:number|null;vso:number|null;friction:number|null;spoiler:number|null;brakeLeft:number|null;brakeRight:number|null;engineLeft:number|null;engineRight:number|null;controlFault:number|null};
  attempt:number;stage:string;clock:number|null;sequence:number|null;sourceUs:number|null;issuedMs:number|null;epoch:number|null;ackEpoch:number|null;ackReverse:number|null;
  active:number|null;hold:number|null;checks:number|null;fault:number|null;ground:number|null;aglFt:number|null;sinkFpm:number|null;speedKt:number|null;lat:number|null;lon:number|null;clearance:number|null;scenery:number|null;

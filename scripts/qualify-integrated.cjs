@@ -3,7 +3,7 @@
 // simulator launch, network access, or attestation of report provenance.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {check}=require('./check-maturity-release.cjs');
-const {review,physicalMatrix}=require('./qualify-actual-flight.cjs');
+const {review,physicalMatrix,prepareTerrainReviews,terrainReviewSummary}=require('./qualify-actual-flight.cjs');
 const GATES=['FC-01','FC-02','FC-03','FC-04','SYS-01','SYS-02','SYS-03','FTC-01','FTC-02','FTC-03','PERF-01','PERF-02','PERF-03','PERF-04','PERF-05','MIS-01','MIS-02','QA-01'];
 const ROLES=['normal','weather','systems','health','ftc','performanceTrain','performanceHoldout','fuelTrain','fuelHoldout','gainTrain','gainHoldout','gainBaseline','gainTrial','mission'];
 const sha=(s,n=40)=>typeof s==='string'&&s.length===n&&/^[a-f0-9]+$/.test(s);
@@ -26,9 +26,10 @@ const from=(r,aggregate=false)=>{
 };
 const safe=(f)=>{try{return f();}catch(e){return gate(['Malformed or insufficient reviewer input: '+e.message]);}};
 const combine=(rows)=>gate(rows.flatMap(r=>r.missing),rows.flatMap(r=>r.failures),{reviews:rows.map(r=>r.details)});
-function loadReviewers(root){
+function loadReviewers(root,terrainReviews=new WeakMap()){
  const get=(file)=>require(path.resolve(root,file+'.js'));
- const landing=get('landing-rollout-evidence').qualifyLandingReport;
+ const qualify=get('landing-rollout-evidence').qualifyLandingReport;
+ const landing=r=>qualify(r,terrainReviews.get(r));
  return {landing:r=>review(r,landing),landingMatrix:r=>physicalMatrix(r,landing),weather:get('weather-audit').weatherMatrix,ftc:get('ftc-qualification').qualifyFtcMatrix,
   performance:get('performance-calibration').calibratePerformance,fuel:get('fuel-mission').calibrateMissionFuel,coupled:get('coupled-screening').qualifyCoupledCandidates,
   trial:get('gain-trial').reviewGainTrial,mission:get('mission-execution').qualifyMissionMatrix,
@@ -193,7 +194,7 @@ function integrated(campaign,reports,release,ci,api){
  return {version:1,sourceCommit:revision??null,status:gates['QA-02'].status,passed:Object.values(gates).filter(g=>g.status==='PASS').length,total:19,gates,scope:'Offline review of supplied native simulator evidence and on-disk release identity only; no provenance authentication, loaded-plugin attestation, actual aviation or gain activation'};
 }
 function readJson(file,max){const s=fs.statSync(file);if(!s.isFile()||s.size>max)throw Error('Invalid or oversized input '+path.basename(file));const b=fs.readFileSync(file);return {value:JSON.parse(b.toString('utf8')),sha256:digest(b)};}
-function main(args){
+async function main(args){
  if(args.length!==2)throw Error('Usage: node scripts/qualify-integrated.cjs campaign.json "X-Plane installation path"');
  const file=path.resolve(args[0]),dir=path.dirname(file),c=readJson(file,1024*1024),campaign=c.value;
  const root=path.resolve(__dirname,'../runtime');
@@ -201,8 +202,9 @@ function main(args){
  let bytes=0;const reports=campaign.reports.map(p=>{const file=path.resolve(dir,p);bytes+=fs.statSync(file).size;if(bytes>256*1024*1024)throw Error('Combined report input exceeds 256 MiB');return readJson(file,32*1024*1024);});
  const ciFiles={run:readJson(path.resolve(dir,campaign.ci.run),2*1024*1024),jobs:readJson(path.resolve(dir,campaign.ci.jobs),4*1024*1024),publication:readJson(path.resolve(dir,campaign.ci.publication),2*1024*1024)};
  const ci=Object.fromEntries(Object.entries(ciFiles).map(([k,x])=>[k,x.value]));
- const r=integrated(campaign,reports.map(x=>x.value),check(root,args[1]),ci,loadReviewers(path.join(root,'apps/server/dist/live-flight')));
- return {...r,campaignSha256:c.sha256,ciSha256:Object.fromEntries(Object.entries(ciFiles).map(([k,x])=>[k,x.sha256])),reports:reports.map(x=>({session:x.value.session,sha256:x.sha256}))};
+ const values=reports.map(x=>x.value),reviewerRoot=path.join(root,'apps/server/dist/live-flight'),terrain=await prepareTerrainReviews(values,reviewerRoot);
+ const r=integrated(campaign,values,check(root,args[1]),ci,loadReviewers(reviewerRoot,terrain));
+ return {...r,recoveryTerrainReviews:terrainReviewSummary(values,terrain),campaignSha256:c.sha256,ciSha256:Object.fromEntries(Object.entries(ciFiles).map(([k,x])=>[k,x.sha256])),reports:reports.map(x=>({session:x.value.session,sha256:x.sha256}))};
 }
 module.exports={GATES,ROLES,integrated,ciEvidence,loadReviewers,readbacks,health,mass,runwayGate};
-if(require.main===module){try{const r=main(process.argv.slice(2));console.log(JSON.stringify(r,null,2));process.exitCode=r.status==='PASS'?0:r.status==='FAIL'?1:2;}catch(e){console.log(JSON.stringify({status:'UNVERIFIED',error:e.message}));process.exitCode=2;}}
+if(require.main===module)main(process.argv.slice(2)).then(r=>{console.log(JSON.stringify(r,null,2));process.exitCode=r.status==='PASS'?0:r.status==='FAIL'?1:2;}).catch(e=>{console.log(JSON.stringify({status:'UNVERIFIED',error:e.message}));process.exitCode=2;});

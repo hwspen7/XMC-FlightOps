@@ -3,6 +3,15 @@
 // from a real simulator. No simulator, replay, or flight execution is launched.
 const fs=require('node:fs');
 const defaultQualifier=()=>require('../runtime/apps/server/dist/live-flight/landing-rollout-evidence.js').qualifyLandingReport;
+// Only a fresh local-data reviewer may supply changed-route terrain results.
+async function prepareTerrainReviews(reports,root,terrainRoot=process.env.XMC_TERRAIN_ROOT){
+ const map=new WeakMap();
+ if(!terrainRoot)return map;
+ const {prepareRecoveryTerrainReviews}=require(require('node:path').resolve(root,'recovery-terrain-evidence.js'));
+ for(const r of reports)if(r&&typeof r==='object')map.set(r,await prepareRecoveryTerrainReviews(r,terrainRoot));
+ return map;
+}
+function terrainReviewSummary(reports,map){return reports.flatMap(r=>{const v=map.get(r);return v?.size?[{session:r.session,attempts:[...v.values()]}]:[];});}
 function review(r,qualifyLanding=defaultQualifier()){
  const failures=[],missing=[];
  if(r?.incident)failures.push('Incident flights excluded from normal-flight qualification');
@@ -107,8 +116,13 @@ function physicalMatrix(reports,qualifyLanding=defaultQualifier()){
  if(!coverage.changedRouteRecoverySessions)missing.push('Qualified changed-route recovery session required');
  return {status:base.status==='FAIL'?'FAIL':missing.length?'UNVERIFIED':'PASS',base,coverage,eligible,missing,scope:'Offline supplied-report coverage only; source origin, aircraft dynamics and simulator execution are not independently authenticated'};
 }
-module.exports={review,suite,physicalMatrix};
-if(require.main===module){
- const args=process.argv.slice(2),physical=args[0]==='--physical-matrix';if(physical)args.shift();if(!args.length){console.error('Usage: node scripts/qualify-actual-flight.cjs [--physical-matrix] <flight-report.json> [more reports...]');process.exitCode=2;}
- else {try{const result=(physical?physicalMatrix:suite)(args.map(x=>JSON.parse(fs.readFileSync(x,'utf8'))));console.log(JSON.stringify(result,null,2));process.exitCode=result.status==='PASS'?0:result.status==='FAIL'?1:2;}catch(e){console.error(e.message);process.exitCode=2;}}
+module.exports={review,suite,physicalMatrix,prepareTerrainReviews,terrainReviewSummary};
+async function main(args){
+ const physical=args[0]==='--physical-matrix';if(physical)args.shift();
+ if(!args.length)throw Error('Usage: node scripts/qualify-actual-flight.cjs [--physical-matrix] <flight-report.json> [more reports...]');
+ const reports=args.map(x=>JSON.parse(fs.readFileSync(x,'utf8'))),root=require('node:path').resolve(__dirname,'../runtime/apps/server/dist/live-flight');
+ const terrain=await prepareTerrainReviews(reports,root),qualify=defaultQualifier();
+ const result=(physical?physicalMatrix:suite)(reports,r=>qualify(r,terrain.get(r)));
+ console.log(JSON.stringify({...result,recoveryTerrainReviews:terrainReviewSummary(reports,terrain)},null,2));process.exitCode=result.status==='PASS'?0:result.status==='FAIL'?1:2;
 }
+if(require.main===module)main(process.argv.slice(2)).catch(e=>{console.error(e.message);process.exitCode=2;});

@@ -120,6 +120,7 @@ it('LD-R17 retains the rejected native frame independently of the previous succe
  recordLandingTransition(q,t,'Go-around','Unexpected ground contact during go-around; recovery conditions unverified.',null,true);
  expect(q.landingTransitionEvidence?.rejected).toMatchObject({clock:768.987854,ground:1,speedKt:153.9319,stage:'Go-around'});
  expect(qualifyRollout(r).failures).toContain('Controller rejected a measured flight update');
+ expect(qualifyRollout(r).failures).toContain('Measured update rejected [Go-around]: Unexpected ground contact during go-around; recovery conditions unverified.');
 });
 
 it('LD-R21 independently rejects a second native reverse deployment after withdrawal',()=>{

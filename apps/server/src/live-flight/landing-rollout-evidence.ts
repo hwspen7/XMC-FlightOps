@@ -2,6 +2,7 @@ import type {FlightEvidence,FlightQuality,FlightTelemetry,LandingQualification,L
 import {partitionLandingAttempts} from './landing-attempts';
 import {calibrateContactPredictions} from './contact-prediction-calibration';
 import {qualifyRecoveryFlight} from './recovery-flight-evidence';
+import type {RecoveryTerrainReviews} from './recovery-terrain-evidence';
 import {gearContact,gearObservation,wheelForceObservation} from './gear-evidence';
 import {qualifyLanding} from './landing-qualification';
 import {qualifyGroundMotion} from './ground-motion-evidence';
@@ -63,7 +64,7 @@ const allWheels=(w:LandingRolloutSample['wheels'])=>!!(layout(w)&&w?.nose&&w.lef
 const stowed=(s:Pick<LandingRolloutSample,'reverseReady'|'reverseStowed'|'reverseLeft'|'reverseRight'>)=>s.reverseReady===1&&s.reverseStowed===1&&between(s.reverseLeft,0,.02)&&between(s.reverseRight,0,.02);
 const matched=(s:LandingRolloutSample,bits:number)=>mask(s.expected)&&mask(s.matched)&&mask(s.mismatch)&&(s.expected&bits)===bits&&(s.matched&bits)===bits&&(s.mismatch&bits)===0;
 
-export function qualifyRollout(r:FlightEvidence):LandingQualification {
+export function qualifyRollout(r:FlightEvidence,terrainReviews?:RecoveryTerrainReviews):LandingQualification {
  const failures=new Set<string>(),missing=new Set<string>();
  const fail=(s:string)=>failures.add(s),miss=(s:string)=>missing.add(s);
  const result=():LandingQualification=>({status:failures.size?'fail':missing.size?'unverified':'pass',failures:[...failures],missing:[...missing],scope});
@@ -73,7 +74,15 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  const transition=r.flightQuality?.landingTransitionEvidence;
  if(transition){
   if(transition.revision!=='ld-r12-18-1'||transition.overflow!==false||!Array.isArray(transition.samples)||transition.samples.length>TRANSITION_CAP)miss('Landing transition observations incomplete');
-  if(transition.rejected)fail('Controller rejected a measured flight update');
+  if(transition.rejected){
+   fail('Controller rejected a measured flight update');
+   const x=transition.rejected;
+   if(typeof x.stage==='string'&&x.stage.trim()&&typeof x.reason==='string'&&x.reason.trim()){
+    const attempt=x.decision?.attempt;
+    const identity=Number.isSafeInteger(attempt)&&attempt!>=0?' · attempt '+attempt:'';
+    fail('Measured update rejected ['+x.stage.slice(0,80)+identity+']: '+x.reason.trim().slice(0,500));
+   }
+  }
   if(Array.isArray(transition.samples)){
    if(transition.samples.some(s=>s?.decision?.outcome==='recovery-contact'&&!Number.isSafeInteger(s.decision.attempt)))miss('Go-around ground transition requires separate simulator recovery qualification');
    if(transition.samples.some(s=>s?.decision?.outcome==='touchdown'&&finite(s.decision.performance?.actualReserveM)&&s.decision.performance!.actualReserveM!<0))fail('Measured stopping reserve exhausted at touchdown');
@@ -93,7 +102,7 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
    a={...all,samples:attempts.segments.at(-1)!};
    // Recompute the observed interval rather than assuming that a final landing
    // proves a completed circuit. HGT changed-route screening stays independent.
-   const recovery=qualifyRecoveryFlight(r,attempts.segments,attempts.boundaryCount);
+   const recovery=qualifyRecoveryFlight(r,attempts.segments,attempts.boundaryCount,terrainReviews);
    if(r.flightQuality)r.flightQuality.recoveryFlightQualification=recovery;
    recovery.failures.forEach(fail);recovery.missing.forEach(miss);
    if(recovery.status!=='pass')miss('Repeated recovery flight requires separate full mission qualification');
@@ -363,10 +372,10 @@ export function qualifyRollout(r:FlightEvidence):LandingQualification {
  return result();
 }
 
-export function qualifyLandingReport(r:FlightEvidence):LandingQualification {
+export function qualifyLandingReport(r:FlightEvidence,terrainReviews?:RecoveryTerrainReviews):LandingQualification {
  const q=r.flightQuality;
  if(!q)return {status:'unverified',failures:[],missing:['Flight quality evidence unavailable'],scope};
- const base=qualifyLanding(q,r.completed),roll=qualifyRollout(r);
+ const base=qualifyLanding(q,r.completed),roll=qualifyRollout(r,terrainReviews);
  // Runtime UI and offline reviewer use the same raw evidence rules, never
  // accept the cached verdict as input. Keep the two sub-verdicts distinguishable.
  q.landingRolloutQualification=roll;

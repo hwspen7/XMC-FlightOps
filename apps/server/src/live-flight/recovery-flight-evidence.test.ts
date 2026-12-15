@@ -93,3 +93,49 @@ it('rejects a contact event attached to a nonexistent recovery attempt',()=>{
  e.samples.push({...e.samples[0],decision:{...e.samples[0].decision!,outcome:'recovery-contact',attempt:2}});
  expect(qualifyRecoveryFlight(r,segments,1).failures).toContain('Recovery contact event belongs to an invalid attempt');
 });
+
+import {auditChangedRecoveryTerrain} from './recovery-terrain-evidence';
+import {HgtTerrain} from './terrain-corridor';
+
+it('records measured MSL independently of AGL for recovery terrain context',()=>{
+ const q={} as FlightQuality;
+ recordRecoveryFlight(q,{altitudeFeet:2000,aglFeet:1500} as FlightTelemetry,{attempts:1,stage:'Go-around'} as RouteProgress);
+ expect(q.recoveryFlightEvidence!.samples[0].mslM).toBeCloseTo(609.6);
+ recordRecoveryFlight(q,{altitudeFeet:NaN,aglFeet:1500} as FlightTelemetry,{attempts:1,stage:'Crosswind'} as RouteProgress);
+ expect(q.recoveryFlightEvidence!.samples[1].mslM).toBeNull();
+});
+it('qualifies a synthetic changed-route interval only with a fresh independent DEM review',async()=>{
+ const {r,frames,segments}=fixture(),original={name:'TEST 36',lat:.5,lon:.5,course:0,length:3500,width:45,elevation:0};
+ const destination={...original,name:'ALT 36',lat:.75};
+ const decision={attempt:1,at:60,action:'Divert' as const,reason:'Synthetic test only',from:original.name,selected:destination.name,candidates:[]};
+ const base=frames[0],full:RecoveryFlightFrame[]=[],nodes=[.5+100/111195,.5+5600/111195,.62];
+ let clock=10,sequence=100,sourceUs=10000000,issuedMs=10000;
+ const add=(lat:number,stage:string,changed:boolean)=>full.push({...base,lat,lon:.5,stage,runway:changed?destination:original,trackTrue:0,mslM:600,aglFt:1800,clock,sequence,sourceUs,issuedMs,epoch:stage==='Go-around'?0:1,ackEpoch:stage==='Go-around'?0:1});
+ add(nodes[0],'Go-around',false);
+ for(let leg=0;leg<2;leg++){
+  const a=nodes[leg],b=nodes[leg+1],distance=(b-a)*111195,steps=Math.ceil(distance/(180*.514444*.2)),dt=distance/(180*.514444*steps);
+  for(let i=1;i<=steps;i++){
+   clock+=dt;sequence++;sourceUs+=Math.round(dt*1e6);issuedMs+=Math.round(dt*1000);
+   add(a+(b-a)*i/steps,leg===0?(i===steps?'Crosswind':'Go-around'):(i===steps?'Final approach':'Route rejoin'),leg===1);
+  }
+ }
+ r.flightQuality!.recoveryFlightEvidence!.samples=full;
+ r.normalRecovery={revision:'normal-recovery-1',attempts:1,decisions:[decision],fmsOriginalOnly:false};
+ const last=full.at(-1)!;
+ segments[1][0]={...segments[1][0],clock:last.clock,sequence:last.sequence,reverseSource:{...segments[1][0].reverseSource!,sourceUs:last.sourceUs,issuedMs:last.issuedMs}};
+ expect(qualifyRecoveryFlight(r,segments,1).missing).toContain('Changed-route independent corridor qualification unavailable');
+ const tile=Buffer.alloc(1201*1201*2),provider=()=>new HgtTerrain(async()=>tile);
+ const audit=await auditChangedRecoveryTerrain(full,decision,provider());
+ expect(audit.status).toBe('pass');expect(audit.boxes).toBeGreaterThan(1);expect(audit.minMarginM).toBe(450);expect(audit.tiles).toHaveLength(1);
+ expect(qualifyRecoveryFlight(r,segments,1,new Map([[1,audit]]))).toMatchObject({status:'pass',missing:[],failures:[]});
+ last.mslM=601;expect(qualifyRecoveryFlight(r,segments,1,new Map([[1,audit]])).status).toBe('unverified');last.mslM=600;
+ last.mslM=null;expect((await auditChangedRecoveryTerrain(full,decision,provider())).status).toBe('unverified');last.mslM=600;
+ expect((await auditChangedRecoveryTerrain(full,decision,new HgtTerrain(async()=>{throw Error('Missing tile');}))).status).toBe('unverified');
+ const high=Buffer.alloc(tile.length);for(let i=0;i<high.length;i+=2)high.writeInt16BE(500,i);
+ const conflict=await auditChangedRecoveryTerrain(full,decision,new HgtTerrain(async()=>high));
+ expect(conflict.status).toBe('fail');expect(qualifyRecoveryFlight(r,segments,1,new Map([[1,conflict]])).status).toBe('fail');
+ const i=full.findIndex(s=>s.runway?.name===destination.name);
+ full[i].runway=original;expect((await auditChangedRecoveryTerrain(full,decision,provider())).status).toBe('unverified');
+ full[i].runway=destination;full[i+1].runway=original;
+ expect((await auditChangedRecoveryTerrain(full,decision,provider())).status).toBe('fail');
+});
