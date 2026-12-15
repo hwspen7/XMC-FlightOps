@@ -23,6 +23,16 @@ it('requires geometry and airway missions on distinct same-build sessions, with 
  expect(qualifyMissionMatrix([a,b]).status).toBe('pass');
  expect(qualifyMissionMatrix([a]).status).toBe('unverified');
  expect(qualifyMissionMatrix([a,{...b,session:1}]).status).toBe('unverified');
+ // Geometry is independently checked; cumulative station labels cannot
+ // conceal a disconnected, stationary or falsely summarized corridor.
+ for(const modify of [
+  (t:NonNullable<typeof a.missionExecution>['plan']['terrain'])=>{t!.segments[10].lat=.1;t!.segments[10].endLat=.1;},
+  (t:NonNullable<typeof a.missionExecution>['plan']['terrain'])=>{t!.segments[10].endLon=t!.segments[10].lon;},
+  (t:NonNullable<typeof a.missionExecution>['plan']['terrain'])=>{t!.minMarginM=999;},
+ ]){
+  const copy=structuredClone(a);modify(copy.missionExecution!.plan.terrain);
+  expect(qualifyIndependentMission(copy).missing).toContain('Terrain corridor coverage missing');
+ }
  b.missionExecution!.plan.airwayPlan!.moraMaxFt=15000;
  expect(qualifyMissionMatrix([a,b]).status).toBe('unverified');
 });

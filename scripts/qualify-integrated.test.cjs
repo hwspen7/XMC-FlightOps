@@ -123,6 +123,7 @@ test('physical simulator matrix requires actual raw terminal contexts rather tha
 
 test('offline review rejects an empty unverified verdict or a failed verdict without enumerated reasons',()=>{
  const {review}=require('./qualify-actual-flight.cjs'),r=report(1);
+ r.flightQuality.phases={};r.flightQuality.warnings=[];
  assert.equal(review(r,()=>({status:'fail',missing:[],failures:[]})).status,'FAIL');
  assert.ok(review(r,()=>({status:'unverified',missing:[],failures:[]})).missing.includes('Independent landing reviewer did not pass'));
  assert.ok(review(r,()=>({status:'pass',missing:null,failures:[]})).missing.includes('Malformed independent landing verdict'));

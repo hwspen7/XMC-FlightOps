@@ -60,12 +60,22 @@ export function qualifyIndependentMission(r:FlightEvidence){
  const complete=(t:typeof terrain,distance:number)=>{
   if(!t||t.version!=='hgt-corridor-1'||t.source!=='local-hgt'||!Array.isArray(t.tiles)||!t.tiles.length||!Array.isArray(t.segments)||!t.segments.length||t.segments.length>6000||!valid(t.minMarginM,0,30000))return false;
   if(t.tiles.some(v=>!/^([NS]\d{2}[EW]\d{3})\.hgt$/.test(v.name)||!(/^[a-f0-9]{64}$/.test(v.sha256))||![1201,3601].includes(v.resolution))||new Set(t.tiles.map(v=>v.name)).size!==t.tiles.length)return false;
-  let end=0;
+  if(t.terminalScope!=='synthetic-runway-aligned'||t.obstacleClearance!=='unverified')return false;
+  let end=0,minimum=Infinity;
+  let previous:typeof t.segments[number]|undefined;
   for(const s of t.segments){
-   if(![s.fromM,s.toM,s.terrainMaxM,s.plannedMinM,s.requiredClearanceM,s.halfWidthM,s.lat,s.lon,s.endLat,s.endLon].every(Number.isFinite)||Math.abs(s.fromM-end)>1e-5||s.toM<=s.fromM||s.toM-s.fromM>501||s.halfWidthM<=0||s.plannedMinM-s.terrainMaxM-s.requiredClearanceM< -1e-6)return false;
-   end=s.toM;
+   if(!s||![s.fromM,s.toM,s.terrainMaxM,s.plannedMinM,s.requiredClearanceM,s.halfWidthM,s.lat,s.lon,s.endLat,s.endLon].every(Number.isFinite)||Math.abs(s.fromM-end)>1e-5||s.toM<=s.fromM||s.toM-s.fromM>501||s.halfWidthM<=0||s.plannedMinM-s.terrainMaxM-s.requiredClearanceM< -1e-6)return false;
+   if(!valid(s.lat,-70,70)||!valid(s.endLat,-70,70)||!valid(s.lon,-180,180)||!valid(s.endLon,-180,180)||!valid(s.terrainMaxM,-500,9000)||!valid(s.requiredClearanceM,-15,150))return false;
+   const start={lat:s.lat,lon:s.lon},finish={lat:s.endLat,lon:s.endLon};
+   const actual=delta(start,finish).distance,claimed=s.toM-s.fromM;
+   // Arc versus local chord approximation is small over the bounded cells.
+   // Do not let a disconnected or stationary segment claim distance coverage.
+   if(!Number.isFinite(actual)||actual<=0||Math.abs(actual-claimed)>Math.max(1,claimed*.01))return false;
+   if(previous&&delta({lat:previous.endLat,lon:previous.endLon},start).distance>1)return false;
+   minimum=Math.min(minimum,s.plannedMinM-s.terrainMaxM-s.requiredClearanceM);
+   end=s.toM;previous=s;
   }
-  return Math.abs(end-distance)<=Math.max(1,distance*.0001);
+  return Math.abs(end-distance)<=Math.max(1,distance*.0001)&&Math.abs(minimum-t.minMarginM)<=1e-5;
  };
  if(!e||!complete(terrain,e.plan.routeDistanceM))missing.push('Terrain corridor coverage missing');
  if(e?.plan.alternateRouteDistanceM!==null&&e?.plan.alternateRouteDistanceM!==undefined){const p=e.plan;if(!complete(p.alternateTerrain,p.alternateRouteDistanceM!))missing.push('Alternate route terrain screening unavailable');if(!p.alternateDigest||!(/^[a-f0-9]{64}$/.test(p.alternateDigest))||!p.alternateRunway||!p.alternatePhaseDistances||Object.values(p.alternatePhaseDistances).some(v=>!valid(v,0,1e7))||Math.abs(Object.values(p.alternatePhaseDistances).reduce((a,b)=>a+b,0)-p.alternateRouteDistanceM!)>1)missing.push('Complete alternate route identity and fuel profile unavailable');}
