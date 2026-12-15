@@ -1,7 +1,7 @@
 {
-  "sourceCommit": "fd11868e90d1a14d0dd308874ded2eeae9faacba",
-  "nativeSourceCommit": "fd11868e90d1a14d0dd308874ded2eeae9faacba",
-  "webSourceCommit": "fd11868e90d1a14d0dd308874ded2eeae9faacba",
+  "sourceCommit": "3d9386492fb3d45b388554ae9670d5eccbaeac04",
+  "nativeSourceCommit": "3d9386492fb3d45b388554ae9670d5eccbaeac04",
+  "webSourceCommit": "3d9386492fb3d45b388554ae9670d5eccbaeac04",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "serverUpdate": "Strict landing evidence validation; full source-aligned runtime rebuild pending publication.",
@@ -206,9 +206,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/guidance-shaping.js",
-      "bytes": 43256,
-      "crc32": "37bcb47f",
-      "sha256": "0d199328bc83f34634117ddb5a45d28c74c475e86c3fffb12bc916480a0536a4"
+      "bytes": 45320,
+      "crc32": "84a04b33",
+      "sha256": "40a7b8cb9fb6c9421372f337ad63247645e88a1d049a2e60fb221f935b465557"
     },
     {
       "path": "apps/server/dist/live-flight/handling-audit.js",
@@ -254,9 +254,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/landing-rollout-evidence.js",
-      "bytes": 48066,
-      "crc32": "5240efc0",
-      "sha256": "c83c5bd75708fe5c5e14495fd1a25ae13d776557a2cbb49b55db4d17a21deed7"
+      "bytes": 50112,
+      "crc32": "b9598c30",
+      "sha256": "4a2efb50b9fe0eff915f3ef4c7c477d24ea304000bc2046513f705a971bd41d2"
     },
     {
       "path": "apps/server/dist/live-flight/manual-handover.js",
@@ -585,14 +585,14 @@
     {
       "path": "plugin/64/win.xpl",
       "bytes": 278528,
-      "crc32": "249837c1",
-      "sha256": "d6b4901b943a66ef4705545b46384d1e2737665f1a91e33e3215ea5e433133c1"
+      "crc32": "fa7ba4d6",
+      "sha256": "784a130335e34a9ed271978e39c85065d5321a9acfaaaf422d43c4122b13fab7"
     },
     {
       "path": "plugin/BUILD-REVISION.txt",
       "bytes": 41,
-      "crc32": "23358eb4",
-      "sha256": "4cd85376ec89cf36bbf9820bd1b8ec3d922227faa722a5a0bfcab19ba9cc2028"
+      "crc32": "ef62d5f8",
+      "sha256": "0d21442064f9bbde097931f32d042af89031bd49971697534df6faa14a44511a"
     },
     {
       "path": "plugin/FEEDBACK-PROTOCOL.txt",
@@ -656,5 +656,5 @@
     }
   ],
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverSourceCommit": "fd11868e90d1a14d0dd308874ded2eeae9faacba"
+  "serverSourceCommit": "3d9386492fb3d45b388554ae9670d5eccbaeac04"
 }
