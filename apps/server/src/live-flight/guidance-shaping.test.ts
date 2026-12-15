@@ -583,3 +583,18 @@ it('does not treat an unobserved zero-horizon trend as independent forecast evid
  expect(assessContactForecast(w,3500,10)).toMatchObject({mode:'unverified',uncertain:['trend']});
  expect(assessContactForecast({...w,reserveM:-1},3500,10)).toMatchObject({mode:'outside',unsafe:['constant']});
 });
+
+import {assessLandingBudget} from './landing-planning';
+it('distinguishes a constrained nominal budget from a modeled threshold impossibility and unknown data',()=>{
+ const context={ratio:1,headwind:0};
+ const dry=landingPlan(3500,76000,80,0,0);
+ expect(assessLandingBudget(dry,3500,150,context,true,162,true).status).toBe('feasible');
+ const constrained={...dry,speedBudgetMps:70};
+ expect(assessLandingBudget(constrained,3500,150,context,true,162,true).status).toBe('constrained');
+ expect(assessLandingBudget(dry,1000,150,context,true,162,true).status).toBe('infeasible');
+ expect(assessLandingBudget(dry,3500,150,context,true,140,true)).toMatchObject({status:'infeasible',ceilingConflict:true});
+ expect(assessLandingBudget(dry,3500,150,context,true,140,false).status).toBe('feasible');
+ expect(assessLandingBudget(landingPlan(1000,76000,80,null,0),1000,150,context,true,162,true).status).toBe('unverified');
+ expect(assessLandingBudget(dry,1000,150,null,true,162,true).status).toBe('unverified');
+ expect(assessLandingBudget(dry,1000,150,context,false,162,true).status).toBe('unverified');
+});

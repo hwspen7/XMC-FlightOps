@@ -1,6 +1,6 @@
 import { requireControlDt } from './feedback';
 import {assessApproach,newApproachGuard} from './approach-guard';
-import {landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink,arrivalBudgetContext,assessContactForecast,retainApproachConstraint} from './landing-planning';
+import {landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink,arrivalBudgetContext,assessContactForecast,retainApproachConstraint,assessLandingBudget} from './landing-planning';
 import { boundedBias } from './guidance-shaping';
 import { AircraftMonitor } from './aircraft-health';
 import { AirDataVoter } from './air-data';
@@ -371,7 +371,7 @@ export class RoutePilot {
       if(this.retryFuelKg===null||this.retryFlowKgS===null||this.retryFuelKg<Math.max(2,this.retryFlowKgS)*2400)throw Error('Measured fuel insufficient or unavailable for another simulator recovery. '+reason);
     }
     this.attemptCount++;this.circuitTime=0;
-    if(this.manualHandover&&/touchdown|stopping reserve|Flare watchdog|Speed|Sink rate|Vertical path/i.test(reason))this.approachFailureLevel=Math.min(4,this.approachFailureLevel+1);
+    if(this.manualHandover&&/touchdown|stopping reserve|runway budget|Flare watchdog|Speed|Sink rate|Vertical path/i.test(reason))this.approachFailureLevel=Math.min(4,this.approachFailureLevel+1);
     this.contactTrend=newContactTrend();
     this.recoveryContactStart=this.final&&this.flare&&this.adaptiveLanding?this.elapsed:undefined;
     this.recoveryGroundSeconds=0;this.recoveryGroundSeen=false;this.recoverySingleSeconds=0;this.recoveryClimbSeconds=0;this.recoveryClimbPrevious=false;
@@ -527,10 +527,10 @@ export class RoutePilot {
     const window=dynamic??flareContactWindow(landingGeometry);
     const watchdogWindow=dynamic?{...window,seconds:dynamic.watchdogSeconds}:window;
     const forecast=dynamic?assessContactForecast(dynamic,arrival.length,agl):undefined;
-    const decisionState={recoveryInitiated:false};
+    const decisionState:{recoveryInitiated:boolean;budget?:ReturnType<typeof assessLandingBudget>}={recoveryInitiated:false};
     const observeLandingDecision=(outcome:LandingTransitionDecision['outcome'],reasons:string[],approachGuard?:LandingTransitionDecision['approachGuard'])=>{
       if(outcome==='go-around')decisionState.recoveryInitiated=true;
-      this.latestLandingDecision={clock:this.latestFaultClock??null,alongM:arr.along,lateralM:arr.lateral,runwayLengthM:arrival.length,aglM:agl,sinkMps:p.climbMps,speedMps:gs,flareSeconds:this.flareElapsed,projectedContactM:window.stationM,projectedReserveM:window.reserveM,contactSeconds:window.seconds,window:window.status,outcome,reasons:[...reasons],approachGuard,attempt:this.attemptCount,performance:this.manualHandover?{...performance,actualReserveM,trendContactM:dynamic?.trendStationM??null,trendReserveM:dynamic?.trendReserveM??null,trendSeconds:dynamic?.trendSeconds??null,trendSpeedMps:dynamic?.trendSpeedMps??null,watchdogSeconds:dynamic?.watchdogSeconds??null,limitingReserveM:dynamic?.limitingReserveM??null,limitingBasis:dynamic?.limitingBasis??'unverified',trendObserved:dynamic?.trendObserved??false,forecastAssessment:forecast,sinkAcceleration:dynamic?.accel??null}:undefined};
+      this.latestLandingDecision={clock:this.latestFaultClock??null,alongM:arr.along,lateralM:arr.lateral,runwayLengthM:arrival.length,aglM:agl,sinkMps:p.climbMps,speedMps:gs,flareSeconds:this.flareElapsed,projectedContactM:window.stationM,projectedReserveM:window.reserveM,contactSeconds:window.seconds,window:window.status,outcome,reasons:[...reasons],approachGuard,attempt:this.attemptCount,performance:this.manualHandover?{...performance,actualReserveM,budgetAssessment:decisionState.budget,trendContactM:dynamic?.trendStationM??null,trendReserveM:dynamic?.trendReserveM??null,trendSeconds:dynamic?.trendSeconds??null,trendSpeedMps:dynamic?.trendSpeedMps??null,watchdogSeconds:dynamic?.watchdogSeconds??null,limitingReserveM:dynamic?.limitingReserveM??null,limitingBasis:dynamic?.limitingBasis??'unverified',trendObserved:dynamic?.trendObserved??false,forecastAssessment:forecast,sinkAcceleration:dynamic?.accel??null}:undefined};
     };
     // Native measured landing: never promote an absent or contradictory wheel
     // observation into ground authority. Legacy SDK-free plants retain their
@@ -688,6 +688,11 @@ export class RoutePilot {
       observeLandingDecision('go-around',['No aligned final approach.']);this.retry('No aligned final approach.',p);
     }
     const checks: string[] = [];
+    if(this.manualHandover&&this.final&&!this.touchdown&&!degraded){
+      const context=arrivalBudgetContext(ias,t.trueAirspeedKnots,t.windSpeedKnots,t.windFromTrueDegrees,arrival.course);
+      const ceiling=speedEnvelope(ias,t.machNumber,p.mslM,t.flapDeployRatio!,Math.max(t.gearDeploy0Ratio!,t.gearDeploy1Ratio!,t.gearDeploy2Ratio!),t.speedVfeKnots,t.speedVneKnots).ceiling;
+      decisionState.budget=assessLandingBudget(performance,arrival.length,reference,context,aircraftHealth.performance.massSource==='measured',ceiling,gearDown&&t.flapDeployRatio!>=.6);
+    }
     const wind=t.windSpeedKnots,windFrom=t.windFromTrueDegrees;
     const observedHeadwind=wind!=null&&windFrom!=null&&Number.isFinite(wind+windFrom)?wind*Math.cos((windFrom-arrival.course)*rad):NaN;
     const loss=disturbanceStep(this.windGuard,dt,ias,observedHeadwind,reference,p.climbMps,this.final&&!this.touchdown&&agl<300);
@@ -729,6 +734,13 @@ export class RoutePilot {
         if(verticalError>80){checks.push('Vertical path');(verticalError>100?hard:moderate).push('Vertical path');}
       }
       if(this.manualHandover){
+        // The original near-ground guards remain authoritative. A nominal
+        // touchdown-budget miss or missing observation cannot trigger this
+        // early incompatibility check on its own.
+        if(!this.flare&&decisionState.budget?.status==='infeasible'){
+          const reason=decisionState.budget.ceilingConflict?'Landing reference and configured speed ceiling incompatible':'Landing runway budget infeasible at modeled threshold';
+          moderate.push(reason);checks.push(reason);
+        }
         if(Math.abs(arr.lateral)>corridor||arr.along>arrival.length*.45)hard.push('Final approach corridor');
         if(this.requested)hard.push('Console request');
         // Treat severe configuration, terrain, wind-loss and flare checks

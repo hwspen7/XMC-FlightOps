@@ -1619,3 +1619,13 @@ it('reassesses missing recovery candidate data only in bounded active crosswind 
  expect(monitor.decisions).toHaveLength(1);expect(monitor.decisions[0].action).toBe('Runway change');
  expect(monitor.update(t,{...p,elapsed:110},flight)).toBeUndefined();expect(redirects).toBe(1);
 });
+
+it('considers an untried runway after the first modeled runway incompatibility but never from an unobserved wind',()=>{
+ const a={...plan.arrival,name:'BBBB 09'},b={...a,name:'BBBB 27',course:270,lon:a.lon+.02};
+ const flight={recoveryAttempts:1,recoveryCircuit:2,reverseAttempt:1,managed:false,plan:{...plan,arrival:a},redirectAfterRecovery:()=>{}} as unknown as RoutePilot;
+ const p={actual:{...path[100],mslM:1000,ground:false,speedMps:95,track:90},propulsion:'Normal',elapsed:100,recovery:'Landing runway budget infeasible at modeled threshold',aircraftHealth:{flags:[],performance:{massSource:'measured',massKg:65000,fuelKg:9000,fuelFlowKgS:2}}} as unknown as import('@xplane/shared').RouteProgress;
+ const t={...telemetry(),onGround:0,windSpeedKnots:0,windFromTrueDegrees:90,grossWeightKg:65000,autopilotServosOn:0,autothrottleOn:0,routeDirector:0,routeClearance:50,aglFeet:2000,routeReverseReady:1,routeReverseAttempt:1,routeReverseStowed:1};
+ const monitor=new NormalRecoveryMonitor([b]);
+ expect(monitor.update({...t,windSpeedKnots:null},p,flight)).toBeUndefined();
+ expect(monitor.update(t,{...p,elapsed:105},flight)?.name).toBe(b.name);
+});

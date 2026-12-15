@@ -342,11 +342,12 @@ export class NormalRecoveryMonitor{
    return;
   }
   this.visited.add(arrival.name);
-  const ranked=attempt>=2?normalRecoveryChoice(t,p,departure,arrival,this.runways,this.visited,this.preferred):[];
+  const runwayIncompatible=typeof p.recovery==='string'&&p.recovery.includes('Landing runway budget infeasible at modeled threshold');
+  const ranked=attempt>=2||runwayIncompatible?normalRecoveryChoice(t,p,departure,arrival,this.runways,this.visited,this.preferred):[];
   const best=ranked[0];
   if(!best){
-    if(attempt<2||this.evaluations>=12)this.handled=attempt;
-    publish({attempt,at,action:'Retry',reason:attempt<2?'First recovery: retry original runway with failure-adapted approach':'No locally verified fuel-compatible untried runway candidate; reassessment limited to active crosswind',from:arrival.name,selected:arrival.name,candidates:[]});
+    if(attempt<2&&!runwayIncompatible||this.evaluations>=12)this.handled=attempt;
+    publish({attempt,at,action:'Retry',reason:attempt<2&&!runwayIncompatible?'First recovery: retry original runway with failure-adapted approach':'No locally verified fuel-compatible untried runway candidate; reassessment limited to active crosswind',from:arrival.name,selected:arrival.name,candidates:[]});
     return;
   }
   flight.redirectAfterRecovery(best.runway,best.points);

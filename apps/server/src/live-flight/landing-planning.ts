@@ -124,3 +124,19 @@ export function assessContactForecast(w:ReturnType<typeof dynamicContact>,length
 export function retainApproachConstraint(plan:LandingPlan,latched:boolean){
  return {...plan,short:plan.short||latched};
 }
+
+/** Model feasibility, not a certified landing performance limit. Only
+ * observed context can establish model incompatibility; a constrained
+ * nominal touchdown budget is not itself proof that landing is impossible. */
+export function assessLandingBudget(plan:LandingPlan,length:number,reference:number,context:ReturnType<typeof arrivalBudgetContext>,massObserved:boolean,ceiling:number,configured:boolean){
+ const unavailable={status:'unverified' as const,thresholdReserveM:null,referenceFloorKt:null,ceilingConflict:false};
+ if(!massObserved||!plan.surfaceObserved||!context||![length,reference,ceiling,plan.decel,context.ratio,context.headwind].every(Number.isFinite)||length<=0||reference<=0||ceiling<=0||plan.decel<=0||context.ratio<.35||context.ratio>1.15)return unavailable;
+ const windAddition=c((context.headwind-10)*.35,0,10);
+ const floor=reference+1+windAddition;
+ const gs=Math.max(0,(floor/context.ratio-context.headwind)/1.94384449);
+ const thresholdReserveM=plannedReserve(0,length,gs,plan);
+ const ceilingConflict=configured&&ceiling<reference;
+ const constrained=gs>plan.speedBudgetMps||configured&&ceiling<floor;
+ const status=thresholdReserveM<0||ceilingConflict?'infeasible' as const:constrained?'constrained' as const:'feasible' as const;
+ return {status,thresholdReserveM,referenceFloorKt:floor,ceilingConflict};
+}
