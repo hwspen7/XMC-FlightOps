@@ -1,0 +1,96 @@
+import type {FlightQuality,LandingRolloutSample} from '@xplane/shared';
+// Simulator quality and shaping targets. These never authorize a landing,
+// relax a stopping constraint, or reject a ground transition.
+const unit=(x:number)=>Math.max(0,Math.min(1,x));
+export function precisionZone(length:number){
+ if(!Number.isFinite(length)||length<=0)throw Error('Invalid simulator runway length');
+ const endM=Math.min(900,length/3);
+ return {endM,earlyM:endM*350/900,aimM:endM*500/900,lateM:endM*600/900};
+}
+
+// Remove persistent excess height on the established 3-degree path, well
+// before flare. Use runway-referenced MSL error for control. Terrain AGL
+// only inhibits the correction. Do not chase terrain or steepen a late flare.
+export function precisionApproach(t:{length:number;distance:number;gs:number;agl:number;vertical:number;
+ sink:number;ias:number;reference:number}){
+ const idle={correctionMps:0,trimKt:0,projectedM:null};
+ if(!Object.values(t).every(Number.isFinite)||t.length<=0||t.gs<35||t.gs>125||t.reference<=0||
+   t.distance<=450||t.distance>=5500||t.agl<=40||t.ias<t.reference+1||t.sink>=0)return idle;
+ const z=precisionZone(t.length);
+ const slope=Math.tan(Math.PI/60);
+ const pathDown=slope*t.gs;
+ // Estimate excess height left after a short period of observed closure.
+ // Never take credit for correcting more than six seconds into the future.
+ const excess=Math.max(0,-t.vertical+Math.min(0,t.sink+pathDown)*6);
+ const projectedM=(15.24+excess)*t.gs*Math.log(pathDown/.95)/(pathDown-.95);
+ const weight=unit((5500-t.distance)/1400)*unit((t.distance-450)/500)*unit((t.agl-40)/18)
+   *unit((t.ias-t.reference-1)/3)*unit((projectedM-z.aimM)/(z.lateM-z.aimM));
+ const correctionMps=weight*Math.min(.85,Math.max(0,(excess-1)/5),Math.max(0,t.sink+pathDown+1.2));
+ // This is an optional reduction of the calm-air additive only.
+ const trimKt=weight*unit((excess-1)/6)*1.5;
+ return {correctionMps,trimKt,projectedM};
+}
+
+// Both models must agree before reducing discretionary lift. In particular
+// one late trend extrapolation must not create a new low-altitude go-around.
+export function precisionAllowance(length:number,constant:number|null,trend:number|null){
+ if(constant==null||trend==null||!Number.isFinite(constant)||!Number.isFinite(trend))return 1;
+ const z=precisionZone(length);
+ return unit((z.endM-Math.min(constant,trend))/(z.endM-z.lateM));
+}
+
+// The first observed positive pitch rate can be a compression transient.
+// Blend into a bounded rate target while the mains support the aircraft.
+// Keep the existing nose-wheel and bounce controllers independent.
+export function mainGearPitch(target:number,actual:number,rate:number,entry:number,elapsed:number,load:number){
+ if(![target,actual,rate,entry,elapsed,load].every(Number.isFinite)||elapsed<0||Math.abs(entry)>1)
+  throw Error('Invalid simulator main gear feedback');
+ const base=Math.max(0,Math.min(.9,entry));
+ const shock=unit((load-1.08)/.35)*unit((.55-elapsed)/.30)*unit((1.4-rate)/.65)*unit((6.5-actual)/1.5);
+ const initial=base*unit(1-elapsed/3.5);
+ // Track attitude without commanding a second rotation to retrieve an
+ // already lost pitch angle. Dampen excessive nose fall until nose contact.
+ const deficit=Math.min(.85,Math.max(-2,target-actual));
+ const descent=.35+.8*unit(elapsed/1.3);
+ const excess=Math.max(0,-rate-descent);
+ const demand=initial+.14*deficit-.20*rate+.18*excess;
+ // Arrest a second nose drop near the deck, but don't hold back
+ // against a level or rising nose. No integral windup at the limit.
+ const closing=unit((2.0-actual)/1.2)*unit((3.5-elapsed)/.8);
+ const nearDeck=closing*unit(-rate/.6)*(.87+.08*unit((-rate-.4)/.48));
+ const support=Math.max(shock*(base+.18),nearDeck);
+ return Math.max(-.30,Math.min(.95,support>0?Math.max(demand,support):demand));
+}
+
+
+// Recompute from the terminal attempt. The caller independently verifies
+// wheel layout, impact loads, frame continuity and the contact bracket.
+export function measurePrecision(rows:LandingRolloutSample[],contact:LandingRolloutSample,noseClock:number){
+ const length=contact.runwayLengthM,remaining=contact.runwayRemainingM,clock=contact.clock;
+ if(length==null||length<=0||remaining==null||clock==null||contact.pitchDeg==null||
+    ![length,remaining,clock,contact.pitchDeg,noseClock].every(Number.isFinite)||noseClock<=clock)return;
+ const stationM=length-remaining,z=precisionZone(length);
+ let maxNoseDownDegS=0,maxPitchDropHalfSec=0,peakTrackingErrorDeg=0,saturatedSeconds=0;
+ let previous:number|undefined,saturated=false;
+ const first=rows.indexOf(contact);
+ if(first<0)return;
+ for(let i=first;i<rows.length;i++){
+  const x=rows[i];
+  if(!x||x.clock==null||x.clock>noseClock||x.pitchRate==null||x.pitchDeg==null||x.targetPitch==null||
+    x.pitchReadback==null||x.pitchRequest==null||!x.wheels||x.ground!==1||
+    ![x.clock,x.pitchRate,x.pitchDeg,x.targetPitch,x.pitchReadback,x.pitchRequest].every(Number.isFinite))return;
+  const dt=previous===undefined?0:x.clock-previous;
+  if(previous!==undefined&&(dt<=0||dt>.3))return;
+  const atLimit=x.pitchReadback>=.94&&x.pitchRequest>=.94;
+  if(saturated&&atLimit)saturatedSeconds+=dt;
+  saturated=atLimit;previous=x.clock;
+  maxNoseDownDegS=Math.max(maxNoseDownDegS,-x.pitchRate);
+  if(x.clock-clock<=.5)maxPitchDropHalfSec=Math.max(maxPitchDropHalfSec,contact.pitchDeg-x.pitchDeg);
+  if(x.clock-clock<=.6&&!x.wheels.nose)peakTrackingErrorDeg=Math.max(peakTrackingErrorDeg,Math.abs(x.targetPitch-x.pitchDeg));
+  if(x.clock===noseClock&&x.wheels.nose){
+   return {stationM,zoneEndM:z.endM,aimM:z.aimM,offsetM:stationM-z.aimM,
+    inTargetBand:stationM>=z.earlyM&&stationM<=z.lateM,maxNoseDownDegS,maxPitchDropHalfSec,
+    noseContactRateDegS:x.pitchRate,peakTrackingErrorDeg,saturatedSeconds} satisfies NonNullable<FlightQuality['landingPrecision']>;
+  }
+ }
+}

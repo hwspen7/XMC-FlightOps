@@ -1,3 +1,4 @@
+import {mainGearPitch,precisionAllowance,precisionApproach} from './landing-precision';
 import { requireControlDt } from './feedback';
 import {assessApproach,newApproachGuard} from './approach-guard';
 import {flareRoomSeconds,terminalSchedule,normalFlareSink,retrySchedule,recoveryFuel,landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink,arrivalBudgetContext,assessContactForecast,retainApproachConstraint,assessLandingBudget,recoveryAdaptation} from './landing-planning';
@@ -607,6 +608,7 @@ export class RoutePilot {
     const forecast=dynamic?assessContactForecast(dynamic,arrival.length,agl):undefined;
     const room=this.manualHandover&&dynamic&&forecast?.mode==='within'&&!degraded&&faultControl.mode==='normal'
       ?flareRoomSeconds(dynamic,arrival.length,gs):null;
+    const allowance=room!=null&&dynamic?precisionAllowance(arrival.length,dynamic.stationM,dynamic.trendStationM):1;
     const decisionState:{recoveryInitiated:boolean;budget?:ReturnType<typeof assessLandingBudget>}={recoveryInitiated:false};
     const observeLandingDecision=(outcome:LandingTransitionDecision['outcome'],reasons:string[],approachGuard?:LandingTransitionDecision['approachGuard'])=>{
       if(outcome==='go-around')decisionState.recoveryInitiated=true;
@@ -1052,6 +1054,10 @@ export class RoutePilot {
       if(target.mslM>ceiling)slope=Math.min(0,slope);
     }
     const vertical = aimAltitude - p.mslM;
+    const precision=this.manualHandover&&enhanced&&this.final&&!missed&&!this.flare&&!this.touchdown&&
+      gearDown&&t.flapDeployRatio!>=.6&&faultControl.mode==='normal'&&!loss&&!verticalLoss&&
+      Math.abs(p.roll!)<8&&Math.abs(arr.lateral)<Math.max(12,dist*.04)&&this.terrainTime===0
+      ?precisionApproach({length:arrival.length,distance:dist,gs,agl,vertical,sink:p.climbMps,ias,reference}):undefined;
     const approach = !missed && (this.final || remaining < 33000);
     // Estimate the IAS demanded by the recorded ground speed using the current
     // wind and simulator TAS/IAS ratio. Never copy archived throttle or N1.
@@ -1075,6 +1081,8 @@ export class RoutePilot {
     if (missed) targetKt = this.circuit === 1 ? reference + 30 : 205;
     if(this.manualHandover&&!degraded&&approach&&!this.touchdown){
       const windWeight=this.final?1:clamp((18000-planningDistance)/9000,0,1);
+      if(precision&&budgetContext&&performance.surfaceObserved)
+        targetKt-=Math.min(precision.trimKt,Math.max(0,targetKt-reference-2));
       targetKt+=windWeight*approachSchedule.windAddition;
     }else if(this.final)targetKt+=clamp((headwind-10)*.35,0,10);
     if(degraded&&!approach&&!initial&&!missed&&!departureRoll)targetKt=clamp(targetKt,reference+35,230);
@@ -1111,7 +1119,7 @@ export class RoutePilot {
     const roll=clamp(faultControl.rollGain*(.033*gains.p*trial.rollP*(bank-p.roll!)-.042*gains.d*trial.rollD*t.rollRateDegreesPerSecond!),-.78,.78);
     let vs = missed
       ? clamp(vertical / 20, -8, 14)
-      : clamp(slope * gs + vertical / (this.final ? 9 : 26), -17, 18);
+      : clamp(slope * gs + vertical / (this.final ? 9 : 26) - (precision?.correctionMps??0), -17, 18);
     if(this.airborne&&!this.touchdown&&!this.flare&&!initial&&!missed)
       vs=energyAllocation(energy.low,envelope.high,vs,0,!this.final).vertical;
     if(departureRoll || this.touchdown || missed || this.flare)this.verticalDemand={value:vs,rate:0};
@@ -1165,7 +1173,7 @@ export class RoutePilot {
         const attemptReference=flareAttemptReference(reference,this.flareReference);
         this.flareReference=attemptReference;
         flareFeedback=measuredFlare(this.flareResponse,{dt,height:agl,start:this.flareHeight,sink:p.climbMps,target:sink,pitch:p.pitch!,rate:t.pitchRateDegreesPerSecond!,g:t.normalLoadG,ias,reference:attemptReference,power:this.flareThrust,command:this.inputs.pitch,tasKt:t.trueAirspeedKnots,normalLanding:this.manualHandover?true:undefined,
-          runwayRoomSec:room,previousRequest:this.manualHandover?{pitch:this.inputs.pitch,power:this.inputs.throttle}:undefined,
+          runwayRoomSec:room,precisionAllowance:allowance,previousRequest:this.manualHandover?{pitch:this.inputs.pitch,power:this.inputs.throttle}:undefined,
           thrustN:t.engineRunningLeft===1&&t.engineRunningRight===1&&t.engThrust0!=null&&t.engThrust1!=null&&Number.isFinite(t.engThrust0)&&Number.isFinite(t.engThrust1)&&t.engThrust0>=0&&t.engThrust1>=0?t.engThrust0+t.engThrust1:null});
       }
       pitch=flareFeedback?.pitch??(this.adaptiveLanding?adaptiveFlarePitch(sink,p.climbMps,gs,aoa):flarePitch);
@@ -1255,8 +1263,13 @@ export class RoutePilot {
     const input = this.inputs;
     const slew = (old: number, next: number, rate: number) => clamp(next, old - rate * dt, old + rate * dt);
     input.roll = slew(input.roll, roll, this.final?.85:1.2);
+    const mainsOnly=this.manualHandover&&this.adaptiveLanding&&this.touchdown&&p.ground&&
+      this.previousBilateralMain&&!this.noseContactLatched&&!this.noseRecovery&&!degraded&&
+      faultControl.mode==='normal'&&t.normalLoadG!=null&&Number.isFinite(t.normalLoadG)&&t.normalLoadG>0;
     const pitchRequest = (
-      departureRoll && ias < rotation
+      mainsOnly
+        ? clamp(faultControl.pitchGain*mainGearPitch(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.contactCommand,this.contactElapsed,t.normalLoadG!),-.30,.95)
+        : departureRoll && ias < rotation
         ? 0
         : this.adaptiveLanding && (this.flare||this.touchdown)
           ? clamp(faultControl.pitchGain*(this.touchdown?(this.manualHandover?normalContactPitch:contactPitchCommand)(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.contactCommand,this.contactElapsed,this.noseContactLatched,this.noseRecovery):flareFeedback?.command??landingPitchCommand(pitch,p.pitch!,t.pitchRateDegreesPerSecond!,this.pitchBias,this.flare,false)),-.75,this.manualHandover&&this.touchdown?.95:.8)
@@ -1293,7 +1306,7 @@ export class RoutePilot {
     if(this.touchdown&&(nativeContact||t.routeActive===1)){
       const wheels=gearContact(t),mask=t.routeControlMatched??0;
       const forward=t.throttleRatio;
-      rolloutControl=coordinatedRollout(this.coordinatedState,{ground:p.ground===true,main:!!wheels?.left&&!!wheels?.right,nose:!!wheels?.nose,noseStable:!!wheels?.nose&&this.noseStableSeconds>=.4&&!this.noseRecovery,pitchRate:t.pitchRateDegreesPerSecond!,speed:gs,remaining:arrival.length-arr.along,dt,
+      rolloutControl=coordinatedRollout(this.coordinatedState,{ground:p.ground===true,main:!!wheels?.left&&!!wheels?.right,nose:!!wheels?.nose,mainImpact:!!mainsOnly&&(t.normalLoadG!>1.12||t.pitchRateDegreesPerSecond!< -1),noseStable:!!wheels?.nose&&this.noseStableSeconds>=.4&&!this.noseRecovery,pitchRate:t.pitchRateDegreesPerSecond!,speed:gs,remaining:arrival.length-arr.along,dt,
         forward:forward!=null&&Number.isFinite(forward)?forward:null,reverseDemand:t.routeReverseDemand,reverseReady:t.routeReverseReady===1,reverseStowed:t.routeReverseStowed===1&&t.routeReverseLeft!=null&&t.routeReverseRight!=null&&t.routeReverseLeft<=.02&&t.routeReverseRight<=.02,
         reverseState:t.routeReverseState??undefined,reverseLeft:t.routeReverseLeft,reverseRight:t.routeReverseRight,reverseHandle:t.routeReverseHandle,strictReverse:t.routeActive===1||t.routeReverseHandle!==undefined,brakesVerified:(mask&48)===48&&t.leftBrakeRatio!=null&&t.rightBrakeRatio!=null&&t.leftBrakeRatio>=.95&&t.rightBrakeRatio>=.95,
         spoilerVerified:(mask&256)!==0&&t.speedbrakeRatio!=null&&t.speedbrakeRatio>=.95,normal:!degraded,exitTravel:this.rolloutExitTravel,manualHandover:this.manualHandover});
@@ -1346,9 +1359,10 @@ export class RoutePilot {
       lateralM: lateral,
       verticalM: vertical,
       targetKt,
+      approachPrecision:precision,
       flareReferenceKt:this.flare&&!this.touchdown?this.flareReference:undefined,
       flareController:flareFeedback&&this.manualHandover&&!this.touchdown?{
-        revision:'terminal-response-4',unloadAssist:this.flareResponse.unloadAssist??0,runwayRoomSec:room,landingDemand:this.flareResponse.landingDemand??0,
+        revision:'terminal-response-5',precisionAllowance:allowance,unloadAssist:this.flareResponse.unloadAssist??0,runwayRoomSec:room,landingDemand:this.flareResponse.landingDemand??0,
         requiredAccelMps2:this.flareResponse.requiredAccel??null,observedAccelMps2:this.flareResponse.observedAccel??null,
         requestSynchronized:this.flareResponse.requestSync===true,
         targetRateMps2:this.flareResponse.targetRate??null,projectedErrorMps:this.flareResponse.projectedError??null,

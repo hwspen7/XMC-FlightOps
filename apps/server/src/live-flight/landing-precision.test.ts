@@ -1,0 +1,131 @@
+import {it,expect} from 'vitest';
+import {mainGearPitch,precisionAllowance,precisionApproach,precisionZone} from './landing-precision';
+import {coordinatedRollout,newRolloutState,normalContactPitch,rolloutPitchStep} from './guidance-shaping';
+import {landingPlan} from './landing-planning';
+
+const approach={length:4006.38,distance:2900,gs:84,agl:183,vertical:-12,sink:-4.46,ias:161,reference:158};
+it('separates the longitudinal quality band from braking and hard transition envelopes',()=>{
+ expect(precisionZone(4006)).toEqual({earlyM:350,aimM:500,lateM:600,endM:900});
+ expect(precisionZone(2100).endM).toBe(700);
+ expect(landingPlan(4006,76960,84,0,0).touchdownBudgetM).toBe(900);
+ expect(landingPlan(2100,76960,84,1,0).touchdownBudgetM).toBeLessThan(700);
+ expect(precisionAllowance(4006,590,985)).toBe(1);
+ expect(precisionAllowance(4006,750,950)).toBeCloseTo(.5);
+ expect(precisionAllowance(4006,950,940)).toBe(0);
+ expect(precisionAllowance(4006,950,null)).toBe(1);
+ expect(()=>precisionZone(NaN)).toThrow();
+});
+
+it('closes excess height early without pursuing terrain or increasing sink on short final',()=>{
+ const high=precisionApproach(approach);
+ expect(high.correctionMps).toBeGreaterThan(.3);
+ expect(high.correctionMps).toBeLessThanOrEqual(.85);
+ expect(high.trimKt).toBeLessThanOrEqual(1.5);
+ expect(precisionApproach({...approach,agl:135})).toEqual(high);
+ for(const change of [{vertical:0},{vertical:10},{distance:400},{distance:6000},{ias:157},{gs:NaN},{agl:30},{sink:-7}]){
+  const r=precisionApproach({...approach,...change});
+  expect(r.correctionMps).toBe(0);
+  expect(r.trimKt).toBe(0);
+ }
+});
+
+// First-order path tracking sensitivity. Hold a persistent vertical-speed
+// tracking error in both arms. Do not feed a target position into the plant.
+it('reduces excess height at the flare gate across speed, response lag and tracking bias',()=>{
+ for(const gs of [67,76,85])for(const lag of [1,2,4])for(const bias of [.5,.9,1.3]){
+  const run=(active:boolean)=>{
+   const nominal=-gs*Math.tan(Math.PI/60);
+   let excess=12,sink=nominal;
+   for(let distance=3600;distance>100;distance-=gs*.1){
+    const t={...approach,gs,distance,vertical:-excess,sink,agl:15.24+distance*(-nominal/gs)+excess};
+    const correction=active?precisionApproach(t).correctionMps:0;
+    sink+=(nominal-excess/9-correction+bias-sink)*.1/lag;
+    excess+=(sink-nominal)*.1;
+   }
+   return excess;
+  };
+  const active=run(true);
+  expect(active).toBeGreaterThan(0);
+  expect(active).toBeLessThan(run(false));
+ }
+});
+
+it('does not withdraw the flare request at the observed compression transient',()=>{
+ const entry=.692669;
+ const before=normalContactPitch(2.396236,2.396236,.7917629,entry,0,false,false);
+ const now=mainGearPitch(2.396236,2.396236,.7917629,entry,0,1.592929);
+ expect(before).toBeLessThan(entry);
+ expect(rolloutPitchStep(entry,now,.7917629,.06,false,true)).toBeGreaterThan(entry);
+ expect(mainGearPitch(2.4,2.4,2,entry,0,1.6)).toBeLessThan(entry);
+ expect(mainGearPitch(0,0,0,entry,5,1)).toBe(0);
+ expect(()=>mainGearPitch(2,2,NaN,.5,.1,1)).toThrow();
+});
+
+it('preserves urgent braking and limits a compression pause to the first 650 ms',()=>{
+ const t={ground:true,main:true,nose:false,noseStable:false,mainImpact:true,pitchRate:-2.5,speed:81,remaining:3260,
+  dt:.05,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseLeft:0,reverseRight:0,
+  brakesVerified:false,spoilerVerified:false,normal:true,manualHandover:true};
+ const state=newRolloutState();
+ for(let i=0;i<12;i++){
+  const o=coordinatedRollout(state,t);
+  expect(o.brake).toBe(0);expect(o.reverse).toBe(0);
+ }
+ for(let i=0;i<3;i++)coordinatedRollout(state,t);
+ expect(state.brake).toBeGreaterThan(0);
+ expect(coordinatedRollout(newRolloutState(),{...t,remaining:630}).brake).toBe(1);
+ expect(coordinatedRollout(newRolloutState(),{...t,remaining:1950}).brake).toBeGreaterThan(0);
+ expect(coordinatedRollout(newRolloutState(),{...t,nose:true}).brake).toBeGreaterThan(0);
+});
+
+// Recorded f8e2d4a main-to-nose interval only. Relative seconds, pitch,
+// measured pitch rate, load, target pitch and original normalized request.
+const drop=[
+ [0,2.396236,0.7917629,1.592929,2.396236,0.6386719460465635],
+ [0.063843,2.403816,-0.2671162,1.665094,2.396236,0.6961306460464791],
+ [0.126893,2.366027,-0.9125006,1.825412,2.396236,0.7528756460465595],
+ [0.19159,2.280228,-1.707291,1.92669,2.396236,0.8111029460464786],
+ [0.252625,2.148532,-2.458929,1.890634,2.396236,0.8660344460465333],
+ [0.315125,1.971642,-3.102755,1.753554,2.396236,0.9222844460465334],
+ [0.377991,1.763603,-3.553483,1.533268,2.396236,0.95],
+ [0.437989,1.557593,-3.783849,1.307134,2.396236,0.95],
+ [0.502991,1.288353,-3.837006,1.028818,2.396236,0.95],
+ [0.571351,1.033886,-3.684853,0.8427351,2.396236,0.95],
+ [0.634278,0.8079143,-3.384855,0.7857456,2.3961038793841,0.95],
+ [0.700135,0.6024077,-2.993187,0.7486169,2.394971725122199,0.95],
+ [0.769532,0.4122237,-2.552346,0.7468648,2.3918394030919887,0.95],
+ [0.79535,0.3513984,-2.404269,0.7551455,2.3905804180581574,0.95],
+ [0.862,0.1992297,-2.026459,0.7651988,2.384224931751378,0.95],
+ [0.92743,0.08014511,-1.699343,0.7757955,2.375449646864009,0.95],
+ [0.988953,-0.01575327,-1.428921,0.8096739,2.364922174310898,0.95],
+ [1.051453,-0.09707843,-1.207704,0.8559704,2.3515804788060968,0.95],
+ [1.112061,-0.1654916,-1.044972,0.9006072,2.3362834554710683,0.95],
+ [1.174744,-0.2257069,-0.9194915,0.9345531,2.317667535124629,0.95],
+ [1.238404,-0.28149,-0.8369911,0.982855,2.296007277270104,0.95],
+ [1.303528,-0.3347514,-0.8171858,1.013464,2.2709800618081886,0.95],
+ [1.363953,-0.3861104,-0.8418562,1.022194,2.2459457695115526,0.95],
+ [1.428589,-0.4419564,-0.9052614,1.0445,2.2160636845059676,0.95],
+ [1.492432,-0.5034472,-1.012994,1.085801,2.1842858056719066,0.95],
+ [1.557374,-0.5741836,-1.177972,1.130662,2.1494383873004494,0.95],
+ [1.623536,-0.6550947,-1.187229,1.141584,0.2573732000000518,0.8861042502941358],
+];
+// Apply only command differences to the recorded forcing. No improvement
+// from brake changes is assumed. Stop at the original nose contact time.
+it('attenuates the recorded initial drop without relying on extra available elevator or brakes',()=>{
+ for(const gain of [6,10,14])for(const lag of [0,1]){
+  let u=.692669,dp=0,dq=0,prev=0,worst=0;
+  for(let i=0;i<drop.length-1;i++){
+   const [clock,p,q,g,target,original]=drop[i],dt=i===0?.059997:clock-drop[i-1][0];
+   const desired=mainGearPitch(target,p+dp,q+dq,.692669,clock,g);
+   const next=rolloutPitchStep(u,desired,q+dq,dt,false,true);
+   expect(Math.abs(next-u)).toBeLessThanOrEqual(.9*dt+1e-8);
+   expect(next).toBeLessThanOrEqual(.95);
+   worst=Math.min(worst,q+dq);
+   const h=drop[i+1][0]-clock;
+   dq+=h*(gain*(lag?prev:next-original)-.7*dq-.7*dp);
+   dp+=dq*h;prev=next-original;u=next;
+  }
+  expect(worst).toBeGreaterThan(-3.8);
+  expect(dp).toBeGreaterThan(0);
+  expect(Math.abs(drop[drop.length-1][2]+dq)).toBeLessThan(2);
+ }
+});

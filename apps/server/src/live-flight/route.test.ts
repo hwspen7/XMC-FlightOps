@@ -434,7 +434,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-16');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-17');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -1188,7 +1188,7 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   Object.assign(t,{regionRunwayFrictionCode:0,verticalSpeedFpm:-390,aglFeet:7});
   pilot.update(t,.05);
   const response=pilot.progress?.flareController;
-  expect(response?.revision).toBe('terminal-response-4');
+  expect(response?.revision).toBe('terminal-response-5');
   expect(response?.unloadAssist).toBe(0);
   expect(response?.runwayRoomSec).toBeGreaterThan(6);
   expect(response?.landingDemand).toBeGreaterThan(0);
@@ -1198,6 +1198,21 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   expect(pilot.progress?.stage).toBe('Rollout');
   expect(pilot.progress?.flareController).toBeUndefined();
   expect(pilot.progress?.targetVerticalFpm).toBe(0);
+ });
+ it('coordinates initial measured compression with braking while retaining the normal handoff limits',()=>{
+  const {pilot,t}=nearContact(500);pilot.manualHandover=true;
+  Object.assign(t,{regionRunwayFrictionCode:0,groundSpeedKnots:157,onGround:1,wheelGround1:1,wheelGround2:1,
+   aglFeet:1.486705,verticalSpeedFpm:-377.6,pitchDegrees:2.396236,pitchRateDegreesPerSecond:.7917629,normalLoadG:1.592929});
+  const prior=pilot.inputs.pitch;
+  pilot.update(t,.06);
+  expect(pilot.progress?.stage).toBe('Rollout');
+  expect(pilot.inputs.pitch).toBeGreaterThan(prior);
+  expect(pilot.inputs.pitch-prior).toBeLessThan(.055);
+  expect(pilot.inputs.brakes).toBe(0);
+  expect(pilot.inputs.reverse).toBe(0);
+  Object.assign(t,{normalLoadG:1.02,pitchRateDegreesPerSecond:-.6});
+  pilot.update(t,.06);
+  expect(pilot.inputs.brakes).toBeGreaterThan(0);
  });
  it('keeps an unpaired distant projection unverified without bypassing a timely negative forecast or hard reserve',()=>{
   const {pilot,t}=nearContact(800);pilot.manualHandover=true;t.regionRunwayFrictionCode=0;

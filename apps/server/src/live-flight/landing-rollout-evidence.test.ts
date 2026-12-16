@@ -323,3 +323,34 @@ it('aligns the observed one-command lag without excusing unmatched feedback or e
  expect(alignedLandingPitchReadbackRate(a,b,{...c,reverseSource:{...c.reverseSource,issuedMs:b.reverseSource.issuedMs}})).toBeNull();
  expect(alignedLandingPitchReadbackRate({...a,pitchRequest:.5},{...b,pitchReadback:.5},c)).toBeGreaterThan(2);
 });
+
+it('cross-checks touchdown station and separates rapid initial drop from nose impact',()=>{
+ const {ld40DeepFixture}=require('../../../../scripts/fixtures/ld12-landing.cjs') as {ld40DeepFixture:()=>LandingRolloutEvidence};
+ const r=fixture(),q=r.flightQuality!,e=ld40DeepFixture();
+ q.landingControlRevision='flare-response-17';q.landingRolloutEvidence=e;
+ e.revision='ld12-2';
+ const contact=e.samples.find(x=>x.ground===1)!,nose=e.samples.find(x=>x.wheels?.nose)!;
+ r.touchdown={along:500,lateral:0,intervalMs:90,sinkFpm:-180};
+ contact.runwayLengthM=2300;
+ expect(qualifyRollout(r).status).toBe('pass');
+ expect(q.landingPrecision?.inTargetBand).toBe(true);
+ contact.runwayLengthM=2700;r.touchdown.along=900;
+ expect(qualifyRollout(r).status).toBe('pass');
+ expect(q.landingPrecision?.inTargetBand).toBe(false);
+ contact.runwayLengthM=2701;r.touchdown.along=901;
+ expect(qualifyRollout(r).failures).toContain('Main-wheel touchdown outside project touchdown zone');
+ r.touchdown.along=500;
+ expect(qualifyRollout(r).failures).toContain('Touchdown station contradicts runway distance');
+ contact.runwayLengthM=2300;
+ const drop=e.samples[e.samples.indexOf(contact)+4];
+ drop.pitchRate=-3.84;drop.pitchDeg=2;
+ const v=qualifyRollout(r);
+ expect(v.failures).toContain('Main-to-nose pitch drop exceeds 3 deg/s');
+ expect(v.failures).toContain('Initial main-wheel pitch tracking error exceeds 1.5 deg');
+ expect(q.landingPrecision?.maxPitchDropHalfSec).toBe(2);
+ drop.pitchRate=0;drop.pitchDeg=4;nose.pitchRate=-2.1;
+ expect(qualifyRollout(r).failures).toContain('Nose-wheel contact pitch rate exceeds 2 deg/s');
+ nose.pitchRate=0;delete contact.runwayLengthM;
+ expect(qualifyRollout(r).status).toBe('unverified');
+ expect(q.landingPrecision).toBeUndefined();
+});

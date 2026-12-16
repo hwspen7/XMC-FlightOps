@@ -1,6 +1,7 @@
 // Local simulator-only sensitivity screen; NOT an independently validated
 // 737 model. A frozen plant evolves from commands, not guidance targets.
 // Its absolute contact speed is not a flight-quality prediction.
+import {precisionAllowance} from './landing-precision';
 import {describe,expect,it} from 'vitest';
 import {measuredFlare,newFlareResponse} from './guidance-shaping';
 import {assessContactForecast,dynamicContact,flareRoomSeconds,landingPlan,newContactTrend,updateContactTrend} from './landing-planning';
@@ -23,7 +24,7 @@ function plant(gain:number,loadGain:number,engineLag:number,step=.05,available=t
   if(along>0&&forecast.mode==='outside')return null;
   const room=available&&forecast.mode==='within'?flareRoomSeconds(w,length,gs):null;
   const o=measuredFlare(st,{dt,height:h,start,sink:v,target,pitch:p,rate:q,g:gload,ias,reference:158,power:.2465401674119575,
-    command:u,normalLanding:true,thrustN:th*1000,previousRequest:{pitch:u,power},runwayRoomSec:room});
+    command:u,normalLanding:true,thrustN:th*1000,previousRequest:{pitch:u,power},runwayRoomSec:room,precisionAllowance:precisionAllowance(length,w.stationM,w.trendStationM)});
   peakDemand=Math.max(peakDemand,st.landingDemand??0);
   const angle=p-Math.atan2(v,ias/1.94384449)*180/Math.PI,ge=Math.exp(-h/8);
   const dq=1.20468+10.50791*u*gain-.56334*q-.68549*angle-5.01721*ge;

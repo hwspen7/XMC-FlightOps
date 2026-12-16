@@ -271,7 +271,7 @@ export function nativeReverseFeedbackValid(t:{state?:number|null;demand?:number|
 }
 export type RolloutState={speed?:number;decel:number;brake:number;reverse:number;spoiler:number;contact:number;groundSeconds:number;stopSeconds:number;weakSeconds:number;reverseBlocked:boolean;reversePending:number;stationaryUnverified:number;reversePhase:ReversePhase;reverseAcknowledged:boolean;noseSeen:boolean;urgent:boolean;heldPrevious?:boolean;reverseTarget?:number;reverseStowSeconds?:number;decelVariation?:number;measuredSeconds?:number;stopLatched?:boolean;negativeMarginSeconds?:number};
 export const newRolloutState=():RolloutState=>({speed:undefined,reverseTarget:undefined,reverseStowSeconds:undefined,decelVariation:undefined,measuredSeconds:undefined,stopLatched:undefined,negativeMarginSeconds:undefined,heldPrevious:undefined,decel:0,brake:0,reverse:0,spoiler:0,contact:0,groundSeconds:0,stopSeconds:0,weakSeconds:0,reverseBlocked:false,reversePending:0,stationaryUnverified:0,reversePhase:'waiting',reverseAcknowledged:false,noseSeen:false,urgent:false});
-export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean;nose:boolean;noseStable?:boolean;pitchRate?:number;speed:number;remaining:number;dt:number;forward:number|null;reverseReady:boolean;reverseStowed:boolean;reverseState?:number;reverseDemand?:number|null;reverseLeft?:number|null;reverseRight?:number|null;reverseHandle?:number|null;strictReverse?:boolean;brakesVerified:boolean;spoilerVerified:boolean;normal:boolean;exitTravel?:boolean;manualHandover?:boolean}){
+export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean;nose:boolean;noseStable?:boolean;pitchRate?:number;mainImpact?:boolean;speed:number;remaining:number;dt:number;forward:number|null;reverseReady:boolean;reverseStowed:boolean;reverseState?:number;reverseDemand?:number|null;reverseLeft?:number|null;reverseRight?:number|null;reverseHandle?:number|null;strictReverse?:boolean;brakesVerified:boolean;spoilerVerified:boolean;normal:boolean;exitTravel?:boolean;manualHandover?:boolean}){
  const {speed,remaining,dt}=t;
  if(![speed,remaining,dt].every(Number.isFinite)||speed<0||dt<0||dt>.2)throw Error('Invalid simulator rollout observation');
  if(!t.ground){
@@ -341,7 +341,11 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  const spoilerGoal=speed<=5?0:gentle?Math.max(s.spoiler,t.manualHandover?.12:.18):1;
  s.spoiler=t.main&&s.contact>=.15?slew(s.spoiler,spoilerGoal,gentle?.45:2):0;
  const feed=goal/5+(goal-s.decel)*.17;
- const brake=c(feed-(verified&&t.spoilerVerified?.15:0),0,gentle?.10:1);
+ // Do not add a braking moment during initial strut compression on
+ // a roomy rollout. Never defer urgent braking or reduce an existing demand.
+ const cushion=t.manualHandover&&t.normal&&t.main&&!t.nose&&t.mainImpact===true&&gentle&&
+   s.groundSeconds<=.65&&needed<1.8&&remaining>speed*speed/(2*2.025)+2*speed+300;
+ const brake=c(feed-(verified&&t.spoilerVerified?.15:0),0,gentle?(cushion?s.brake:.10):1);
  if(t.exitTravel)s.stopLatched=false;else s.stopLatched ||= speed<.35;
  s.brake=!t.main?0:s.stopLatched||urgent&&(!t.manualHandover||hard)?1:slew(s.brake,urgent?1:brake,urgent?1.1:brake>s.brake?.7:.55);
  if(!t.exitTravel&&s.brake>.9&&speed>5&&s.decel<.4&&s.groundSeconds>3)s.weakSeconds+=dt;else s.weakSeconds=0;
@@ -376,7 +380,7 @@ export function flareArrestReserve(height:number,sink:number,error:number,filter
  const c=(x:number)=>Math.max(0,Math.min(1,x));
  return c((14-height)/5)*c((-sink-1.27)/.9)*c((Math.min(error,filteredError)-.08)/.55)*c((.30-pitchRate)/.7)*c((reference+8-ias)/4);
 }
-export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:number;sink:number;target:number;pitch:number;rate:number;g:number;ias:number;reference:number;power:number;command:number;normalLanding?:boolean;tasKt?:number|null;thrustN?:number|null;runwayRoomSec?:number|null;previousRequest?:{pitch:number;power:number}}){
+export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:number;sink:number;target:number;pitch:number;rate:number;g:number;ias:number;reference:number;power:number;command:number;normalLanding?:boolean;tasKt?:number|null;thrustN?:number|null;runwayRoomSec?:number|null;precisionAllowance?:number;previousRequest?:{pitch:number;power:number}}){
  if(![t.dt,t.height,t.start,t.sink,t.target,t.pitch,t.rate,t.g,t.ias,t.reference,t.power,t.command].every(Number.isFinite)||t.dt<0||t.dt>.2||t.start<=0||t.height<0||t.ias<0||t.reference<=0||t.power<0||t.power>1||Math.abs(t.command)>1)throw Error('Invalid measured simulator flare feedback');
  const c=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
  if(t.previousRequest&&(!Number.isFinite(t.previousRequest.pitch)||Math.abs(t.previousRequest.pitch)>1||!Number.isFinite(t.previousRequest.power)||t.previousRequest.power<0||t.previousRequest.power>1))throw Error('Invalid previous simulator flare request');
@@ -481,7 +485,11 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
    *c((Math.min(err,s.filteredError)+.35)/.08,0,1)*c((down-1.016)/.075,0,1)
    *c((t.reference+8-t.ias)/4,0,1)*c((6.3-t.pitch)/1.3,0,1):0;
  s.unloadAssist=damping;
- const assistance=Math.max(s.landingDemand,damping);
+ // Avoid prolonging a shallow, long flare. Keep the measured nose-drop
+ // damper and the primary sink response independent of this comfort trim.
+ const precision=Number.isFinite(t.precisionAllowance)?c(t.precisionAllowance!,0,1):1;
+ const protection=c((down-1.27)/.55,0,1);
+ const assistance=Math.max(s.landingDemand*Math.max(precision,protection),damping);
  const instantArrest=reserveAllowed?flareArrestReserve(t.height,t.sink,err,s.filteredError,t.rate,t.ias,t.reference):0;
  // Do not withdraw the acquired reserve just because the moving target catches
  // up with the descent. Retain bounded support through the terminal descent;
