@@ -6,6 +6,7 @@ exports.captureLandingTerminal = captureLandingTerminal;
 exports.alignedLandingPitchReadbackRate = alignedLandingPitchReadbackRate;
 exports.qualifyRollout = qualifyRollout;
 exports.qualifyLandingReport = qualifyLandingReport;
+const landing_precision_1 = require("./landing-precision");
 const landing_attempts_1 = require("./landing-attempts");
 const contact_prediction_calibration_1 = require("./contact-prediction-calibration");
 const recovery_flight_evidence_1 = require("./recovery-flight-evidence");
@@ -50,7 +51,8 @@ function recordLandingRollout(q, t, p, remaining, reverseAck) {
     }
     const observation = (0, gear_evidence_1.gearObservation)(t);
     a.samples.push({
-        attempt: p.attempts ?? 0, exitGuidance: p.exitGuidance, handoverDwellSeconds: p.handoverDwellSeconds, latitude: n(t.latitudeDegrees), longitude: n(t.longitudeDegrees), clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), stage: p.stage, ground: n(t.onGround), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), wheels: observation.contact, wheelObservation: { reason: observation.reason, source: observation.source, raw: observation.raw },
+        runwayLengthM: p.landingDecision?.outcome === 'touchdown' ? n(p.landingDecision.runwayLengthM) : undefined,
+        approachPrecision: p.approachPrecision, attempt: p.attempts ?? 0, exitGuidance: p.exitGuidance, handoverDwellSeconds: p.handoverDwellSeconds, latitude: n(t.latitudeDegrees), longitude: n(t.longitudeDegrees), clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), stage: p.stage, ground: n(t.onGround), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), wheels: observation.contact, wheelObservation: { reason: observation.reason, source: observation.source, raw: observation.raw },
         speedKt: n(t.groundSpeedKnots), sinkFpm: n(t.verticalSpeedFpm), pitchDeg: n(t.pitchDegrees), bankDeg: n(t.rollDegrees), pitchRate: n(t.pitchRateDegreesPerSecond), normalG: n(t.normalLoadG),
         wheelForceN: (0, gear_evidence_1.wheelForceObservation)(t),
         flareContext: { aglFt: n(t.aglFeet), iasKt: n(t.indicatedAirspeedKnots), massKg: n(t.grossWeightKg), cgMac: n(t.cgPercentMac), flapRatio: n(t.flapDeployRatio), density: n(t.airDensity), aoaDeg: n(t.angleOfAttackDegrees), targetIasKt: n(p.targetKt), referenceKt: n(p.flareReferenceKt) },
@@ -133,6 +135,7 @@ function qualifyRollout(r, terrainReviews) {
     }
     // Clear derived verdicts before recomputing, including missing archives.
     if (r.flightQuality) {
+        delete r.flightQuality.landingPrecision;
         delete r.flightQuality.recoveryFlightQualification;
         delete r.flightQuality.landingAttemptAudit;
     }
@@ -174,7 +177,7 @@ function qualifyRollout(r, terrainReviews) {
     let approachSeconds = 0, flareSeconds = 0, rolloutSeconds = 0;
     let wheelLayout, mainClock, bothClock, noseClock;
     let maxLoad = 0, maxPitchRate = 0, phaseRank = 0;
-    const deepLanding = ['flare-response-10', 'flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16'].includes(r.flightQuality?.landingControlRevision ?? '');
+    const deepLanding = ['flare-response-10', 'flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16', 'flare-response-17'].includes(r.flightQuality?.landingControlRevision ?? '');
     const deepReverse = deepLanding || r.flightQuality?.landingControlRevision === 'flare-response-8' || r.flightQuality?.landingControlRevision === 'flare-response-9';
     let capturedFlareReference;
     const impactCovered = { left: false, right: false, nose: false };
@@ -552,6 +555,31 @@ function qualifyRollout(r, terrainReviews) {
         else if (Math.abs(g.mainContactSeconds - mainClock) > .3 || Math.abs(g.bothMainContactSeconds - bothClock) > .3 || Math.abs(g.noseContactSeconds - noseClock) > .3 || Math.abs((r.flightQuality?.derotationSeconds ?? Infinity) - (noseClock - mainClock)) > .3)
             fail('Wheel contact summary contradicts recorded observations');
     }
+    if (r.flightQuality?.landingControlRevision === 'flare-response-17' && contact) {
+        // Station is independently rejectable even after an interrupted rollout.
+        const length = contact.runwayLengthM;
+        if (finite(length) && length > 0 && finite(contact.runwayRemainingM)) {
+            const station = length - contact.runwayRemainingM;
+            if (!finite(r.touchdown?.along))
+                miss('Touchdown station summary unavailable');
+            else if (Math.abs(r.touchdown.along - station) > 1)
+                fail('Touchdown station contradicts runway distance');
+            if (station < 0 || station > (0, landing_precision_1.precisionZone)(length).endM)
+                fail('Main-wheel touchdown outside project touchdown zone');
+        }
+        const m = finite(noseClock) ? (0, landing_precision_1.measurePrecision)(a.samples, contact, noseClock) : undefined;
+        if (!m)
+            miss('Touchdown position or derotation measurements unavailable');
+        else {
+            r.flightQuality.landingPrecision = m;
+            if (m.maxNoseDownDegS > 3)
+                fail('Main-to-nose pitch drop exceeds 3 deg/s');
+            if (m.peakTrackingErrorDeg > 1.5)
+                fail('Initial main-wheel pitch tracking error exceeds 1.5 deg');
+            if (Math.abs(m.noseContactRateDegS) > 2)
+                fail('Nose-wheel contact pitch rate exceeds 2 deg/s');
+        }
+    }
     if (current) {
         r.flightQuality.wheelContactLoads = impact;
         for (const axis of ['left', 'right', 'nose']) {
@@ -642,7 +670,7 @@ function qualifyLandingReport(r, terrainReviews) {
     // Runtime UI and offline reviewer use the same raw evidence rules, never
     // accept the cached verdict as input. Keep the two sub-verdicts distinguishable.
     q.landingRolloutQualification = roll;
-    const ground = (['flare-response-9', 'flare-response-10', 'flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16'].includes(q.landingControlRevision ?? '')) && r.surfaceMode && r.surfaceMode !== 'runway-to-runway' ? (0, ground_motion_evidence_1.qualifyGroundMotion)(r) : undefined;
+    const ground = (['flare-response-9', 'flare-response-10', 'flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16', 'flare-response-17'].includes(q.landingControlRevision ?? '')) && r.surfaceMode && r.surfaceMode !== 'runway-to-runway' ? (0, ground_motion_evidence_1.qualifyGroundMotion)(r) : undefined;
     if (ground)
         q.groundMotionQualification = ground;
     else

@@ -17,6 +17,7 @@ exports.retainApproachConstraint = retainApproachConstraint;
 exports.assessLandingBudget = assessLandingBudget;
 exports.recoveryAdaptation = recoveryAdaptation;
 exports.recoveryFuel = recoveryFuel;
+const landing_precision_1 = require("./landing-precision");
 // X-Plane simulator planning only, not a certified aircraft performance model.
 // Retain the existing stopping allowance as an upper bound on assumed braking
 // capability. Never credit an unobserved reverse or improve reserve on prediction.
@@ -31,7 +32,7 @@ function landingPlan(length, mass, speed, friction, retries) {
     const degradedSurface = surfaceObserved && friction > 0;
     const decel = 2.7 * c(77000 / mass, .8, 1) * ((degradedSurface || !surfaceObserved) ? .75 : 1);
     const retryLevel = c(Math.floor(retries), 0, 4);
-    const touchdownBudgetM = Math.min(length * .45, Math.max(0, length - speed * speed / (2 * decel) - 2 * speed - 180));
+    const touchdownBudgetM = Math.min((0, landing_precision_1.precisionZone)(length).endM, Math.max(0, length - speed * speed / (2 * decel) - 2 * speed - 180));
     const speedBudgetMps = stationSpeedBudget(length, Math.min(350, length * .18), decel);
     return { decel, touchdownBudgetM, speedBudgetMps, short: touchdownBudgetM < 850 || length < 2600, degradedSurface, retryLevel, surfaceObserved };
 }
@@ -184,7 +185,7 @@ function assessContactForecast(w, length, height) {
     return { mode, unsafe, uncertain, disagreement, nearGroundConflict };
 }
 // Additional room beyond BOTH predicted contact stations, after accounting
-// for the stopping model and the project touchdown zone. This is a limit on
+// for the stopping model and hard landing envelope. This is a limit on
 // discretionary flare support only, never a replacement for the hard guards.
 function flareRoomSeconds(w, length, speed) {
     if (!w.trendObserved || w.status !== 'within-window' || w.stationM == null || w.trendStationM == null ||

@@ -515,7 +515,11 @@ function coordinatedRollout(s, t) {
     const spoilerGoal = speed <= 5 ? 0 : gentle ? Math.max(s.spoiler, t.manualHandover ? .12 : .18) : 1;
     s.spoiler = t.main && s.contact >= .15 ? slew(s.spoiler, spoilerGoal, gentle ? .45 : 2) : 0;
     const feed = goal / 5 + (goal - s.decel) * .17;
-    const brake = c(feed - (verified && t.spoilerVerified ? .15 : 0), 0, gentle ? .10 : 1);
+    // Do not add a braking moment during initial strut compression on
+    // a roomy rollout. Never defer urgent braking or reduce an existing demand.
+    const cushion = t.manualHandover && t.normal && t.main && !t.nose && t.mainImpact === true && gentle &&
+        s.groundSeconds <= .65 && needed < 1.8 && remaining > speed * speed / (2 * 2.025) + 2 * speed + 300;
+    const brake = c(feed - (verified && t.spoilerVerified ? .15 : 0), 0, gentle ? (cushion ? s.brake : .10) : 1);
     if (t.exitTravel)
         s.stopLatched = false;
     else
@@ -673,7 +677,11 @@ function measuredFlare(s, t) {
         * c((Math.min(err, s.filteredError) + .35) / .08, 0, 1) * c((down - 1.016) / .075, 0, 1)
         * c((t.reference + 8 - t.ias) / 4, 0, 1) * c((6.3 - t.pitch) / 1.3, 0, 1) : 0;
     s.unloadAssist = damping;
-    const assistance = Math.max(s.landingDemand, damping);
+    // Avoid prolonging a shallow, long flare. Keep the measured nose-drop
+    // damper and the primary sink response independent of this comfort trim.
+    const precision = Number.isFinite(t.precisionAllowance) ? c(t.precisionAllowance, 0, 1) : 1;
+    const protection = c((down - 1.27) / .55, 0, 1);
+    const assistance = Math.max(s.landingDemand * Math.max(precision, protection), damping);
     const instantArrest = reserveAllowed ? flareArrestReserve(t.height, t.sink, err, s.filteredError, t.rate, t.ias, t.reference) : 0;
     // Do not withdraw the acquired reserve just because the moving target catches
     // up with the descent. Retain bounded support through the terminal descent;
