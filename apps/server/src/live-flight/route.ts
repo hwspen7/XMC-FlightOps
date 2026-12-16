@@ -1,4 +1,4 @@
-import {finalTrim,verifiedVertical,type VerticalCheck} from './terminal-motion';
+import {finalTrim,trackTrim,verifiedVertical,type VerticalCheck} from './terminal-motion';
 import {precisionZone,stationFlareSink,mainGearPitch,precisionAllowance,precisionApproach} from './landing-precision';
 import { requireControlDt } from './feedback';
 import {assessApproach,newApproachGuard} from './approach-guard';
@@ -344,6 +344,7 @@ export class RoutePilot {
   private flareThrust = 0;
   private flareElapsed = 0;
   private adaptiveLanding = false;
+  private fallbackSeconds=0;
   private verticalCheck:VerticalCheck={};
   private finalTrim={course:0,descent:0};
   private flareResponse=newFlareResponse();
@@ -448,7 +449,7 @@ export class RoutePilot {
     this.circuit = 1;
     this.missedFrom = {lat:p.lat,lon:p.lon};
     this.terrainTime = 0;
-    this.verticalCheck={};this.finalTrim={course:0,descent:0};
+    this.fallbackSeconds=0;this.verticalCheck={};this.finalTrim={course:0,descent:0};
     this.final = this.flare = false;this.adaptiveLanding=false;this.flareResponse=newFlareResponse();this.flareReference=undefined;this.flareConstrained=undefined;
     this.bleedSeconds=0;this.flareElapsed=0;this.approachGuard=newApproachGuard();this.approachConstraint=false;
     this.noseContactLatched=false;this.noseStableSeconds=this.noseRecoverySeconds=0;this.noseRecovery=false;this.nosePreviousVerified=false;this.mainUnstableSeconds=this.mainStableSeconds=0;this.bothMainContactSeen=false;this.previousBilateralMain=false;this.landingWheelLayout=undefined;this.contactElapsed=0;this.bounceTime=0;this.windGuard={iasRate:0,windRate:0,seconds:0};this.verticalDisturbance={seconds:0};
@@ -1066,8 +1067,8 @@ export class RoutePilot {
       !p.ground&&gearDown&&t.flapDeployRatio!>=.6&&faultControl.mode==='normal'&&!loss&&!verticalLoss&&
       Math.abs(p.roll!)<8&&this.terrainTime===0&&performance.surfaceObserved&&!performance.degradedSurface&&
       !performance.short&&!this.approachConstraint&&arrival.length>=2700&&aircraftHealth.performance.massSource==='measured';
-    const vy=verifiedVertical(this.verticalCheck,p.mslM,motionEligible?t.localVy:null,p.climbMps,dt);
-    const trim=vy==null?undefined:finalTrim(this.finalTrim,{dt,lateral:arr.lateral,distance:dist,vertical,
+    const vy=verifiedVertical(this.verticalCheck,p.mslM,motionEligible?t.localVy:null,p.climbMps,dt,t.mslVelocityMps);
+    const trim=!motionEligible?undefined:vy==null?{course:trackTrim(this.finalTrim,dt,arr.lateral,dist,this.flare),descent:0}:finalTrim(this.finalTrim,{dt,lateral:arr.lateral,distance:dist,vertical,
       gs,vy,speedMargin:ias-reference,flare:this.flare});
     if(trim){
       course+=trim.course;
@@ -1217,6 +1218,11 @@ export class RoutePilot {
       this.pitchDemand={value:flareFeedback.pitch,rate:0};
       pitch=flareFeedback.pitch;
     }else pitch=smoothTarget(this.pitchDemand,pitch,dt,this.touchdown?(this.adaptiveLanding?1.6:2.5):this.flare?5:7,20,.25);
+    const controllerState=!motionEligible?'constrained':
+      this.flareResponse.motion?.active?'active':
+      !flareFeedback||agl>this.flareHeight-.35*Math.max(0,-(this.flareResponse.entrySink??p.climbMps))?'acquiring':
+      vy==null?'unverified':room==null||room<=3?'reserve':'envelope';
+    this.fallbackSeconds=flareFeedback&&controllerState==='unverified'?this.fallbackSeconds+dt:0;
     const pitchError = pitch - p.pitch!;
     if (!faultControl.freezeIntegrators && !managed && this.airborne && !this.touchdown && !this.flare && envelope.high===0 && energy.low===0)
       this.pitchBias = boundedBias(this.pitchBias,pitchError,dt,.007,.38,this.inputs.pitch,-.70,.70);
@@ -1385,7 +1391,10 @@ export class RoutePilot {
       approachPrecision:precision?{...precision,courseTrimDeg:trim?.course,verifiedVy:vy}:undefined,
       flareReferenceKt:this.flare&&!this.touchdown?this.flareReference:undefined,
       flareController:flareFeedback&&this.manualHandover&&!this.touchdown?{
-        revision:'terminal-response-7',localVy:Number.isFinite(t.localVy)?t.localVy:null,verifiedVy:vy,
+        revision:'terminal-response-8',controllerState,fallbackSeconds:this.fallbackSeconds,
+        mslVelocityMps:t.mslVelocityMps??null,verticalSource:this.verticalCheck.source,
+        verticalReason:this.verticalCheck.reason,verticalCorrectionMps:this.verticalCheck.residual,
+        localVy:Number.isFinite(t.localVy)?t.localVy:null,verifiedVy:vy,
         motion:this.flareResponse.motion?{...this.flareResponse.motion}:undefined,courseTrimDeg:trim?.course,
         stationAdjustmentMps,precisionAllowance:allowance,unloadAssist:this.flareResponse.unloadAssist??0,runwayRoomSec:room,landingDemand:this.flareResponse.landingDemand??0,
         requiredAccelMps2:this.flareResponse.requiredAccel??null,observedAccelMps2:this.flareResponse.observedAccel??null,

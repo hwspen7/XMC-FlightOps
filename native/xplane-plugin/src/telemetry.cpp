@@ -1,4 +1,5 @@
 #include "xmc/telemetry.hpp"
+#include "XPLMGraphics.h"
 #include <cmath>
 #include <cctype>
 #include <cstring>
@@ -9,6 +10,9 @@ namespace xmc {
 void Telemetry::resolve() {
     for (auto& field : fields_) field.reference = XPLMFindDataRef(field.path);
     for (auto& field : channels_) field.reference = XPLMFindDataRef(field.path);
+    position_={XPLMFindDataRef("sim/flightmodel/position/local_x"),
+               XPLMFindDataRef("sim/flightmodel/position/local_y"),
+               XPLMFindDataRef("sim/flightmodel/position/local_z")};
     wind_heights_ = XPLMFindDataRef("sim/weather/aircraft/wind_altitude_msl_m");
     shear_ = XPLMFindDataRef("sim/weather/aircraft/shear_speed_kts");
     turbulence_ = XPLMFindDataRef("sim/weather/aircraft/turbulence");
@@ -18,7 +22,7 @@ void Telemetry::resolve() {
 std::string Telemetry::packet(std::string_view token, bool armed) const {
     std::string result = "XMT1|" + std::string(token) + "|armed=" + (armed ? "1" : "0");
     const int engines = engine_count_ ? XPLMGetDatai(engine_count_) : -1;
-    double altitude = NAN;
+    double altitude = NAN, vx=NAN, vy=NAN, vz=NAN;
     for (const auto& field : fields_) {
         const std::string_view key(field.key);
         if (engines >= 0 && field.array_index >= engines &&
@@ -42,6 +46,9 @@ std::string Telemetry::packet(std::string_view token, bool armed) const {
         else if (types & xplmType_Int) value = XPLMGetDatai(field.reference);
         else continue;
         if (key=="altitudeFeet") altitude=value;
+        if (key=="localVx") vx=value;
+        if (key=="localVy") vy=value;
+        if (key=="localVz") vz=value;
         value *= field.scale;
         if (!std::isfinite(value)) continue;
         char number[48];
@@ -50,6 +57,25 @@ std::string Telemetry::packet(std::string_view token, bool armed) const {
         result += field.key;
         result += "=";
         result += number;
+    }
+    // Directional derivative of MSL in the current scenery frame. Never
+    // equate the local Y axis with geodetic up. Sample both positions in
+    // this callback so an origin change cannot straddle the difference.
+    if (std::isfinite(altitude) && std::abs(vx)<500 && std::abs(vy)<200 && std::abs(vz)<500 &&
+        std::all_of(position_.begin(),position_.end(),[](XPLMDataRef p){
+            return p && (XPLMGetDataRefTypes(p)&xplmType_Double);
+        })) {
+        const double x=XPLMGetDatad(position_[0]), y=XPLMGetDatad(position_[1]), z=XPLMGetDatad(position_[2]);
+        if (std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) {
+            const auto msl=[&](double seconds){
+                double lat=NAN,lon=NAN,h=NAN;
+                XPLMLocalToWorld(x+vx*seconds,y+vy*seconds,z+vz*seconds,&lat,&lon,&h);
+                return h;
+            };
+            const double plus=msl(.5),minus=msl(-.5),rate=plus-minus;
+            if (std::isfinite(rate) && std::abs(rate)<200 && std::abs((plus+minus)*.5-altitude)<.5)
+                result+="|mslVelocityMps="+std::to_string(rate);
+        }
     }
     // The nearest weather layer is contextual data, distinct from local measured wind.
     if (wind_heights_ && std::isfinite(altitude)) {

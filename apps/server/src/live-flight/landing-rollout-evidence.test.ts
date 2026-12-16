@@ -374,3 +374,28 @@ it('reviews native sink and longitudinal accuracy independently of the indicated
  contact.pitchDeg=1.59;
  expect(qualifyRollout(r).failures).toContain('Main-wheel contact pitch below 2 deg project target');
 });
+
+it('rejects silent motion fallback and discards stale coverage even for an otherwise complete touchdown',()=>{
+ const {ld40DeepFixture}=require('../../../../scripts/fixtures/ld12-landing.cjs') as {ld40DeepFixture:()=>LandingRolloutEvidence};
+ const r=fixture(),q=r.flightQuality!,e=ld40DeepFixture();
+ r.surfaceMode='runway-to-pilot';
+ q.landingControlRevision='flare-response-20';q.landingRolloutEvidence=e;e.revision='ld12-2';
+ const contact=e.samples.find(x=>x.ground===1)!;
+ contact.runwayLengthM=4006;contact.runwayRemainingM=3506;
+ r.touchdown={along:500,lateral:0,intervalMs:90,sinkFpm:-180};
+ for(const x of e.samples)if(x.stage==='Final approach'&&x.clock!>8.8)x.stage='Flare';
+ for(const x of e.samples)if(x.stage==='Flare'){
+  x.localVy=-2.08;x.mslVelocityMps=-1;x.mslM=30-x.clock!;
+  x.motionControl={controllerState:'active',requestSynchronized:true,verifiedVy:-1,
+   limitedPitchCommand:x.pitchRequest!,verticalSource:'sdk',runwayRoomSec:9};
+ }
+ qualifyRollout(r);
+ expect(q.motionCoverage?.activeFraction).toBeCloseTo(1);
+ expect(q.landingPrecision?.verticalFpm).toBeCloseTo(-1/.00508);
+ for(const x of e.samples)delete x.motionControl;
+ expect(qualifyRollout(r).failures).toContain('Insufficient verified flare motion control');
+ expect(q.motionCoverage?.activeFrames).toBe(0);
+ delete q.landingRolloutEvidence;
+ qualifyRollout(r);
+ expect(q.motionCoverage).toBeUndefined();
+});

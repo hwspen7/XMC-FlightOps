@@ -50,6 +50,7 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   localVx?: number | null;
   localAx?: number | null;
   localVy?: number | null;
+  mslVelocityMps?: number | null;
   localAy?: number | null;
   localVz?: number | null;
   localAz?: number | null;
@@ -672,7 +673,8 @@ export interface RuntimeFileIdentity {sourceCommit:string;manifestSha256:string;
 // Raw simulator observations for independent LD-12 review. Controller
 // requests and native sensor readbacks are deliberately separate.
 export interface LandingRolloutSample {
- localVy?:number|null;mslM?:number|null;
+ localVy?:number|null;mslM?:number|null;mslVelocityMps?:number|null;
+ motionControl?:Pick<FlareControllerEvidence,'controllerState'|'verticalSource'|'verifiedVy'|'limitedPitchCommand'|'requestSynchronized'|'runwayRoomSec'>;
  runwayLengthM?:number|null;
  approachPrecision?:{courseTrimDeg?:number;verifiedVy?:number|null;correctionMps:number;trimKt:number;projectedM:number|null};
  attempt?:number;
@@ -760,7 +762,7 @@ export interface FlightQuality {
   handling?:HandlingEvidence;
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
-  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9'|'flare-response-10'|'flare-response-11'|'flare-response-12'|'flare-response-13'|'flare-response-14'|'flare-response-15'|'flare-response-16'|'flare-response-17'|'flare-response-18'|'flare-response-19';
+  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9'|'flare-response-10'|'flare-response-11'|'flare-response-12'|'flare-response-13'|'flare-response-14'|'flare-response-15'|'flare-response-16'|'flare-response-17'|'flare-response-18'|'flare-response-19'|'flare-response-20';
   groundMotionEvidence?:GroundMotionEvidence;
   groundMotionQualification?:LandingQualification;
   groundMotionMetrics?:Record<string,{samples:number;seconds:number;maxPitchRate:number;maxRollRate:number;maxYawRate:number;maxNormalJerk:number;maxSpeedAcceleration:number;maxFilteredLongitudinalJerk:number;maxYawCommandSlew:number;maxBrakeCommandSlew:number;maxThrottleCommandSlew:number;maxCrossTrackM:number}>;
@@ -769,7 +771,10 @@ export interface FlightQuality {
   landingRolloutEvidence?:LandingRolloutEvidence;
   landingTransitionEvidence?:LandingTransitionEvidence;
   landingRolloutQualification?:LandingQualification;
+  motionCoverage?:{frames:number;verifiedFrames:number;activeFrames:number;sdkFrames:number;
+    activeFraction:number;longestFallbackSeconds:number;required:boolean;contradictions:number;preContactMps:number|null};
   landingPrecision?:{
+    rawLocalFpm?:number|null;
     verticalFpm?:number|null;mainPitchDeg?:number;peakImpactG?:number;levelSeconds?:number|null;
     stationM:number;zoneEndM:number;aimM:number;offsetM:number;inTargetBand:boolean;
     maxNoseDownDegS:number;maxPitchDropHalfSec:number;noseContactRateDegS:number;peakTrackingErrorDeg:number;saturatedSeconds:number;
@@ -984,7 +989,10 @@ export interface AircraftHealth {
 }
 export interface ExitGuidanceEvidence {revision:'exit-profile-1';phase:'decelerating'|'approach'|'turn-in'|'surface'|'hold'|'vacated'|'protection';name:string;entry:SurfacePoint;gapM:number;stationM:number;remainingM:number;targetMps:number;turnMps:number;brakingMarginM:number|null;measuredDecelMps2:number|null;candidates:number}
 export interface FlareControllerEvidence {
- revision:'terminal-response-2'|'terminal-response-3'|'terminal-response-4'|'terminal-response-5'|'terminal-response-6'|'terminal-response-7';
+ revision:'terminal-response-2'|'terminal-response-3'|'terminal-response-4'|'terminal-response-5'|'terminal-response-6'|'terminal-response-7'|'terminal-response-8';
+ controllerState?:'active'|'constrained'|'acquiring'|'unverified'|'reserve'|'envelope';
+ verticalSource?:'sdk'|'altitude';verticalReason?:string;verticalCorrectionMps?:number;
+ mslVelocityMps?:number|null;fallbackSeconds?:number;
  localVy?:number|null;verifiedVy?:number|null;courseTrimDeg?:number;
  motion?:{active?:boolean;equilibrium?:number;projectedM?:number;rateGoal?:number;accelerationGoal?:number;stationBias?:number};
  runwayRoomSec?:number|null;landingDemand?:number;unloadAssist?:number;precisionAllowance?:number;stationAdjustmentMps?:number;requiredAccelMps2?:number|null;observedAccelMps2?:number|null;

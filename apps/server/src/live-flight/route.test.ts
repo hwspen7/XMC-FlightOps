@@ -443,7 +443,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-19');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-20');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -1196,14 +1196,16 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
    const {pilot,t}=nearContact(395,length);pilot.manualHandover=true;
    Object.assign(pilot,{flareElapsed:4,contactTrend:{sink:-1.2,speed:81,observed:1,accel:0,speedRate:0}});
    Object.assign(t,{regionRunwayFrictionCode:friction,indicatedAirspeedKnots:160,trueAirspeedKnots:160,
-    verticalSpeedFpm:-185,localVy:-1.2,normalLoadG:.95,pitchRateDegreesPerSecond:-.9,pitchDegrees:2.8});
+    verticalSpeedFpm:-185,localVy:-2.28,mslVelocityMps:-1.2,normalLoadG:.95,pitchRateDegreesPerSecond:-.9,pitchDegrees:2.8});
    for(let i=0;i<7;i++){
     Object.assign(t,{altitudeFeet:31-i*.06/.3048,aglFeet:11-i*.06/.3048,longitudeDegrees:(60395+i*4)/111195});
     pilot.update(t,.05);
    }
    if(length===4006&&friction===0){
     expect(pilot.progress?.flareController?.motion?.active).toBe(true);
-    expect(pilot.progress?.flareController?.verifiedVy).toBe(-1.2);
+    expect(pilot.progress?.flareController?.verifiedVy).toBeCloseTo(-1.2,6);
+    expect(pilot.progress?.flareController?.verticalSource).toBe('sdk');
+    expect(pilot.progress?.flareController?.controllerState).toBe('active');
     const prior=pilot.inputs.pitch;
     pilot.update({...t,localVy:0},.05);
     expect(pilot.progress?.flareController?.motion).toBeUndefined();
@@ -1217,7 +1219,7 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   Object.assign(t,{regionRunwayFrictionCode:0,verticalSpeedFpm:-390,aglFeet:7});
   pilot.update(t,.05);
   const response=pilot.progress?.flareController;
-  expect(response?.revision).toBe('terminal-response-7');
+  expect(response?.revision).toBe('terminal-response-8');
   expect(response?.stationAdjustmentMps).toBe(0);
   expect(response?.unloadAssist).toBe(0);
   expect(response?.runwayRoomSec).toBeGreaterThan(6);

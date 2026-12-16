@@ -143,3 +143,11 @@ it('trims only developing long flares and never prolongs correction through a no
  }
  expect(stationFlareSink(scheduled,{...t,room:7})).toBeCloseTo((scheduled+shaped)/2);
 });
+
+it('keeps the captured pitch request through the initial transient but releases on rotation or unloading',()=>{
+ const u=.52;
+ expect(mainGearPitch(3,3,.25,u,.2,1.04)).toBeGreaterThanOrEqual(u);
+ expect(mainGearPitch(3,3,1.6,u,.2,1.04)).toBeLessThan(u);
+ expect(mainGearPitch(3,3,.25,u,.2,.7)).toBeLessThan(u);
+ expect(mainGearPitch(3,3,.25,u,1,1.04)).toBeLessThan(u);
+});

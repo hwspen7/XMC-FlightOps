@@ -32,6 +32,7 @@ private:
         {"wheelForce", "sim/flightmodel2/gear/tire_vertical_force_n_mtr", 1, -1},
         {"wheelDeploy", "sim/flightmodel2/gear/deploy_ratio", 1, -1},
     }};
+    std::array<XPLMDataRef,3> position_{};
     XPLMDataRef wind_heights_ = nullptr;
     XPLMDataRef shear_ = nullptr;
     XPLMDataRef turbulence_ = nullptr;

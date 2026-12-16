@@ -9,6 +9,7 @@
 #include <string>
 
 namespace {
+double x=100,y=30,z=50;float vx=80,vy=-3,vz=40;
 float raw_roll = 0.2f;
 float pilot_ias=155, copilot_ias=154, standby_ias=156, cg_mac=25, runway_friction=2;
 float pilot_roll = 0.15f;
@@ -36,7 +37,16 @@ float wheel_x[10]={0,-3,3};
 int wheel_ground[10]={0,1,1};
 char aircraft_icao[] = "B738";
 }
+void XPLMLocalToWorld(double a,double b,double c,double* lat,double* lon,double* alt){
+    *lat=22;*lon=113;*alt=b+.01*(a-100)+.005*(c-50);
+}
 XPLMDataRef XPLMFindDataRef(const char* name) {
+    if (!std::strcmp(name,"sim/flightmodel/position/local_x"))return &x;
+    if (!std::strcmp(name,"sim/flightmodel/position/local_y")||!std::strcmp(name,"sim/flightmodel/position/elevation"))return &y;
+    if (!std::strcmp(name,"sim/flightmodel/position/local_z"))return &z;
+    if (!std::strcmp(name,"sim/flightmodel/position/local_vx"))return &vx;
+    if (!std::strcmp(name,"sim/flightmodel/position/local_vy"))return &vy;
+    if (!std::strcmp(name,"sim/flightmodel/position/local_vz"))return &vz;
     if (!std::strcmp(name,"sim/cockpit2/gauges/indicators/airspeed_kts_pilot"))return &pilot_ias;
     if (!std::strcmp(name,"sim/cockpit2/gauges/indicators/airspeed_kts_copilot"))return &copilot_ias;
     if (!std::strcmp(name,"sim/cockpit2/gauges/indicators/airspeed_kts_stby"))return &standby_ias;
@@ -77,10 +87,10 @@ XPLMDataRef XPLMFindDataRef(const char* name) {
     if (std::strcmp(name, "sim/operation/override/override_joystick_roll") == 0) return &override_roll;
     return nullptr;
 }
-int XPLMGetDataRefTypes(XPLMDataRef ref) { return (ref==thrust||ref==wheel_radius||ref==wheel_x) ? xplmType_FloatArray : ref==&engines ? xplmType_Int : ref == &override_roll || ref == &flap_detents ? xplmType_Int : (ref == generator_states||ref==wheel_ground) ? xplmType_IntArray : ref == aircraft_icao ? xplmType_Data : (ref == gear_ratios || ref == egt_pair || ref == elevators || ref == ailerons || ref == rudders) ? xplmType_FloatArray : xplmType_Float; }
+int XPLMGetDataRefTypes(XPLMDataRef ref) { if(ref==&x||ref==&y||ref==&z)return xplmType_Double; return (ref==thrust||ref==wheel_radius||ref==wheel_x) ? xplmType_FloatArray : ref==&engines ? xplmType_Int : ref == &override_roll || ref == &flap_detents ? xplmType_Int : (ref == generator_states||ref==wheel_ground) ? xplmType_IntArray : ref == aircraft_icao ? xplmType_Data : (ref == gear_ratios || ref == egt_pair || ref == elevators || ref == ailerons || ref == rudders) ? xplmType_FloatArray : xplmType_Float; }
 int XPLMGetDatai(XPLMDataRef ref) { return *static_cast<int*>(ref); }
 float XPLMGetDataf(XPLMDataRef ref) { return *static_cast<float*>(ref); }
-double XPLMGetDatad(XPLMDataRef) { return 0.0; }
+double XPLMGetDatad(XPLMDataRef ref) { return *static_cast<double*>(ref); }
 int XPLMGetDatavf(XPLMDataRef ref, float* out, int index, int count) {
     if(out&&index==0&&count==10&&(ref==wheel_radius||ref==wheel_x)){std::memcpy(out,ref,10*sizeof(float));return 10;}
     if (ref==thrust && count<=4 && !index) {std::memcpy(out,thrust,sizeof(float)*count);return count;}
@@ -102,6 +112,13 @@ int main() {
     xmc::Telemetry telemetry;
     telemetry.resolve();
     const std::string snapshot = telemetry.packet("aaaaaaaaaaaaaaaa", true);
+    assert(snapshot.find("|localVy=-3")!=std::string::npos);
+    assert(snapshot.find("|mslVelocityMps=-2.000000")!=std::string::npos);
+    vx=-80;vz=-40;
+    assert(telemetry.packet("test",false).find("|mslVelocityMps=-4.000000")!=std::string::npos);
+    vx=NAN;
+    assert(telemetry.packet("test",false).find("|mslVelocityMps=")==std::string::npos);
+    vx=80;vz=40;
     assert(snapshot.find("|pilotIasKt=155")!=std::string::npos);
     assert(snapshot.find("|copilotIasKt=154")!=std::string::npos);
     assert(snapshot.find("|standbyIasKt=156")!=std::string::npos);

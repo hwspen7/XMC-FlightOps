@@ -114,6 +114,8 @@ test('current flight reviewer requires the new landing controller revision, not 
  r.flightQuality.landingControlRevision='flare-response-18';
  assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
  r.flightQuality.landingControlRevision='flare-response-19';
+ assert.ok(review(r,ok).missing.includes('Current landing-control revision unavailable'));
+ r.flightQuality.landingControlRevision='flare-response-20';
  assert.ok(!review(r,ok).missing.includes('Current landing-control revision unavailable'));
 });
 
@@ -124,7 +126,7 @@ test('physical simulator matrix requires actual raw terminal contexts rather tha
   r.surfaceMode='runway-to-pilot';r.pilotHandoverConfirmed=true;r.terrainSamples=100;
   r.feedbackDiagnostics={finalSimRateSet:1,finalGroundRateSet:1,finalNativeFault:'none'};
   const q=r.flightQuality;
-  q.landingControlRevision='flare-response-19';q.landingRolloutEvidence={revision:'ld12-2',samples:[]};q.groundMotionEvidence={revision:'ground-motion-2'};q.phases={};q.warnings=[];
+  q.landingControlRevision='flare-response-20';q.landingRolloutEvidence={revision:'ld12-2',samples:[]};q.groundMotionEvidence={revision:'ground-motion-2'};q.phases={};q.warnings=[];
   const winds=[[0,0],[10,0],[-10,0],[0,10],[0,-5]],w=winds[i];q.observedEnvironment={finalSamples:100,minCrosswindKt:w[0],maxCrosswindKt:w[0],minHeadwindKt:w[1],maxHeadwindKt:w[1]};
  }
  assert.equal(physicalMatrix(reports,ok).status,'UNVERIFIED');
@@ -187,7 +189,7 @@ test('offline review rejects an empty unverified verdict or a failed verdict wit
 test('go-around frequency includes interruptions and distinguishes console, mixed, and rejected requests',()=>{
  const {goAroundAudit}=require('./qualify-actual-flight.cjs');
  const make=(session,causes)=>({session,sourceCommit:revision,surfaceMode:'runway-to-pilot',completed:session!==2,
-  normalRecovery:{attempts:causes.length},flightQuality:{landingControlRevision:'flare-response-19',landingTransitionEvidence:{
+  normalRecovery:{attempts:causes.length},flightQuality:{landingControlRevision:'flare-response-20',landingTransitionEvidence:{
    revision:'ld-r12-18-1',overflow:false,samples:[{stage:'Final approach'},...causes.map((reasons,attempt)=>({
     stage:'Go-around',clock:100+attempt,decision:{outcome:'go-around',attempt,reasons}}))]}}});
  const rows=[make(1,[]),make(2,[['Speed'],['Speed','Console request']]),make(3,[['Console request']])];

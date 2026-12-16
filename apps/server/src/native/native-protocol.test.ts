@@ -157,3 +157,8 @@ it('LD-R42-B carries only a bounded monotonic attempt marker on simulator packet
  const p=(s:string)=>parseNativeTelemetry(Buffer.from('XMT1|'+TOKEN+'|armed=0|'+s),TOKEN);
  expect(p('routeReverseAttempt=1|routeControlFault=11')?.values).toMatchObject({routeReverseAttempt:1,routeControlFault:11});expect(p('routeReverseAttempt=4')?.values.routeReverseAttempt).toBe(4);expect(p('routeReverseAttempt=5')).toBeNull();
 });
+
+it('keeps projected MSL and raw local-axis velocities distinct',()=>{
+ const packet=Buffer.from(`XMT1|${TOKEN}|armed=1|localVy=-3.45|mslVelocityMps=-2.37`);
+ expect(parseNativeTelemetry(packet,TOKEN)?.values).toMatchObject({localVy:-3.45,mslVelocityMps:-2.37});
+});
