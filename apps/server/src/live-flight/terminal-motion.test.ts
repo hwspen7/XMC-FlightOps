@@ -3,7 +3,7 @@ import type {LandingRolloutSample} from '@xplane/shared';
 import {measureMotionCoverage} from './motion-coverage';
 import {finalTrim,motionCommand,verifiedVertical,trackTrim} from './terminal-motion';
 import {measuredFlare,newFlareResponse} from './guidance-shaping';
-import {stationFlareSink,precisionAllowance,mainGearPitch} from './landing-precision';
+import {precisionApproach,stationFlareSink,precisionAllowance,mainGearPitch} from './landing-precision';
 import {assessContactForecast,dynamicContact,flareRoomSeconds,landingPlan,newContactTrend,updateContactTrend,normalFlareSink} from './landing-planning';
 
 it('requires consistent altitude and velocity history, never advances on duplicate samples',()=>{
@@ -71,15 +71,19 @@ it('retains compression support but avoids forcing the limiter during a controll
 // vertical velocity from the indicated signal and its smoothed derivative,
 // then fit acceleration and pitch response separately. Only the plant has
 // these fitted coefficients. It has no wheel or structural load model.
-function model(gain=1,lift=1,lag=1,dt=.06,enabled=true,established=false){
+function model(gain=1,lift=1,lag=1,dt=.06,enabled=true,established=false,entryStation=-21.69,recordedClock=false){
  const st=newFlareResponse(),trend=newContactTrend(),check={};
  if(established)Object.assign(trend,{sink:-4.31,speed:84,observed:1,accel:-.16});
  const start=22.69;
- let along=-21.69,h=start,v=-4.5,ind=v+.174,p=.768,q=-.148,ias=162.924,th=1.028,gload=.982;
+ let along=entryStation,h=start,v=-4.5,ind=v+.174,p=.768,q=-.148,ias=162.924,th=1.028,gload=.982;
  let u=.181124,power=.256303,maxP=p,minQ=0,maxU=0;
  const entry=ind,length=4006.38;
 
- for(let i=0;i*dt<15;i++){
+ // In the jitter test carry a verified final into flare. The controller
+ // sees the elapsed interval. The plant advances over the next interval.
+ if(recordedClock)for(let i=10;i>0;i--)verifiedVertical(check,h+6-i*.06*v,v-.013*84.4,ind,.06,v);
+ for(let i=0;i<(recordedClock?flareV19.length-1:15/dt);i++){
+  if(recordedClock)dt=i?flareV19[i][0]-flareV19[i-1][0]:.06;
   const gs=ias/1.94384449+0.6;
   const base=normalFlareSink(h,start,entry);
   const plan=landingPlan(length,76955,gs,0,0);
@@ -92,6 +96,7 @@ function model(gain=1,lift=1,lag=1,dt=.06,enabled=true,established=false){
   const verified=verifiedVertical(check,h+6,v-.013*gs,ind,dt,v);
   const o=measuredFlare(st,{dt,height:h,start,sink:ind,target,pitch:p,rate:q,g:gload,ias,reference:158,power:.256303,
     command:u,motion:enabled&&verified!=null?{vy:verified,along,gs,aimM:500}:undefined,normalLanding:true,thrustN:th*50000,previousRequest:{pitch:u,power},runwayRoomSec:room,precisionAllowance:precisionAllowance(length,w.stationM,w.trendStationM)});
+  if(recordedClock)dt=flareV19[i+1][0]-flareV19[i][0];
   const angle=p-Math.atan2(v,ias/1.94384449)*180/Math.PI,ge=Math.exp(-h/8);
   const dq=1.17848+10.73311*u*gain-.41579*q-.96905*angle-4.16416*ge+1.05847*th;
   const dv=lift*(-3.77053+.68863*angle-.10912*q+1.00412*ge+.27541*th+.18018*(ias-160));
@@ -358,4 +363,59 @@ it('recomputes coverage from clock, pitch and measured vertical motion even with
  expect(measure().activeFrames).toBe(0);
  rows[60].mslVelocityMps=2;
  expect(measure().preContactMps).toBeNull();
+});
+
+it('reduces persistent high path error before flare without driving an overshoot',()=>{
+ for(const bias of [.5,.65,.8])for(const lag of [1,2,3]){
+  const gs=84,nominal=-gs*Math.tan(Math.PI/60),st={course:0,descent:0};
+  let excess=12,vy=nominal,station=0;
+  for(let distance=3600;distance>0;distance-=gs*.06){
+   const agl=15.24-distance*nominal/gs+excess;
+   if(agl<=22.69){station=-distance;break;}
+   const term=finalTrim(st,{dt:.06,lateral:0,distance,vertical:-excess,gs,vy,speedMargin:4,flare:false});
+   const base=precisionApproach({length:4006,gs,distance,vertical:-excess,sink:vy,agl,ias:162,reference:158});
+   const correction=Math.min(.95,base.correctionMps+term.descent);
+   vy+=(nominal-excess/9-correction+bias-vy)*.06/lag;
+   excess+=(vy-nominal)*.06;
+   expect(excess).toBeGreaterThan(0);
+  }
+  expect(station).toBeLessThan(-120);
+  expect(station).toBeGreaterThan(-150);
+  expect(excess).toBeLessThan(1);
+ }
+});
+
+it('keeps both measured and indicated sink within 250 fpm across nominal and residual high entries',()=>{
+ const nominal=(15.24-22.69)/Math.tan(Math.PI/60);
+ for(const entry of [nominal,-120])for(const gain of [.94,1,1.06])for(const lift of [.9,1,1.1])
+ for(const lag of [.8,1,1.2])for(const dt of [.025,.04,.05,.06,.0625,.08,.1,.125,.2]){
+  const r=model(gain,lift,lag,dt,true,true,entry);
+  expect(r.along).toBeGreaterThan(350);expect(r.along).toBeLessThan(600);
+  expect(r.v).toBeGreaterThan(-220);expect(r.v).toBeLessThan(0);
+  expect(r.ind).toBeGreaterThan(-250);expect(r.ind).toBeLessThan(0);
+  expect(r.p).toBeGreaterThan(2);expect(r.maxP).toBeLessThan(6);
+  expect(r.maxU).toBeLessThan(.8);expect(r.minQ).toBeGreaterThan(-.8);
+ }
+});
+
+it('withdraws early arrest on diminishing reserve, late station or low sink',()=>{
+ const t={dt:.06,vy:-2.5,height:5,pitch:3,rate:.4,load:1.05,previous:.45,room:10,
+   speedMargin:3,along:240,gs:80,aimM:500};
+ const lead=(x:typeof t)=>{const s={arrestLead:0};motionCommand(s,x);return s.arrestLead;};
+ expect(lead(t)).toBeGreaterThan(.1);
+ for(const change of [{vy:-.85},{height:.75},{speedMargin:-1},{room:5},{along:500},{pitch:5.6}])
+  expect(lead({...t,...change})).toBe(0);
+});
+
+it('runs the feedback loop at the measured variable sample intervals with a warm approach history',()=>{
+ for(const station of [-21.69,-120,(15.24-22.69)/Math.tan(Math.PI/60)]){
+  for(const gain of [.94,1,1.06])for(const lift of [.9,1,1.1])for(const lag of [.8,1,1.2]){
+   const r=model(gain,lift,lag,.06,true,true,station,true);
+   expect(r.along).toBeGreaterThan(350);expect(r.along).toBeLessThan(600);
+   expect(r.v).toBeGreaterThan(-220);expect(r.v).toBeLessThan(0);
+   expect(r.ind).toBeGreaterThan(station<=-120?-250:-360);
+   expect(r.p).toBeGreaterThan(2);expect(r.maxP).toBeLessThan(6);
+   expect(r.maxU).toBeLessThan(.8);expect(r.minQ).toBeGreaterThan(-.8);
+  }
+ }
 });

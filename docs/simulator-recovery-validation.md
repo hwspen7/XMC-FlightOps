@@ -4,7 +4,7 @@ This workflow targets the stock Laminar 737-800 in X-Plane 12 at 1×. All limits
 
 ## Build and evidence
 
-For this landing experiment use the tracked runtime published on `feature/landing-quality`. The value in `runtime/plugin/BUILD-REVISION.txt` must match the source, server, web and native commit fields in `runtime/BUILD-MANIFEST.json`. Reinstall the matching plugin with X-Plane closed. Keep each new flight JSON unmodified. The current landing controller reports `flare-response-20`. Older captures are useful for diagnostics only.
+For this landing experiment use the tracked runtime published on `feature/landing-quality`. The value in `runtime/plugin/BUILD-REVISION.txt` must match the source, server, web and native commit fields in `runtime/BUILD-MANIFEST.json`. Reinstall the matching plugin with X-Plane closed. Keep each new flight JSON unmodified. The current landing controller reports `flare-response-21`. Older captures are useful for diagnostics only.
 
 For automatic recovery route changes use simulator weather, normal flight with no gain trial or incident, and installed local scenery. Set `XMC_TERRAIN_ROOT` to a directory of uncompressed signed big-endian HGT tiles covering all candidates before starting the server. Valid tile sizes are 1201 or 3601 samples per side. Missing coverage, voids or stale screening prevent a route change. The first compatible recovery normally retains the original runway. The planner can evaluate alternatives on repeated attempts, modeled runway incompatibility or a fuel constraint. It screens up to 64 local runways using measured wind, mass and fuel, then checks a candidate corridor before switching. The HGT check covers terrain only. It does not represent obstacles, ATC clearance or a published procedure.
 

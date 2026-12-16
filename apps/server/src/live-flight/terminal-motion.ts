@@ -65,17 +65,21 @@ export function finalTrim(s:FinalTrim,t:{dt:number;lateral:number;distance:numbe
  if(!t.flare&&distance>600&&distance<3200){
   // Learn only the residual after current path convergence. Stop
   // accumulating if energy is low and unwind when below the path.
+  // Remove persistent high-path error before flare. Keep the learned
+  // bias separate from actual descent and stop learning on short final.
   const residual=-vertical+Math.min(0,closing)*5;
-  s.descent=clip(s.descent+dt*(speedMargin<1?-.16:.032*clip(residual-1,-5,2)),0,.68);
+  s.descent=clip(s.descent+dt*(speedMargin<1?-.16:.07*clip(residual-.2,-5,2)),0,.95);
  }
- const descent=s.descent*unit((distance-200)/420)*unit((-vertical+.25)/2.5)*
-    unit((speedMargin-.5)/2)*unit((closing+1.3)/.55);
+ // Fade the stored correction before the threshold. Withhold it on
+ // low energy, path crossing or a fast return to the glide path.
+ const descent=s.descent*unit((distance-150)/120)*unit((-vertical-.1)/.6)*
+    unit((speedMargin-.5)/2)*unit((closing+.65)/.4);
  return {course,descent};
 }
 
 export type MotionInput={vy:number;along:number;gs:number;aimM:number};
 export type MotionState={samplePeriod?:number;equilibrium?:number;active?:boolean;projectedM?:number;rateGoal?:number;
- accelerationGoal?:number;stationBias?:number};
+ accelerationGoal?:number;stationBias?:number;arrestLead?:number};
 export function motionCommand(s:MotionState,t:MotionInput&{dt:number;height:number;pitch:number;
  rate:number;load:number;previous:number;room:number;speedMargin:number}){
  const {dt,height,pitch,rate,load,previous,room,speedMargin,vy,along,gs,aimM}=t;
@@ -97,12 +101,18 @@ export function motionCommand(s:MotionState,t:MotionInput&{dt:number;height:numb
  const period=s.samplePeriod??dt;
  s.samplePeriod=period+dt/(.4+dt)*(dt-period);
  const slow=unit((s.samplePeriod-.05)/.15);
- const bias=(.23+.05*slow)*unit((projectedM-aimM)/80)*unit((height-4+slow)/(7-4*slow))*unit((.76-down*down/(2*Math.max(.5,height)))/.14)*
+ const late=unit((projectedM-aimM-60)/60);
+ const bias=(.23+.05*slow+.02*late)*unit((projectedM-aimM)/80)*unit((height-4+slow)/(7-4*slow))*unit((.76-down*down/(2*Math.max(.5,height)))/.14)*
     unit((room-6)/2)*unit((speedMargin+1)/2)*unit((rate+.6)/.4)*unit((load-.96)/.03);
  // Preserve positive closure at coarse cadence while keeping the
  // target between 0.70 and 0.90 m/s. The load and rate limits still apply.
  const required=(down*down-(.70+.20*slow)**2)/(2*Math.max(.32,height-.68));
- const goal=clip(required-bias,-.35,1.10);
+ // Start arrest earlier only when the projected station has room.
+ // Recheck the projection each frame. Never force a float to improve
+ // indicated VSI, or add lift to a shallow or nearly settled descent.
+ const lead=.18*unit((room-6)/2)*unit((speedMargin+1)/2)*unit((aimM+45-projectedM)/70)*
+   unit((13-height)/3)*unit((down-1)/.5)*unit((height-.8)/1.6)*unit((5.5-pitch)/.75);
+ const goal=clip(required-bias+lead,-.35,1.10);
  const measured=clip((load-1)*9.81,-1.5,1.5);
  // Pitch-rate feedback remains continuous through 200 fpm. The load
  // error detects the loss of support before indicated VSI reverses.
@@ -116,6 +126,6 @@ export function motionCommand(s:MotionState,t:MotionInput&{dt:number;height:numb
  // Stop winding up into either the rate limit or the position limit.
  s.equilibrium=(request-limited)*error>0||request>previous+.85*dt&&error>0||
    request<previous-.45*dt&&error<0?old:equilibrium;
- Object.assign(s,{active:true,projectedM,rateGoal,accelerationGoal:goal,stationBias:bias});
+ Object.assign(s,{active:true,projectedM,rateGoal,accelerationGoal:goal,stationBias:bias,arrestLead:lead});
  return limited;
 }
