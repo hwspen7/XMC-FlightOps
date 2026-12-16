@@ -654,6 +654,26 @@ function measuredFlare(s, t) {
     // Require sustained demand. Loss of valid geometry or a hard exit clears
     // the extra contribution immediately; actual commands remain rate limited.
     s.landingDemand = eligible ? Math.min(allowance, priorDemand + dt / (.20 + dt) * (allowance * need - priorDemand)) : 0;
+    // A brief match with the moving sink target can mask a developing nose
+    // drop while the filtered vertical acceleration is still positive. Count
+    // time BETWEEN consecutive qualifying samples, never the first sample.
+    const wasUnloading = s.unloadSeconds;
+    const confirmed = wasUnloading !== undefined && wasUnloading >= .12;
+    const canDamp = eligible && t.height < 7 && t.g < 1.04;
+    const acquiring = err <= .1 && t.rate < -.30;
+    if (!canDamp || !(confirmed ? t.rate < .12 : acquiring))
+        s.unloadSeconds = undefined;
+    else
+        s.unloadSeconds = wasUnloading === undefined ? 0 : Math.min(.12, wasUnloading + dt);
+    // Keep the same hard exits and fade independently near each boundary.
+    // The nose-rate damper and the descent correction share one budget.
+    const falling = c((.12 - t.rate) / .70, 0, 1);
+    const light = c((1.04 - t.g) / .05, 0, 1);
+    const damping = s.unloadSeconds === .12 ? allowance * falling * light * c((7 - t.height) / 2, 0, 1)
+        * c((Math.min(err, s.filteredError) + .35) / .08, 0, 1) * c((down - 1.016) / .075, 0, 1)
+        * c((t.reference + 8 - t.ias) / 4, 0, 1) * c((6.3 - t.pitch) / 1.3, 0, 1) : 0;
+    s.unloadAssist = damping;
+    const assistance = Math.max(s.landingDemand, damping);
     const instantArrest = reserveAllowed ? flareArrestReserve(t.height, t.sink, err, s.filteredError, t.rate, t.ias, t.reference) : 0;
     // Do not withdraw the acquired reserve just because the moving target catches
     // up with the descent. Retain bounded support through the terminal descent;
@@ -695,7 +715,7 @@ function measuredFlare(s, t) {
     const primary = c(s.entryCommand + .13 * (s.pitch - t.pitch) - .12 * t.rate + .12 * projectedDeficit - .035 * s.accel + s.sinkBias - .08 * floatRelief + responseLead + .055 * lead + .035 * reserve + .025 * arrest + .06 * terminalNeed * c(-t.rate / .6, 0, 1), -.45, .8);
     // Preserve half of the unused positive command range for changes in the
     // primary feedback. Never hold a saturated request on comfort grounds.
-    const desired = primary + Math.min(.18, .5 * (.8 - primary)) * s.landingDemand;
+    const desired = primary + Math.min(.18, .5 * (.8 - primary)) * assistance;
     s.desiredCommand = desired;
     s.command = c(desired, s.command - .45 * dt, s.command + (sync ? .85 : .9) * dt);
     // Do not cut the captured energy solely on elapsed flare time. The
@@ -726,7 +746,7 @@ function measuredFlare(s, t) {
     const terminalPower = c(s.entryPower * (measuredThrust === null ? .65 : .55 + .15 * measuredThrust) * terminalNeed, 0, .28);
     // Use the existing energy floor and captured power instead of summing
     // multiple throttle corrections. Avoid holding energy during overspeed.
-    const arrestPower = Math.min(.28, s.entryPower * .8 * s.landingDemand);
+    const arrestPower = Math.min(.28, s.entryPower * .8 * assistance);
     const pGoal = Math.max(nominal, support, retention, lateSupport, secondary, earlyReserve, terminalPower, arrestPower);
     s.powerGoal = pGoal;
     s.power = c(pGoal, s.power - .12 * dt, s.power + .35 * dt);

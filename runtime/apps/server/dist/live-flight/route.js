@@ -1561,7 +1561,7 @@ class RoutePilot {
             targetKt,
             flareReferenceKt: this.flare && !this.touchdown ? this.flareReference : undefined,
             flareController: flareFeedback && this.manualHandover && !this.touchdown ? {
-                revision: 'terminal-response-3', runwayRoomSec: room, landingDemand: this.flareResponse.landingDemand ?? 0,
+                revision: 'terminal-response-4', unloadAssist: this.flareResponse.unloadAssist ?? 0, runwayRoomSec: room, landingDemand: this.flareResponse.landingDemand ?? 0,
                 requiredAccelMps2: this.flareResponse.requiredAccel ?? null, observedAccelMps2: this.flareResponse.observedAccel ?? null,
                 requestSynchronized: this.flareResponse.requestSync === true,
                 targetRateMps2: this.flareResponse.targetRate ?? null, projectedErrorMps: this.flareResponse.projectedError ?? null,
