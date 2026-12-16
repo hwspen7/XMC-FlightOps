@@ -1,3 +1,4 @@
+import {motionCommand,type MotionInput,type MotionState} from './terminal-motion';
 import {observeStop,stoppingMargin} from './ground-motion';
 
 export function smoothTarget(state:{value:number;rate:number}, demand:number, dt:number, rate:number, accel:number, lag:number) {
@@ -362,7 +363,7 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
 // instantaneous AoA is not a stable pitch reference during a changing sink.
 // Measured load/vertical acceleration damp the sink controller; preserve
 // elevator and energy authority through the transient, not just its entry.
-export type FlareResponse={entrySink?:number;entrySpeed?:number;entryPitch:number;entryPower:number;entryCommand:number;pitch:number;power:number;command:number;lastSink:number;lastIas:number;iasRate:number;accel:number;sinkBias:number;filteredError:number;secondarySeconds?:number;arrestMemory?:number;terminalSupport?:number;landingDemand?:number;unloadAssist?:number;unloadSeconds?:number;requiredAccel?:number;observedAccel?:number;entryThrustN?:number;lastTarget?:number;targetRate?:number;projectedError?:number;reserve?:number;desiredCommand?:number;powerGoal?:number;requestSync?:boolean;initialized:boolean};
+export type FlareResponse={motion?:MotionState;entrySink?:number;entrySpeed?:number;entryPitch:number;entryPower:number;entryCommand:number;pitch:number;power:number;command:number;lastSink:number;lastIas:number;iasRate:number;accel:number;sinkBias:number;filteredError:number;secondarySeconds?:number;arrestMemory?:number;terminalSupport?:number;landingDemand?:number;unloadAssist?:number;unloadSeconds?:number;requiredAccel?:number;observedAccel?:number;entryThrustN?:number;lastTarget?:number;targetRate?:number;projectedError?:number;reserve?:number;desiredCommand?:number;powerGoal?:number;requestSync?:boolean;initialized:boolean};
 export const newFlareResponse=():FlareResponse=>({entryPitch:0,entryPower:0,entryCommand:0,pitch:0,power:0,command:0,lastSink:0,lastIas:0,iasRate:0,accel:0,sinkBias:0,filteredError:0,initialized:false});
 // Simulator-only late-flare reserve during a measured sink deficit.
 export function lateFlareSupport(height:number,error:number,filteredError:number,pitchRate:number,ias:number,iasRate:number,reference:number){
@@ -380,7 +381,7 @@ export function flareArrestReserve(height:number,sink:number,error:number,filter
  const c=(x:number)=>Math.max(0,Math.min(1,x));
  return c((14-height)/5)*c((-sink-1.27)/.9)*c((Math.min(error,filteredError)-.08)/.55)*c((.30-pitchRate)/.7)*c((reference+8-ias)/4);
 }
-export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:number;sink:number;target:number;pitch:number;rate:number;g:number;ias:number;reference:number;power:number;command:number;normalLanding?:boolean;tasKt?:number|null;thrustN?:number|null;runwayRoomSec?:number|null;precisionAllowance?:number;previousRequest?:{pitch:number;power:number}}){
+export function measuredFlare(s:FlareResponse,t:{motion?:MotionInput;dt:number;height:number;start:number;sink:number;target:number;pitch:number;rate:number;g:number;ias:number;reference:number;power:number;command:number;normalLanding?:boolean;tasKt?:number|null;thrustN?:number|null;runwayRoomSec?:number|null;precisionAllowance?:number;previousRequest?:{pitch:number;power:number}}){
  if(![t.dt,t.height,t.start,t.sink,t.target,t.pitch,t.rate,t.g,t.ias,t.reference,t.power,t.command].every(Number.isFinite)||t.dt<0||t.dt>.2||t.start<=0||t.height<0||t.ias<0||t.reference<=0||t.power<0||t.power>1||Math.abs(t.command)>1)throw Error('Invalid measured simulator flare feedback');
  const c=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
  if(t.previousRequest&&(!Number.isFinite(t.previousRequest.pitch)||Math.abs(t.previousRequest.pitch)>1||!Number.isFinite(t.previousRequest.power)||t.previousRequest.power<0||t.previousRequest.power>1))throw Error('Invalid previous simulator flare request');
@@ -528,7 +529,13 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
  const primary=c(s.entryCommand+.13*(s.pitch-t.pitch)-.12*t.rate+.12*projectedDeficit-.035*s.accel+s.sinkBias-.08*floatRelief+responseLead+.055*lead+.035*reserve+.025*arrest+.06*terminalNeed*c(-t.rate/.6,0,1),-.45,.8);
  // Preserve half of the unused positive command range for changes in the
  // primary feedback. Never hold a saturated request on comfort grounds.
- const desired=primary+Math.min(.18,.5*(.8-primary))*assistance;
+ // Select exactly one pitch law. Keep the baseline current for a
+ // rate-limited handback if verification, energy or runway room is lost.
+ const mode:MotionState=s.motion??={};
+ const active=sync&&t.motion&&room!=null?motionCommand(mode,{...t.motion,dt,height:t.height,
+  pitch:t.pitch,rate:t.rate,load:t.g,previous:s.command,room,speedMargin:t.ias-t.reference}):null;
+ if(active===null)s.motion=undefined;
+ const desired=active??primary+Math.min(.18,.5*(.8-primary))*assistance;
  s.desiredCommand=desired;
  s.command=c(desired,s.command-.45*dt,s.command+(sync?.85:.9)*dt);
  // Do not cut the captured energy solely on elapsed flare time. The
@@ -563,7 +570,9 @@ export function measuredFlare(s:FlareResponse,t:{dt:number;height:number;start:n
  const pGoal=Math.max(nominal,support,retention,lateSupport,secondary,earlyReserve,terminalPower,arrestPower);
  s.powerGoal=pGoal;
  s.power=c(pGoal,s.power-.12*dt,s.power+.35*dt);
- return {pitch:s.pitch,command:s.command,power:c(s.power,0,.55),accel:s.accel,sinkBias:s.sinkBias};
+ // In rate mode the attitude is a short horizon reference for evidence.
+ const pitch=active===null?s.pitch:c(t.pitch+.5*mode.rateGoal!,-2,6.3);
+ return {pitch,command:s.command,power:c(s.power,0,.55),accel:s.accel,sinkBias:s.sinkBias};
 }
 export function contactPitchCommand(target:number,actual:number,rate:number,entry:number,elapsed:number,nose:boolean,recovering=false){
  if(![target,actual,rate,entry,elapsed].every(Number.isFinite)||elapsed<0||Math.abs(entry)>1)throw Error('Invalid simulator contact feedback');

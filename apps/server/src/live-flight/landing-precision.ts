@@ -57,7 +57,10 @@ export function mainGearPitch(target:number,actual:number,rate:number,entry:numb
  // Arrest a second nose drop near the deck, but don't hold back
  // against a level or rising nose. No integral windup at the limit.
  const closing=unit((2.0-actual)/1.2)*unit((3.5-elapsed)/.8);
- const nearDeck=closing*unit(-rate/.6)*(.87+.08*unit((-rate-.4)/.48));
+ // Give back authority gradually as the drop slows. Avoid a second
+ // full-aft pulse for a normal, slow descent through the last degree.
+ const settling=unit((elapsed-.65)/.55)*unit((1.65+rate)/.8)*unit((1.20-load)/.12);
+ const nearDeck=closing*unit(-rate/.6)*(.87+.08*unit((-rate-.4)/.48)-.28*settling);
  const support=Math.max(shock*(base+.18),nearDeck);
  return Math.max(-.30,Math.min(.95,support>0?Math.max(demand,support):demand));
 }
@@ -65,13 +68,13 @@ export function mainGearPitch(target:number,actual:number,rate:number,entry:numb
 
 // Recompute from the terminal attempt. The caller independently verifies
 // wheel layout, impact loads, frame continuity and the contact bracket.
-export function measurePrecision(rows:LandingRolloutSample[],contact:LandingRolloutSample,noseClock:number){
+export function measurePrecision(rows:LandingRolloutSample[],contact:LandingRolloutSample,noseClock:number):FlightQuality['landingPrecision']{
  const length=contact.runwayLengthM,remaining=contact.runwayRemainingM,clock=contact.clock;
  if(length==null||length<=0||remaining==null||clock==null||contact.pitchDeg==null||
     ![length,remaining,clock,contact.pitchDeg,noseClock].every(Number.isFinite)||noseClock<=clock)return;
  const stationM=length-remaining,z=precisionZone(length);
  let maxNoseDownDegS=0,maxPitchDropHalfSec=0,peakTrackingErrorDeg=0,saturatedSeconds=0;
- let previous:number|undefined,saturated=false;
+ let previous:number|undefined,saturated=false,levelSeconds:number|null=null,peakImpactG=0;
  const first=rows.indexOf(contact);
  if(first<0)return;
  for(let i=first;i<rows.length;i++){
@@ -79,6 +82,8 @@ export function measurePrecision(rows:LandingRolloutSample[],contact:LandingRoll
   if(!x||x.clock==null||x.clock>noseClock||x.pitchRate==null||x.pitchDeg==null||x.targetPitch==null||
     x.pitchReadback==null||x.pitchRequest==null||!x.wheels||x.ground!==1||
     ![x.clock,x.pitchRate,x.pitchDeg,x.targetPitch,x.pitchReadback,x.pitchRequest].every(Number.isFinite))return;
+  if(levelSeconds===null&&x.pitchDeg<=0)levelSeconds=x.clock-clock;
+  if(x.clock-clock<=.5&&x.normalG!=null&&Number.isFinite(x.normalG))peakImpactG=Math.max(peakImpactG,x.normalG);
   const dt=previous===undefined?0:x.clock-previous;
   if(previous!==undefined&&(dt<=0||dt>.3))return;
   const atLimit=x.pitchReadback>=.94&&x.pitchRequest>=.94;
@@ -88,7 +93,7 @@ export function measurePrecision(rows:LandingRolloutSample[],contact:LandingRoll
   if(x.clock-clock<=.5)maxPitchDropHalfSec=Math.max(maxPitchDropHalfSec,contact.pitchDeg-x.pitchDeg);
   if(x.clock-clock<=.6&&!x.wheels.nose)peakTrackingErrorDeg=Math.max(peakTrackingErrorDeg,Math.abs(x.targetPitch-x.pitchDeg));
   if(x.clock===noseClock&&x.wheels.nose){
-   return {stationM,zoneEndM:z.endM,aimM:z.aimM,offsetM:stationM-z.aimM,
+   return {mainPitchDeg:contact.pitchDeg,levelSeconds,peakImpactG,stationM,zoneEndM:z.endM,aimM:z.aimM,offsetM:stationM-z.aimM,
     inTargetBand:stationM>=z.earlyM&&stationM<=z.lateM,maxNoseDownDegS,maxPitchDropHalfSec,
     noseContactRateDegS:x.pitchRate,peakTrackingErrorDeg,saturatedSeconds} satisfies NonNullable<FlightQuality['landingPrecision']>;
   }

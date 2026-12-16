@@ -354,3 +354,23 @@ it('cross-checks touchdown station and separates rapid initial drop from nose im
  expect(qualifyRollout(r).status).toBe('unverified');
  expect(q.landingPrecision).toBeUndefined();
 });
+
+it('reviews native sink and longitudinal accuracy independently of the indicated sink and cached verdict',()=>{
+ const {ld40DeepFixture}=require('../../../../scripts/fixtures/ld12-landing.cjs') as {ld40DeepFixture:()=>LandingRolloutEvidence};
+ const r=fixture(),q=r.flightQuality!,e=ld40DeepFixture();
+ q.landingControlRevision='flare-response-19';q.landingRolloutEvidence=e;e.revision='ld12-2';
+ const index=e.samples.findIndex(x=>x.ground===1);
+ const contact=e.samples[index],pre=e.samples[index-1];
+ r.touchdown={along:740,lateral:0,intervalMs:90,sinkFpm:-180};
+ contact.runwayLengthM=4006;contact.runwayRemainingM=3266;
+ expect(qualifyRollout(r).failures).toContain('Main-wheel contact outside 350-600 m precision target');
+ r.touchdown.along=500;contact.runwayRemainingM=3506;
+ expect(qualifyRollout(r).status).toBe('pass');
+ r.surfaceMode='runway-to-pilot';
+ expect(qualifyRollout(r).missing).toContain('Pre-contact native vertical motion unavailable');
+ pre.localVy=-2.31;pre.mslM=7;
+ expect(qualifyRollout(r).failures).toContain('Native vertical velocity outside touchdown target');
+ expect(q.landingPrecision?.verticalFpm).toBeCloseTo(-2.31/.00508);
+ contact.pitchDeg=1.59;
+ expect(qualifyRollout(r).failures).toContain('Main-wheel contact pitch below 2 deg project target');
+});
