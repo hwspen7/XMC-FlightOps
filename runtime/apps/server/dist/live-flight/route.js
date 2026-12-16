@@ -332,6 +332,7 @@ class RoutePilot {
     flareThrust = 0;
     flareElapsed = 0;
     adaptiveLanding = false;
+    fallbackSeconds = 0;
     verticalCheck = {};
     finalTrim = { course: 0, descent: 0 };
     flareResponse = (0, guidance_shaping_2.newFlareResponse)();
@@ -453,6 +454,7 @@ class RoutePilot {
         this.circuit = 1;
         this.missedFrom = { lat: p.lat, lon: p.lon };
         this.terrainTime = 0;
+        this.fallbackSeconds = 0;
         this.verticalCheck = {};
         this.finalTrim = { course: 0, descent: 0 };
         this.final = this.flare = false;
@@ -1235,8 +1237,8 @@ class RoutePilot {
             !p.ground && gearDown && t.flapDeployRatio >= .6 && faultControl.mode === 'normal' && !loss && !verticalLoss &&
             Math.abs(p.roll) < 8 && this.terrainTime === 0 && performance.surfaceObserved && !performance.degradedSurface &&
             !performance.short && !this.approachConstraint && arrival.length >= 2700 && aircraftHealth.performance.massSource === 'measured';
-        const vy = (0, terminal_motion_1.verifiedVertical)(this.verticalCheck, p.mslM, motionEligible ? t.localVy : null, p.climbMps, dt);
-        const trim = vy == null ? undefined : (0, terminal_motion_1.finalTrim)(this.finalTrim, { dt, lateral: arr.lateral, distance: dist, vertical,
+        const vy = (0, terminal_motion_1.verifiedVertical)(this.verticalCheck, p.mslM, motionEligible ? t.localVy : null, p.climbMps, dt, t.mslVelocityMps);
+        const trim = !motionEligible ? undefined : vy == null ? { course: (0, terminal_motion_1.trackTrim)(this.finalTrim, dt, arr.lateral, dist, this.flare), descent: 0 } : (0, terminal_motion_1.finalTrim)(this.finalTrim, { dt, lateral: arr.lateral, distance: dist, vertical,
             gs, vy, speedMargin: ias - reference, flare: this.flare });
         if (trim) {
             course += trim.course;
@@ -1419,6 +1421,11 @@ class RoutePilot {
         }
         else
             pitch = (0, guidance_shaping_2.smoothTarget)(this.pitchDemand, pitch, dt, this.touchdown ? (this.adaptiveLanding ? 1.6 : 2.5) : this.flare ? 5 : 7, 20, .25);
+        const controllerState = !motionEligible ? 'constrained' :
+            this.flareResponse.motion?.active ? 'active' :
+                !flareFeedback || agl > this.flareHeight - .35 * Math.max(0, -(this.flareResponse.entrySink ?? p.climbMps)) ? 'acquiring' :
+                    vy == null ? 'unverified' : room == null || room <= 3 ? 'reserve' : 'envelope';
+        this.fallbackSeconds = flareFeedback && controllerState === 'unverified' ? this.fallbackSeconds + dt : 0;
         const pitchError = pitch - p.pitch;
         if (!faultControl.freezeIntegrators && !managed && this.airborne && !this.touchdown && !this.flare && envelope.high === 0 && energy.low === 0)
             this.pitchBias = (0, guidance_shaping_1.boundedBias)(this.pitchBias, pitchError, dt, .007, .38, this.inputs.pitch, -.70, .70);
@@ -1599,7 +1606,10 @@ class RoutePilot {
             approachPrecision: precision ? { ...precision, courseTrimDeg: trim?.course, verifiedVy: vy } : undefined,
             flareReferenceKt: this.flare && !this.touchdown ? this.flareReference : undefined,
             flareController: flareFeedback && this.manualHandover && !this.touchdown ? {
-                revision: 'terminal-response-7', localVy: Number.isFinite(t.localVy) ? t.localVy : null, verifiedVy: vy,
+                revision: 'terminal-response-8', controllerState, fallbackSeconds: this.fallbackSeconds,
+                mslVelocityMps: t.mslVelocityMps ?? null, verticalSource: this.verticalCheck.source,
+                verticalReason: this.verticalCheck.reason, verticalCorrectionMps: this.verticalCheck.residual,
+                localVy: Number.isFinite(t.localVy) ? t.localVy : null, verifiedVy: vy,
                 motion: this.flareResponse.motion ? { ...this.flareResponse.motion } : undefined, courseTrimDeg: trim?.course,
                 stationAdjustmentMps, precisionAllowance: allowance, unloadAssist: this.flareResponse.unloadAssist ?? 0, runwayRoomSec: room, landingDemand: this.flareResponse.landingDemand ?? 0,
                 requiredAccelMps2: this.flareResponse.requiredAccel ?? null, observedAccelMps2: this.flareResponse.observedAccel ?? null,

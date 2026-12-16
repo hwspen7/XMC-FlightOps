@@ -67,7 +67,12 @@ function mainGearPitch(target, actual, rate, entry, elapsed, load) {
     // full-aft pulse for a normal, slow descent through the last degree.
     const settling = unit((elapsed - .65) / .55) * unit((1.65 + rate) / .8) * unit((1.20 - load) / .12);
     const nearDeck = closing * unit(-rate / .6) * (.87 + .08 * unit((-rate - .4) / .48) - .28 * settling);
-    const support = Math.max(shock * (base + .18), nearDeck);
+    // During strut compression, preserve the airborne request even when a
+    // positive pitch-rate transient briefly masks loss of pitch support.
+    // Fade out on unloading, upward rotation or the scheduled derotation.
+    const hold = unit((.8 - elapsed) / .35) * unit((.9 - rate) / .6) * unit((6 - actual) / 1.5) * unit((load - .88) / .12);
+    const capture = hold * (base + .12 * unit(-rate / .8));
+    const support = Math.max(shock * (base + .18), nearDeck, capture);
     return Math.max(-.30, Math.min(.95, support > 0 ? Math.max(demand, support) : demand));
 }
 // Recompute from the terminal attempt. The caller independently verifies
