@@ -9,6 +9,7 @@ exports.recoveryDistance = recoveryDistance;
 exports.planRoute = planRoute;
 exports.onRunway = onRunway;
 exports.measured = measured;
+const terminal_motion_1 = require("./terminal-motion");
 const landing_precision_1 = require("./landing-precision");
 const feedback_1 = require("./feedback");
 const approach_guard_1 = require("./approach-guard");
@@ -331,6 +332,8 @@ class RoutePilot {
     flareThrust = 0;
     flareElapsed = 0;
     adaptiveLanding = false;
+    verticalCheck = {};
+    finalTrim = { course: 0, descent: 0 };
     flareResponse = (0, guidance_shaping_2.newFlareResponse)();
     contactTrend = (0, landing_planning_1.newContactTrend)();
     approachFailureLevel = 0;
@@ -450,6 +453,8 @@ class RoutePilot {
         this.circuit = 1;
         this.missedFrom = { lat: p.lat, lon: p.lon };
         this.terrainTime = 0;
+        this.verticalCheck = {};
+        this.finalTrim = { course: 0, descent: 0 };
         this.final = this.flare = false;
         this.adaptiveLanding = false;
         this.flareResponse = (0, guidance_shaping_2.newFlareResponse)();
@@ -1226,6 +1231,19 @@ class RoutePilot {
             gearDown && t.flapDeployRatio >= .6 && faultControl.mode === 'normal' && !loss && !verticalLoss &&
             Math.abs(p.roll) < 8 && Math.abs(arr.lateral) < Math.max(12, dist * .04) && this.terrainTime === 0
             ? (0, landing_precision_1.precisionApproach)({ length: arrival.length, distance: dist, gs, agl, vertical, sink: p.climbMps, ias, reference }) : undefined;
+        const motionEligible = this.manualHandover && enhanced && this.final && !missed && !this.touchdown &&
+            !p.ground && gearDown && t.flapDeployRatio >= .6 && faultControl.mode === 'normal' && !loss && !verticalLoss &&
+            Math.abs(p.roll) < 8 && this.terrainTime === 0 && performance.surfaceObserved && !performance.degradedSurface &&
+            !performance.short && !this.approachConstraint && arrival.length >= 2700 && aircraftHealth.performance.massSource === 'measured';
+        const vy = (0, terminal_motion_1.verifiedVertical)(this.verticalCheck, p.mslM, motionEligible ? t.localVy : null, p.climbMps, dt);
+        const trim = vy == null ? undefined : (0, terminal_motion_1.finalTrim)(this.finalTrim, { dt, lateral: arr.lateral, distance: dist, vertical,
+            gs, vy, speedMargin: ias - reference, flare: this.flare });
+        if (trim) {
+            course += trim.course;
+            if (precision) {
+                precision.correctionMps = Math.min(.95, precision.correctionMps + trim.descent);
+            }
+        }
         const approach = !missed && (this.final || remaining < 33000);
         // Estimate the IAS demanded by the recorded ground speed using the current
         // wind and simulator TAS/IAS ratio. Never copy archived throttle or N1.
@@ -1370,6 +1388,7 @@ class RoutePilot {
                 const attemptReference = (0, guidance_shaping_2.flareAttemptReference)(reference, this.flareReference);
                 this.flareReference = attemptReference;
                 flareFeedback = (0, guidance_shaping_2.measuredFlare)(this.flareResponse, { dt, height: agl, start: this.flareHeight, sink: p.climbMps, target: sink, pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, g: t.normalLoadG, ias, reference: attemptReference, power: this.flareThrust, command: this.inputs.pitch, tasKt: t.trueAirspeedKnots, normalLanding: this.manualHandover ? true : undefined,
+                    motion: vy != null && !schedulePlan.short ? { vy, along: arr.along, gs, aimM: (0, landing_precision_1.precisionZone)(arrival.length).aimM } : undefined,
                     runwayRoomSec: room, precisionAllowance: allowance, previousRequest: this.manualHandover ? { pitch: this.inputs.pitch, power: this.inputs.throttle } : undefined,
                     thrustN: t.engineRunningLeft === 1 && t.engineRunningRight === 1 && t.engThrust0 != null && t.engThrust1 != null && Number.isFinite(t.engThrust0) && Number.isFinite(t.engThrust1) && t.engThrust0 >= 0 && t.engThrust1 >= 0 ? t.engThrust0 + t.engThrust1 : null });
             }
@@ -1577,10 +1596,12 @@ class RoutePilot {
             lateralM: lateral,
             verticalM: vertical,
             targetKt,
-            approachPrecision: precision,
+            approachPrecision: precision ? { ...precision, courseTrimDeg: trim?.course, verifiedVy: vy } : undefined,
             flareReferenceKt: this.flare && !this.touchdown ? this.flareReference : undefined,
             flareController: flareFeedback && this.manualHandover && !this.touchdown ? {
-                revision: 'terminal-response-6', stationAdjustmentMps, precisionAllowance: allowance, unloadAssist: this.flareResponse.unloadAssist ?? 0, runwayRoomSec: room, landingDemand: this.flareResponse.landingDemand ?? 0,
+                revision: 'terminal-response-7', localVy: Number.isFinite(t.localVy) ? t.localVy : null, verifiedVy: vy,
+                motion: this.flareResponse.motion ? { ...this.flareResponse.motion } : undefined, courseTrimDeg: trim?.course,
+                stationAdjustmentMps, precisionAllowance: allowance, unloadAssist: this.flareResponse.unloadAssist ?? 0, runwayRoomSec: room, landingDemand: this.flareResponse.landingDemand ?? 0,
                 requiredAccelMps2: this.flareResponse.requiredAccel ?? null, observedAccelMps2: this.flareResponse.observedAccel ?? null,
                 requestSynchronized: this.flareResponse.requestSync === true,
                 targetRateMps2: this.flareResponse.targetRate ?? null, projectedErrorMps: this.flareResponse.projectedError ?? null,

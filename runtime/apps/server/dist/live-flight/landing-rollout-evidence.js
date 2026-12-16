@@ -51,6 +51,7 @@ function recordLandingRollout(q, t, p, remaining, reverseAck) {
     }
     const observation = (0, gear_evidence_1.gearObservation)(t);
     a.samples.push({
+        localVy: p.stage === 'Flare' ? n(t.localVy) : undefined, mslM: p.stage === 'Flare' && finite(t.altitudeFeet) ? t.altitudeFeet * .3048 : undefined,
         runwayLengthM: p.landingDecision?.outcome === 'touchdown' ? n(p.landingDecision.runwayLengthM) : undefined,
         approachPrecision: p.approachPrecision, attempt: p.attempts ?? 0, exitGuidance: p.exitGuidance, handoverDwellSeconds: p.handoverDwellSeconds, latitude: n(t.latitudeDegrees), longitude: n(t.longitudeDegrees), clock: n(t.routeSimTimeSec), sequence: n(t.nativeSampleSequence), stage: p.stage, ground: n(t.onGround), active: n(t.routeActive), hold: n(t.routeHold), checks: n(t.routeChecks), wheels: observation.contact, wheelObservation: { reason: observation.reason, source: observation.source, raw: observation.raw },
         speedKt: n(t.groundSpeedKnots), sinkFpm: n(t.verticalSpeedFpm), pitchDeg: n(t.pitchDegrees), bankDeg: n(t.rollDegrees), pitchRate: n(t.pitchRateDegreesPerSecond), normalG: n(t.normalLoadG),
@@ -177,7 +178,7 @@ function qualifyRollout(r, terrainReviews) {
     let approachSeconds = 0, flareSeconds = 0, rolloutSeconds = 0;
     let wheelLayout, mainClock, bothClock, noseClock;
     let maxLoad = 0, maxPitchRate = 0, phaseRank = 0;
-    const deepLanding = ['flare-response-10', 'flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16', 'flare-response-17', 'flare-response-18'].includes(r.flightQuality?.landingControlRevision ?? '');
+    const deepLanding = ['flare-response-10', 'flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16', 'flare-response-17', 'flare-response-18', 'flare-response-19'].includes(r.flightQuality?.landingControlRevision ?? '');
     const deepReverse = deepLanding || r.flightQuality?.landingControlRevision === 'flare-response-8' || r.flightQuality?.landingControlRevision === 'flare-response-9';
     let capturedFlareReference;
     const impactCovered = { left: false, right: false, nose: false };
@@ -555,7 +556,7 @@ function qualifyRollout(r, terrainReviews) {
         else if (Math.abs(g.mainContactSeconds - mainClock) > .3 || Math.abs(g.bothMainContactSeconds - bothClock) > .3 || Math.abs(g.noseContactSeconds - noseClock) > .3 || Math.abs((r.flightQuality?.derotationSeconds ?? Infinity) - (noseClock - mainClock)) > .3)
             fail('Wheel contact summary contradicts recorded observations');
     }
-    if (r.flightQuality && ['flare-response-17', 'flare-response-18'].includes(r.flightQuality.landingControlRevision ?? '') && contact) {
+    if (r.flightQuality && ['flare-response-17', 'flare-response-18', 'flare-response-19'].includes(r.flightQuality.landingControlRevision ?? '') && contact) {
         // Station is independently rejectable even after an interrupted rollout.
         const length = contact.runwayLengthM;
         if (finite(length) && length > 0 && finite(contact.runwayRemainingM)) {
@@ -564,6 +565,11 @@ function qualifyRollout(r, terrainReviews) {
                 miss('Touchdown station summary unavailable');
             else if (Math.abs(r.touchdown.along - station) > 1)
                 fail('Touchdown station contradicts runway distance');
+            if (r.flightQuality.landingControlRevision === 'flare-response-19' && length >= 2700) {
+                const zone = (0, landing_precision_1.precisionZone)(length);
+                if (station < zone.earlyM || station > zone.lateM)
+                    fail('Main-wheel contact outside 350-600 m precision target');
+            }
             if (station < 0 || station > (0, landing_precision_1.precisionZone)(length).endM)
                 fail('Main-wheel touchdown outside project touchdown zone');
         }
@@ -572,6 +578,18 @@ function qualifyRollout(r, terrainReviews) {
             miss('Touchdown position or derotation measurements unavailable');
         else {
             r.flightQuality.landingPrecision = m;
+            if (r.flightQuality.landingControlRevision === 'flare-response-19') {
+                const raw = preContact?.localVy;
+                m.verticalFpm = finite(raw) ? raw / .00508 : null;
+                if (r.surfaceMode === 'runway-to-pilot') {
+                    if (!finite(raw) || !finite(preContact?.mslM))
+                        miss('Pre-contact native vertical motion unavailable');
+                    else if (raw < -360 * .00508 || raw > 0)
+                        fail('Native vertical velocity outside touchdown target');
+                    if (finite(contact.pitchDeg) && contact.pitchDeg < 2)
+                        fail('Main-wheel contact pitch below 2 deg project target');
+                }
+            }
             if (m.maxNoseDownDegS > 3)
                 fail('Main-to-nose pitch drop exceeds 3 deg/s');
             if (m.peakTrackingErrorDeg > 1.5)
@@ -670,7 +688,7 @@ function qualifyLandingReport(r, terrainReviews) {
     // Runtime UI and offline reviewer use the same raw evidence rules, never
     // accept the cached verdict as input. Keep the two sub-verdicts distinguishable.
     q.landingRolloutQualification = roll;
-    const ground = (['flare-response-9', 'flare-response-10', 'flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16', 'flare-response-17', 'flare-response-18'].includes(q.landingControlRevision ?? '')) && r.surfaceMode && r.surfaceMode !== 'runway-to-runway' ? (0, ground_motion_evidence_1.qualifyGroundMotion)(r) : undefined;
+    const ground = (['flare-response-9', 'flare-response-10', 'flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16', 'flare-response-17', 'flare-response-18', 'flare-response-19'].includes(q.landingControlRevision ?? '')) && r.surfaceMode && r.surfaceMode !== 'runway-to-runway' ? (0, ground_motion_evidence_1.qualifyGroundMotion)(r) : undefined;
     if (ground)
         q.groundMotionQualification = ground;
     else

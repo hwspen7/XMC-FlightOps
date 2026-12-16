@@ -71,7 +71,7 @@ class FlightAudit {
             manualHandover: pilot.manualHandover ? { runway: arrival } : undefined,
             surfaceMode: pilot.manualHandover ? 'runway-to-pilot' : pilot.exitOnly ? 'runway-to-exit' : pilot.surface?.outbound ? (pilot.surface.inbound ? 'gate-to-gate' : 'gate-to-runway') : (pilot.surface?.inbound ? 'runway-to-gate' : 'runway-to-runway'),
             parking: false,
-            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-18', ftcRevision: 'observed-ftc-1' },
+            flightQuality: { phases: {}, warnings: [], controllerEvidenceVersion: 'adaptive-7-nonlinear-1', landingControlRevision: 'flare-response-19', ftcRevision: 'observed-ftc-1' },
             fmsExpected: pilot.fms.length,
             verified: false,
             nativeRequested: pilot.flight.managed,
@@ -613,7 +613,7 @@ function stopped(r, sim) {
         return false;
     if (!r.completed)
         return true;
-    if (['flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16', 'flare-response-17', 'flare-response-18'].includes(r.flightQuality?.landingControlRevision ?? '') && t.routeReverseReady === 1) {
+    if (['flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16', 'flare-response-17', 'flare-response-18', 'flare-response-19'].includes(r.flightQuality?.landingControlRevision ?? '') && t.routeReverseReady === 1) {
         const w = (0, gear_evidence_1.gearContact)(t);
         if (reverseStowObserved(sim) !== true || !w?.nose || !w.left || !w.right || sim.livePlugin?.state !== 'stopped')
             return false;

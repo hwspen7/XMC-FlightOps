@@ -63,7 +63,10 @@ function mainGearPitch(target, actual, rate, entry, elapsed, load) {
     // Arrest a second nose drop near the deck, but don't hold back
     // against a level or rising nose. No integral windup at the limit.
     const closing = unit((2.0 - actual) / 1.2) * unit((3.5 - elapsed) / .8);
-    const nearDeck = closing * unit(-rate / .6) * (.87 + .08 * unit((-rate - .4) / .48));
+    // Give back authority gradually as the drop slows. Avoid a second
+    // full-aft pulse for a normal, slow descent through the last degree.
+    const settling = unit((elapsed - .65) / .55) * unit((1.65 + rate) / .8) * unit((1.20 - load) / .12);
+    const nearDeck = closing * unit(-rate / .6) * (.87 + .08 * unit((-rate - .4) / .48) - .28 * settling);
     const support = Math.max(shock * (base + .18), nearDeck);
     return Math.max(-.30, Math.min(.95, support > 0 ? Math.max(demand, support) : demand));
 }
@@ -76,7 +79,7 @@ function measurePrecision(rows, contact, noseClock) {
         return;
     const stationM = length - remaining, z = precisionZone(length);
     let maxNoseDownDegS = 0, maxPitchDropHalfSec = 0, peakTrackingErrorDeg = 0, saturatedSeconds = 0;
-    let previous, saturated = false;
+    let previous, saturated = false, levelSeconds = null, peakImpactG = 0;
     const first = rows.indexOf(contact);
     if (first < 0)
         return;
@@ -86,6 +89,10 @@ function measurePrecision(rows, contact, noseClock) {
             x.pitchReadback == null || x.pitchRequest == null || !x.wheels || x.ground !== 1 ||
             ![x.clock, x.pitchRate, x.pitchDeg, x.targetPitch, x.pitchReadback, x.pitchRequest].every(Number.isFinite))
             return;
+        if (levelSeconds === null && x.pitchDeg <= 0)
+            levelSeconds = x.clock - clock;
+        if (x.clock - clock <= .5 && x.normalG != null && Number.isFinite(x.normalG))
+            peakImpactG = Math.max(peakImpactG, x.normalG);
         const dt = previous === undefined ? 0 : x.clock - previous;
         if (previous !== undefined && (dt <= 0 || dt > .3))
             return;
@@ -100,7 +107,7 @@ function measurePrecision(rows, contact, noseClock) {
         if (x.clock - clock <= .6 && !x.wheels.nose)
             peakTrackingErrorDeg = Math.max(peakTrackingErrorDeg, Math.abs(x.targetPitch - x.pitchDeg));
         if (x.clock === noseClock && x.wheels.nose) {
-            return { stationM, zoneEndM: z.endM, aimM: z.aimM, offsetM: stationM - z.aimM,
+            return { mainPitchDeg: contact.pitchDeg, levelSeconds, peakImpactG, stationM, zoneEndM: z.endM, aimM: z.aimM, offsetM: stationM - z.aimM,
                 inTargetBand: stationM >= z.earlyM && stationM <= z.lateM, maxNoseDownDegS, maxPitchDropHalfSec,
                 noseContactRateDegS: x.pitchRate, peakTrackingErrorDeg, saturatedSeconds };
         }

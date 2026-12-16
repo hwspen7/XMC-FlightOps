@@ -46,6 +46,7 @@ exports.rolloutPitchStep = rolloutPitchStep;
 exports.normalDerotationTarget = normalDerotationTarget;
 exports.normalFlareTimeExceeded = normalFlareTimeExceeded;
 exports.recoveryPitchDemand = recoveryPitchDemand;
+const terminal_motion_1 = require("./terminal-motion");
 const ground_motion_1 = require("./ground-motion");
 function smoothTarget(state, demand, dt, rate, accel, lag) {
     if (!Number.isFinite(dt) || dt <= 0 || dt > .3 || !Number.isFinite(demand))
@@ -723,7 +724,14 @@ function measuredFlare(s, t) {
     const primary = c(s.entryCommand + .13 * (s.pitch - t.pitch) - .12 * t.rate + .12 * projectedDeficit - .035 * s.accel + s.sinkBias - .08 * floatRelief + responseLead + .055 * lead + .035 * reserve + .025 * arrest + .06 * terminalNeed * c(-t.rate / .6, 0, 1), -.45, .8);
     // Preserve half of the unused positive command range for changes in the
     // primary feedback. Never hold a saturated request on comfort grounds.
-    const desired = primary + Math.min(.18, .5 * (.8 - primary)) * assistance;
+    // Select exactly one pitch law. Keep the baseline current for a
+    // rate-limited handback if verification, energy or runway room is lost.
+    const mode = s.motion ??= {};
+    const active = sync && t.motion && room != null ? (0, terminal_motion_1.motionCommand)(mode, { ...t.motion, dt, height: t.height,
+        pitch: t.pitch, rate: t.rate, load: t.g, previous: s.command, room, speedMargin: t.ias - t.reference }) : null;
+    if (active === null)
+        s.motion = undefined;
+    const desired = active ?? primary + Math.min(.18, .5 * (.8 - primary)) * assistance;
     s.desiredCommand = desired;
     s.command = c(desired, s.command - .45 * dt, s.command + (sync ? .85 : .9) * dt);
     // Do not cut the captured energy solely on elapsed flare time. The
@@ -758,7 +766,9 @@ function measuredFlare(s, t) {
     const pGoal = Math.max(nominal, support, retention, lateSupport, secondary, earlyReserve, terminalPower, arrestPower);
     s.powerGoal = pGoal;
     s.power = c(pGoal, s.power - .12 * dt, s.power + .35 * dt);
-    return { pitch: s.pitch, command: s.command, power: c(s.power, 0, .55), accel: s.accel, sinkBias: s.sinkBias };
+    // In rate mode the attitude is a short horizon reference for evidence.
+    const pitch = active === null ? s.pitch : c(t.pitch + .5 * mode.rateGoal, -2, 6.3);
+    return { pitch, command: s.command, power: c(s.power, 0, .55), accel: s.accel, sinkBias: s.sinkBias };
 }
 function contactPitchCommand(target, actual, rate, entry, elapsed, nose, recovering = false) {
     if (![target, actual, rate, entry, elapsed].every(Number.isFinite) || elapsed < 0 || Math.abs(entry) > 1)

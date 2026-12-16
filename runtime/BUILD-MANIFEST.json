@@ -1,7 +1,7 @@
 {
-  "sourceCommit": "c25fab7b5543427b61e4847a44e7462cbb700828",
-  "nativeSourceCommit": "c25fab7b5543427b61e4847a44e7462cbb700828",
-  "webSourceCommit": "c25fab7b5543427b61e4847a44e7462cbb700828",
+  "sourceCommit": "9c96daa25b6a3c8f8a667a30713b1a5efc579aab",
+  "nativeSourceCommit": "9c96daa25b6a3c8f8a667a30713b1a5efc579aab",
+  "webSourceCommit": "9c96daa25b6a3c8f8a667a30713b1a5efc579aab",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "serverUpdate": "Strict landing evidence validation; full source-aligned runtime rebuild pending publication.",
@@ -128,9 +128,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 42682,
-      "crc32": "71a560d3",
-      "sha256": "8c2a910df1dd4492e12f55afac197994ce96b3fa8f74653b70dd2f6705dc2f86"
+      "bytes": 42703,
+      "crc32": "6b25afd3",
+      "sha256": "ec4c1705c6e9a43495385f058bad234e8abf038e132a24120465e7022fbb2f86"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
@@ -206,9 +206,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/guidance-shaping.js",
-      "bytes": 53800,
-      "crc32": "09f1cc55",
-      "sha256": "48bdbf4a341c1c31bcc7ac77dcbebe895b3fdf7ee6312cfe47b96714934dfa15"
+      "bytes": 54510,
+      "crc32": "846fec7f",
+      "sha256": "73cb7f2066f0f0e6d9e43536a8a7f797f25ef3cb76688db0b68da651c44c5d31"
     },
     {
       "path": "apps/server/dist/live-flight/handling-audit.js",
@@ -248,9 +248,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/landing-precision.js",
-      "bytes": 7834,
-      "crc32": "3424a7da",
-      "sha256": "36f48ce29506fb06814472f0da0eaeff83e92b63e1a4193f4e08755982ab941d"
+      "bytes": 8442,
+      "crc32": "21865e1d",
+      "sha256": "6fd3303b39402e9063e0af127e7ae5e41c90d19c7b11a084e994e2b7297bc51e"
     },
     {
       "path": "apps/server/dist/live-flight/landing-qualification.js",
@@ -260,9 +260,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/landing-rollout-evidence.js",
-      "bytes": 52034,
-      "crc32": "1de041fb",
-      "sha256": "fe4c9fdf4cb68b8d710244240e67a19b91b30fbecc9d073fda8a2de6b4e6b397"
+      "bytes": 53332,
+      "crc32": "a9ab71bb",
+      "sha256": "b338dcdefef791d0c34ab39f29e45a501da362503c0348e2668a8eabacdc8840"
     },
     {
       "path": "apps/server/dist/live-flight/manual-handover.js",
@@ -356,9 +356,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 104943,
-      "crc32": "6664c186",
-      "sha256": "63b9e958d77fff90891b328fc65374f79ceddaabe4f8e52ca076495e48cdbac7"
+      "bytes": 106681,
+      "crc32": "af6ea5d3",
+      "sha256": "5cb15c589a7fcb859806efdb8af4d9075a8bf283d32ab557e7d782c8973609b5"
     },
     {
       "path": "apps/server/dist/live-flight/runtime-file-identity.js",
@@ -401,6 +401,12 @@
       "bytes": 5330,
       "crc32": "b18da696",
       "sha256": "267fe2270ef0e66fbfb88e29fab48d8c0616c95b537fb69d9fa6e6881ceed551"
+    },
+    {
+      "path": "apps/server/dist/live-flight/terminal-motion.js",
+      "bytes": 5009,
+      "crc32": "7d54ec0d",
+      "sha256": "8ee29d0ac9112da84df1207c58dd0f8cbd7bd96714525af8b87971f336d91cae"
     },
     {
       "path": "apps/server/dist/live-flight/terrain-corridor.js",
@@ -591,14 +597,14 @@
     {
       "path": "plugin/64/win.xpl",
       "bytes": 278528,
-      "crc32": "039f92c7",
-      "sha256": "03d23c5933d018a32b8425de474905cc327126c97a3e05371df2b2a57973bcea"
+      "crc32": "cf07c080",
+      "sha256": "8a8b32125c0c8b7deeebdde15be7760c6e3d5a956f3f8442e778722415f632c6"
     },
     {
       "path": "plugin/BUILD-REVISION.txt",
       "bytes": 41,
-      "crc32": "a3125795",
-      "sha256": "eb7adaa0835f072ee864b2818f96a5e7b56c80796ba6620c28f5125d2b21ee65"
+      "crc32": "20b22e49",
+      "sha256": "0189c1ec03cb6a8c8ff9f3f465988ffecb84e0b8500c3f25192f8ef4b81f44ff"
     },
     {
       "path": "plugin/FEEDBACK-PROTOCOL.txt",
@@ -662,5 +668,5 @@
     }
   ],
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverSourceCommit": "c25fab7b5543427b61e4847a44e7462cbb700828"
+  "serverSourceCommit": "9c96daa25b6a3c8f8a667a30713b1a5efc579aab"
 }
