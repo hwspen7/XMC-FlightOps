@@ -177,7 +177,7 @@ function qualifyRollout(r, terrainReviews) {
     let approachSeconds = 0, flareSeconds = 0, rolloutSeconds = 0;
     let wheelLayout, mainClock, bothClock, noseClock;
     let maxLoad = 0, maxPitchRate = 0, phaseRank = 0;
-    const deepLanding = ['flare-response-10', 'flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16', 'flare-response-17'].includes(r.flightQuality?.landingControlRevision ?? '');
+    const deepLanding = ['flare-response-10', 'flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16', 'flare-response-17', 'flare-response-18'].includes(r.flightQuality?.landingControlRevision ?? '');
     const deepReverse = deepLanding || r.flightQuality?.landingControlRevision === 'flare-response-8' || r.flightQuality?.landingControlRevision === 'flare-response-9';
     let capturedFlareReference;
     const impactCovered = { left: false, right: false, nose: false };
@@ -555,7 +555,7 @@ function qualifyRollout(r, terrainReviews) {
         else if (Math.abs(g.mainContactSeconds - mainClock) > .3 || Math.abs(g.bothMainContactSeconds - bothClock) > .3 || Math.abs(g.noseContactSeconds - noseClock) > .3 || Math.abs((r.flightQuality?.derotationSeconds ?? Infinity) - (noseClock - mainClock)) > .3)
             fail('Wheel contact summary contradicts recorded observations');
     }
-    if (r.flightQuality?.landingControlRevision === 'flare-response-17' && contact) {
+    if (r.flightQuality && ['flare-response-17', 'flare-response-18'].includes(r.flightQuality.landingControlRevision ?? '') && contact) {
         // Station is independently rejectable even after an interrupted rollout.
         const length = contact.runwayLengthM;
         if (finite(length) && length > 0 && finite(contact.runwayRemainingM)) {
@@ -670,7 +670,7 @@ function qualifyLandingReport(r, terrainReviews) {
     // Runtime UI and offline reviewer use the same raw evidence rules, never
     // accept the cached verdict as input. Keep the two sub-verdicts distinguishable.
     q.landingRolloutQualification = roll;
-    const ground = (['flare-response-9', 'flare-response-10', 'flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16', 'flare-response-17'].includes(q.landingControlRevision ?? '')) && r.surfaceMode && r.surfaceMode !== 'runway-to-runway' ? (0, ground_motion_evidence_1.qualifyGroundMotion)(r) : undefined;
+    const ground = (['flare-response-9', 'flare-response-10', 'flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16', 'flare-response-17', 'flare-response-18'].includes(q.landingControlRevision ?? '')) && r.surfaceMode && r.surfaceMode !== 'runway-to-runway' ? (0, ground_motion_evidence_1.qualifyGroundMotion)(r) : undefined;
     if (ground)
         q.groundMotionQualification = ground;
     else

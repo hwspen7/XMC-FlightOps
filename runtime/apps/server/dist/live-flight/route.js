@@ -1336,6 +1336,7 @@ class RoutePilot {
             pitch = clamp(10 + (ias - reference - 10) * 0.1, 6, 14);
         if (departureRoll)
             pitch = ias >= rotation ? 10 : 0;
+        let stationAdjustmentMps = 0;
         let flareFeedback;
         if (this.flare && !this.touchdown) {
             // Shape the sink target once; do not attenuate the corrective pitch a second time.
@@ -1350,7 +1351,11 @@ class RoutePilot {
             const nominalSink = !this.adaptiveLanding ? (0, guidance_shaping_2.flareSinkTarget)(agl, this.flareHeight, this.flareEntrySink, p.climbMps)
                 : this.manualHandover ? (0, landing_planning_1.normalFlareSink)(agl, this.flareHeight, this.flareEntrySink, this.flareConstrained)
                     : (0, guidance_shaping_2.adaptiveFlareSink)(agl, this.flareHeight, this.flareEntrySink);
-            const sink = this.manualHandover && this.adaptiveLanding ? (0, landing_planning_1.plannedFlareSink)(nominalSink, this.flareEntrySink, agl, this.flareHeight, approachSchedule.flareSinkBlend) : nominalSink;
+            const scheduledSink = this.manualHandover && this.adaptiveLanding ? (0, landing_planning_1.plannedFlareSink)(nominalSink, this.flareEntrySink, agl, this.flareHeight, approachSchedule.flareSinkBlend) : nominalSink;
+            const sink = this.manualHandover && this.adaptiveLanding && !schedulePlan.short && performance.surfaceObserved && !performance.degradedSurface && room != null && room > 6 && dynamic?.stationM != null && dynamic.trendStationM != null && t.normalLoadG != null
+                ? (0, landing_precision_1.stationFlareSink)(scheduledSink, { room, speedMargin: ias - (this.flareReference ?? reference), length: arrival.length, along: arr.along, gs, height: agl, start: this.flareHeight, down: -p.climbMps,
+                    rate: t.pitchRateDegreesPerSecond, accel: dynamic.accel, load: t.normalLoadG, constant: dynamic.stationM, trend: dynamic.trendStationM }) : scheduledSink;
+            stationAdjustmentMps = scheduledSink - sink;
             vs = sink; // Keep the controller state and reported target identical.
             this.verticalDemand = { value: sink, rate: 0 };
             const gamma = Math.atan2(p.climbMps, Math.max(50, gs)) / rad;
@@ -1575,7 +1580,7 @@ class RoutePilot {
             approachPrecision: precision,
             flareReferenceKt: this.flare && !this.touchdown ? this.flareReference : undefined,
             flareController: flareFeedback && this.manualHandover && !this.touchdown ? {
-                revision: 'terminal-response-5', precisionAllowance: allowance, unloadAssist: this.flareResponse.unloadAssist ?? 0, runwayRoomSec: room, landingDemand: this.flareResponse.landingDemand ?? 0,
+                revision: 'terminal-response-6', stationAdjustmentMps, precisionAllowance: allowance, unloadAssist: this.flareResponse.unloadAssist ?? 0, runwayRoomSec: room, landingDemand: this.flareResponse.landingDemand ?? 0,
                 requiredAccelMps2: this.flareResponse.requiredAccel ?? null, observedAccelMps2: this.flareResponse.observedAccel ?? null,
                 requestSynchronized: this.flareResponse.requestSync === true,
                 targetRateMps2: this.flareResponse.targetRate ?? null, projectedErrorMps: this.flareResponse.projectedError ?? null,

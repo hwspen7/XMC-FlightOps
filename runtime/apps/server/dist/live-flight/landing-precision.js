@@ -5,6 +5,7 @@ exports.precisionApproach = precisionApproach;
 exports.precisionAllowance = precisionAllowance;
 exports.mainGearPitch = mainGearPitch;
 exports.measurePrecision = measurePrecision;
+exports.stationFlareSink = stationFlareSink;
 // Simulator quality and shaping targets. These never authorize a landing,
 // relax a stopping constraint, or reject a ground transition.
 const unit = (x) => Math.max(0, Math.min(1, x));
@@ -104,5 +105,20 @@ function measurePrecision(rows, contact, noseClock) {
                 noseContactRateDegS: x.pitchRate, peakTrackingErrorDeg, saturatedSeconds };
         }
     }
+}
+// Distance remaining to a scheduled touchdown using the local linear
+// sink profile. Remove only early excess lift when the measured descent
+// is already arresting. Fade out above the last 3 m and on pitch unloading.
+function stationFlareSink(base, t) {
+    if (![base, ...Object.values(t)].every(Number.isFinite) || t.length <= 0 || t.start <= 0 || t.gs <= 0 ||
+        t.length < 2700 || t.height <= 3 || t.down <= 0 || base >= -.75 || t.load > 1.15 || t.rate > 1.1 || t.constant < 0 || t.trend < 0)
+        return base;
+    const z = precisionZone(t.length);
+    const projected = t.along + t.gs * t.height * Math.log(-base / .75) / (-base - .75);
+    const early = unit((t.height - 3) / 2) * unit((t.start - t.height) / 5);
+    const tracking = unit((.9 - (t.down + base)) / .5) * unit((t.rate + .12) / .38) * unit(t.accel / .3) * unit((t.load - .96) / .04);
+    const margin = unit((t.room - 6) / 2) * unit((t.speedMargin + 2) / 2);
+    const long = unit((projected - z.aimM) / 180) * unit((Math.min(t.constant, t.trend) - z.earlyM * .6) / 140);
+    return base - margin * Math.min(.45, .65 * long * early * tracking);
 }
 //# sourceMappingURL=landing-precision.js.map
