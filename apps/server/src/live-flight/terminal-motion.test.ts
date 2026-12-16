@@ -1,8 +1,8 @@
 import {expect,it} from 'vitest';
 import type {LandingRolloutSample} from '@xplane/shared';
 import {measureMotionCoverage} from './motion-coverage';
-import {finalTrim,motionCommand,verifiedVertical,trackTrim} from './terminal-motion';
-import {measuredFlare,newFlareResponse} from './guidance-shaping';
+import {entryWindow,finalTrim,motionCommand,verifiedVertical,trackTrim} from './terminal-motion';
+import {adaptiveFlareEntry,measuredFlare,newFlareResponse} from './guidance-shaping';
 import {precisionApproach,stationFlareSink,precisionAllowance,mainGearPitch} from './landing-precision';
 import {assessContactForecast,dynamicContact,flareRoomSeconds,landingPlan,newContactTrend,updateContactTrend,normalFlareSink} from './landing-planning';
 
@@ -71,11 +71,11 @@ it('retains compression support but avoids forcing the limiter during a controll
 // vertical velocity from the indicated signal and its smoothed derivative,
 // then fit acceleration and pitch response separately. Only the plant has
 // these fitted coefficients. It has no wheel or structural load model.
-function model(gain=1,lift=1,lag=1,dt=.06,enabled=true,established=false,entryStation=-21.69,recordedClock=false){
+function model(gain=1,lift=1,lag=1,dt=.06,enabled=true,established=false,entryStation=-21.69,recordedClock=false,seed?:{height:number;vy:number;indicated:number}){
  const st=newFlareResponse(),trend=newContactTrend(),check={};
  if(established)Object.assign(trend,{sink:-4.31,speed:84,observed:1,accel:-.16});
- const start=22.69;
- let along=entryStation,h=start,v=-4.5,ind=v+.174,p=.768,q=-.148,ias=162.924,th=1.028,gload=.982;
+ const start=seed?.height??22.69;
+ let along=entryStation,h=start,v=seed?.vy??-4.5,ind=seed?.indicated??v+.174,p=.768,q=-.148,ias=162.924,th=1.028,gload=.982;
  let u=.181124,power=.256303,maxP=p,minQ=0,maxU=0;
  const entry=ind,length=4006.38;
 
@@ -117,10 +117,10 @@ it('bounds sink and actuator peaks across lag, lift, pitch gain and sample perio
  for(const gain of [.94,1,1.06])for(const lift of [.9,1,1.1])for(const lag of [.8,1,1.2])for(const dt of [.04,.06,.1]){
   const old=model(gain,lift,lag,dt,false),r=model(gain,lift,lag,dt);
   expect(r.v).toBeGreaterThan(-220);expect(r.v).toBeLessThan(0);
-  expect(r.ind).toBeGreaterThan(-360);
+  expect(r.ind).toBeGreaterThan(-250);
   expect(r.maxU).toBeLessThan(.8);expect(r.minQ).toBeGreaterThan(-.8);
   expect(r.p).toBeGreaterThan(2);expect(r.maxP).toBeLessThan(6);
-  expect(r.along).toBeGreaterThan(350);expect(r.along).toBeLessThan(650);
+  expect(r.along).toBeGreaterThan(350);expect(r.along).toBeLessThan(600);
   if(r.along<=600)band++;
   if(r.along<old.along)earlier++;
  }
@@ -133,11 +133,11 @@ it('does not learn pitch equilibrium from the first flare frame when final appro
  for(const gain of [.94,1,1.06])for(const lift of [.9,1,1.1])for(const lag of [.8,1,1.2]){
   for(const dt of [.025,.04,.05,.06,.0625,.08,.1,.125,.2]){
    const r=model(gain,lift,lag,dt,true,true);
-   expect(r.ind).toBeGreaterThanOrEqual(-360);
+   expect(r.ind).toBeGreaterThan(-250);
    expect(r.v).toBeGreaterThan(-220);expect(r.v).toBeLessThan(0);
    expect(r.p).toBeGreaterThan(2);expect(r.maxP).toBeLessThan(6);
    expect(r.maxU).toBeLessThan(.8);expect(r.minQ).toBeGreaterThan(-.8);
-   expect(r.along).toBeGreaterThan(350);expect(r.along).toBeLessThan(700);
+   expect(r.along).toBeGreaterThan(350);expect(r.along).toBeLessThan(600);
    if(r.along<=600)inside++;
   }
  }
@@ -387,7 +387,7 @@ it('reduces persistent high path error before flare without driving an overshoot
 
 it('keeps both measured and indicated sink within 250 fpm across nominal and residual high entries',()=>{
  const nominal=(15.24-22.69)/Math.tan(Math.PI/60);
- for(const entry of [nominal,-120])for(const gain of [.94,1,1.06])for(const lift of [.9,1,1.1])
+ for(const entry of [nominal,-120,-90,-60])for(const gain of [.94,1,1.06])for(const lift of [.9,1,1.1])
  for(const lag of [.8,1,1.2])for(const dt of [.025,.04,.05,.06,.0625,.08,.1,.125,.2]){
   const r=model(gain,lift,lag,dt,true,true,entry);
   expect(r.along).toBeGreaterThan(350);expect(r.along).toBeLessThan(600);
@@ -408,14 +408,89 @@ it('withdraws early arrest on diminishing reserve, late station or low sink',()=
 });
 
 it('runs the feedback loop at the measured variable sample intervals with a warm approach history',()=>{
- for(const station of [-21.69,-120,(15.24-22.69)/Math.tan(Math.PI/60)]){
+ for(const station of [-21.69,-60,-90,-120,(15.24-22.69)/Math.tan(Math.PI/60)]){
   for(const gain of [.94,1,1.06])for(const lift of [.9,1,1.1])for(const lag of [.8,1,1.2]){
    const r=model(gain,lift,lag,.06,true,true,station,true);
    expect(r.along).toBeGreaterThan(350);expect(r.along).toBeLessThan(600);
    expect(r.v).toBeGreaterThan(-220);expect(r.v).toBeLessThan(0);
-   expect(r.ind).toBeGreaterThan(station<=-120?-250:-360);
+   expect(r.ind).toBeGreaterThan(-250);
    expect(r.p).toBeGreaterThan(2);expect(r.maxP).toBeLessThan(6);
    expect(r.maxU).toBeLessThan(.8);expect(r.minQ).toBeGreaterThan(-.8);
   }
  }
+});
+
+it('predicts residual excess, respects approach energy, and does not delay a nominal entry',()=>{
+ const t={gs:84,distance:950,nominal:19,vertical:-6,vy:-4.1};
+ const entry=entryWindow(t)!;
+ expect(entry.height).toBeGreaterThan(t.nominal);
+ expect(entry.height).toBeLessThanOrEqual(t.nominal+3);
+ expect(entryWindow({...t,vy:-5.1})!.excess).toBeLessThan(entry.excess);
+ expect(entryWindow({...t,vertical:0})!.height).toBe(t.nominal);
+ expect(entryWindow({...t,vy:NaN})).toBeUndefined();
+ const base={...t,dt:.06,entry,lateral:0,speedMargin:4,flare:false};
+ const trim=(x:typeof base)=>finalTrim({course:0,descent:0},x).descent;
+ expect(trim(base)).toBeGreaterThan(.4);
+ for(const change of [{speedMargin:0},{vertical:2},{vy:-5.5},{flare:true},{distance:410}])
+  expect(trim({...base,...change})).toBe(0);
+});
+
+it('propagates approach height, station, speed and VSI into variable-cadence flare without resetting to nominal',()=>{
+ const gs=84,dt=.06,slope=Math.tan(Math.PI/60),nominal=-gs*slope;
+ for(const [height,initial] of [[12,3600],[18,1800],[6,900]])for(const bias of [.5,.65,.8])for(const lag of [1,2,3]){
+  const st={course:0,descent:0},check={},trend=newContactTrend();
+  let excess=height,vy=nominal,sink=vy,entered=false;
+  for(let distance=initial;distance>0;distance-=gs*dt){
+   const agl=15.24+distance*slope+excess;
+   const rate=verifiedVertical(check,agl+6,vy-1.1,sink,dt,vy);
+   const ad=adaptiveFlareEntry(sink,gs,agl)!;
+   const plan=landingPlan(4006,76955,gs,0,0);
+   updateContactTrend(trend,sink,gs,dt);
+   const w=dynamicContact({height:agl,sink,speed:gs,along:-distance,length:4006},trend,plan);
+   const room=assessContactForecast(w,4006,agl).mode==='within'?flareRoomSeconds(w,4006,gs):null;
+   const entry=rate==null?undefined:entryWindow({distance,gs,vy:rate,vertical:-excess,nominal:ad.height});
+   if(agl<(entry&&room!=null&&room>6?entry.height:ad.height)&&distance<ad.lookAhead){
+    entered=true;
+    expect(excess).toBeLessThan(height);
+    for(const gain of [.94,1,1.06])for(const lift of [.9,1,1.1])for(const powerLag of [.8,1,1.2]){
+     const r=model(gain,lift,powerLag,dt,true,true,-distance,true,{height:agl,vy,indicated:sink});
+     expect(r.along).toBeGreaterThan(350);expect(r.along).toBeLessThan(600);
+     expect(r.v).toBeGreaterThan(-220);expect(r.v).toBeLessThan(0);
+     expect(r.ind).toBeGreaterThan(-250);expect(r.ind).toBeLessThan(0);
+     expect(r.p).toBeGreaterThan(2);expect(r.maxP).toBeLessThan(6);
+     expect(r.maxU).toBeLessThan(.8);expect(r.minQ).toBeGreaterThan(-.8);
+    }
+    break;
+   }
+   const term=rate==null?0:finalTrim(st,{dt,lateral:0,distance,vertical:-excess,gs,vy:rate,speedMargin:4,flare:false,entry}).descent;
+   const base=precisionApproach({length:4006,gs,distance,vertical:-excess,sink,agl,ias:162,reference:158});
+   const correction=Math.min(.95,base.correctionMps+term);
+   sink+=(vy-sink)*dt;
+   vy+=(nominal-excess/9-correction+bias-vy)*dt/lag;
+   excess+=(vy-nominal)*dt;
+   expect(excess).toBeGreaterThan(0);
+  }
+  expect(entered).toBe(true);
+ }
+});
+
+it('isolates the clearance profile by entry and removes its authority when margin or feedback is lost',()=>{
+ const base={height:20,vy:-4.5,along:5,gs:84,aimM:500,pitch:1.2,rate:.1,load:1,previous:.25,
+  room:12,speedMargin:3,dt:.06};
+ const state:Parameters<typeof motionCommand>[0]={};
+ motionCommand(state,base);
+ expect(state.profileWeight).toBe(1);
+ const excess=state.entryExcessM;
+ motionCommand(state,{...base,along:150,height:14,vy:-4.2});
+ expect(state.entryExcessM).toBe(excess);
+ expect(Math.abs(state.accelerationResidual!)).toBeLessThanOrEqual(.4);
+ for(const change of [{speedMargin:-2},{room:4},{rate:-1.6},{pitch:6}]){
+  motionCommand(state,{...base,...change});
+  expect(state.profileWeight).toBe(0);
+ }
+ expect(motionCommand(state,{...base,vy:NaN})).toBeNull();
+ expect(state.accelerationResidual).toBeUndefined();
+ expect(state.entryExcessM).toBeUndefined();
+ motionCommand(state,{...base,height:2});
+ expect(state.profileWeight).toBe(0);
 });

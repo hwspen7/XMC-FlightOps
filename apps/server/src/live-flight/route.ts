@@ -1,4 +1,4 @@
-import {finalTrim,trackTrim,verifiedVertical,type VerticalCheck} from './terminal-motion';
+import {entryWindow,finalTrim,trackTrim,verifiedVertical,type VerticalCheck} from './terminal-motion';
 import {precisionZone,stationFlareSink,mainGearPitch,precisionAllowance,precisionApproach} from './landing-precision';
 import { requireControlDt } from './feedback';
 import {assessApproach,newApproachGuard} from './approach-guard';
@@ -945,7 +945,14 @@ export class RoutePilot {
       t.normalLoadG!=null&&Number.isFinite(t.normalLoadG)&&t.normalLoadG>0&&t.normalLoadG<2&&
       t.simJoystickPitchRatio!=null&&Number.isFinite(t.simJoystickPitchRatio)&&Math.abs(t.simJoystickPitchRatio)<=1;
     const adaptive=enhanced?adaptiveFlareEntry(p.climbMps,gs,agl):null;
-    const flareEntry=adaptive?.height??flareEntryHeight(p.climbMps,agl);
+    const motionEligible=this.manualHandover&&enhanced&&this.final&&!missed&&!this.touchdown&&
+      !p.ground&&gearDown&&t.flapDeployRatio!>=.6&&faultControl.mode==='normal'&&!loss&&!verticalLoss&&
+      Math.abs(p.roll!)<8&&this.terrainTime===0&&performance.surfaceObserved&&!performance.degradedSurface&&
+      !performance.short&&!this.approachConstraint&&arrival.length>=2700&&aircraftHealth.performance.massSource==='measured';
+    const vy=verifiedVertical(this.verticalCheck,p.mslM,motionEligible?t.localVy:null,p.climbMps,dt,t.mslVelocityMps);
+    const entry=adaptive&&vy!=null&&!this.flare&&ias>=reference+1
+      ?entryWindow({distance:dist,gs,vy,vertical:arrival.elevation+15.24+dist*Math.tan(3*rad)-p.mslM,nominal:adaptive.height}):undefined;
+    const flareEntry=entry&&room!=null&&room>6?entry.height:adaptive?.height??flareEntryHeight(p.climbMps,agl);
     if(this.final && !this.touchdown && !this.flare && flareEntry!==null && agl<flareEntry && dist<(adaptive?.lookAhead??350)){
       // A native independent attempt must not silently select the SDK-free
       // fallback when the measured flare observations are missing.
@@ -1063,13 +1070,8 @@ export class RoutePilot {
       gearDown&&t.flapDeployRatio!>=.6&&faultControl.mode==='normal'&&!loss&&!verticalLoss&&
       Math.abs(p.roll!)<8&&Math.abs(arr.lateral)<Math.max(12,dist*.04)&&this.terrainTime===0
       ?precisionApproach({length:arrival.length,distance:dist,gs,agl,vertical,sink:p.climbMps,ias,reference}):undefined;
-    const motionEligible=this.manualHandover&&enhanced&&this.final&&!missed&&!this.touchdown&&
-      !p.ground&&gearDown&&t.flapDeployRatio!>=.6&&faultControl.mode==='normal'&&!loss&&!verticalLoss&&
-      Math.abs(p.roll!)<8&&this.terrainTime===0&&performance.surfaceObserved&&!performance.degradedSurface&&
-      !performance.short&&!this.approachConstraint&&arrival.length>=2700&&aircraftHealth.performance.massSource==='measured';
-    const vy=verifiedVertical(this.verticalCheck,p.mslM,motionEligible?t.localVy:null,p.climbMps,dt,t.mslVelocityMps);
     const trim=!motionEligible?undefined:vy==null?{course:trackTrim(this.finalTrim,dt,arr.lateral,dist,this.flare),descent:0}:finalTrim(this.finalTrim,{dt,lateral:arr.lateral,distance:dist,vertical,
-      gs,vy,speedMargin:ias-reference,flare:this.flare});
+      gs,vy,speedMargin:ias-reference,flare:this.flare,entry});
     if(trim){
       course+=trim.course;
       if(precision){
@@ -1388,10 +1390,10 @@ export class RoutePilot {
       lateralM: lateral,
       verticalM: vertical,
       targetKt,
-      approachPrecision:precision?{...precision,courseTrimDeg:trim?.course,verifiedVy:vy}:undefined,
+      approachPrecision:precision?{...precision,entry,courseTrimDeg:trim?.course,verifiedVy:vy}:undefined,
       flareReferenceKt:this.flare&&!this.touchdown?this.flareReference:undefined,
       flareController:flareFeedback&&this.manualHandover&&!this.touchdown?{
-        revision:'terminal-response-9',controllerState,fallbackSeconds:this.fallbackSeconds,
+        revision:'terminal-response-10',controllerState,fallbackSeconds:this.fallbackSeconds,
         mslVelocityMps:t.mslVelocityMps??null,verticalSource:this.verticalCheck.source,
         verticalReason:this.verticalCheck.reason,verticalCorrectionMps:this.verticalCheck.residual,
         localVy:Number.isFinite(t.localVy)?t.localVy:null,verifiedVy:vy,

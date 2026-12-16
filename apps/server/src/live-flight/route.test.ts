@@ -443,7 +443,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-21');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-22');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -1191,6 +1191,30 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.347472:i<3?.56388:0,['wheelX'+i]:i===1?-2.84988:i===2?2.84988:0,['wheelAttachX'+i]:i===1?-2.84988:i===2?2.84988:0,['wheelDeploy'+i]:1,['wheelGround'+i]:0});
   return {pilot,t};
  }
+ it('uses measured closure before flare, transfers at the observed gate and releases on invalid motion',()=>{
+  const {pilot,t}=nearContact(-120,4006);
+  pilot.manualHandover=true;
+  Object.assign(pilot,{flare:false,adaptiveLanding:false,flareElapsed:0,contactTrend:{sink:-4.2,speed:84,observed:2,accel:0,speedRate:0}});
+  Object.assign(pilot.inputs,{pitch:.18,throttle:.25});
+  Object.assign(t,{groundSpeedKnots:84*kt,indicatedAirspeedKnots:162,trueAirspeedKnots:163,
+    localVy:-5.2,mslVelocityMps:-4.2,verticalSpeedFpm:-4.2/.00508,regionRunwayFrictionCode:0,
+    pitchDegrees:1.2,pitchRateDegreesPerSecond:.1,normalLoadG:1,simJoystickPitchRatio:.18,throttleRatio:.25});
+  let gate=0;
+  for(let i=0;i<28;i++){
+   const height=25-4.2*i*.06;
+   Object.assign(t,{altitudeFeet:height/.3048,aglFeet:height/.3048,longitudeDegrees:(59880+i*84*.06)/111195});
+   pilot.update(t,.06);
+   const entry=pilot.progress?.approachPrecision?.entry;
+   if(entry)gate=entry.height;
+  }
+  expect(gate).toBeGreaterThan(21.5);
+  expect(pilot.progress?.stage).toBe('Flare');
+  expect(pilot.progress?.flareController?.motion?.profile).toBe(true);
+  expect(pilot.progress?.flareController?.motion?.profileWeight).toBeGreaterThan(.9);
+  expect(pilot.progress?.flareController?.limitedPitchCommand).toBeCloseTo(pilot.inputs.pitch);
+  pilot.update({...t,mslVelocityMps:3},.06);
+  expect(pilot.progress?.flareController?.motion).toBeUndefined();
+ });
  it('checks vertical motion on the route and switches back on stale velocity, short or wet runways',()=>{
   for(const [length,friction] of [[4006,0],[4006,1],[2450,0]]){
    const {pilot,t}=nearContact(395,length);pilot.manualHandover=true;
@@ -1219,7 +1243,7 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   Object.assign(t,{regionRunwayFrictionCode:0,verticalSpeedFpm:-390,aglFeet:7});
   pilot.update(t,.05);
   const response=pilot.progress?.flareController;
-  expect(response?.revision).toBe('terminal-response-9');
+  expect(response?.revision).toBe('terminal-response-10');
   expect(response?.stationAdjustmentMps).toBe(0);
   expect(response?.unloadAssist).toBe(0);
   expect(response?.runwayRoomSec).toBeGreaterThan(6);
