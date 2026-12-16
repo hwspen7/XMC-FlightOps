@@ -1,5 +1,5 @@
 import {it,expect} from 'vitest';
-import {mainGearPitch,precisionAllowance,precisionApproach,precisionZone} from './landing-precision';
+import {stationFlareSink,mainGearPitch,precisionAllowance,precisionApproach,precisionZone} from './landing-precision';
 import {coordinatedRollout,newRolloutState,normalContactPitch,rolloutPitchStep} from './guidance-shaping';
 import {landingPlan} from './landing-planning';
 
@@ -128,4 +128,18 @@ it('attenuates the recorded initial drop without relying on extra available elev
   expect(dp).toBeGreaterThan(0);
   expect(Math.abs(drop[drop.length-1][2]+dq)).toBeLessThan(2);
  }
+});
+
+it('trims only developing long flares and never prolongs correction through a nose drop or reserve loss',()=>{
+ const t={length:3500,along:180,gs:82,height:8.5,start:22,down:2.5,rate:.44,accel:.64,load:1,
+  constant:459,trend:541,room:10,speedMargin:1};
+ const scheduled=-2.09;
+ const shaped=stationFlareSink(scheduled,t);
+ expect(shaped).toBeLessThan(scheduled);
+ expect(shaped).toBeGreaterThanOrEqual(scheduled-.45);
+ for(const change of [{length:2220.6},{room:6},{speedMargin:-2},{accel:-.1},{rate:-.2},{height:3},
+  {height:22},{constant:100},{trend:NaN},{down:3.2},{load:.95},{along:-500}]){
+  expect(stationFlareSink(scheduled,{...t,...change})).toBe(scheduled);
+ }
+ expect(stationFlareSink(scheduled,{...t,room:7})).toBeCloseTo((scheduled+shaped)/2);
 });

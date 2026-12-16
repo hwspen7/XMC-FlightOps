@@ -327,7 +327,7 @@ it('aligns the observed one-command lag without excusing unmatched feedback or e
 it('cross-checks touchdown station and separates rapid initial drop from nose impact',()=>{
  const {ld40DeepFixture}=require('../../../../scripts/fixtures/ld12-landing.cjs') as {ld40DeepFixture:()=>LandingRolloutEvidence};
  const r=fixture(),q=r.flightQuality!,e=ld40DeepFixture();
- q.landingControlRevision='flare-response-17';q.landingRolloutEvidence=e;
+ q.landingControlRevision='flare-response-18';q.landingRolloutEvidence=e;
  e.revision='ld12-2';
  const contact=e.samples.find(x=>x.ground===1)!,nose=e.samples.find(x=>x.wheels?.nose)!;
  r.touchdown={along:500,lateral:0,intervalMs:90,sinkFpm:-180};

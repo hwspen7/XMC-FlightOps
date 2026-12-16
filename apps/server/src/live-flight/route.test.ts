@@ -141,6 +141,12 @@ function fly(windInput: number|((seconds:number,x:number)=>number),loss=0,indepe
       expect(pilot.progress?.landingDecision?.performance?.actualReserveM).toBeGreaterThan(0);
       expect(touch-destination).toBeGreaterThan(0);
       expect(touch-destination).toBeLessThan(.45*probe.length);
+      expect(touch-destination).toBeLessThanOrEqual(Math.min(900,probe.length/3));
+      // The preceding 3500 m measured-input test plant reached 720.9 m
+      // in tailwind and 673.2 m in calm conditions at 76.2 tonnes.
+      if(probe.length===3500&&probe.mass===76200){
+        expect(touch-destination).toBeLessThan(wind<0?690:wind===0?650:600);
+      }
       return i*dt;
     }
     const u = pilot.inputs;
@@ -216,6 +222,9 @@ describe('Measured normal flare longitudinal regression',()=>{
    expect(fly(wind,0,true,false,{length,mass,reject:false})).toBeGreaterThan(0);
   });
  }
+ for(const wind of [-3,0,4])it('retains measured contact at 4006 m and 76960 kg, wind '+wind+' m/s',()=>{
+   expect(fly(wind,0,true,false,{length:4006.38,mass:76960,reject:false})).toBeGreaterThan(0);
+ });
  for(const length of [1850,2000])for(const wind of [-5,-3,0]){
   it('preserves runway protection at '+length+' m and wind '+wind+' m/s',()=>{
    expect(fly(wind,0,true,false,{length,mass:76200,reject:true})).toBeGreaterThan(0);
@@ -434,7 +443,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-17');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-18');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -1188,7 +1197,8 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   Object.assign(t,{regionRunwayFrictionCode:0,verticalSpeedFpm:-390,aglFeet:7});
   pilot.update(t,.05);
   const response=pilot.progress?.flareController;
-  expect(response?.revision).toBe('terminal-response-5');
+  expect(response?.revision).toBe('terminal-response-6');
+  expect(response?.stationAdjustmentMps).toBe(0);
   expect(response?.unloadAssist).toBe(0);
   expect(response?.runwayRoomSec).toBeGreaterThan(6);
   expect(response?.landingDemand).toBeGreaterThan(0);
