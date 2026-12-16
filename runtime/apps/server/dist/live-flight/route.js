@@ -1606,7 +1606,7 @@ class RoutePilot {
             approachPrecision: precision ? { ...precision, courseTrimDeg: trim?.course, verifiedVy: vy } : undefined,
             flareReferenceKt: this.flare && !this.touchdown ? this.flareReference : undefined,
             flareController: flareFeedback && this.manualHandover && !this.touchdown ? {
-                revision: 'terminal-response-8', controllerState, fallbackSeconds: this.fallbackSeconds,
+                revision: 'terminal-response-9', controllerState, fallbackSeconds: this.fallbackSeconds,
                 mslVelocityMps: t.mslVelocityMps ?? null, verticalSource: this.verticalCheck.source,
                 verticalReason: this.verticalCheck.reason, verticalCorrectionMps: this.verticalCheck.residual,
                 localVy: Number.isFinite(t.localVy) ? t.localVy : null, verifiedVy: vy,
