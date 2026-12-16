@@ -727,7 +727,11 @@ function measuredFlare(s, t) {
     // Select exactly one pitch law. Keep the baseline current for a
     // rate-limited handback if verification, energy or runway room is lost.
     const mode = s.motion ??= {};
-    const active = sync && t.motion && room != null ? (0, terminal_motion_1.motionCommand)(mode, { ...t.motion, dt, height: t.height,
+    // Pre-flare trend history can make runway room available immediately.
+    // Establish the initial pitch response before learning equilibrium. Use
+    // measured descent through a fraction of entry vertical speed, not a timer.
+    const established = t.height <= t.start - .35 * Math.max(0, -(s.entrySink ?? t.sink));
+    const active = established && sync && t.motion && room != null ? (0, terminal_motion_1.motionCommand)(mode, { ...t.motion, dt, height: t.height,
         pitch: t.pitch, rate: t.rate, load: t.g, previous: s.command, room, speedMargin: t.ias - t.reference }) : null;
     if (active === null)
         s.motion = undefined;

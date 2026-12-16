@@ -65,7 +65,7 @@ function motionCommand(s, t) {
     const projectedM = along + 2 * gs * Math.max(0, height - .45) / (down + .85);
     // Only adjust the early acceleration schedule with surplus speed and
     // stopping room. Never chase station during a late sink or unloading.
-    const bias = .20 * unit((projectedM - aimM) / 100) * unit((height - 4) / 7) * unit((.76 - down * down / (2 * Math.max(.5, height))) / .14) *
+    const bias = .23 * unit((projectedM - aimM) / 80) * unit((height - 4) / 7) * unit((.76 - down * down / (2 * Math.max(.5, height))) / .14) *
         unit((room - 6) / 2) * unit((speedMargin + 1) / 2) * unit((rate + .6) / .4) * unit((load - .96) / .03);
     const required = (down * down - .70 ** 2) / (2 * Math.max(.32, height - .68));
     const goal = clip(required - bias, -.35, 1.10);
