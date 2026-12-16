@@ -69,8 +69,9 @@ it('retains compression support but avoids forcing the limiter during a controll
 // vertical velocity from the indicated signal and its smoothed derivative,
 // then fit acceleration and pitch response separately. Only the plant has
 // these fitted coefficients. It has no wheel or structural load model.
-function model(gain=1,lift=1,lag=1,dt=.06,enabled=true){
+function model(gain=1,lift=1,lag=1,dt=.06,enabled=true,established=false){
  const st=newFlareResponse(),trend=newContactTrend();
+ if(established)Object.assign(trend,{sink:-4.31,speed:84,observed:1,accel:-.16});
  const start=22.69;
  let along=-21.69,h=start,v=-4.5,ind=v+.174,p=.768,q=-.148,ias=162.924,th=1.028,gload=.982;
  let u=.181124,power=.256303,maxP=p,minQ=0,maxU=0;
@@ -115,6 +116,22 @@ it('bounds sink and actuator peaks across lag, lift, pitch gain and sample perio
   if(r.along<=600)band++;
   if(r.along<old.along)earlier++;
  }
- expect(band).toBeGreaterThanOrEqual(65);
+ expect(band).toBeGreaterThanOrEqual(70);
  expect(earlier).toBe(81);
+});
+
+it('does not learn pitch equilibrium from the first flare frame when final approach has already established a trend',()=>{
+ let inside=0;
+ for(const gain of [.94,1,1.06])for(const lift of [.9,1,1.1])for(const lag of [.8,1,1.2]){
+  for(const dt of [.025,.04,.05,.06,.0625,.08,.1,.125,.2]){
+   const r=model(gain,lift,lag,dt,true,true);
+   expect(r.ind).toBeGreaterThanOrEqual(-360);
+   expect(r.v).toBeGreaterThan(-220);expect(r.v).toBeLessThan(0);
+   expect(r.p).toBeGreaterThan(2);expect(r.maxP).toBeLessThan(6);
+   expect(r.maxU).toBeLessThan(.8);expect(r.minQ).toBeGreaterThan(-.8);
+   expect(r.along).toBeGreaterThan(350);expect(r.along).toBeLessThan(700);
+   if(r.along<=600)inside++;
+  }
+ }
+ expect(inside).toBeGreaterThanOrEqual(200);
 });
