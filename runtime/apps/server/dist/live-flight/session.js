@@ -724,8 +724,16 @@ class LiveSession {
                     run.feedbackStarted = now;
                 const isolated = run.contactAnchor;
                 const expired = !!run.recoveryDeadline && now >= run.recoveryDeadline;
-                const resolved = expired && !problem && isolated && run.recoveryDeadline === run.lastFeedback + 180 &&
+                const inStep = expired && !problem && isolated && run.recoveryDeadline === run.lastFeedback + 180 &&
                     (0, feedback_1.resolvedRolloutFrame)(sim.telemetry, contactContext, isolated, run.lastSimTime, run.lastNativeSource, pilot.flight.reverseAttempt);
+                const outsideStep = clock != null && run.lastSimTime !== null && clock - run.lastSimTime > .2005;
+                const releaseIssue = isolated && !problem && !inStep && (expired || outsideStep) &&
+                    run.recoveryDeadline === run.lastFeedback + 180 && !run.clockGap && pilot.flight.canRebaseMainRelease &&
+                    !run.route.scenario && !pilot.flight.gainTrial && !command.initialize && !command.ops?.engage && command.inputs.throttle === 0
+                    ? (0, feedback_1.releaseRebaseIssue)(sim.telemetry, contactContext, isolated, run.lastSimTime, run.lastNativeSource, pilot.flight.reverseAttempt)
+                    : undefined;
+                const rebaseRelease = releaseIssue === '';
+                const resolved = inStep || rebaseRelease;
                 if (contactPending || isolated) {
                     const t = sim.telemetry;
                     const events = diag.contactEvents ??= [];
@@ -733,11 +741,20 @@ class LiveSession {
                         events.push({ gapMs: now - run.lastFeedback, sourceUs: t.nativeSampleTimeUs ?? null,
                             issuedMs: issued ?? null, attempt: t.routeReverseAttempt ?? null, sequence: t.nativeSampleSequence ?? null, clock: clock ?? null,
                             ground: t.onGround ?? null, wheels: (0, gear_evidence_1.gearContact)(t) ?? null, forces: (0, gear_evidence_1.wheelForceObservation)(t),
+                            simGapMs: clock != null && run.lastSimTime != null ? (clock - run.lastSimTime) * 1000 : undefined,
+                            sourceGapMs: t.nativeSampleTimeUs != null && run.lastNativeSource != null ? (t.nativeSampleTimeUs - run.lastNativeSource) / 1000 : undefined,
+                            controlStepSec: rebaseRelease ? 0 : undefined, reason: rebaseRelease ? 'Verified airborne release, zero integration' : problem || releaseIssue,
+                            brakeRequest: contactContext.brakeRequest, spoilerRequest: contactContext.spoilerRequest,
+                            brakes: [t.leftBrakeRatio ?? null, t.rightBrakeRatio ?? null], spoiler: t.speedbrakeRatio ?? null,
+                            pitch: t.pitchDegrees ?? null, pitchRate: t.pitchRateDegreesPerSecond ?? null, aglFt: t.aglFeet ?? null, mslVelocityMps: t.mslVelocityMps ?? null,
                             status: expired && !resolved ? 'expired' : problem ? 'isolated' : 'candidate' });
                     }
                 }
-                if (expired && isolated && !resolved)
-                    return this.stop('Near-ground contact recovery expired after ' + (now - run.lastFeedback) + ' ms. ' + (problem || 'No coherent wheel and clock observation within the controller interval.'));
+                if (expired && isolated && !resolved) {
+                    const reason = 'Near-ground contact recovery expired after ' + (now - run.lastFeedback) + ' ms. ' + (problem || releaseIssue || 'No coherent wheel and clock observation within the controller interval.');
+                    run.route.audit.recordRejectedUpdate(sim.telemetry, reason);
+                    return this.stop(reason);
+                }
                 if (expired && !resolved)
                     return this.stop('Physics feedback lost: recovery deadline expired' + (problem ? ' (' + problem + ')' : ' before fresh feedback') + '.');
                 if (run.clockGap && (now >= run.clockGap.deadline || problem)) {
@@ -751,7 +768,12 @@ class LiveSession {
                         if (isolated && (seq < isolated.sequence || source < isolated.source || issued < isolated.ack || clock < isolated.clock ||
                             (seq === isolated.sequence) !== (source === isolated.source)))
                             return this.stop('Physics feedback lost: isolated contact identity regressed.');
-                        run.contactAnchor = { sequence: seq, source, clock: clock, ack: issued };
+                        const layout = (0, feedback_1.unloadedLayout)(sim.telemetry, contactContext, pilot.flight.reverseAttempt);
+                        const prevClock = isolated?.clock ?? run.lastSimTime, prevSource = isolated?.source ?? run.lastNativeSource;
+                        const continuous = prevClock != null && prevSource != null && (0, feedback_1.releaseClockStep)(prevClock, prevSource, clock, source) &&
+                            (!isolated || isolated.unloadedLayout === layout);
+                        if (!isolated || seq !== isolated.sequence)
+                            run.contactAnchor = { sequence: seq, source, clock: clock, ack: issued, unloadedLayout: continuous ? layout : undefined };
                     }
                     else
                         run.contactAnchor = null;
@@ -800,7 +822,10 @@ class LiveSession {
                             if (stationary && (recovering || gap > 300))
                                 pilot.flight.resetPreparation();
                             const resetClock = !run.lastFeedback || (stationary && (recovering || gap > 300));
-                            let previousClock = run.lastSimTime;
+                            // Resynchronize to the coherent measurement only, never integrate
+                            // over a contradictory contact or manufacture intermediate frames.
+                            const skippedRelease = rebaseRelease ? clock - run.lastSimTime : 0;
+                            let previousClock = rebaseRelease ? clock : run.lastSimTime;
                             let recoveredClockGap = 0;
                             if (run.clockGap || (!resetClock && clock != null && previousClock !== null && clock - previousClock > .2005)) {
                                 const stage = pilot.progress?.stage;
@@ -853,9 +878,12 @@ class LiveSession {
                                 run.contactAnchor = null;
                             }
                             if (run.contactInterrupted)
-                                pilot.flight.interruptContactDwell();
+                                pilot.flight.interruptContactDwell(skippedRelease);
                             run.contactInterrupted = false;
                             target = pilot.update(sim.telemetry, dt);
+                            if (rebaseRelease && (pilot.progress?.stage !== 'Landing bounce' || pilot.inputs.brakes !== 0 ||
+                                pilot.inputs.spoiler !== 0 || pilot.inputs.throttle !== 0 || pilot.inputs.reverse !== undefined))
+                                throw Error('Main release did not clear ground commands.');
                             if (recoveredClockGap > 0) {
                                 diag.clockGapRecoveries = (diag.clockGapRecoveries ?? 0) + 1;
                                 diag.clockGapSkippedSeconds = (diag.clockGapSkippedSeconds ?? 0) + recoveredClockGap;

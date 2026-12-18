@@ -15,6 +15,9 @@ exports.discardReorderedFrame = discardReorderedFrame;
 exports.deferContactDisagreement = deferContactDisagreement;
 exports.enrouteGapStep = enrouteGapStep;
 exports.resolvedRolloutFrame = resolvedRolloutFrame;
+exports.unloadedLayout = unloadedLayout;
+exports.releaseClockStep = releaseClockStep;
+exports.releaseRebaseIssue = releaseRebaseIssue;
 const gear_evidence_1 = require("./gear-evidence");
 function feedbackIssue(t, now, age, sent, lastStamp) {
     if (t.routeActive !== 1)
@@ -245,5 +248,48 @@ function resolvedRolloutFrame(t, x, anchor, lastClock, lastSource, attempt) {
         clock > anchor.clock && anchor.clock > lastClock && clock - lastClock <= .2005 &&
         source > anchor.source && anchor.source > lastSource && source - lastSource <= 200500 &&
         sequence > anchor.sequence && ack >= anchor.ack;
+}
+// During tire release the aggregate ground bit can lag all three tires.
+// A conflicting frame may establish timing and wheel identity only. It must
+// never advance the controller, assert liftoff, or refresh a command.
+function unloadedLayout(t, x, attempt) {
+    if (x.stage !== 'Rollout' || !quietContact(t, x) || t.routeControlFault !== 0 ||
+        !(t.routeDirector === 0 || t.routeDirector === 3) || t.routeReverseReady !== 1 ||
+        t.routeReverseState !== 0 || t.routeReverseAttempt !== attempt ||
+        t.throttleRatio == null || Math.abs(t.throttleRatio) > .025 || !Number.isFinite(t.throttleRatio) ||
+        t.aglFeet > 6 || t.pitchDegrees < 1 || t.pitchDegrees > 7 || Math.abs(t.rollDegrees) > 4)
+        return;
+    const wheels = (0, gear_evidence_1.landingContactObservation)(t).wheels;
+    if (!wheels || wheels.left || wheels.right || wheels.nose)
+        return;
+    const { left, right, nose } = wheels.layout, forces = (0, gear_evidence_1.wheelForceObservation)(t);
+    if (forces[left] === 0 && forces[right] === 0 && forces[nose] === 0)
+        return [nose, left, right].join('/');
+}
+// A fresh airborne snapshot can reseed the controller without integrating
+// across the conflict. Bound both clocks independently, including every hop.
+function releaseClockStep(fromClock, fromSource, clock, source) {
+    const sim = clock - fromClock, native = (source - fromSource) / 1e6;
+    return Number.isSafeInteger(source) && Number.isSafeInteger(fromSource) &&
+        sim > 0 && sim <= .1 && native > 0 && native <= .1 && Math.abs(sim - native) <= .005;
+}
+function releaseRebaseIssue(t, x, anchor, lastClock, lastSource, attempt) {
+    const { routeSimTimeSec: clock, nativeSampleTimeUs: source, nativeSampleSequence: seq, nativePathIssuedMs: ack } = t;
+    if (!anchor.unloadedLayout || t.onGround !== 0 || unloadedLayout(t, x, attempt) !== anchor.unloadedLayout)
+        return 'Unloaded wheels, command limits or ownership unverified';
+    if (clock == null || source == null || seq == null || ack == null || lastClock == null || lastSource == null ||
+        ![seq, ack, anchor.sequence, anchor.ack].every(Number.isSafeInteger) || seq <= anchor.sequence || ack < anchor.ack ||
+        !releaseClockStep(anchor.clock, anchor.source, clock, source))
+        return 'Release identity or timing discontinuity';
+    const sim = clock - lastClock, native = (source - lastSource) / 1e6, wall = (x.now - x.lastFeedback) / 1000;
+    if (!(anchor.clock > lastClock && anchor.source > lastSource && sim <= .24 && native <= .24 &&
+        Math.abs(sim - native) <= .005 && Math.abs(wall - native) <= .04))
+        return 'Release clock budget or agreement exceeded';
+    if (((t.routeChecks ?? 0) & 27) !== 11 || ((t.routeControlMatched ?? 0) & 304) !== 304 ||
+        t.normalLoadG == null || !(t.normalLoadG >= .8 && t.normalLoadG <= 1.2) ||
+        t.pitchRateDegreesPerSecond == null || !(Math.abs(t.pitchRateDegreesPerSecond) <= 2) ||
+        t.mslVelocityMps == null || !(Math.abs(t.mslVelocityMps) <= 1.3))
+        return 'Release motion or readback unverified';
+    return '';
 }
 //# sourceMappingURL=feedback.js.map

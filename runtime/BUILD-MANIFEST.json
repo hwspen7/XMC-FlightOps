@@ -1,7 +1,7 @@
 {
-  "sourceCommit": "cdf06acc1a6c2a6028b241a666e9a4fccde64af8",
-  "nativeSourceCommit": "cdf06acc1a6c2a6028b241a666e9a4fccde64af8",
-  "webSourceCommit": "cdf06acc1a6c2a6028b241a666e9a4fccde64af8",
+  "sourceCommit": "56e45c22d8dc371aac62534ced5707c4ce45a967",
+  "nativeSourceCommit": "56e45c22d8dc371aac62534ced5707c4ce45a967",
+  "webSourceCommit": "56e45c22d8dc371aac62534ced5707c4ce45a967",
   "requiredFeedbackProtocol": 7,
   "feedbackProtocol": 7,
   "serverUpdate": "Strict landing evidence validation; full source-aligned runtime rebuild pending publication.",
@@ -128,9 +128,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/evidence.js",
-      "bytes": 43107,
-      "crc32": "e595e8ed",
-      "sha256": "56c423dbcabc3c818407193f0774927fd1d779d821477ea2658ae24afc4a8543"
+      "bytes": 43128,
+      "crc32": "f99bdc86",
+      "sha256": "b2ff2b8d6365b0b0719fbd096de6d587853fb36a6b3d69cc0a6bce53476f876b"
     },
     {
       "path": "apps/server/dist/live-flight/execution.js",
@@ -152,9 +152,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/feedback.js",
-      "bytes": 16679,
-      "crc32": "bcab98f9",
-      "sha256": "2a55acd180cb435b035b868a1b861c6e2b34f62c60b51f27b48a82be02234704"
+      "bytes": 19919,
+      "crc32": "c441bc98",
+      "sha256": "1e27cb1585ae4dc2ea3f454df0b0f9c672db4ba9a51dc71fa306cce38a77d041"
     },
     {
       "path": "apps/server/dist/live-flight/flight-provider.js",
@@ -248,9 +248,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/landing-precision.js",
-      "bytes": 11834,
-      "crc32": "0c88b0ca",
-      "sha256": "907048dbcda13a250eb90d9381d7d71a705b864a3c5bd482461371e7dfdce1b9"
+      "bytes": 12752,
+      "crc32": "82529fdb",
+      "sha256": "3169ab37001844e01b1ff504943d8a67446806c8fecb2d360b67c9a9b9fe0915"
     },
     {
       "path": "apps/server/dist/live-flight/landing-qualification.js",
@@ -260,9 +260,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/landing-rollout-evidence.js",
-      "bytes": 57735,
-      "crc32": "21b976b5",
-      "sha256": "7bacc7c312cd47f7e665967175a8ccc6b38dd955f2e448542049bc39b42b5c48"
+      "bytes": 57840,
+      "crc32": "55b55f10",
+      "sha256": "15ed7632a9f26b37c7d442b117dad1030f07461b9debaa3f0daf14319d4e4453"
     },
     {
       "path": "apps/server/dist/live-flight/manual-handover.js",
@@ -362,9 +362,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/route.js",
-      "bytes": 117126,
-      "crc32": "c3397c88",
-      "sha256": "a91a5403bfe7eb0ff8875a6f733693498c5d26de1b3ad83122dd8f6f7c97ca8f"
+      "bytes": 118465,
+      "crc32": "aceab9d2",
+      "sha256": "2a903fbd045d92be78cf846fdebf601292e9be711f3b749dad240aa514eb3d47"
     },
     {
       "path": "apps/server/dist/live-flight/runtime-file-identity.js",
@@ -380,9 +380,9 @@
     },
     {
       "path": "apps/server/dist/live-flight/session.js",
-      "bytes": 65788,
-      "crc32": "31ba2243",
-      "sha256": "bad6c39fd518324f4038727069f9f684f4ca873ca9d875e3a583ef34e50971b3"
+      "bytes": 68933,
+      "crc32": "a0c2ff03",
+      "sha256": "b992ccfff25044b7a2d6fb2f9be916e015ef257a00750a37e4ccb196087d8a7c"
     },
     {
       "path": "apps/server/dist/live-flight/source.js",
@@ -603,14 +603,14 @@
     {
       "path": "plugin/64/win.xpl",
       "bytes": 280064,
-      "crc32": "8448196f",
-      "sha256": "37bd2460f0373830cbdbc5b51a9943fe9f22cb42191c3a67538799b937dd7028"
+      "crc32": "28eb4c6d",
+      "sha256": "ced92a020ee1d1f76064550226b78dbce845ff206afe0cba353daf0f9737f17b"
     },
     {
       "path": "plugin/BUILD-REVISION.txt",
       "bytes": 41,
-      "crc32": "c86718ed",
-      "sha256": "2d0dfc1cf18966451c031bdf57ca52d3f41459c7d6aa9018618b1216f516ba1a"
+      "crc32": "d7d9ac37",
+      "sha256": "8bd3da670693e25bfa6e356a271fc1b49d27e3636c10f6069ea087b5587ca989"
     },
     {
       "path": "plugin/FEEDBACK-PROTOCOL.txt",
@@ -674,5 +674,5 @@
     }
   ],
   "nativeArchiveNote": "Native plugin rebuilt independently; legacy ZIP remains unchanged.",
-  "serverSourceCommit": "cdf06acc1a6c2a6028b241a666e9a4fccde64af8"
+  "serverSourceCommit": "56e45c22d8dc371aac62534ced5707c4ce45a967"
 }
