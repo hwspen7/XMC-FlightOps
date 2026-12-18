@@ -1534,15 +1534,23 @@ class RoutePilot {
             faultControl.mode === 'normal' && t.normalLoadG != null && Number.isFinite(t.normalLoadG) && t.normalLoadG > 0;
         const support = landingContact?.wheels;
         let relief = 0;
+        let damping;
         if (this.manualHandover && this.adaptiveLanding && this.touchdown && p.ground && this.bothMainContactSeen &&
             !this.noseContactLatched && !this.noseRecovery && !degraded && faultControl.mode === 'normal' && support &&
             !support.nose && (support.left || support.right) && aircraftHealth.performance.massSource === 'measured') {
             const forces = (0, gear_evidence_1.wheelForceObservation)(t);
-            relief = (0, landing_precision_1.mainUnloadRelief)({ left: forces[support.layout.left], right: forces[support.layout.right],
-                pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, load: t.normalLoadG ?? NaN, mass, elapsed: this.contactElapsed });
+            const contact = { left: forces[support.layout.left], right: forces[support.layout.right],
+                pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, load: t.normalLoadG ?? NaN, mass, elapsed: this.contactElapsed };
+            relief = (0, landing_precision_1.mainUnloadRelief)(contact);
+            const readback = t.simJoystickPitchRatio;
+            if (mainsOnly && support.left && support.right && this.mainStableSeconds >= .3 && relief === 0 &&
+                this.coordinatedState.reversePhase === 'waiting' && t.routeReverseStowed === 1 && t.routeReverseDemand === 0 &&
+                readback != null && Math.abs(readback - input.pitch) <= .15 && Math.abs(p.roll) < 5 && gs > 35)
+                damping = (0, landing_precision_1.derotationSupport)({ ...contact, readback });
         }
         let pitchRequest = (mainsOnly
-            ? clamp(faultControl.pitchGain * (0, landing_precision_1.mainGearPitch)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.contactCommand, this.contactElapsed, t.normalLoadG), -.30, .95)
+            ? clamp(faultControl.pitchGain * ((0, landing_precision_1.mainGearPitch)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.contactCommand, this.contactElapsed, t.normalLoadG) +
+                (damping?.add ?? 0)), -.30, .95 + (damping?.extra ?? 0))
             : departureRoll && ias < rotation
                 ? 0
                 : this.adaptiveLanding && (this.flare || this.touchdown)
@@ -1587,10 +1595,12 @@ class RoutePilot {
         if (this.touchdown && (nativeContact || t.routeActive === 1)) {
             const wheels = (0, gear_evidence_1.gearContact)(t), mask = t.routeControlMatched ?? 0;
             const forward = t.throttleRatio;
-            rolloutControl = (0, guidance_shaping_2.coordinatedRollout)(this.coordinatedState, { ground: p.ground === true, main: !!wheels?.left && !!wheels?.right, nose: !!wheels?.nose, unloadRelief: relief, mainImpact: !!mainsOnly && (t.normalLoadG > 1.12 || t.pitchRateDegreesPerSecond < -1), noseStable: !!wheels?.nose && this.noseStableSeconds >= .4 && !this.noseRecovery, pitchRate: t.pitchRateDegreesPerSecond, speed: gs, remaining: arrival.length - arr.along, dt,
+            rolloutControl = (0, guidance_shaping_2.coordinatedRollout)(this.coordinatedState, { ground: p.ground === true, main: !!wheels?.left && !!wheels?.right, nose: !!wheels?.nose, derotationEase: damping?.ease, unloadRelief: relief, mainImpact: !!mainsOnly && (t.normalLoadG > 1.12 || t.pitchRateDegreesPerSecond < -1), noseStable: !!wheels?.nose && this.noseStableSeconds >= .4 && !this.noseRecovery, pitchRate: t.pitchRateDegreesPerSecond, speed: gs, remaining: arrival.length - arr.along, dt,
                 forward: forward != null && Number.isFinite(forward) ? forward : null, reverseDemand: t.routeReverseDemand, reverseReady: t.routeReverseReady === 1, reverseStowed: t.routeReverseStowed === 1 && t.routeReverseLeft != null && t.routeReverseRight != null && t.routeReverseLeft <= .02 && t.routeReverseRight <= .02,
                 reverseState: t.routeReverseState ?? undefined, reverseLeft: t.routeReverseLeft, reverseRight: t.routeReverseRight, reverseHandle: t.routeReverseHandle, strictReverse: t.routeActive === 1 || t.routeReverseHandle !== undefined, brakesVerified: (mask & 48) === 48 && t.leftBrakeRatio != null && t.rightBrakeRatio != null && t.leftBrakeRatio >= .95 && t.rightBrakeRatio >= .95,
                 spoilerVerified: (mask & 256) !== 0 && t.speedbrakeRatio != null && t.speedbrakeRatio >= .95, normal: !degraded, exitTravel: this.rolloutExitTravel, manualHandover: this.manualHandover });
+            if (damping && damping.ease > 0)
+                rolloutControl.derotation = { ...damping, brakeRelief: rolloutControl.brakeRelief ?? 0 };
             input.throttle = 0;
             input.reverse = rolloutControl.reverse;
             input.brakes = rolloutControl.brake;
