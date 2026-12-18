@@ -734,8 +734,11 @@ function measuredFlare(s, t) {
     // Establish the initial pitch response before learning equilibrium. Use
     // measured descent through a fraction of entry vertical speed, not a timer.
     const established = t.height <= t.start - .35 * Math.max(0, -(s.entrySink ?? t.sink));
-    const active = established && sync && t.motion && room != null ? (0, terminal_motion_1.motionCommand)(mode, { ...t.motion, dt, height: t.height,
-        pitch: t.pitch, rate: t.rate, load: t.g, previous: s.command, room, speedMargin: t.ias - t.reference }) : null;
+    // The independent short-horizon projection can maintain rate feedback
+    // only. It never funds the energy floors or discretionary flare support.
+    const motionRoom = room ?? t.motionRoomSec;
+    const active = established && sync && t.motion && motionRoom != null ? (0, terminal_motion_1.motionCommand)(mode, { ...t.motion, dt, height: t.height,
+        pitch: t.pitch, rate: t.rate, load: t.g, previous: s.command, room: motionRoom, speedMargin: t.ias - t.reference }) : null;
     if (active === null)
         s.motion = undefined;
     // Do not add an aft pulse solely because the VSI trend dropped out
@@ -744,7 +747,8 @@ function measuredFlare(s, t) {
         t.motion.vy >= -.65 && t.motion.vy < -.25 && t.ias >= t.reference && t.g >= 1 && t.g < 1.12 &&
         t.pitch >= 3 && t.rate >= -1 && t.sink >= -1.3;
     const fallback = primary + Math.min(.18, .5 * (.8 - primary)) * assistance;
-    const desired = active ?? (settling ? Math.min(s.command, fallback) : fallback);
+    const shallowRelease = settling ? .20 * dt * c((.55 + t.motion.vy) / .2, 0, 1) * c((t.rate + 1) / .35, 0, 1) : 0;
+    const desired = active ?? (settling ? Math.min(s.command - Math.min(Math.max(0, s.command), shallowRelease), fallback) : fallback);
     s.desiredCommand = desired;
     s.command = c(desired, s.command - .45 * dt, s.command + (sync ? .85 : .9) * dt);
     // Do not cut the captured energy solely on elapsed flare time. The

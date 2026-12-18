@@ -908,6 +908,19 @@ class RoutePilot {
                 : 0;
         if (this.terrainTime >= 0.4 && !this.final)
             throw Error('Projected terrain conflict. Check scenery before resuming.');
+        // Enhanced near-ground feedback requires measured AoA, normal load and
+        // direct actuator readback. Do not infer those from geometry or a simple
+        // kinematic plant. Without them retain the validated nominal law.
+        const enhanced = this.independentProfile && !degraded && !nativeActive &&
+            t.angleOfAttackDegrees != null && Number.isFinite(t.angleOfAttackDegrees) && Math.abs(t.angleOfAttackDegrees) <= 15 &&
+            t.normalLoadG != null && Number.isFinite(t.normalLoadG) && t.normalLoadG > 0 && t.normalLoadG < 2 &&
+            t.simJoystickPitchRatio != null && Number.isFinite(t.simJoystickPitchRatio) && Math.abs(t.simJoystickPitchRatio) <= 1;
+        const adaptive = enhanced ? (0, guidance_shaping_2.adaptiveFlareEntry)(p.climbMps, gs, agl) : null;
+        const eligibleBeforeGuard = this.manualHandover && enhanced && this.final && !(this.circuit > 0 && this.circuit < 6) && !this.touchdown &&
+            !p.ground && gearDown && t.flapDeployRatio >= .6 && faultControl.mode === 'normal' && !loss && !verticalLoss &&
+            Math.abs(p.roll) < 8 && this.terrainTime === 0 && performance.surfaceObserved && !performance.degradedSurface &&
+            !performance.short && !this.approachConstraint && arrival.length >= 2700 && aircraftHealth.performance.massSource === 'measured';
+        const verticalSample = (0, terminal_motion_1.verifiedVertical)(this.verticalCheck, p.mslM, eligibleBeforeGuard ? t.localVy : null, p.climbMps, dt, t.mslVelocityMps);
         if (this.final && !this.touchdown) {
             const corridor = Math.max(arrival.width * 0.48, dist * 0.32);
             if (dist < 600) {
@@ -933,7 +946,7 @@ class RoutePilot {
             if (dt > 0)
                 this.arrestSeconds = arrested ? this.arrestSeconds + dt : 0;
             closure = (0, landing_planning_1.observeClosure)(this.closure, {
-                time: this.elapsed, dt, agl, msl: p.mslM, sdk: t.mslVelocityMps, sink: p.climbMps, speed: gs,
+                time: this.elapsed, dt, agl, msl: p.mslM, sdk: this.verticalCheck.source === 'sdk' ? verticalSample : null, load: t.normalLoadG, sink: p.climbMps, speed: gs,
                 along: arr.along, length: arrival.length, plan: performance,
                 eligible: this.manualHandover && this.adaptiveLanding && this.flare && this.flareElapsed <= 12 &&
                     !degraded && faultControl.mode === 'normal' && !this.approachConstraint && gearDown && t.flapDeployRatio >= .6 &&
@@ -1091,19 +1104,9 @@ class RoutePilot {
             observeLandingDecision('recovering', [this.reason]);
         if (this.touchdown && (arr.along > arrival.length || Math.abs(arr.lateral) > arrival.width * 0.5))
             throw Error('Rollout left runway limits.');
-        // Enhanced near-ground feedback requires measured AoA, normal load and
-        // direct actuator readback. Do not infer those from geometry or a simple
-        // kinematic plant. Without them retain the validated nominal law.
-        const enhanced = this.independentProfile && !degraded && !nativeActive &&
-            t.angleOfAttackDegrees != null && Number.isFinite(t.angleOfAttackDegrees) && Math.abs(t.angleOfAttackDegrees) <= 15 &&
-            t.normalLoadG != null && Number.isFinite(t.normalLoadG) && t.normalLoadG > 0 && t.normalLoadG < 2 &&
-            t.simJoystickPitchRatio != null && Number.isFinite(t.simJoystickPitchRatio) && Math.abs(t.simJoystickPitchRatio) <= 1;
-        const adaptive = enhanced ? (0, guidance_shaping_2.adaptiveFlareEntry)(p.climbMps, gs, agl) : null;
-        const motionEligible = this.manualHandover && enhanced && this.final && !missed && !this.touchdown &&
-            !p.ground && gearDown && t.flapDeployRatio >= .6 && faultControl.mode === 'normal' && !loss && !verticalLoss &&
-            Math.abs(p.roll) < 8 && this.terrainTime === 0 && performance.surfaceObserved && !performance.degradedSurface &&
-            !performance.short && !this.approachConstraint && arrival.length >= 2700 && aircraftHealth.performance.massSource === 'measured';
-        const vy = (0, terminal_motion_1.verifiedVertical)(this.verticalCheck, p.mslM, motionEligible ? t.localVy : null, p.climbMps, dt, t.mslVelocityMps);
+        const motionEligible = eligibleBeforeGuard && !missed;
+        const vy = motionEligible ? verticalSample : null;
+        const pitchRoom = room ?? closure?.motionRoomSec ?? null;
         const entry = adaptive && vy != null && !this.flare && ias >= reference + 1
             ? (0, terminal_motion_1.entryWindow)({ distance: dist, gs, vy, vertical: arrival.elevation + 15.24 + dist * Math.tan(3 * rad) - p.mslM, nominal: adaptive.height }) : undefined;
         const flareEntry = entry && room != null && room > 6 ? entry.height : adaptive?.height ?? (0, guidance_shaping_2.flareEntryHeight)(p.climbMps, agl);
@@ -1420,7 +1423,7 @@ class RoutePilot {
                         dynamic?.trendObserved && dynamic.trendSeconds === null && forecast?.mode === 'unverified' &&
                         dynamic.seconds != null && dynamic.seconds <= 3 && dynamic.reserveM != null && dynamic.reserveM > 300,
                     motion: vy != null && !schedulePlan.short ? { vy, along: arr.along, gs, aimM: (0, landing_precision_1.precisionZone)(arrival.length).aimM } : undefined,
-                    runwayRoomSec: room, precisionAllowance: allowance, previousRequest: this.manualHandover ? { pitch: this.inputs.pitch, power: this.inputs.throttle } : undefined,
+                    runwayRoomSec: room, motionRoomSec: pitchRoom, precisionAllowance: allowance, previousRequest: this.manualHandover ? { pitch: this.inputs.pitch, power: this.inputs.throttle } : undefined,
                     thrustN: t.engineRunningLeft === 1 && t.engineRunningRight === 1 && t.engThrust0 != null && t.engThrust1 != null && Number.isFinite(t.engThrust0) && Number.isFinite(t.engThrust1) && t.engThrust0 >= 0 && t.engThrust1 >= 0 ? t.engThrust0 + t.engThrust1 : null });
             }
             pitch = flareFeedback?.pitch ?? (this.adaptiveLanding ? (0, guidance_shaping_2.adaptiveFlarePitch)(sink, p.climbMps, gs, aoa) : flarePitch);
@@ -1453,7 +1456,7 @@ class RoutePilot {
         const controllerState = !motionEligible ? 'constrained' :
             this.flareResponse.motion?.active ? 'active' :
                 !flareFeedback || agl > this.flareHeight - .35 * Math.max(0, -(this.flareResponse.entrySink ?? p.climbMps)) ? 'acquiring' :
-                    vy == null ? 'unverified' : room == null || room <= 3 ? 'reserve' : 'envelope';
+                    vy == null ? 'unverified' : pitchRoom == null || pitchRoom <= 3 ? 'reserve' : 'envelope';
         this.fallbackSeconds = flareFeedback && controllerState === 'unverified' ? this.fallbackSeconds + dt : 0;
         const pitchError = pitch - p.pitch;
         if (!faultControl.freezeIntegrators && !managed && this.airborne && !this.touchdown && !this.flare && envelope.high === 0 && energy.low === 0)
@@ -1650,12 +1653,12 @@ class RoutePilot {
             approachPrecision: precision ? { ...precision, entry, courseTrimDeg: trim?.course, verifiedVy: vy } : undefined,
             flareReferenceKt: this.flare && !this.touchdown ? this.flareReference : undefined,
             flareController: flareFeedback && this.manualHandover && !this.touchdown ? {
-                revision: 'terminal-response-12', controllerState, fallbackSeconds: this.fallbackSeconds,
+                revision: 'terminal-response-13', controllerState, fallbackSeconds: this.fallbackSeconds,
                 mslVelocityMps: t.mslVelocityMps ?? null, verticalSource: this.verticalCheck.source,
                 verticalReason: this.verticalCheck.reason, verticalCorrectionMps: this.verticalCheck.residual,
                 localVy: Number.isFinite(t.localVy) ? t.localVy : null, verifiedVy: vy,
                 motion: this.flareResponse.motion ? { ...this.flareResponse.motion } : undefined, courseTrimDeg: trim?.course,
-                stationAdjustmentMps, precisionAllowance: allowance, unloadAssist: this.flareResponse.unloadAssist ?? 0, runwayRoomSec: room, landingDemand: this.flareResponse.landingDemand ?? 0,
+                stationAdjustmentMps, precisionAllowance: allowance, unloadAssist: this.flareResponse.unloadAssist ?? 0, runwayRoomSec: pitchRoom, landingDemand: this.flareResponse.landingDemand ?? 0,
                 requiredAccelMps2: this.flareResponse.requiredAccel ?? null, observedAccelMps2: this.flareResponse.observedAccel ?? null,
                 requestSynchronized: this.flareResponse.requestSync === true,
                 targetRateMps2: this.flareResponse.targetRate ?? null, projectedErrorMps: this.flareResponse.projectedError ?? null,
