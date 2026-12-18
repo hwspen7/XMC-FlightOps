@@ -116,9 +116,9 @@ describe('LD-12 independent landing/rollout reviewer',()=>{
 
 it('LD-R17 retains the rejected native frame independently of the previous successful progress and cannot pass a rejected flight',()=>{
  const r=fixture(),q=r.flightQuality!;
- const t={routeSimTimeSec:768.987854,nativeSampleSequence:24669,onGround:1,groundSpeedKnots:153.9319,aglFeet:2,verticalSpeedFpm:-398,pitchDegrees:4.1,normalLoadG:1.1} as FlightTelemetry;
+ const t={mslVelocityMps:-.4,localVy:-1.48,altitudeFeet:25,routeSimTimeSec:768.987854,nativeSampleSequence:24669,onGround:1,groundSpeedKnots:153.9319,aglFeet:2,verticalSpeedFpm:-398,pitchDegrees:4.1,normalLoadG:1.1} as FlightTelemetry;
  recordLandingTransition(q,t,'Go-around','Unexpected ground contact during go-around; recovery conditions unverified.',null,true);
- expect(q.landingTransitionEvidence?.rejected).toMatchObject({clock:768.987854,ground:1,speedKt:153.9319,stage:'Go-around'});
+ expect(q.landingTransitionEvidence?.rejected).toMatchObject({mslVelocityMps:-.4,localVy:-1.48,clock:768.987854,ground:1,speedKt:153.9319,stage:'Go-around'});
  expect(qualifyRollout(r).failures).toContain('Controller rejected a measured flight update');
  expect(qualifyRollout(r).failures).toContain('Measured update rejected [Go-around]: Unexpected ground contact during go-around; recovery conditions unverified.');
 });

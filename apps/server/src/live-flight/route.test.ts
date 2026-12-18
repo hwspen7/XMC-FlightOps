@@ -443,7 +443,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-23');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-24');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -1243,7 +1243,7 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   Object.assign(t,{regionRunwayFrictionCode:0,verticalSpeedFpm:-390,aglFeet:7});
   pilot.update(t,.05);
   const response=pilot.progress?.flareController;
-  expect(response?.revision).toBe('terminal-response-11');
+  expect(response?.revision).toBe('terminal-response-12');
   expect(response?.stationAdjustmentMps).toBe(0);
   expect(response?.unloadAssist).toBe(0);
   expect(response?.runwayRoomSec).toBeGreaterThan(6);
@@ -1349,7 +1349,7 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   for(const mode of ['closing','missing','arrest','stale','wet','request']){
    const {pilot,t}=nearContact(401,4006);
    pilot.manualHandover=true;
-   Object.assign(pilot,{flareElapsed:7.217713,flareReference:158,contactTrend:{observed:1,accel:.937104,speedRate:0}});
+   Object.assign(pilot,{flareElapsed:762.489502-.06-755.238342,flareReference:158,contactTrend:{observed:1,accel:.937104,speedRate:0}});
    let prior=frames[0][0]-.06,alt=0;
    for(const [clock,along,aglFeet,msl,verticalSpeedFpm,groundSpeedKnots,sdk,pitchDegrees,pitchRateDegreesPerSecond,normalLoadG] of frames){
     const interval=clock-prior;
@@ -1360,7 +1360,11 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
       pitchDegrees,pitchRateDegreesPerSecond,normalLoadG,regionRunwayFrictionCode:mode==='wet'?1:0,
       indicatedAirspeedKnots:160.7,trueAirspeedKnots:161});
     if(sdk===null&&mode==='request')pilot.goAround();
+    const before=pilot.inputs.pitch;
     pilot.update(t,interval);
+    if(mode==='closing'&&clock>=762.989075){
+      expect(pilot.inputs.pitch).toBeLessThanOrEqual(before);
+    }
     prior=clock;alt=msl;
     if(pilot.recoveryAttempts)break;
    }

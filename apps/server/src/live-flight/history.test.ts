@@ -335,6 +335,9 @@ describe('Historical replay', () => {
       expect(session.active).toBe(false);
     }
     expect(run.feedbackDiagnostics.contactEvents?.length).toBe(3);
+    expect(run.feedbackDiagnostics.contactEvents?.[1]).toMatchObject({gapMs:125,ground:0,attempt:0,
+      status:'isolated',wheels:{left:false,right:true,nose:false}});
+    expect(run.feedbackDiagnostics.contactEvents?.[2].status).toBe(mode==='air'||mode==='ground'?'candidate':'expired');
    });
   it('locks physics to its owner, recovers stationary feedback, and stops at the hard deadline', async () => {
     const {session,owner,sim,liveFrame,tick,start}=await trackingSession();

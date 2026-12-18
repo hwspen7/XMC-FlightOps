@@ -632,11 +632,14 @@ export class LiveSession {
           const t=sim.telemetry;
           const events=diag.contactEvents??=[];
           if(events.length<32&&(!contactPending||t.nativeSampleSequence!==run.lastIsolatedContactSequence)){
-            events.push({gapMs:now-run.lastFeedback,sequence:t.nativeSampleSequence??null,clock:clock??null,
+            events.push({gapMs:now-run.lastFeedback,sourceUs:t.nativeSampleTimeUs??null,
+              issuedMs:issued??null,attempt:t.routeReverseAttempt??null,sequence:t.nativeSampleSequence??null,clock:clock??null,
               ground:t.onGround??null,wheels:gearContact(t)??null,forces:wheelForceObservation(t),
               status:expired&&!resolved?'expired':problem?'isolated':'candidate'});
           }
         }
+        if(expired&&isolated&&!resolved)
+          return this.stop('Near-ground contact recovery expired after '+(now-run.lastFeedback)+' ms. '+(problem||'No coherent wheel and clock observation within the controller interval.'));
         if (expired&&!resolved)
           return this.stop('Physics feedback lost: recovery deadline expired' + (problem ? ' (' + problem + ')' : ' before fresh feedback') + '.');
         if(run.clockGap&&(now>=run.clockGap.deadline||problem)){

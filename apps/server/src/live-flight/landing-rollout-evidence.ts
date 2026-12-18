@@ -25,7 +25,9 @@ const CAP=60000;
 const TRANSITION_CAP=12000;
 export function recordLandingTransition(q:FlightQuality,t:FlightTelemetry,stage:string,reason:string|null,decision:LandingTransitionDecision|null,rejected=false){
  const e=q.landingTransitionEvidence??={revision:'ld-r12-18-1',samples:[],overflow:false};
- const frame:LandingTransitionFrame={clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),stage,reason,decision:decision?{...decision,reasons:[...decision.reasons]}:null,
+ const frame:LandingTransitionFrame={
+  mslM:finite(t.altitudeFeet)?t.altitudeFeet*.3048:null,mslVelocityMps:n(t.mslVelocityMps),localVy:n(t.localVy),
+  clock:n(t.routeSimTimeSec),sequence:n(t.nativeSampleSequence),stage,reason,decision:decision?{...decision,reasons:[...decision.reasons]}:null,
   ground:n(t.onGround),aglFt:n(t.aglFeet),sinkFpm:n(t.verticalSpeedFpm),speedKt:n(t.groundSpeedKnots),pitchDeg:n(t.pitchDegrees),bankDeg:n(t.rollDegrees),normalG:n(t.normalLoadG),latitude:n(t.latitudeDegrees),longitude:n(t.longitudeDegrees),pitchRate:n(t.pitchRateDegreesPerSecond),pitchReadback:n(t.simJoystickPitchRatio),throttleReadback:n(t.throttleRatio),spoilerReadback:n(t.speedbrakeRatio),brakeLeft:n(t.leftBrakeRatio),brakeRight:n(t.rightBrakeRatio),reverseDemand:n(t.routeReverseDemand),reverseStowed:n(t.routeReverseStowed),wheels:gearContact(t)??null};
  if(rejected){e.rejected=frame;return;}
  if(e.samples.length>=TRANSITION_CAP){e.overflow=true;return;}
@@ -142,7 +144,7 @@ export function qualifyRollout(r:FlightEvidence,terrainReviews?:RecoveryTerrainR
  let approachSeconds=0,flareSeconds=0,rolloutSeconds=0;
  let wheelLayout:string|undefined,mainClock:number|undefined,bothClock:number|undefined,noseClock:number|undefined;
  let maxLoad=0,maxPitchRate=0,phaseRank=0;
- const deepLanding=['flare-response-10','flare-response-11','flare-response-12','flare-response-13','flare-response-14','flare-response-15','flare-response-16','flare-response-17','flare-response-18','flare-response-19','flare-response-20','flare-response-21','flare-response-22','flare-response-23'].includes(r.flightQuality?.landingControlRevision??'');
+ const deepLanding=['flare-response-10','flare-response-11','flare-response-12','flare-response-13','flare-response-14','flare-response-15','flare-response-16','flare-response-17','flare-response-18','flare-response-19','flare-response-20','flare-response-21','flare-response-22','flare-response-23','flare-response-24'].includes(r.flightQuality?.landingControlRevision??'');
  const deepReverse=deepLanding||r.flightQuality?.landingControlRevision==='flare-response-8'||r.flightQuality?.landingControlRevision==='flare-response-9';
  let capturedFlareReference:number|undefined;
  const impactCovered={left:false,right:false,nose:false};
@@ -352,20 +354,20 @@ export function qualifyRollout(r:FlightEvidence,terrainReviews?:RecoveryTerrainR
   if(!g||!finite(g.mainContactSeconds)||!finite(g.bothMainContactSeconds)||!finite(g.noseContactSeconds))miss('Wheel contact summary cannot be corroborated');
   else if(Math.abs(g.mainContactSeconds-mainClock)>.3||Math.abs(g.bothMainContactSeconds-bothClock)>.3||Math.abs(g.noseContactSeconds-noseClock)>.3||Math.abs((r.flightQuality?.derotationSeconds??Infinity)-(noseClock-mainClock))>.3)fail('Wheel contact summary contradicts recorded observations');
  }
- if(r.flightQuality&&['flare-response-17','flare-response-18','flare-response-19','flare-response-20','flare-response-21','flare-response-22','flare-response-23'].includes(r.flightQuality.landingControlRevision??'')&&contact){
+ if(r.flightQuality&&['flare-response-17','flare-response-18','flare-response-19','flare-response-20','flare-response-21','flare-response-22','flare-response-23','flare-response-24'].includes(r.flightQuality.landingControlRevision??'')&&contact){
   // Station is independently rejectable even after an interrupted rollout.
   const length=contact.runwayLengthM;
   if(finite(length)&&length>0&&finite(contact.runwayRemainingM)){
    const station=length-contact.runwayRemainingM;
    if(!finite(r.touchdown?.along))miss('Touchdown station summary unavailable');
    else if(Math.abs(r.touchdown.along-station)>1)fail('Touchdown station contradicts runway distance');
-   if(['flare-response-19','flare-response-20','flare-response-21','flare-response-22','flare-response-23'].includes(r.flightQuality.landingControlRevision??'')&&length>=2700){
+   if(['flare-response-19','flare-response-20','flare-response-21','flare-response-22','flare-response-23','flare-response-24'].includes(r.flightQuality.landingControlRevision??'')&&length>=2700){
     const zone=precisionZone(length);
     if(station<zone.earlyM||station>zone.lateM)fail('Main-wheel contact outside 350-600 m precision target');
    }
    if(station<0||station>precisionZone(length).endM)fail('Main-wheel touchdown outside project touchdown zone');
   }
-  const projected=['flare-response-20','flare-response-21','flare-response-22','flare-response-23'].includes(r.flightQuality.landingControlRevision??'');
+  const projected=['flare-response-20','flare-response-21','flare-response-22','flare-response-23','flare-response-24'].includes(r.flightQuality.landingControlRevision??'');
   if(projected&&r.surfaceMode==='runway-to-pilot'){
    const plan=Array.isArray(transition?.samples)?transition.samples.find(x=>x?.clock===contact?.clock&&x?.decision?.outcome==='touchdown')?.decision?.performance:undefined;
    if(!finite(length)||length<=0)miss('Runway length unavailable for motion review');
@@ -467,7 +469,7 @@ export function qualifyLandingReport(r:FlightEvidence,terrainReviews?:RecoveryTe
  // Runtime UI and offline reviewer use the same raw evidence rules, never
  // accept the cached verdict as input. Keep the two sub-verdicts distinguishable.
  q.landingRolloutQualification=roll;
- const ground=(['flare-response-9','flare-response-10','flare-response-11','flare-response-12','flare-response-13','flare-response-14','flare-response-15','flare-response-16','flare-response-17','flare-response-18','flare-response-19','flare-response-20','flare-response-21','flare-response-22','flare-response-23'].includes(q.landingControlRevision??''))&&r.surfaceMode&&r.surfaceMode!=='runway-to-runway'?qualifyGroundMotion(r):undefined;
+ const ground=(['flare-response-9','flare-response-10','flare-response-11','flare-response-12','flare-response-13','flare-response-14','flare-response-15','flare-response-16','flare-response-17','flare-response-18','flare-response-19','flare-response-20','flare-response-21','flare-response-22','flare-response-23','flare-response-24'].includes(q.landingControlRevision??''))&&r.surfaceMode&&r.surfaceMode!=='runway-to-runway'?qualifyGroundMotion(r):undefined;
  if(ground)q.groundMotionQualification=ground;else delete q.groundMotionQualification;
  q.contactPredictionCalibration=calibrateContactPredictions(r,roll.status==='pass');
  const failures=[...new Set([...base.failures,...roll.failures,...(ground?.failures??[])])],missing=[...new Set([...base.missing,...roll.missing,...(ground?.missing??[])])];

@@ -494,3 +494,17 @@ it('isolates the clearance profile by entry and removes its authority when margi
  motionCommand(state,{...base,height:2});
  expect(state.profileWeight).toBe(0);
 });
+
+it('prevents a fallback pull-up on shallow SDK closure and restores control on renewed sink',()=>{
+ const start=.5292778;
+ const sample={dt:.062561,height:1.19338,start:27.662,sink:-1.204,target:-.93,pitch:3.8448,
+  rate:-.695,g:1.0384,ias:160.8,reference:158,power:.269,command:start,normalLanding:true,
+  previousRequest:{pitch:start,power:.16},runwayRoomSec:null,closingWithoutTrend:true};
+ function step(vy:number,closingWithoutTrend=true){
+  return measuredFlare(newFlareResponse(),{...sample,closingWithoutTrend,motion:{vy,along:443,gs:83,aimM:500}}).command;
+ }
+ expect(step(-.464)).toBeLessThanOrEqual(start);
+ expect(step(-.464,false)).toBeGreaterThan(start);
+ expect(step(-1.3)).toBe(step(-1.3,false));
+ expect(step(-1.3)).toBeGreaterThan(start);
+});
