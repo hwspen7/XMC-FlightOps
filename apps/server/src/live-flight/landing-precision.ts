@@ -120,3 +120,15 @@ export function stationFlareSink(base:number,t:{length:number;along:number;gs:nu
  const long=unit((projected-z.aimM)/180)*unit((Math.min(t.constant,t.trend)-z.earlyM*.6)/140);
  return base-margin*Math.min(.45,.65*long*early*tracking);
 }
+
+// An unloading strut can still report contact. Only relieve additional
+// aft demand above the nose-down damping region after bilateral capture.
+// Forces gate relief only, never wheel identity, landing or reverse.
+export function mainUnloadRelief(t:{left:number|null;right:number|null;mass:number;pitch:number;rate:number;load:number;elapsed:number}){
+ const {left,right,mass,pitch,rate,load,elapsed}=t;
+ if(left==null||right==null||![left,right,mass,pitch,rate,load,elapsed].every(Number.isFinite)||
+    mass<35000||mass>95000||left<0||right<0||left+right<=0||elapsed<.12||elapsed>=1.2)return 0;
+ const fraction=(left+right)/(mass*9.81);
+ return unit((.14-fraction)/.085)*unit((pitch-2.4)/1.1)*unit((rate+1.45)/.65)*
+   unit((1.16-load)/.1)*unit((load-.75)/.15)*unit((1.2-elapsed)/.35);
+}

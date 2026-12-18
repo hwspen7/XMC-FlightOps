@@ -223,7 +223,7 @@ describe('Historical replay', () => {
       parseNativeTelemetry(Buffer.from('XMT1|token|armed=0|live=ready:0:1:0'), 'token')?.livePlugin,
     ).toMatchObject({ replay: true, weather: false });
   });
-  it('locks physics to its owner, recovers stationary feedback, and stops at the hard deadline', async () => {
+  async function trackingSession(){
     const { session, owner, sim, liveFrame, tick } = await setup();
     const segment = { ...trace, trace: [...trace.trace, fix(30, 0.03)] };
     const [leg] = await session.history(owner, { file: gzipSync(JSON.stringify(segment)).toString('base64') });
@@ -293,6 +293,51 @@ describe('Historical replay', () => {
     });
     const acknowledged=liveFrame.mock.calls[1][3] as RouteCommand;
     expect(encodeRoute('A_ValidPrivateToken123',start,Date.now(),{...acknowledged,inputs:{...acknowledged.inputs,reverse:.3}}).toString()).toContain('|REV|0.300000');
+    return {session,owner,sim,liveFrame,tick,start};
+  }
+  it.each(['ground','air','unresolved','overdue','duplicate','wrong epoch','source gap','sim gap'])(
+   'isolates two rollout conflicts before an independent 187 ms observation (%s)',async mode=>{
+    const {session,sim,liveFrame,tick}=await trackingSession();
+    const run=session['run']!,route=run.route!,pilot=route.pilot;
+    pilot.progress!.stage='Rollout';
+    Object.assign(route.command.inputs,{brakes:0,spoiler:0,reverse:0,throttle:0});
+    // Exercise the real transport and controller clock boundary. Route
+    // response after the observation is tested separately on measured data.
+    const update=vi.spyOn(pilot,'update').mockReturnValue(pilot.flight.path.sample(0));
+    vi.spyOn(route.audit,'record').mockImplementation(()=>{});
+    route.normalRecovery=undefined;
+    const t=sim.telemetry;
+    Object.assign(t,{routeControlFault:0,routeFault:0,routeReverseAttempt:0,routeDirector:0,routeReverseReady:1,
+     routeReverseStowed:1,routeReverseLeft:0,routeReverseRight:0,routeReverseHandle:0,routeReverseState:0,routeReverseDemand:0,
+     speedbrakeRatio:0,leftBrakeRatio:0,rightBrakeRatio:0,groundSpeedKnots:159,aglFeet:1.5,pitchDegrees:3.8,
+     onGround:0,nativePathIssuedMs:Date.now()});
+    for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.4:i<3?.6:0,['wheelX'+i]:i===1?-3:i===2?3:0,
+      ['wheelAttachX'+i]:i===1?-3:i===2?3:0,['wheelDeploy'+i]:1,['wheelGround'+i]:i===2?1:0});
+    const before=liveFrame.mock.calls.length;
+    tick(63);tick(62);
+    expect(liveFrame.mock.calls.length).toBe(before);
+    expect(update).not.toHaveBeenCalled();
+    expect(run.feedbackDiagnostics.isolatedContactFrames).toBe(2);
+    if(mode!=='unresolved')t.wheelGround2=0;
+    if(mode==='ground')Object.assign(t,{onGround:1,wheelGround1:1,wheelGround2:1});
+    if(mode==='duplicate')t.nativeSampleSequence=t.nativeSampleSequence!-1;
+    if(mode==='wrong epoch')t.routeReverseAttempt=1;
+    if(mode==='source gap')t.nativeSampleTimeUs!+=20000;
+    if(mode==='sim gap')t.routeSimTimeSec!+=.02;
+    tick(mode==='overdue'?80:62);
+    if(mode==='air'||mode==='ground'){
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(update.mock.calls[0][1]).toBeCloseTo(.187,6);
+      expect(run.feedbackDiagnostics.recoveries).toBe(1);
+      expect(session.active).toBe(true);
+    }else{
+      expect(update).not.toHaveBeenCalled();
+      expect(session.active).toBe(false);
+    }
+    expect(run.feedbackDiagnostics.contactEvents?.length).toBe(3);
+   });
+  it('locks physics to its owner, recovers stationary feedback, and stops at the hard deadline', async () => {
+    const {session,owner,sim,liveFrame,tick,start}=await trackingSession();
     tick(500);
     expect(session.active).toBe(true);
     expect(session.status(owner).message).toMatch(/recovering \(brake-hold\)/);

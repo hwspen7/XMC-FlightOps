@@ -244,3 +244,40 @@ export function recoveryFuel(fuel:number|null|undefined,flow:number|null|undefin
  if(!Number.isFinite(requiredKg))return {status:'unknown' as const,requiredKg:null,marginKg:null};
  return {status:fuel>=requiredKg?'sufficient' as const:'low' as const,requiredKg,marginKg:fuel-requiredKg};
 }
+
+// Landing-only cross-check for the missing root of the VSI acceleration
+// projection. Use actual displacement in BOTH height channels. A projection
+// remains unverified and cannot grant the controller any extra runway room.
+export function newClosureCheck(){
+ return {spent:0,history:[] as {time:number;agl:number;msl:number}[]};
+}
+export function observeClosure(s:ReturnType<typeof newClosureCheck>,t:{
+ time:number;dt:number;agl:number;msl:number;sdk?:number|null;sink:number;speed:number;
+ along:number;length:number;eligible:boolean;missingTrend:boolean;plan:LandingPlan;
+}){
+ const {time,dt,agl,msl,sdk,sink,speed,along,length,plan}=t;
+ const h=s.history,last=h.at(-1);
+ if(!t.eligible||![time,dt,agl,msl,sink,speed,along,length].every(Number.isFinite)||
+    dt<=0||dt>.2||agl<=0||agl>3||speed<45||speed>105||along<0||
+    !plan.surfaceObserved||plan.degradedSurface||plan.short||length<2700){
+  h.length=0;return;
+ }
+ if(last&&(Math.abs(time-last.time-dt)>.001||msl>=last.msl||agl>last.agl+.015||
+     last.msl-msl>dt*3+.01||last.agl-agl>dt*3+.04))h.length=0;
+ h.push({time,agl,msl});
+ while(h.length>1&&time-h[1].time>=.20)h.shift();
+ if(h.length>64){h.length=0;return;}
+ const span=time-h[0].time;
+ if(!t.missingTrend||span<.20-1e-9||agl>1.8||sink>=-.3||sink< -1.6||
+    sdk==null||!Number.isFinite(sdk)||sdk>=-.25||sdk< -1.6||s.spent+dt>1.25+1e-9)return;
+ const terrainDown=(h[0].agl-agl)/span,mslDown=(h[0].msl-msl)/span;
+ const down=Math.min(terrainDown,mslDown,-sdk,-sink);
+ if(down<.25||Math.abs(mslDown-terrainDown)>.35||Math.abs(mslDown+sdk)>.3)return;
+ // Bound even the conservative time to zero AGL. Do not subtract an
+ // assumed wheel height, credit deceleration or refill on a model toggle.
+ const seconds=agl/down+.3;
+ const station=along+(speed+2)*seconds;
+ if(seconds>3.5||station>plan.touchdownBudgetM||plannedReserve(station,length,speed+2,plan)<300)return;
+ s.spent+=dt;
+ return {span,terrainDown,mslDown,sdkDown:-sdk,seconds,station,spent:s.spent};
+}

@@ -443,7 +443,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-22');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-23');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -1243,7 +1243,7 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   Object.assign(t,{regionRunwayFrictionCode:0,verticalSpeedFpm:-390,aglFeet:7});
   pilot.update(t,.05);
   const response=pilot.progress?.flareController;
-  expect(response?.revision).toBe('terminal-response-10');
+  expect(response?.revision).toBe('terminal-response-11');
   expect(response?.stationAdjustmentMps).toBe(0);
   expect(response?.unloadAssist).toBe(0);
   expect(response?.runwayRoomSec).toBeGreaterThan(6);
@@ -1324,6 +1324,100 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   expect(pilot.progress?.recovery).toContain('Console request');
   expect(pilot.progress?.recovery).toContain('Final approach corridor');
   expect(pilot.progress?.recoveryAdaptation?.categories).toContain('alignment');
+ });
+ it('keeps descending through the ZGSD VSI trend dropout only with corroborated closure',()=>{
+  // Simulator seconds, station, AGL ft, MSL m, VSI, groundspeed kt, SDK,
+  // pitch, pitch rate, load. The recovery frame lacks SDK velocity. Test
+  // the last measured MSL difference, missing SDK, and a real arrest.
+  const frames=[
+    [762.489502,400.9713,5.492175,7.7211946,-327.159,162.1139,-0.724086,4.193589,-0.6570974,1.070655],
+    [762.550598,406.1343,5.251178,7.6778119,-315.3718,162.0529,-0.682871,4.152261,-0.6765483,1.066342],
+    [762.61261,411.2759,5.001322,7.6370391,-303.7517,161.9916,-0.644417,4.110074,-0.6908036,1.062303],
+    [762.673462,416.3552,4.819343,7.5989896,-292.4173,161.9306,-0.608899,4.067657,-0.7007995,1.058054],
+    [762.738953,421.7463,4.66928,7.5608624,-280.5652,161.8654,-0.574093,4.02211,-0.7069401,1.053439],
+    [762.800964,427.0019,4.50101,7.5257466,-269.2263,161.8013,-0.542944,3.977441,-0.7092704,1.049177],
+    [762.865051,432.2961,4.268726,7.4922597,-258.0406,161.7366,-0.513966,3.932369,-0.7092555,1.045632],
+    [762.926514,437.469,4.064306,7.4612319,-247.3687,161.6735,-0.487835,3.888375,-0.7075163,1.042099],
+    [762.989075,442.6088,3.91529,7.4319245,-237.0338,161.6109,-0.464049,3.844807,-0.7040609,1.038431],
+    [763.050842,447.8288,3.742223,7.4035667,-226.8289,161.5475,-0.44278,3.80107,-0.6837426,1.032418],
+    [763.11322,452.9772,3.643213,7.3767753,-217.0718,161.4849,-0.425251,3.760234,-0.6337205,1.026513],
+    [763.204224,460.5632,3.480599,7.339015,-203.2916,161.3931,-0.404381,3.707615,-0.5259951,1.022291],
+    [763.237122,463.228,3.449621,7.3261784,-198.626,161.3611,-0.397586,3.69137,-0.4953474,1.022496],
+    [763.327942,470.8666,3.300261,7.2905237,-185.7881,161.2697,-0.379562,3.649307,-0.4258759,1.019449],
+    [763.361389,473.5535,3.256914,7.2783585,-181.4603,161.2378,null,3.635873,-0.409965,1.019929]
+  ] as const;
+  for(const mode of ['closing','missing','arrest','stale','wet','request']){
+   const {pilot,t}=nearContact(401,4006);
+   pilot.manualHandover=true;
+   Object.assign(pilot,{flareElapsed:7.217713,flareReference:158,contactTrend:{observed:1,accel:.937104,speedRate:0}});
+   let prior=frames[0][0]-.06,alt=0;
+   for(const [clock,along,aglFeet,msl,verticalSpeedFpm,groundSpeedKnots,sdk,pitchDegrees,pitchRateDegreesPerSecond,normalLoadG] of frames){
+    const interval=clock-prior;
+    const estimate=(msl-alt)/interval;
+    const vertical=sdk??(mode==='missing'?null:mode==='arrest'?0:estimate);
+    Object.assign(t,{aglFeet,altitudeFeet:(mode==='stale'?7.6:msl)/.3048,verticalSpeedFpm,groundSpeedKnots,
+      mslVelocityMps:vertical,localVy:(vertical??0)-1.078,longitudeDegrees:(60000+along)/111195,
+      pitchDegrees,pitchRateDegreesPerSecond,normalLoadG,regionRunwayFrictionCode:mode==='wet'?1:0,
+      indicatedAirspeedKnots:160.7,trueAirspeedKnots:161});
+    if(sdk===null&&mode==='request')pilot.goAround();
+    pilot.update(t,interval);
+    prior=clock;alt=msl;
+    if(pilot.recoveryAttempts)break;
+   }
+   if(mode==='closing'){
+    expect(pilot.progress?.stage).toBe('Flare');
+    expect(pilot.latestLandingDecision?.window).toBe('unverified');
+    expect(pilot.latestLandingDecision?.performance?.closure?.station).toBeLessThan(900);
+    expect(pilot.latestLandingDecision?.performance?.closure?.spent).toBeGreaterThan(.3);
+   }else{
+    expect(pilot.progress?.stage).toBe('Go-around');
+    expect(pilot.progress?.recovery).toContain(mode==='request'?'Console request':'Measured descent arrest');
+   }
+  }
+ });
+ it('relieves aft demand as the measured ZGSD mains unload without pulling up on the single main',()=>{
+  // Replay measured pitch, rate, normal load and individual strut forces.
+  const frames=[
+    [1488.319946,4.237235,-0.2022683,1.107002,0,50017.77],
+    [1488.380859,4.221032,-0.3114763,1.106624,0,56327.2],
+    [1488.444946,4.1987,-0.3857815,1.159422,39755.8,62479.9],
+    [1488.536743,4.156741,-0.5164182,1.150095,40362.74,62786.56],
+    [1488.568604,4.139663,-0.5366242,1.131228,34886.8,57819.49],
+    [1488.633545,4.105934,-0.4948875,1.113587,33526.37,50815.49],
+    [1488.696533,4.075998,-0.4910635,1.117187,39204.99,51352.7],
+    [1488.78772,4.024422,-0.6457449,1.080315,29274.35,42305.26],
+    [1488.819702,4.003011,-0.693382,1.066196,25511.85,39662.61],
+    [1488.895996,3.958981,-0.7135837,1.041493,17783.68,34638.14],
+    [1488.928589,3.925978,-0.713198,1.038602,16986.68,36815.07],
+    [1488.989258,3.882502,-0.6883553,0.9943739,2472.89,23353],
+    [1489.053101,3.842512,-0.5865681,0.9738024,0,13245.12]
+  ];
+  const {pilot,t}=nearContact(464,4006);
+  pilot.manualHandover=true;
+  Object.assign(pilot.inputs,{pitch:.452189});
+  Object.assign(t,{onGround:1,aglFeet:1.7,wheelGround2:1,grossWeightKg:76323.58,groundSpeedKnots:160,indicatedAirspeedKnots:160,regionRunwayFrictionCode:0});
+  let prior=1488.25769,peakSpoiler=0,previous=0;
+  for(const [clock,pitchDegrees,pitchRateDegreesPerSecond,normalLoadG,wheelForce1,wheelForce2] of frames){
+   Object.assign(t,{pitchDegrees,pitchRateDegreesPerSecond,normalLoadG,wheelForce1,wheelForce2,wheelGround1:wheelForce1>0?1:0});
+   previous=pilot.inputs.pitch;
+   pilot.update(t,clock-prior);
+   expect(Math.abs(pilot.inputs.pitch-previous)).toBeLessThanOrEqual(.9*(clock-prior)+1e-8);
+   peakSpoiler=Math.max(peakSpoiler,pilot.inputs.spoiler);
+   prior=clock;
+  }
+  expect(peakSpoiler).toBeGreaterThan(.12);
+  expect(peakSpoiler).toBeLessThanOrEqual(.2);
+  expect(pilot.inputs.pitch).toBeLessThanOrEqual(previous);
+  expect(pilot.inputs.pitch).toBeLessThan(.45);
+  expect(pilot.inputs.pitch).toBeGreaterThan(0);
+  expect(pilot.inputs.brakes).toBe(0);
+  expect(pilot.inputs.spoiler).toBe(0);
+  expect(pilot.inputs.reverse).toBe(0);
+  pilot.interruptContactDwell();
+  Object.assign(t,{wheelGround1:1,wheelForce1:32000});
+  pilot.update(t,.187);
+  expect(pilot.inputs.spoiler).toBe(0);
+  expect(pilot.inputs.reverse).toBe(0);
  });
  it('keeps a short unverified arrest separate from a sustained one without masking reserve loss',()=>{
   const {pilot,t}=nearContact(400);pilot.manualHandover=true;

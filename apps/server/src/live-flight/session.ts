@@ -1,3 +1,4 @@
+import {gearContact,wheelForceObservation} from './gear-evidence';
 import {localTerrain} from './terrain-corridor';
 import {prepareIndependentMission,missionDigest} from './mission-preparation';
 import {localMissionRunways,preloadRecoveryRunways} from './surface';
@@ -11,7 +12,7 @@ import {IncidentRun} from './incidents';
 import { FlightAudit, stopped, pauseAndReleaseObserved, reverseStowObserved, handoverRetryAllowed, terminalMotionObserved, saveEvidence, saveInterruptedEvidence } from './evidence';
 import { landingCompletionMessage } from './landing-qualification';
 import { captureLandingTerminal, qualifyLandingReport } from './landing-rollout-evidence';
-import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, controllerClockStep, nativeFrameIdentityIssue, reverseFrameIssue, stationaryLease, discardReorderedFrame, deferContactDisagreement, enrouteGapStep, type EnrouteGapAnchor } from './feedback';
+import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, controllerClockStep, nativeFrameIdentityIssue, reverseFrameIssue, stationaryLease, discardReorderedFrame, deferContactDisagreement, resolvedRolloutFrame, type ContactAnchor, enrouteGapStep, type EnrouteGapAnchor } from './feedback';
 import { playerProfile, type FlightEvidence } from '@xplane/shared';
 import { onlineSearch, onlineTrack, type ProviderResult } from './flight-provider';
 import { RoutePilot, onRunway, initialInputs, measured, FlightRoute } from './route';
@@ -619,10 +620,24 @@ export class LiveSession {
           feedbackIssue(sim.telemetry, now, age, run.sent, run.lastStamp))||
           nativeFrameIdentityIssue(sim.telemetry,run.lastStamp,run.lastNativeSource,stationary&&!!run.recoverySince)||
           (activeReverse?reverseFrameIssue(sim.telemetry,run.lastStamp,run.lastNativeSource,issued==null?undefined:run.sentReverse.get(issued)):'');
-        const contactPending=!rawProblem&&pilot.manualHandover&&(sim.telemetry.nativeSampleSequence??-1)>run.lastStamp&&deferContactDisagreement(sim.telemetry,{stage:pilot.progress?.stage,now,lastFeedback:run.lastFeedback,age,activeReverse,brakeRequest:command.inputs.brakes,spoilerRequest:command.inputs.spoiler});
+        const contactContext={stage:pilot.progress?.stage,now,lastFeedback:run.lastFeedback,age,activeReverse,brakeRequest:command.inputs.brakes,spoilerRequest:command.inputs.spoiler};
+        const contactPending=!rawProblem&&pilot.manualHandover&&(sim.telemetry.nativeSampleSequence??-1)>run.lastStamp&&deferContactDisagreement(sim.telemetry,contactContext);
         const problem=rawProblem||(contactPending?'Near-ground contact observations disagree':'');
         if (!run.lastFeedback && !run.feedbackStarted) run.feedbackStarted = now;
-        if (run.recoveryDeadline && now >= run.recoveryDeadline)
+        const isolated=run.contactAnchor;
+        const expired=!!run.recoveryDeadline&&now>=run.recoveryDeadline;
+        const resolved=expired&&!problem&&isolated&&run.recoveryDeadline===run.lastFeedback+180&&
+          resolvedRolloutFrame(sim.telemetry,contactContext,isolated,run.lastSimTime,run.lastNativeSource,pilot.flight.reverseAttempt);
+        if(contactPending||isolated){
+          const t=sim.telemetry;
+          const events=diag.contactEvents??=[];
+          if(events.length<32&&(!contactPending||t.nativeSampleSequence!==run.lastIsolatedContactSequence)){
+            events.push({gapMs:now-run.lastFeedback,sequence:t.nativeSampleSequence??null,clock:clock??null,
+              ground:t.onGround??null,wheels:gearContact(t)??null,forces:wheelForceObservation(t),
+              status:expired&&!resolved?'expired':problem?'isolated':'candidate'});
+          }
+        }
+        if (expired&&!resolved)
           return this.stop('Physics feedback lost: recovery deadline expired' + (problem ? ' (' + problem + ')' : ' before fresh feedback') + '.');
         if(run.clockGap&&(now>=run.clockGap.deadline||problem)){
           const reason='Short enroute clock recovery failed: '+(problem||'fresh observation deadline expired');
@@ -630,6 +645,13 @@ export class LiveSession {
           return this.stop(reason);
         }
         if (problem) {
+          if(contactPending&&(!run.recoverySince||isolated)){
+            const seq=sim.telemetry.nativeSampleSequence!,source=sim.telemetry.nativeSampleTimeUs!;
+            if(isolated&&(seq<isolated.sequence||source<isolated.source||issued!<isolated.ack||clock!<isolated.clock||
+               (seq===isolated.sequence)!==(source===isolated.source)))
+              return this.stop('Physics feedback lost: isolated contact identity regressed.');
+            run.contactAnchor={sequence:seq,source,clock:clock!,ack:issued!};
+          }else run.contactAnchor=null;
           const initial = !run.lastFeedback;
           if (!run.recoverySince) {
             run.recoverySince = now;
@@ -642,6 +664,7 @@ export class LiveSession {
           if (mode === 'stop') return this.stop('Physics feedback lost: ' + problem + '.');
           const deadline = initial ? run.feedbackStarted + 2500 : run.lastFeedback + (discarded||contactPending?180:mode === 'brake-hold' ? 1800 : 450);
           if(discarded)diag.discardedReorderedFrames=(diag.discardedReorderedFrames??0)+1;
+          if(contactPending)run.contactInterrupted=true;
           if(contactPending&&run.lastIsolatedContactSequence!==sim.telemetry.nativeSampleSequence){run.lastIsolatedContactSequence=sim.telemetry.nativeSampleSequence??-1;diag.isolatedContactFrames=(diag.isolatedContactFrames??0)+1;}
           run.recoveryDeadline = run.recoveryDeadline ? Math.min(run.recoveryDeadline, deadline) : deadline;
           run.warning = 'Physics feedback recovering (' + mode + '): ' + problem + '.';
@@ -701,6 +724,13 @@ export class LiveSession {
             // the acquired native route ends the setup request permanently.
             // The original start geometry and all other identity fields stay fixed.
             if(command.initialize&&sim.telemetry.routeActive===1&&((sim.telemetry.routeChecks??0)&1)===1)command.initialize=false;
+            if(isolated){
+              if(stamp<=isolated.sequence||sim.telemetry.nativeSampleTimeUs!<=isolated.source||clock!<=isolated.clock||issued!<isolated.ack)
+                throw Error('Fresh post-isolation native feedback unavailable.');
+              run.contactAnchor=null;
+            }
+            if(run.contactInterrupted)pilot.flight.interruptContactDwell();
+            run.contactInterrupted=false;
             target = pilot.update(sim.telemetry, dt);
             if(recoveredClockGap>0){
               diag.clockGapRecoveries=(diag.clockGapRecoveries??0)+1;
@@ -853,6 +883,8 @@ function newRun(owner: object, selected: LiveAircraft, sim: SimulatorStatus) {
     lastStamp: -1,
     lastNativeSource:null as number|null,
     lastIsolatedContactSequence:-1,
+    contactAnchor:null as ContactAnchor|null,
+    contactInterrupted:false,
     sentReverse:new Map<number,{reverse:number;attempt:number}>(),
     lastFeedback: 0,
     lastSimTime: null as number | null,

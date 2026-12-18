@@ -151,3 +151,28 @@ it('keeps the captured pitch request through the initial transient but releases 
  expect(mainGearPitch(3,3,.25,u,.2,.7)).toBeLessThan(u);
  expect(mainGearPitch(3,3,.25,u,1,1.04)).toBeLessThan(u);
 });
+
+import {mainUnloadRelief} from './landing-precision';
+import {newClosureCheck,observeClosure} from './landing-planning';
+it('retains nose-drop damping and never infers force from a wheel bit',()=>{
+ const v={pitch:3.84,rate:-.59,elapsed:.55,mass:76324,left:0,right:13245,load:.974};
+ expect(mainUnloadRelief(v)).toBe(1);
+ for(const patch of [{pitch:2},{rate:-1.5},{elapsed:.1},{elapsed:1.4},{left:null},{right:0},{load:1.2},{mass:0},{left:NaN}])
+  expect(mainUnloadRelief({...v,...patch})).toBe(0);
+});
+it('does not renew the missing trend budget or defer for terrain change alone',()=>{
+ const plan=landingPlan(4006,76956,83,0,0);
+ for(const scenario of ['continuous','toggle','rising','late']){
+  const state=newClosureCheck();
+  let ticks=0;
+  for(let i=0;i<40;i++){
+   const time=i*.06;
+   const result=observeClosure(state,{time,dt:.06,agl:1.65-.55*time,msl:9+(scenario==='rising'?.05:-.55)*time,
+     sink:-.65,sdk:-.55,speed:83,along:(scenario==='late'?800:400)+time*83,length:4006,plan,
+     eligible:true,missingTrend:scenario!=='toggle'||i%3!==0});
+   if(result)ticks++;
+  }
+  expect(ticks).toBe(scenario==='late'||scenario==='rising'?0:20);
+  expect(state.spent).toBeLessThanOrEqual(1.25);
+ }
+});

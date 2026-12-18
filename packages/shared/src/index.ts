@@ -324,6 +324,9 @@ export interface NativeLinkDiagnostics {
 export interface PhysicsFeedbackDiagnostics {
   discardedReorderedFrames?:number;
   isolatedContactFrames?:number;
+  contactEvents?:{gapMs:number;sequence:number|null;clock:number|null;ground:number|null;
+    wheels:{layout:{nose:number;left:number;right:number};nose:boolean;left:boolean;right:boolean}|null;
+    forces:(number|null)[];status:'isolated'|'candidate'|'expired'}[];
   dispatchFailure?:{message:string;stage:string|null;initialize:boolean;inputs:PilotInputs;ops:{engage:boolean;park:boolean;tow:number;moment:number}|null};
   peakHeartbeatAgeMs: number;
   peakAckAgeMs: number;
@@ -703,7 +706,7 @@ export interface LandingTransitionDecision {
  projectedContactM:number|null;projectedReserveM:number|null;contactSeconds:number|null;window:'within-window'|'outside-window'|'unverified';
  outcome:'continue'|'go-around'|'recovering'|'recovery-contact'|'recovery-airborne'|'touchdown'|'rejected-contact';reasons:string[];
  attempt?:number;
- performance?:{budgetAssessment?:{status:'unverified'|'feasible'|'constrained'|'infeasible';thresholdReserveM:number|null;referenceFloorKt:number|null;ceilingConflict:boolean};actualReserveM?:number;decel:number;touchdownBudgetM:number;speedBudgetMps:number;short:boolean;degradedSurface:boolean;retryLevel:number;trendContactM:number|null;trendReserveM:number|null;trendSeconds:number|null;sinkAcceleration:number|null;surfaceObserved?:boolean;trendSpeedMps?:number|null;watchdogSeconds?:number|null;limitingReserveM?:number|null;limitingBasis?:'constant'|'trend'|'unverified';trendObserved?:boolean;forecastAssessment?:{mode:'within'|'outside'|'unverified';unsafe:('constant'|'trend')[];uncertain:('constant'|'trend')[];disagreement:boolean;nearGroundConflict:boolean}};
+ performance?:{budgetAssessment?:{status:'unverified'|'feasible'|'constrained'|'infeasible';thresholdReserveM:number|null;referenceFloorKt:number|null;ceilingConflict:boolean};actualReserveM?:number;decel:number;touchdownBudgetM:number;speedBudgetMps:number;short:boolean;degradedSurface:boolean;retryLevel:number;trendContactM:number|null;trendReserveM:number|null;trendSeconds:number|null;sinkAcceleration:number|null;surfaceObserved?:boolean;trendSpeedMps?:number|null;watchdogSeconds?:number|null;limitingReserveM?:number|null;limitingBasis?:'constant'|'trend'|'unverified';trendObserved?:boolean;closure?:{span:number;terrainDown:number;mslDown:number;sdkDown:number;seconds:number;station:number;spent:number};forecastAssessment?:{mode:'within'|'outside'|'unverified';unsafe:('constant'|'trend')[];uncertain:('constant'|'trend')[];disagreement:boolean;nearGroundConflict:boolean}};
  approachGuard?:{revision:'approach-observation-1';mode:'stable'|'correcting'|'settling'|'go-around';seconds:number;limitSeconds:number;reasons:string[]};
 }
 export interface LandingTransitionFrame {
@@ -762,7 +765,7 @@ export interface FlightQuality {
   handling?:HandlingEvidence;
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
-  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9'|'flare-response-10'|'flare-response-11'|'flare-response-12'|'flare-response-13'|'flare-response-14'|'flare-response-15'|'flare-response-16'|'flare-response-17'|'flare-response-18'|'flare-response-19'|'flare-response-20'|'flare-response-21'|'flare-response-22';
+  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9'|'flare-response-10'|'flare-response-11'|'flare-response-12'|'flare-response-13'|'flare-response-14'|'flare-response-15'|'flare-response-16'|'flare-response-17'|'flare-response-18'|'flare-response-19'|'flare-response-20'|'flare-response-21'|'flare-response-22'|'flare-response-23';
   groundMotionEvidence?:GroundMotionEvidence;
   groundMotionQualification?:LandingQualification;
   groundMotionMetrics?:Record<string,{samples:number;seconds:number;maxPitchRate:number;maxRollRate:number;maxYawRate:number;maxNormalJerk:number;maxSpeedAcceleration:number;maxFilteredLongitudinalJerk:number;maxYawCommandSlew:number;maxBrakeCommandSlew:number;maxThrottleCommandSlew:number;maxCrossTrackM:number}>;
@@ -989,7 +992,7 @@ export interface AircraftHealth {
 }
 export interface ExitGuidanceEvidence {revision:'exit-profile-1';phase:'decelerating'|'approach'|'turn-in'|'surface'|'hold'|'vacated'|'protection';name:string;entry:SurfacePoint;gapM:number;stationM:number;remainingM:number;targetMps:number;turnMps:number;brakingMarginM:number|null;measuredDecelMps2:number|null;candidates:number}
 export interface FlareControllerEvidence {
- revision:'terminal-response-2'|'terminal-response-3'|'terminal-response-4'|'terminal-response-5'|'terminal-response-6'|'terminal-response-7'|'terminal-response-8'|'terminal-response-9'|'terminal-response-10';
+ revision:'terminal-response-2'|'terminal-response-3'|'terminal-response-4'|'terminal-response-5'|'terminal-response-6'|'terminal-response-7'|'terminal-response-8'|'terminal-response-9'|'terminal-response-10'|'terminal-response-11';
  controllerState?:'active'|'constrained'|'acquiring'|'unverified'|'reserve'|'envelope';
  verticalSource?:'sdk'|'altitude';verticalReason?:string;verticalCorrectionMps?:number;
  mslVelocityMps?:number|null;fallbackSeconds?:number;
