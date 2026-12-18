@@ -675,7 +675,9 @@ export interface HealthContinuityEvidence {
 export interface RuntimeFileIdentity {sourceCommit:string;manifestSha256:string;installedPluginSha256:string;protocol:7}
 // Raw simulator observations for independent LD-12 review. Controller
 // requests and native sensor readbacks are deliberately separate.
+export interface DerotationSupport {add:number;extra:number;ease:number;brakeRelief:number}
 export interface LandingRolloutSample {
+ derotation?:DerotationSupport;
  localVy?:number|null;mslM?:number|null;mslVelocityMps?:number|null;
  motionControl?:Pick<FlareControllerEvidence,'controllerState'|'verticalSource'|'verifiedVy'|'limitedPitchCommand'|'requestSynchronized'|'runwayRoomSec'>;
  runwayLengthM?:number|null;
@@ -766,7 +768,7 @@ export interface FlightQuality {
   handling?:HandlingEvidence;
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
-  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9'|'flare-response-10'|'flare-response-11'|'flare-response-12'|'flare-response-13'|'flare-response-14'|'flare-response-15'|'flare-response-16'|'flare-response-17'|'flare-response-18'|'flare-response-19'|'flare-response-20'|'flare-response-21'|'flare-response-22'|'flare-response-23'|'flare-response-24'|'flare-response-25';
+  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9'|'flare-response-10'|'flare-response-11'|'flare-response-12'|'flare-response-13'|'flare-response-14'|'flare-response-15'|'flare-response-16'|'flare-response-17'|'flare-response-18'|'flare-response-19'|'flare-response-20'|'flare-response-21'|'flare-response-22'|'flare-response-23'|'flare-response-24'|'flare-response-25'|'flare-response-26';
   groundMotionEvidence?:GroundMotionEvidence;
   groundMotionQualification?:LandingQualification;
   groundMotionMetrics?:Record<string,{samples:number;seconds:number;maxPitchRate:number;maxRollRate:number;maxYawRate:number;maxNormalJerk:number;maxSpeedAcceleration:number;maxFilteredLongitudinalJerk:number;maxYawCommandSlew:number;maxBrakeCommandSlew:number;maxThrottleCommandSlew:number;maxCrossTrackM:number}>;
@@ -1057,7 +1059,7 @@ export interface RouteProgress {
   inputs: PilotInputs;
   elapsed: number;
   fuelUsed?: number;
-  rolloutControl?: {decelMps2:number;targetDecelMps2:number;stopMarginM:number|null;reverse:number;brake:number;spoiler:number;stopped:boolean;reversePhase?:'waiting'|'deploying'|'deployed'|'stowing'|'stowed'|'blocked';forwardReadback?:number|null;urgent?:boolean;noseStable?:boolean};
+  rolloutControl?: {derotation?:DerotationSupport;brakeRelief?:number;decelMps2:number;targetDecelMps2:number;stopMarginM:number|null;reverse:number;brake:number;spoiler:number;stopped:boolean;reversePhase?:'waiting'|'deploying'|'deployed'|'stowing'|'stowed'|'blocked';forwardReadback?:number|null;urgent?:boolean;noseStable?:boolean};
 }
 import type { IncidentReport } from './incidents';
 export * from './incidents';

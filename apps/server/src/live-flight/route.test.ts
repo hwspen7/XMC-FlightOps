@@ -443,7 +443,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-25');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-26');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -1481,6 +1481,121 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   pilot.update(t,.187);
   expect(pilot.inputs.spoiler).toBe(0);
   expect(pilot.inputs.reverse).toBe(0);
+ });
+ // V25 ZGSD measured main-to-nose interval. Relative time, pitch, pitch
+ // rate, load, pitch readback, left/right vertical force (N), nose bit.
+ const derotationFrames=[
+  [0.0,2.790125,-0.3688218,1.011,0.551158,0,24664.81,0],
+  [0.0625,2.765343,-0.4144905,1.024009,0.607299,0,37631.99,0],
+  [0.125366,2.736113,-0.5240117,1.065766,0.663549,33335.84,41610.86,0],
+  [0.187195,2.700191,-0.6114419,1.073336,0.694845,40042.19,45999.56,0],
+  [0.250122,2.658729,-0.7207701,1.075963,0.716512,45177.13,48134.74,0],
+  [0.315002,2.608354,-0.8292336,1.043516,0.739325,34700.37,40302.73,0],
+  [0.378174,2.552513,-0.8983957,1.034443,0.757262,38092.29,35352.91,0],
+  [0.440552,2.494255,-0.964489,1.0332,0.780128,37607.74,41045.36,0],
+  [0.503357,2.431714,-1.009418,1.01541,0.804423,35796.36,36527.53,0],
+  [0.566284,2.368051,-1.011,1.007832,0.817771,35524.27,36960.32,0],
+  [0.628784,2.30421,-1.038253,1.015072,0.813156,41402.88,41964.57,0],
+  [0.691345,2.237752,-1.06602,1.002062,0.815684,37401.55,41976.27,0],
+  [0.75415,2.17186,-1.064388,0.9924793,0.818758,33477.89,43970.74,0],
+  [0.816528,2.104496,-1.06528,0.9911181,0.810501,37732.76,43553.32,0],
+  [0.879699,2.037563,-1.063817,0.9831899,0.803392,34619,41393.86,0],
+  [0.941955,1.970895,-1.074556,0.9905787,0.794873,37964.86,47869.08,0],
+  [1.031921,1.872741,-1.123957,0.98993,0.7909,44469.97,47424.02,0],
+  [1.063659,1.8365,-1.149683,0.9887688,0.791085,47062.73,46389.23,0],
+  [1.128357,1.760462,-1.204917,0.987169,0.792347,47524.52,49903.08,0],
+  [1.190979,1.682059,-1.277292,1.003455,0.795981,53287.2,61651.06,0],
+  [1.284241,1.556081,-1.423313,1.010984,0.806686,59125.55,70646.09,0],
+  [1.32019,1.511662,-1.463052,1.007358,0.837157,60683.93,70466.99,0],
+  [1.383423,1.409861,-1.528041,0.9950433,0.842615,61787.2,66981.7,0],
+  [1.444275,1.313644,-1.586243,1.003886,0.850349,70667.91,71126.86,0],
+  [1.50769,1.212053,-1.642074,0.9936231,0.858237,67076.8,73550.91,0],
+  [1.570129,1.107576,-1.688694,0.9900521,0.869467,73303.48,71496.7,0],
+  [1.632812,1.000929,-1.728651,0.9945612,0.87735,76352.3,78089.42,0],
+  [1.695862,0.8904428,-1.765779,1.007804,0.882662,84087.73,86924.82,0],
+  [1.758484,0.7786905,-1.801535,1.013888,0.886842,90453.84,92332.79,0],
+  [1.821106,0.6648374,-1.800518,0.9982508,0.943202,88509.85,90817.48,0],
+  [1.886474,0.5494449,-1.760817,1.000983,0.95,94065.34,93971.81,0],
+  [1.948669,0.4403997,-1.711488,0.9985986,0.95,92155.3,100279.8,0],
+  [2.012024,0.3343432,-1.69083,1.039195,0.95,121369.2,103386.5,0],
+  [2.074707,0.2267407,-1.722204,1.099283,0.95,136274.1,140691.2,0],
+  [2.137268,0.1172128,-1.784121,1.104478,0.95,145276.9,143748.5,0],
+  [2.198913,0.004434881,-1.851421,1.101543,0.95,143367.7,151855,0],
+  [2.261841,-0.1140757,-1.926803,1.116547,0.95,158145.4,156987.7,0],
+  [2.324035,-0.2373066,-2.015573,1.099336,0.95,162454,148949.3,0],
+  [2.386841,-0.3659174,-2.094177,1.094092,0.95,155495.8,161067.3,0],
+  [2.478088,-0.56447,-2.217952,1.081751,0.95,153166.1,168084.6,0],
+  [2.510254,-0.633953,-2.158573,1.08722,0.95,150105,155750.4,1]
+ ];
+ it('coordinates pitch and pre-nose brake relief on the measured ZGSD wheel sequence',()=>{
+  const {pilot,t}=nearContact(554,4006);
+  pilot.manualHandover=true;
+  pilot.inputs.pitch=.551158;
+  let prev=-.062378,tapered=false,reserve=false;
+  for(const [time,pitchDegrees,pitchRateDegreesPerSecond,normalLoadG,simJoystickPitchRatio,wheelForce1,wheelForce2,wheelGround0] of derotationFrames){
+   Object.assign(t,{onGround:1,wheelGround0,wheelGround1:wheelForce1>0?1:0,wheelGround2:1,
+    pitchDegrees,pitchRateDegreesPerSecond,normalLoadG,simJoystickPitchRatio,wheelForce1,wheelForce2,
+    regionRunwayFrictionCode:0,routeReverseDemand:0,groundSpeedKnots:160-2.7*time,grossWeightKg:76956});
+   const before=pilot.inputs.pitch;
+   pilot.update(t,time-prev);
+   const support=pilot.progress?.rolloutControl?.derotation;
+   if(time<.75||wheelGround0)expect(support).toBeUndefined();
+   if(time>1.3&&time<1.7&&pilot.inputs.brakes<.03&&support?.brakeRelief)tapered=true;
+   if(time>1.7&&pilot.inputs.pitch>.95&&support?.extra)reserve=true;
+   expect(Math.abs(before-pilot.inputs.pitch)).toBeLessThanOrEqual(.9*(time-prev)+1e-8);
+   expect(pilot.inputs.pitch).toBeLessThanOrEqual(1);
+   expect(pilot.inputs.reverse).toBe(0);
+   if(wheelGround0)expect(pilot.inputs.pitch).toBeLessThan(before);
+   prev=time;
+  }
+  expect(tapered).toBe(true);expect(reserve).toBe(true);
+ });
+ it('checks the nose rate at the simulated crossing angle under actuator, damping and brake variations',()=>{
+  // Interpolate measured forcing by pitch so that nose contact can move
+  // in time. Integrate through every crossed knot within a sample hold.
+  // The final airborne interval continues to accelerate nose-down with
+  // no credit for strut reaction on the first nose-wheel sample.
+  const rows=derotationFrames.slice(14),nose=rows[rows.length-1][1];
+  for(const gain of [6,10,14])for(const lag of [0,1])for(const damping of [.4,.7,1.1])
+  for(const brakeGain of [0,5,10])for(const step of [.04,.0625,.1]){
+   const {pilot,t}=nearContact(620,4006);
+   pilot.manualHandover=true;
+   let [time,pitch,rate,,u]=rows[0],brake=.1;
+   Object.assign(pilot,{touchdown:true,contactPitch:2.790125,contactCommand:.551158,
+    contactElapsed:time-derotationFrames[2][0]-step,previousBilateralMain:true,bothMainContactSeen:true,
+    mainStableSeconds:.6});
+   Object.assign(pilot.inputs,{pitch:u,throttle:0,brakes:.1,spoiler:.12});
+   Object.assign(pilot['coordinatedState'],{contact:.6,groundSeconds:time-step,brake:.1,spoiler:.12});
+   for(let k=0;k<100&&pitch>nose;k++){
+    const j=rows.findIndex(x=>x[1]<pitch),a=rows[j-1],b=rows[j];
+    const f=(pitch-a[1])/(b[1]-a[1]);
+    const interp=(i:number)=>a[i]+f*(b[i]-a[i]);
+    Object.assign(t,{onGround:1,wheelGround1:1,wheelGround2:1,routeReverseDemand:0,
+     pitchDegrees:pitch,pitchRateDegreesPerSecond:rate,normalLoadG:interp(3),simJoystickPitchRatio:u,
+     wheelForce1:interp(5),wheelForce2:interp(6),regionRunwayFrictionCode:0,
+     groundSpeedKnots:160-2.7*time,grossWeightKg:76956});
+    pilot.update(t,step);
+    const applied=lag?u:pilot.inputs.pitch;
+    for(let left=step;left>1e-10&&pitch>nose;){
+     const n=rows.findIndex(x=>x[1]<pitch),l=rows[n-1],r=rows[n];
+     const w=(pitch-l[1])/(r[1]-l[1]);
+     const baselineRate=l[2]+w*(r[2]-l[2]);
+     const baselineInput=l[4]+w*(r[4]-l[4]);
+     const response=gain*(applied-baselineInput)-damping*(rate-baselineRate)+brakeGain*(.1-brake);
+     if(rate>=0)throw Error('Unexpected second rotation');
+     const h=Math.min(left,.004,(pitch-r[1])/-rate);
+     const delta=Math.min(-h*rate,pitch-r[1]);
+     rate+=(n===rows.length-1?-1.4*h:-delta*(r[2]-l[2])/(r[1]-l[1]))+h*response;
+     pitch=Math.max(r[1],pitch-delta);
+     time+=h;left-=h;
+     if(h<1e-10)pitch=r[1];
+    }
+    u=pilot.inputs.pitch;brake=pilot.inputs.brakes;
+   }
+   expect(pitch).toBeLessThanOrEqual(nose);
+   expect(time).toBeGreaterThan(1);expect(time).toBeLessThan(3.5);
+   expect(Math.abs(rate)).toBeLessThan(2);
+  }
  });
  it('keeps a short unverified arrest separate from a sustained one without masking reserve loss',()=>{
   const {pilot,t}=nearContact(400);pilot.manualHandover=true;

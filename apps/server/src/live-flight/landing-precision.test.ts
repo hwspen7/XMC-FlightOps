@@ -152,7 +152,7 @@ it('keeps the captured pitch request through the initial transient but releases 
  expect(mainGearPitch(3,3,.25,u,1,1.04)).toBeLessThan(u);
 });
 
-import {mainUnloadRelief} from './landing-precision';
+import {mainUnloadRelief,derotationSupport} from './landing-precision';
 import {newClosureCheck,observeClosure} from './landing-planning';
 it('retains nose-drop damping and never infers force from a wheel bit',()=>{
  const v={pitch:3.84,rate:-.59,elapsed:.55,mass:76324,left:0,right:13245,load:.974};
@@ -196,4 +196,31 @@ it('requires measured load and a sustainable descent for additional pitch feedba
   expect(observed).toBe(load===1?25:12);
   expect(active).toBe(load===1?25:0);
  }
+});
+
+it('reserves the last pitch travel for a loaded, confirmed, developing nose drop',()=>{
+ const t={left:100000,right:104000,mass:76956,pitch:.35,rate:-1.85,elapsed:1.9,load:1.04,readback:.95};
+ const active=derotationSupport(t);
+ expect(active.extra).toBe(.05);
+ expect(active.add).toBeGreaterThan(0);
+ expect(derotationSupport({...t,readback:.72}).extra).toBe(0);
+ for(const patch of [{left:null},{right:0},{left:4000},{right:NaN},{rate:0},{rate:-.65},{rate:1},
+   {load:.8},{elapsed:.4},{elapsed:3.5},{mass:NaN},{readback:null},{readback:NaN},{pitch:3.5}])
+  expect(derotationSupport({...t,...patch})).toEqual({add:0,extra:0,ease:0});
+});
+
+it('never uses pre-nose brake relief to override urgent braking or verified wheel support',()=>{
+ const t={ground:true,main:true,nose:false,noseStable:false,pitchRate:-1.8,derotationEase:1,speed:79,remaining:3200,
+  dt:.1,forward:0,reverseReady:true,reverseStowed:true,reverseState:0,reverseLeft:0,reverseRight:0,
+  brakesVerified:false,spoilerVerified:false,normal:true,manualHandover:true};
+ const state=()=>({...newRolloutState(),groundSeconds:1.5,contact:1.2,brake:.1,spoiler:.12});
+ const limited=coordinatedRollout(state(),t);
+ expect(limited.brake).toBeCloseTo(.045);
+ expect(limited.spoiler).toBe(.12);
+ expect(limited.reverse).toBe(0);
+ for(const patch of [{remaining:1900},{nose:true},{normal:false},{pitchRate:-.2},{derotationEase:NaN}])
+  expect(coordinatedRollout(state(),{...t,...patch}).brake).toBeGreaterThanOrEqual(.1);
+ expect(coordinatedRollout(state(),{...t,remaining:260}).brake).toBe(1);
+ expect(coordinatedRollout(state(),{...t,main:false})).toMatchObject({brake:0,spoiler:0,reverse:0});
+ expect(coordinatedRollout(state(),{...t,ground:false})).toMatchObject({brake:0,spoiler:0,reverse:0});
 });

@@ -272,7 +272,7 @@ export function nativeReverseFeedbackValid(t:{state?:number|null;demand?:number|
 }
 export type RolloutState={contactGap?:boolean;speed?:number;decel:number;brake:number;reverse:number;spoiler:number;contact:number;groundSeconds:number;stopSeconds:number;weakSeconds:number;reverseBlocked:boolean;reversePending:number;stationaryUnverified:number;reversePhase:ReversePhase;reverseAcknowledged:boolean;noseSeen:boolean;urgent:boolean;heldPrevious?:boolean;reverseTarget?:number;reverseStowSeconds?:number;decelVariation?:number;measuredSeconds?:number;stopLatched?:boolean;negativeMarginSeconds?:number};
 export const newRolloutState=():RolloutState=>({speed:undefined,reverseTarget:undefined,reverseStowSeconds:undefined,decelVariation:undefined,measuredSeconds:undefined,stopLatched:undefined,negativeMarginSeconds:undefined,heldPrevious:undefined,decel:0,brake:0,reverse:0,spoiler:0,contact:0,groundSeconds:0,stopSeconds:0,weakSeconds:0,reverseBlocked:false,reversePending:0,stationaryUnverified:0,reversePhase:'waiting',reverseAcknowledged:false,noseSeen:false,urgent:false});
-export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean;nose:boolean;noseStable?:boolean;pitchRate?:number;mainImpact?:boolean;unloadRelief?:number;speed:number;remaining:number;dt:number;forward:number|null;reverseReady:boolean;reverseStowed:boolean;reverseState?:number;reverseDemand?:number|null;reverseLeft?:number|null;reverseRight?:number|null;reverseHandle?:number|null;strictReverse?:boolean;brakesVerified:boolean;spoilerVerified:boolean;normal:boolean;exitTravel?:boolean;manualHandover?:boolean}){
+export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean;nose:boolean;noseStable?:boolean;pitchRate?:number;mainImpact?:boolean;unloadRelief?:number;derotationEase?:number;speed:number;remaining:number;dt:number;forward:number|null;reverseReady:boolean;reverseStowed:boolean;reverseState?:number;reverseDemand?:number|null;reverseLeft?:number|null;reverseRight?:number|null;reverseHandle?:number|null;strictReverse?:boolean;brakesVerified:boolean;spoilerVerified:boolean;normal:boolean;exitTravel?:boolean;manualHandover?:boolean}){
  const {speed,remaining,dt}=t;
  if(![speed,remaining,dt].every(Number.isFinite)||speed<0||dt<0||dt>.2)throw Error('Invalid simulator rollout observation');
  if(!t.ground){
@@ -344,11 +344,17 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  const spoilerGoal=speed<=5?0:gentle?Math.max(s.spoiler,t.manualHandover?.12+.08*relief:.18):1;
  s.spoiler=t.main&&s.contact>=.15?slew(s.spoiler,spoilerGoal,gentle?.45:2):0;
  const feed=goal/5+(goal-s.decel)*.17;
- // Do not add a braking moment during initial strut compression on
- // a roomy rollout. Never defer urgent braking or reduce an existing demand.
+ // Initial compression only pauses a brake increase. On a developed
+ // nose drop, ease the small pre-nose brake demand with ample geometric
+ // reserve. Never defer urgent braking or release a stop latch.
  const cushion=t.manualHandover&&t.normal&&t.main&&!t.nose&&t.mainImpact===true&&gentle&&
    s.groundSeconds<=.65&&needed<1.8&&remaining>speed*speed/(2*2.025)+2*speed+300;
- const brake=c(feed-(verified&&t.spoilerVerified?.15:0),0,gentle?Math.min(cushion?s.brake:.10,.10*(1-relief)):1);
+ const brakeRelief=t.manualHandover&&t.normal&&t.main&&!s.noseSeen&&gentle&&
+   !s.stopLatched&&s.reversePhase==='waiting'&&s.contact>=.3&&s.groundSeconds<3.5&&
+   t.pitchRate!=null&&t.pitchRate<-.95&&Number.isFinite(t.derotationEase)&&
+   speed>35&&needed<1.8&&remaining>speed*speed/(2*2.025)+2*speed+300
+   ?c(t.derotationEase!,0,1):0;
+ const brake=c(feed-(verified&&t.spoilerVerified?.15:0),0,gentle?Math.min(cushion?s.brake:.10,.10*(1-Math.max(relief,brakeRelief))):1);
  if(t.exitTravel)s.stopLatched=false;else s.stopLatched ||= speed<.35;
  s.brake=!t.main?0:s.stopLatched||urgent&&(!t.manualHandover||hard)?1:slew(s.brake,urgent?1:brake,urgent?1.1:brake>s.brake?.7:.55);
  if(!t.exitTravel&&s.brake>.9&&speed>5&&s.decel<.4&&s.groundSeconds>3)s.weakSeconds+=dt;else s.weakSeconds=0;
@@ -358,7 +364,7 @@ export function coordinatedRollout(s:RolloutState,t:{ground:boolean;main:boolean
  if(dt>0||!held)s.heldPrevious=held;
  s.stationaryUnverified=!t.exitTravel&&speed<.35&&!held?s.stationaryUnverified+dt:0;
  if(s.stationaryUnverified>8)throw Error('Simulator stopped, but wheel/brake or reverser stow evidence unavailable');
- return {decelMps2:s.decel,targetDecelMps2:goal,stopMarginM:margin,reverse:s.reverse,brake:s.brake,spoiler:s.spoiler,stopped:s.stopSeconds>=2,reversePhase:s.reversePhase,forwardReadback:forward,urgent,noseStable:settled};
+ return {decelMps2:s.decel,targetDecelMps2:goal,stopMarginM:margin,reverse:s.reverse,brake:s.brake,spoiler:s.spoiler,stopped:s.stopSeconds>=2,reversePhase:s.reversePhase,forwardReadback:forward,urgent,noseStable:settled,brakeRelief};
 }
 
 // Stateful simulator-only landing feedback. Capture approach attitude once;

@@ -132,3 +132,25 @@ export function mainUnloadRelief(t:{left:number|null;right:number|null;mass:numb
  return unit((.14-fraction)/.085)*unit((pitch-2.4)/1.1)*unit((rate+1.45)/.65)*
    unit((1.16-load)/.1)*unit((load-.75)/.15)*unit((1.2-elapsed)/.35);
 }
+
+// Loaded mains only. Arrest a developing nose drop before reaching the
+// last degree of pitch. Return to the nominal law as descent slows.
+export function derotationSupport(t:{left:number|null;right:number|null;mass:number;pitch:number;
+ rate:number;elapsed:number;load:number;readback:number|null|undefined}){
+ const {left,right,mass,pitch,rate,elapsed,load,readback}=t;
+ const inactive={add:0,extra:0,ease:0};
+ if(left==null||right==null||readback==null||
+    ![left,right,mass,pitch,rate,elapsed,load,readback].every(Number.isFinite)||
+    mass<35000||mass>95000||Math.min(left,right)<=0||left+right>mass*9.81*1.5||
+    readback<0||readback>1||pitch< -1.5||rate< -5||
+    load<.85||load>1.35||rate>=-.95||elapsed<.65||elapsed>=3.5)return inactive;
+ const weight=mass*9.81;
+ const supported=unit((Math.min(left,right)/weight-.035)/.04)*unit((3.5-elapsed)/.5);
+ const closing=unit((2.35-pitch)/.8)*unit((elapsed-.65)/.4)*supported;
+ const ease=closing*unit((-rate-.95)/.34);
+ const add=.21*ease;
+ // Use the last 5% of normalized simulator travel only with measured
+ // aft response and a continuing nose drop. No integral state to unwind.
+ const extra=.05*closing*unit((2.05-pitch)/.70)*unit((-rate-1.02)/.31)*unit((readback-.8)/.1);
+ return {add,extra,ease};
+}

@@ -4,7 +4,7 @@ This workflow targets the stock Laminar 737-800 in X-Plane 12 at 1×. All limits
 
 ## Build and evidence
 
-For this landing experiment use the tracked runtime published on `feature/landing-quality`. The value in `runtime/plugin/BUILD-REVISION.txt` must match the source, server, web and native commit fields in `runtime/BUILD-MANIFEST.json`. Reinstall the matching plugin with X-Plane closed. Keep each new flight JSON unmodified. The current landing controller reports `flare-response-25`. Older captures are useful for diagnostics only.
+For this landing experiment use the tracked runtime published on `feature/landing-quality`. The value in `runtime/plugin/BUILD-REVISION.txt` must match the source, server, web and native commit fields in `runtime/BUILD-MANIFEST.json`. Reinstall the matching plugin with X-Plane closed. Keep each new flight JSON unmodified. The current landing controller reports `flare-response-26`. Older captures are useful for diagnostics only.
 
 For automatic recovery route changes use simulator weather, normal flight with no gain trial or incident, and installed local scenery. Set `XMC_TERRAIN_ROOT` to a directory of uncompressed signed big-endian HGT tiles covering all candidates before starting the server. Valid tile sizes are 1201 or 3601 samples per side. Missing coverage, voids or stale screening prevent a route change. The first compatible recovery normally retains the original runway. The planner can evaluate alternatives on repeated attempts, modeled runway incompatibility or a fuel constraint. It screens up to 64 local runways using measured wind, mass and fuel, then checks a candidate corridor before switching. The HGT check covers terrain only. It does not represent obstacles, ATC clearance or a published procedure.
 
@@ -62,3 +62,11 @@ The 81-case continuation test starts from the ZGSD replay state 437 m along the 
 On rollout, review both main strut forces, pitch rate, request and readback together. The light-load relief should release excess aft command without forcing the nose down. Any loss of bilateral support inhibits new brake, spoiler and reverse commands. Compare `feedbackDiagnostics.contactEvents` with the last accepted sample. A candidate is an observation before controller validation. No skipped frame counts as continuous support or a successful landing. Two isolated samples followed by fresh coherent feedback at 187 ms are covered by a constructed session test. The older flight log did not save the isolated packets or the deciding packet.
 
 Require a new complete simulator capture for qualification. Confirm no unintended go-around, first contact 350–600 m along this runway, indicated and measured sink magnitudes at most 250 fpm, main-wheel pitch at least 2°, at least 1 s to nose contact, and independent rollout and handover evidence.
+
+## Main-to-nose control on flare-response-26
+
+The previous ZGSD flight completed with no recovery or bounce. At 553.71 m, main contact pitch was 2.79°. Nose contact followed 2.51 s later at −2.159°/s. The measured pitch request and readback spent 0.657 s near the old 0.95 request limit. The project limit remains 2°/s at nose contact and 3°/s maximum nose drop before contact.
+
+The airborne controller stays at terminal-response-13. During stable bilateral main support the new feedback anticipates nose drop using the measured pitch, rate, load on each strut and pitch readback. The last 5% of normalized simulator travel is gated by developed aft response. The existing actuator slew still applies. Pre-nose wheel braking can ease only with ample stopping reserve. Review the optional derotation fields alongside measured brake ratios, pitch command and readback, wheel loads and actual nose timing. The fields describe demand, not achieved motion.
+
+The regression follows measured pitch-indexed forcing, integrates to the recorded nose angle and varies gain, sample hold, response lag, rate damping and brake effect. The final interval assumes continuing nose-down acceleration without crediting nose reaction. These are sensitivity tests. Repeat in the simulator to verify contact geometry, loads, potential rebound, reverse and handover.
