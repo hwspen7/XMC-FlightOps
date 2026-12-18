@@ -14,6 +14,7 @@ exports.requireControlDt = requireControlDt;
 exports.discardReorderedFrame = discardReorderedFrame;
 exports.deferContactDisagreement = deferContactDisagreement;
 exports.enrouteGapStep = enrouteGapStep;
+exports.resolvedRolloutFrame = resolvedRolloutFrame;
 const gear_evidence_1 = require("./gear-evidence");
 function feedbackIssue(t, now, age, sent, lastStamp) {
     if (t.routeActive !== 1)
@@ -161,20 +162,23 @@ function discardReorderedFrame(t, x) {
         return false;
     return seq >= 0 && seq < lastSequence && source >= 0 && source < lastSource && lastSource - source <= 150000 && ack >= 0 && ack <= lastApplied && ack <= now && now - ack <= 450 && sent.has(ack);
 }
-/** A short observe-only interval for contradictory contact bits with verified
- * geometry. Never refresh the native watchdog or infer a contact state. */
-function deferContactDisagreement(t, x) {
+function quietContact(t, x) {
     const { stage, now, lastFeedback, age, activeReverse, brakeRequest, spoilerRequest } = x;
     const within = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
     if (!['Flare', 'Rollout', 'Landing bounce', 'Go-around'].includes(stage ?? ''))
         return false;
-    if (activeReverse || !within(now - lastFeedback, 0, 179) || !within(lastFeedback, 1, Number.MAX_SAFE_INTEGER) || !within(age, 0, 150))
+    if (activeReverse || !within(now - lastFeedback, 0, 200) || !within(lastFeedback, 1, Number.MAX_SAFE_INTEGER) || !within(age, 0, 150))
         return false;
     if (t.routeActive !== 1 || !t.routeCapability || t.routeFault !== 0 || t.routeHold !== 0 || t.routeDirector === 1 || t.routeDirector === 2 || ((t.routeChecks ?? 0) & 25) !== 9 || t.autopilotServosOn !== 0 || t.autothrottleOn !== 0)
         return false;
     if (!within(t.aglFeet, 0, 20) || !within(t.pitchDegrees, -2, 10) || !within(t.rollDegrees, -8, 8) || !within(brakeRequest, 0, .12) || !within(spoilerRequest, 0, .2) || !within(t.leftBrakeRatio, 0, .12) || !within(t.rightBrakeRatio, 0, .12) || !within(t.speedbrakeRatio, 0, .2))
         return false;
     if (t.routeReverseStowed !== 1 || t.routeReverseDemand !== 0 || !within(t.routeReverseLeft, 0, .02) || !within(t.routeReverseRight, 0, .02) || !within(t.routeReverseHandle, -.025, .025))
+        return false;
+    return true;
+}
+function deferContactDisagreement(t, x) {
+    if (!quietContact(t, x) || x.now - x.lastFeedback >= 180)
         return false;
     const observation = (0, gear_evidence_1.landingContactObservation)(t);
     return observation.status === 'contradictory' && !!observation.wheels && !observation.wheels.nose;
@@ -225,5 +229,21 @@ function enrouteGapStep(t, x) {
     if (gap > .30 || x.recoveries >= 3 || (x.lastRecovery > 0 && x.now - x.lastRecovery < 10000))
         return 'stop';
     return 'anchor';
+}
+function resolvedRolloutFrame(t, x, anchor, lastClock, lastSource, attempt) {
+    if (x.stage !== 'Rollout' || !quietContact(t, x) || x.brakeRequest !== 0 || x.spoilerRequest !== 0 ||
+        t.routeControlFault !== 0 || t.routeReverseReady !== 1 || t.routeReverseState !== 0 ||
+        t.routeReverseAttempt !== attempt || !(t.routeDirector === 0 || t.routeDirector === 3))
+        return false;
+    const { routeSimTimeSec: clock, nativeSampleTimeUs: source, nativeSampleSequence: sequence, nativePathIssuedMs: ack } = t;
+    if (clock == null || source == null || sequence == null || ack == null || lastClock == null || lastSource == null ||
+        ![clock, lastClock, anchor.clock].every(Number.isFinite) ||
+        ![source, sequence, ack, lastSource, anchor.sequence, anchor.source, anchor.ack].every(Number.isSafeInteger))
+        return false;
+    const contact = (0, gear_evidence_1.landingContactObservation)(t);
+    return contact.status === 'verified' && !!contact.wheels && !contact.wheels.nose &&
+        clock > anchor.clock && anchor.clock > lastClock && clock - lastClock <= .2005 &&
+        source > anchor.source && anchor.source > lastSource && source - lastSource <= 200500 &&
+        sequence > anchor.sequence && ack >= anchor.ack;
 }
 //# sourceMappingURL=feedback.js.map

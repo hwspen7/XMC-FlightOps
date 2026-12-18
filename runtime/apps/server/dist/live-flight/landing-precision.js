@@ -6,6 +6,7 @@ exports.precisionAllowance = precisionAllowance;
 exports.mainGearPitch = mainGearPitch;
 exports.measurePrecision = measurePrecision;
 exports.stationFlareSink = stationFlareSink;
+exports.mainUnloadRelief = mainUnloadRelief;
 // Simulator quality and shaping targets. These never authorize a landing,
 // relax a stopping constraint, or reject a ground transition.
 const unit = (x) => Math.max(0, Math.min(1, x));
@@ -132,5 +133,17 @@ function stationFlareSink(base, t) {
     const margin = unit((t.room - 6) / 2) * unit((t.speedMargin + 2) / 2);
     const long = unit((projected - z.aimM) / 180) * unit((Math.min(t.constant, t.trend) - z.earlyM * .6) / 140);
     return base - margin * Math.min(.45, .65 * long * early * tracking);
+}
+// An unloading strut can still report contact. Only relieve additional
+// aft demand above the nose-down damping region after bilateral capture.
+// Forces gate relief only, never wheel identity, landing or reverse.
+function mainUnloadRelief(t) {
+    const { left, right, mass, pitch, rate, load, elapsed } = t;
+    if (left == null || right == null || ![left, right, mass, pitch, rate, load, elapsed].every(Number.isFinite) ||
+        mass < 35000 || mass > 95000 || left < 0 || right < 0 || left + right <= 0 || elapsed < .12 || elapsed >= 1.2)
+        return 0;
+    const fraction = (left + right) / (mass * 9.81);
+    return unit((.14 - fraction) / .085) * unit((pitch - 2.4) / 1.1) * unit((rate + 1.45) / .65) *
+        unit((1.16 - load) / .1) * unit((load - .75) / .15) * unit((1.2 - elapsed) / .35);
 }
 //# sourceMappingURL=landing-precision.js.map

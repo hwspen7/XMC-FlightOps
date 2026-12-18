@@ -428,7 +428,8 @@ function coordinatedRollout(s, t) {
     }
     const c = (v, a, b) => Math.max(a, Math.min(b, v));
     (0, ground_motion_1.observeStop)(s, speed, dt);
-    s.contact = t.main ? s.contact + dt : 0;
+    s.contact = t.main && !s.contactGap ? s.contact + dt : 0;
+    s.contactGap = false;
     s.groundSeconds += dt;
     s.noseSeen ||= t.nose;
     const settled = t.noseStable ?? s.noseSeen;
@@ -513,14 +514,16 @@ function coordinatedRollout(s, t) {
     const gentle = (!settled || unstablePitch) && !urgent && needed < 2.3;
     // Moderate lift dumping during derotation; never retract already deployed
     // spoilers solely because the nose unloads with bilateral mains verified.
-    const spoilerGoal = speed <= 5 ? 0 : gentle ? Math.max(s.spoiler, t.manualHandover ? .12 : .18) : 1;
+    const relief = t.manualHandover && t.main && !t.nose && t.normal && gentle && Number.isFinite(t.unloadRelief)
+        ? c(t.unloadRelief, 0, 1) : 0;
+    const spoilerGoal = speed <= 5 ? 0 : gentle ? Math.max(s.spoiler, t.manualHandover ? .12 + .08 * relief : .18) : 1;
     s.spoiler = t.main && s.contact >= .15 ? slew(s.spoiler, spoilerGoal, gentle ? .45 : 2) : 0;
     const feed = goal / 5 + (goal - s.decel) * .17;
     // Do not add a braking moment during initial strut compression on
     // a roomy rollout. Never defer urgent braking or reduce an existing demand.
     const cushion = t.manualHandover && t.normal && t.main && !t.nose && t.mainImpact === true && gentle &&
         s.groundSeconds <= .65 && needed < 1.8 && remaining > speed * speed / (2 * 2.025) + 2 * speed + 300;
-    const brake = c(feed - (verified && t.spoilerVerified ? .15 : 0), 0, gentle ? (cushion ? s.brake : .10) : 1);
+    const brake = c(feed - (verified && t.spoilerVerified ? .15 : 0), 0, gentle ? Math.min(cushion ? s.brake : .10, .10 * (1 - relief)) : 1);
     if (t.exitTravel)
         s.stopLatched = false;
     else
@@ -735,7 +738,13 @@ function measuredFlare(s, t) {
         pitch: t.pitch, rate: t.rate, load: t.g, previous: s.command, room, speedMargin: t.ias - t.reference }) : null;
     if (active === null)
         s.motion = undefined;
-    const desired = active ?? primary + Math.min(.18, .5 * (.8 - primary)) * assistance;
+    // Do not add an aft pulse solely because the VSI trend dropped out
+    // during measured shallow closure. Restore full response on renewed sink.
+    const settling = t.closingWithoutTrend && t.normalLanding && sync && active === null && t.motion &&
+        t.motion.vy >= -.65 && t.motion.vy < -.25 && t.ias >= t.reference && t.g >= 1 && t.g < 1.12 &&
+        t.pitch >= 3 && t.rate >= -1 && t.sink >= -1.3;
+    const fallback = primary + Math.min(.18, .5 * (.8 - primary)) * assistance;
+    const desired = active ?? (settling ? Math.min(s.command, fallback) : fallback);
     s.desiredCommand = desired;
     s.command = c(desired, s.command - .45 * dt, s.command + (sync ? .85 : .9) * dt);
     // Do not cut the captured energy solely on elapsed flare time. The

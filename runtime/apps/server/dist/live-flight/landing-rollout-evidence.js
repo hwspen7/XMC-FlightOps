@@ -186,7 +186,7 @@ function qualifyRollout(r, terrainReviews) {
     let approachSeconds = 0, flareSeconds = 0, rolloutSeconds = 0;
     let wheelLayout, mainClock, bothClock, noseClock;
     let maxLoad = 0, maxPitchRate = 0, phaseRank = 0;
-    const deepLanding = ['flare-response-10', 'flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16', 'flare-response-17', 'flare-response-18', 'flare-response-19', 'flare-response-20', 'flare-response-21', 'flare-response-22'].includes(r.flightQuality?.landingControlRevision ?? '');
+    const deepLanding = ['flare-response-10', 'flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16', 'flare-response-17', 'flare-response-18', 'flare-response-19', 'flare-response-20', 'flare-response-21', 'flare-response-22', 'flare-response-23'].includes(r.flightQuality?.landingControlRevision ?? '');
     const deepReverse = deepLanding || r.flightQuality?.landingControlRevision === 'flare-response-8' || r.flightQuality?.landingControlRevision === 'flare-response-9';
     let capturedFlareReference;
     const impactCovered = { left: false, right: false, nose: false };
@@ -564,7 +564,7 @@ function qualifyRollout(r, terrainReviews) {
         else if (Math.abs(g.mainContactSeconds - mainClock) > .3 || Math.abs(g.bothMainContactSeconds - bothClock) > .3 || Math.abs(g.noseContactSeconds - noseClock) > .3 || Math.abs((r.flightQuality?.derotationSeconds ?? Infinity) - (noseClock - mainClock)) > .3)
             fail('Wheel contact summary contradicts recorded observations');
     }
-    if (r.flightQuality && ['flare-response-17', 'flare-response-18', 'flare-response-19', 'flare-response-20', 'flare-response-21', 'flare-response-22'].includes(r.flightQuality.landingControlRevision ?? '') && contact) {
+    if (r.flightQuality && ['flare-response-17', 'flare-response-18', 'flare-response-19', 'flare-response-20', 'flare-response-21', 'flare-response-22', 'flare-response-23'].includes(r.flightQuality.landingControlRevision ?? '') && contact) {
         // Station is independently rejectable even after an interrupted rollout.
         const length = contact.runwayLengthM;
         if (finite(length) && length > 0 && finite(contact.runwayRemainingM)) {
@@ -573,7 +573,7 @@ function qualifyRollout(r, terrainReviews) {
                 miss('Touchdown station summary unavailable');
             else if (Math.abs(r.touchdown.along - station) > 1)
                 fail('Touchdown station contradicts runway distance');
-            if (['flare-response-19', 'flare-response-20', 'flare-response-21', 'flare-response-22'].includes(r.flightQuality.landingControlRevision ?? '') && length >= 2700) {
+            if (['flare-response-19', 'flare-response-20', 'flare-response-21', 'flare-response-22', 'flare-response-23'].includes(r.flightQuality.landingControlRevision ?? '') && length >= 2700) {
                 const zone = (0, landing_precision_1.precisionZone)(length);
                 if (station < zone.earlyM || station > zone.lateM)
                     fail('Main-wheel contact outside 350-600 m precision target');
@@ -581,7 +581,7 @@ function qualifyRollout(r, terrainReviews) {
             if (station < 0 || station > (0, landing_precision_1.precisionZone)(length).endM)
                 fail('Main-wheel touchdown outside project touchdown zone');
         }
-        const projected = ['flare-response-20', 'flare-response-21', 'flare-response-22'].includes(r.flightQuality.landingControlRevision ?? '');
+        const projected = ['flare-response-20', 'flare-response-21', 'flare-response-22', 'flare-response-23'].includes(r.flightQuality.landingControlRevision ?? '');
         if (projected && r.surfaceMode === 'runway-to-pilot') {
             const plan = Array.isArray(transition?.samples) ? transition.samples.find(x => x?.clock === contact?.clock && x?.decision?.outcome === 'touchdown')?.decision?.performance : undefined;
             if (!finite(length) || length <= 0)
@@ -736,7 +736,7 @@ function qualifyLandingReport(r, terrainReviews) {
     // Runtime UI and offline reviewer use the same raw evidence rules, never
     // accept the cached verdict as input. Keep the two sub-verdicts distinguishable.
     q.landingRolloutQualification = roll;
-    const ground = (['flare-response-9', 'flare-response-10', 'flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16', 'flare-response-17', 'flare-response-18', 'flare-response-19', 'flare-response-20', 'flare-response-21', 'flare-response-22'].includes(q.landingControlRevision ?? '')) && r.surfaceMode && r.surfaceMode !== 'runway-to-runway' ? (0, ground_motion_evidence_1.qualifyGroundMotion)(r) : undefined;
+    const ground = (['flare-response-9', 'flare-response-10', 'flare-response-11', 'flare-response-12', 'flare-response-13', 'flare-response-14', 'flare-response-15', 'flare-response-16', 'flare-response-17', 'flare-response-18', 'flare-response-19', 'flare-response-20', 'flare-response-21', 'flare-response-22', 'flare-response-23'].includes(q.landingControlRevision ?? '')) && r.surfaceMode && r.surfaceMode !== 'runway-to-runway' ? (0, ground_motion_evidence_1.qualifyGroundMotion)(r) : undefined;
     if (ground)
         q.groundMotionQualification = ground;
     else

@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.LiveSession = void 0;
+const gear_evidence_1 = require("./gear-evidence");
 const terrain_corridor_1 = require("./terrain-corridor");
 const mission_preparation_1 = require("./mission-preparation");
 const surface_1 = require("./surface");
@@ -713,11 +714,25 @@ class LiveSession {
                     (0, feedback_1.feedbackIssue)(sim.telemetry, now, age, run.sent, run.lastStamp)) ||
                     (0, feedback_1.nativeFrameIdentityIssue)(sim.telemetry, run.lastStamp, run.lastNativeSource, stationary && !!run.recoverySince) ||
                     (activeReverse ? (0, feedback_1.reverseFrameIssue)(sim.telemetry, run.lastStamp, run.lastNativeSource, issued == null ? undefined : run.sentReverse.get(issued)) : '');
-                const contactPending = !rawProblem && pilot.manualHandover && (sim.telemetry.nativeSampleSequence ?? -1) > run.lastStamp && (0, feedback_1.deferContactDisagreement)(sim.telemetry, { stage: pilot.progress?.stage, now, lastFeedback: run.lastFeedback, age, activeReverse, brakeRequest: command.inputs.brakes, spoilerRequest: command.inputs.spoiler });
+                const contactContext = { stage: pilot.progress?.stage, now, lastFeedback: run.lastFeedback, age, activeReverse, brakeRequest: command.inputs.brakes, spoilerRequest: command.inputs.spoiler };
+                const contactPending = !rawProblem && pilot.manualHandover && (sim.telemetry.nativeSampleSequence ?? -1) > run.lastStamp && (0, feedback_1.deferContactDisagreement)(sim.telemetry, contactContext);
                 const problem = rawProblem || (contactPending ? 'Near-ground contact observations disagree' : '');
                 if (!run.lastFeedback && !run.feedbackStarted)
                     run.feedbackStarted = now;
-                if (run.recoveryDeadline && now >= run.recoveryDeadline)
+                const isolated = run.contactAnchor;
+                const expired = !!run.recoveryDeadline && now >= run.recoveryDeadline;
+                const resolved = expired && !problem && isolated && run.recoveryDeadline === run.lastFeedback + 180 &&
+                    (0, feedback_1.resolvedRolloutFrame)(sim.telemetry, contactContext, isolated, run.lastSimTime, run.lastNativeSource, pilot.flight.reverseAttempt);
+                if (contactPending || isolated) {
+                    const t = sim.telemetry;
+                    const events = diag.contactEvents ??= [];
+                    if (events.length < 32 && (!contactPending || t.nativeSampleSequence !== run.lastIsolatedContactSequence)) {
+                        events.push({ gapMs: now - run.lastFeedback, sequence: t.nativeSampleSequence ?? null, clock: clock ?? null,
+                            ground: t.onGround ?? null, wheels: (0, gear_evidence_1.gearContact)(t) ?? null, forces: (0, gear_evidence_1.wheelForceObservation)(t),
+                            status: expired && !resolved ? 'expired' : problem ? 'isolated' : 'candidate' });
+                    }
+                }
+                if (expired && !resolved)
                     return this.stop('Physics feedback lost: recovery deadline expired' + (problem ? ' (' + problem + ')' : ' before fresh feedback') + '.');
                 if (run.clockGap && (now >= run.clockGap.deadline || problem)) {
                     const reason = 'Short enroute clock recovery failed: ' + (problem || 'fresh observation deadline expired');
@@ -725,6 +740,15 @@ class LiveSession {
                     return this.stop(reason);
                 }
                 if (problem) {
+                    if (contactPending && (!run.recoverySince || isolated)) {
+                        const seq = sim.telemetry.nativeSampleSequence, source = sim.telemetry.nativeSampleTimeUs;
+                        if (isolated && (seq < isolated.sequence || source < isolated.source || issued < isolated.ack || clock < isolated.clock ||
+                            (seq === isolated.sequence) !== (source === isolated.source)))
+                            return this.stop('Physics feedback lost: isolated contact identity regressed.');
+                        run.contactAnchor = { sequence: seq, source, clock: clock, ack: issued };
+                    }
+                    else
+                        run.contactAnchor = null;
                     const initial = !run.lastFeedback;
                     if (!run.recoverySince) {
                         run.recoverySince = now;
@@ -739,6 +763,8 @@ class LiveSession {
                     const deadline = initial ? run.feedbackStarted + 2500 : run.lastFeedback + (discarded || contactPending ? 180 : mode === 'brake-hold' ? 1800 : 450);
                     if (discarded)
                         diag.discardedReorderedFrames = (diag.discardedReorderedFrames ?? 0) + 1;
+                    if (contactPending)
+                        run.contactInterrupted = true;
                     if (contactPending && run.lastIsolatedContactSequence !== sim.telemetry.nativeSampleSequence) {
                         run.lastIsolatedContactSequence = sim.telemetry.nativeSampleSequence ?? -1;
                         diag.isolatedContactFrames = (diag.isolatedContactFrames ?? 0) + 1;
@@ -815,6 +841,14 @@ class LiveSession {
                             // The original start geometry and all other identity fields stay fixed.
                             if (command.initialize && sim.telemetry.routeActive === 1 && ((sim.telemetry.routeChecks ?? 0) & 1) === 1)
                                 command.initialize = false;
+                            if (isolated) {
+                                if (stamp <= isolated.sequence || sim.telemetry.nativeSampleTimeUs <= isolated.source || clock <= isolated.clock || issued < isolated.ack)
+                                    throw Error('Fresh post-isolation native feedback unavailable.');
+                                run.contactAnchor = null;
+                            }
+                            if (run.contactInterrupted)
+                                pilot.flight.interruptContactDwell();
+                            run.contactInterrupted = false;
                             target = pilot.update(sim.telemetry, dt);
                             if (recoveredClockGap > 0) {
                                 diag.clockGapRecoveries = (diag.clockGapRecoveries ?? 0) + 1;
@@ -1006,6 +1040,8 @@ function newRun(owner, selected, sim) {
         lastStamp: -1,
         lastNativeSource: null,
         lastIsolatedContactSequence: -1,
+        contactAnchor: null,
+        contactInterrupted: false,
         sentReverse: new Map(),
         lastFeedback: 0,
         lastSimTime: null,

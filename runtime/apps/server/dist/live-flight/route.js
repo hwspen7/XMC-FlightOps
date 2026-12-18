@@ -342,6 +342,7 @@ class RoutePilot {
     repetitions = 0;
     recoveryAirWait = 0;
     arrestSeconds = 0;
+    closure = (0, landing_planning_1.newClosureCheck)();
     get repeatedFailure() { return this.repetitions >= 2; }
     retryStation;
     rearmWait = 0;
@@ -367,6 +368,14 @@ class RoutePilot {
     managedWasActive = false;
     directSeconds = 0;
     get recoveryDirect() { return !this.managed || this.directSeconds >= .65 - 1e-9; }
+    // An isolated packet cannot prove continuous main or nose support.
+    interruptContactDwell() {
+        this.previousBilateralMain = this.nosePreviousVerified = false;
+        this.mainStableSeconds = this.noseStableSeconds = 0;
+        this.coordinatedState.contact = this.coordinatedState.stopSeconds = 0;
+        this.coordinatedState.heldPrevious = false;
+        this.coordinatedState.contactGap = true;
+    }
     resetPreparation() {
         if (!this.rolling)
             this.readyTime = 0;
@@ -418,6 +427,7 @@ class RoutePilot {
         this.attemptCount++;
         this.circuitTime = 0;
         this.recoveryAirWait = this.arrestSeconds = 0;
+        this.closure = (0, landing_planning_1.newClosureCheck)();
         if (this.manualHandover) {
             this.recoveryAdaptation = (0, landing_planning_1.recoveryAdaptation)(reason, ias, reference);
             const categories = this.recoveryAdaptation.categories;
@@ -663,11 +673,12 @@ class RoutePilot {
         const room = this.manualHandover && dynamic && forecast?.mode === 'within' && !degraded && faultControl.mode === 'normal'
             ? (0, landing_planning_1.flareRoomSeconds)(dynamic, arrival.length, gs) : null;
         const allowance = room != null && dynamic ? (0, landing_precision_1.precisionAllowance)(arrival.length, dynamic.stationM, dynamic.trendStationM) : 1;
+        let closure;
         const decisionState = { recoveryInitiated: false };
         const observeLandingDecision = (outcome, reasons, approachGuard) => {
             if (outcome === 'go-around')
                 decisionState.recoveryInitiated = true;
-            this.latestLandingDecision = { clock: this.latestFaultClock ?? null, alongM: arr.along, lateralM: arr.lateral, runwayLengthM: arrival.length, aglM: agl, sinkMps: p.climbMps, speedMps: gs, flareSeconds: this.flareElapsed, projectedContactM: window.stationM, projectedReserveM: window.reserveM, contactSeconds: window.seconds, window: window.status, outcome, reasons: [...reasons], approachGuard, attempt: this.attemptCount, performance: this.manualHandover ? { ...performance, actualReserveM, budgetAssessment: decisionState.budget, trendContactM: dynamic?.trendStationM ?? null, trendReserveM: dynamic?.trendReserveM ?? null, trendSeconds: dynamic?.trendSeconds ?? null, trendSpeedMps: dynamic?.trendSpeedMps ?? null, watchdogSeconds: dynamic?.watchdogSeconds ?? null, limitingReserveM: dynamic?.limitingReserveM ?? null, limitingBasis: dynamic?.limitingBasis ?? 'unverified', trendObserved: dynamic?.trendObserved ?? false, forecastAssessment: forecast, sinkAcceleration: dynamic?.accel ?? null } : undefined };
+            this.latestLandingDecision = { clock: this.latestFaultClock ?? null, alongM: arr.along, lateralM: arr.lateral, runwayLengthM: arrival.length, aglM: agl, sinkMps: p.climbMps, speedMps: gs, flareSeconds: this.flareElapsed, projectedContactM: window.stationM, projectedReserveM: window.reserveM, contactSeconds: window.seconds, window: window.status, outcome, reasons: [...reasons], approachGuard, attempt: this.attemptCount, performance: this.manualHandover ? { ...performance, actualReserveM, budgetAssessment: decisionState.budget, trendContactM: dynamic?.trendStationM ?? null, trendReserveM: dynamic?.trendReserveM ?? null, trendSeconds: dynamic?.trendSeconds ?? null, trendSpeedMps: dynamic?.trendSpeedMps ?? null, watchdogSeconds: dynamic?.watchdogSeconds ?? null, limitingReserveM: dynamic?.limitingReserveM ?? null, limitingBasis: dynamic?.limitingBasis ?? 'unverified', trendObserved: dynamic?.trendObserved ?? false, forecastAssessment: forecast, closure, sinkAcceleration: dynamic?.accel ?? null } : undefined };
         };
         // Native measured landing: never promote an absent or contradictory wheel
         // observation into ground authority. Legacy SDK-free plants retain their
@@ -921,12 +932,22 @@ class RoutePilot {
             const arrested = this.manualHandover && this.adaptiveLanding && this.flare && dynamic?.trendSeconds === null && this.contactTrend.observed >= .35 && agl < 8;
             if (dt > 0)
                 this.arrestSeconds = arrested ? this.arrestSeconds + dt : 0;
+            closure = (0, landing_planning_1.observeClosure)(this.closure, {
+                time: this.elapsed, dt, agl, msl: p.mslM, sdk: t.mslVelocityMps, sink: p.climbMps, speed: gs,
+                along: arr.along, length: arrival.length, plan: performance,
+                eligible: this.manualHandover && this.adaptiveLanding && this.flare && this.flareElapsed <= 12 &&
+                    !degraded && faultControl.mode === 'normal' && !this.approachConstraint && gearDown && t.flapDeployRatio >= .6 &&
+                    landingContact?.status === 'verified' && !p.ground && aircraftHealth.performance.massSource === 'measured' &&
+                    Math.abs(p.roll) < 5 && Math.abs(arr.lateral) < arrival.width * .25 && ias >= reference - 4 && ias <= reference + 10,
+                missingTrend: arrested && forecast?.mode === 'unverified' && forecast.uncertain.length === 1 &&
+                    forecast.uncertain[0] === 'trend' && dynamic?.seconds != null && dynamic.seconds <= 3
+            });
             if (arr.along > 0 && this.flare) {
                 if (actualReserveM < 0)
                     checks.push('Landing stopping reserve exhausted');
                 else if (this.adaptiveLanding && (this.manualHandover ? forecast?.mode === 'outside' : window.status === 'outside-window' && window.seconds != null && window.seconds <= 8))
                     checks.push('Projected touchdown outside landing window');
-                else if (arrested && this.arrestSeconds >= .3 - 1e-9 && this.flareElapsed > 8)
+                else if (arrested && !closure && this.arrestSeconds >= .3 - 1e-9 && this.flareElapsed > 8)
                     checks.push('Measured descent arrest; contact projection unverified');
                 else if (this.adaptiveLanding ? (this.manualHandover ? (0, guidance_shaping_2.normalFlareTimeExceeded)(this.flareElapsed, watchdogWindow, agl, p.climbMps) : (0, guidance_shaping_2.flareTimeExceeded)(this.flareElapsed, window)) : this.flareElapsed > 12)
                     checks.push('Flare watchdog: imminent valid contact unverified');
@@ -1392,6 +1413,7 @@ class RoutePilot {
                 const attemptReference = (0, guidance_shaping_2.flareAttemptReference)(reference, this.flareReference);
                 this.flareReference = attemptReference;
                 flareFeedback = (0, guidance_shaping_2.measuredFlare)(this.flareResponse, { dt, height: agl, start: this.flareHeight, sink: p.climbMps, target: sink, pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, g: t.normalLoadG, ias, reference: attemptReference, power: this.flareThrust, command: this.inputs.pitch, tasKt: t.trueAirspeedKnots, normalLanding: this.manualHandover ? true : undefined,
+                    closingWithoutTrend: !!closure,
                     motion: vy != null && !schedulePlan.short ? { vy, along: arr.along, gs, aimM: (0, landing_precision_1.precisionZone)(arrival.length).aimM } : undefined,
                     runwayRoomSec: room, precisionAllowance: allowance, previousRequest: this.manualHandover ? { pitch: this.inputs.pitch, power: this.inputs.throttle } : undefined,
                     thrustN: t.engineRunningLeft === 1 && t.engineRunningRight === 1 && t.engThrust0 != null && t.engThrust1 != null && Number.isFinite(t.engThrust0) && Number.isFinite(t.engThrust1) && t.engThrust0 >= 0 && t.engThrust1 >= 0 ? t.engThrust0 + t.engThrust1 : null });
@@ -1502,7 +1524,16 @@ class RoutePilot {
         const mainsOnly = this.manualHandover && this.adaptiveLanding && this.touchdown && p.ground &&
             this.previousBilateralMain && !this.noseContactLatched && !this.noseRecovery && !degraded &&
             faultControl.mode === 'normal' && t.normalLoadG != null && Number.isFinite(t.normalLoadG) && t.normalLoadG > 0;
-        const pitchRequest = (mainsOnly
+        const support = landingContact?.wheels;
+        let relief = 0;
+        if (this.manualHandover && this.adaptiveLanding && this.touchdown && p.ground && this.bothMainContactSeen &&
+            !this.noseContactLatched && !this.noseRecovery && !degraded && faultControl.mode === 'normal' && support &&
+            !support.nose && (support.left || support.right) && aircraftHealth.performance.massSource === 'measured') {
+            const forces = (0, gear_evidence_1.wheelForceObservation)(t);
+            relief = (0, landing_precision_1.mainUnloadRelief)({ left: forces[support.layout.left], right: forces[support.layout.right],
+                pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, load: t.normalLoadG ?? NaN, mass, elapsed: this.contactElapsed });
+        }
+        let pitchRequest = (mainsOnly
             ? clamp(faultControl.pitchGain * (0, landing_precision_1.mainGearPitch)(pitch, p.pitch, t.pitchRateDegreesPerSecond, this.contactCommand, this.contactElapsed, t.normalLoadG), -.30, .95)
             : departureRoll && ias < rotation
                 ? 0
@@ -1511,6 +1542,12 @@ class RoutePilot {
                     : this.manualHandover && missed && this.circuit === 1 && this.recoveryContactStart != null && agl < 25
                         ? (0, guidance_shaping_2.recoveryPitchDemand)(faultControl.pitchGain * (.065 * gains.p * trial.pitchP * pitchError - .08 * gains.d * trial.pitchD * t.pitchRateDegreesPerSecond) + this.pitchBias, this.recoveryEntryCommand, pitch, p.pitch, t.pitchRateDegreesPerSecond, this.elapsed - this.recoveryContactStart)
                         : clamp(faultControl.pitchGain * (.065 * gains.p * trial.pitchP * pitchError - .08 * gains.d * trial.pitchD * t.pitchRateDegreesPerSecond) + (this.touchdown ? 0 : this.pitchBias), -0.75, 0.8));
+        // A single main after bilateral support must not cause a fresh
+        // pull-up pulse. Release only toward the captured command or neutral.
+        if (relief > 0) {
+            const cap = Math.max(0, Math.min(input.pitch, this.contactCommand - .13 * relief));
+            pitchRequest -= relief * Math.max(0, pitchRequest - cap);
+        }
         input.pitch = this.adaptiveLanding && this.touchdown && this.manualHandover
             ? (0, guidance_shaping_2.rolloutPitchStep)(input.pitch, pitchRequest, t.pitchRateDegreesPerSecond, dt, this.noseContactLatched, !!p.ground && nativeContact && this.previousBilateralMain)
             : slew(input.pitch, pitchRequest, this.adaptiveLanding && this.flare && !this.touchdown ? .85 : .6);
@@ -1542,7 +1579,7 @@ class RoutePilot {
         if (this.touchdown && (nativeContact || t.routeActive === 1)) {
             const wheels = (0, gear_evidence_1.gearContact)(t), mask = t.routeControlMatched ?? 0;
             const forward = t.throttleRatio;
-            rolloutControl = (0, guidance_shaping_2.coordinatedRollout)(this.coordinatedState, { ground: p.ground === true, main: !!wheels?.left && !!wheels?.right, nose: !!wheels?.nose, mainImpact: !!mainsOnly && (t.normalLoadG > 1.12 || t.pitchRateDegreesPerSecond < -1), noseStable: !!wheels?.nose && this.noseStableSeconds >= .4 && !this.noseRecovery, pitchRate: t.pitchRateDegreesPerSecond, speed: gs, remaining: arrival.length - arr.along, dt,
+            rolloutControl = (0, guidance_shaping_2.coordinatedRollout)(this.coordinatedState, { ground: p.ground === true, main: !!wheels?.left && !!wheels?.right, nose: !!wheels?.nose, unloadRelief: relief, mainImpact: !!mainsOnly && (t.normalLoadG > 1.12 || t.pitchRateDegreesPerSecond < -1), noseStable: !!wheels?.nose && this.noseStableSeconds >= .4 && !this.noseRecovery, pitchRate: t.pitchRateDegreesPerSecond, speed: gs, remaining: arrival.length - arr.along, dt,
                 forward: forward != null && Number.isFinite(forward) ? forward : null, reverseDemand: t.routeReverseDemand, reverseReady: t.routeReverseReady === 1, reverseStowed: t.routeReverseStowed === 1 && t.routeReverseLeft != null && t.routeReverseRight != null && t.routeReverseLeft <= .02 && t.routeReverseRight <= .02,
                 reverseState: t.routeReverseState ?? undefined, reverseLeft: t.routeReverseLeft, reverseRight: t.routeReverseRight, reverseHandle: t.routeReverseHandle, strictReverse: t.routeActive === 1 || t.routeReverseHandle !== undefined, brakesVerified: (mask & 48) === 48 && t.leftBrakeRatio != null && t.rightBrakeRatio != null && t.leftBrakeRatio >= .95 && t.rightBrakeRatio >= .95,
                 spoilerVerified: (mask & 256) !== 0 && t.speedbrakeRatio != null && t.speedbrakeRatio >= .95, normal: !degraded, exitTravel: this.rolloutExitTravel, manualHandover: this.manualHandover });
@@ -1608,7 +1645,7 @@ class RoutePilot {
             approachPrecision: precision ? { ...precision, entry, courseTrimDeg: trim?.course, verifiedVy: vy } : undefined,
             flareReferenceKt: this.flare && !this.touchdown ? this.flareReference : undefined,
             flareController: flareFeedback && this.manualHandover && !this.touchdown ? {
-                revision: 'terminal-response-10', controllerState, fallbackSeconds: this.fallbackSeconds,
+                revision: 'terminal-response-11', controllerState, fallbackSeconds: this.fallbackSeconds,
                 mslVelocityMps: t.mslVelocityMps ?? null, verticalSource: this.verticalCheck.source,
                 verticalReason: this.verticalCheck.reason, verticalCorrectionMps: this.verticalCheck.residual,
                 localVy: Number.isFinite(t.localVy) ? t.localVy : null, verifiedVy: vy,
