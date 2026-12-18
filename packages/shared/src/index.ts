@@ -768,7 +768,7 @@ export interface FlightQuality {
   handling?:HandlingEvidence;
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
-  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9'|'flare-response-10'|'flare-response-11'|'flare-response-12'|'flare-response-13'|'flare-response-14'|'flare-response-15'|'flare-response-16'|'flare-response-17'|'flare-response-18'|'flare-response-19'|'flare-response-20'|'flare-response-21'|'flare-response-22'|'flare-response-23'|'flare-response-24'|'flare-response-25'|'flare-response-26';
+  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9'|'flare-response-10'|'flare-response-11'|'flare-response-12'|'flare-response-13'|'flare-response-14'|'flare-response-15'|'flare-response-16'|'flare-response-17'|'flare-response-18'|'flare-response-19'|'flare-response-20'|'flare-response-21'|'flare-response-22'|'flare-response-23'|'flare-response-24'|'flare-response-25'|'flare-response-26'|'flare-response-27';
   groundMotionEvidence?:GroundMotionEvidence;
   groundMotionQualification?:LandingQualification;
   groundMotionMetrics?:Record<string,{samples:number;seconds:number;maxPitchRate:number;maxRollRate:number;maxYawRate:number;maxNormalJerk:number;maxSpeedAcceleration:number;maxFilteredLongitudinalJerk:number;maxYawCommandSlew:number;maxBrakeCommandSlew:number;maxThrottleCommandSlew:number;maxCrossTrackM:number}>;
@@ -867,6 +867,8 @@ export interface FlightEvidence {
   reverseStowConfirmed?:boolean;
 }
 export interface LiveFlightStatus {
+  /** Reuse only a report delivered to this paired socket for this session. */
+  evidenceSession?:number;
   evidence?:FlightEvidence;
   replay?: ReplayStatus;
   phase: 'idle' | 'buffering' | 'positioning' | 'tracking' | 'predicting' | 'stopped';

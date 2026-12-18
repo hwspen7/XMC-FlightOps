@@ -58,6 +58,9 @@ export class LiveSession {
   private message = '';
   private last?: FlightEvidence;
   private pendingStop?: FlightEvidence;
+  get reportPending(){return !!this.pendingStop;}
+  // Gateway verifies the pairing code first. This never acquires ownership.
+  pairReportViewer(client:object){this.paired.add(client);}
   private checkStop() {
     const r = this.pendingStop;
     if (!r) return;

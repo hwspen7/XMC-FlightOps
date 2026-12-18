@@ -19,6 +19,19 @@ export class ControlGateway implements OnGatewayConnection, OnGatewayDisconnect,
   private readonly logger = new Logger(ControlGateway.name);
   private readonly clock = setInterval(() => this.tick(), 50);
   private lastStatusAt = 0;
+  private readonly sentReport=new WeakMap<WebSocket,{session:number;gaps:number}>();
+
+  @SubscribeMessage('last-flight-report')
+  lastFlightReport(@ConnectedSocket() client:WebSocket,@MessageBody() data:unknown){
+    if(!this.live.isPaired(client)&&!this.validPairing(client,data)){
+      this.notice(client,'Check the server pairing code.','error');
+      return;
+    }
+    this.live.pairReportViewer(client);
+    this.sentReport.delete(client);
+    if(!this.live.status(client).evidence)this.notice(client,'No stopped physics report available on this server.','error');
+    this.sendStatus(client);
+  }
   private readonly attempts = new WeakMap<WebSocket, { count: number; windowStart: number }>();
   private readonly session = new ControllerSession();
   private sessionClient: WebSocket | null = null;
@@ -294,8 +307,20 @@ export class ControlGateway implements OnGatewayConnection, OnGatewayDisconnect,
 
   private sendStatus(client: WebSocket): void {
     const simulator = this.simulator.status();
+    const liveFlight=this.live.status(client);
+    const report=liveFlight.evidence;
+    // Final reports may be many megabytes. Do not enqueue a full audit at
+    // telemetry frequency. Retransmit on reconnect, request or save error.
+    if(!report||this.live.reportPending){
+      this.sentReport.delete(client);
+      delete liveFlight.evidence;
+    }else{
+      const previous=this.sentReport.get(client);
+      liveFlight.evidenceSession=report.session;
+      if(previous?.session===report.session&&previous.gaps===report.gaps.length)delete liveFlight.evidence;
+    }
     this.send(client, 'status', {
-      liveFlight: this.live.status(client),
+      liveFlight,
       armed: this.control.isArmed(),
       ownedByYou: this.control.isOwner(client),
       simulator,
@@ -303,6 +328,8 @@ export class ControlGateway implements OnGatewayConnection, OnGatewayDisconnect,
       control: this.control.metrics(),
       recording: this.recording.status(),
     } satisfies ServerStatus);
+    if(liveFlight.evidence&&client.readyState===WebSocket.OPEN)
+      this.sentReport.set(client,{session:liveFlight.evidence.session,gaps:liveFlight.evidence.gaps.length});
   }
 
   private broadcastStatus(): void {

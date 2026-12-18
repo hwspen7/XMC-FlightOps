@@ -454,6 +454,12 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
           {weather && !sim.livePlugin?.weather && (
             <p role="alert">Weather controls unavailable. Check the plugin or use simulator weather.</p>
           )}
+          {live?.phase==='stopped' && !busy && !live.evidence && <>
+            {!live.paired && <p>Enter the server pairing code to retrieve the last physics report.</p>}
+            <button type="button" disabled={!pair} onClick={()=>send('last-flight-report',{pairingCode:code.trim()})}>
+              Retrieve last flight report
+            </button>
+          </>}
           {live?.evidence && !busy && <FlightResult report={live.evidence} />}
           {!live?.evidence && live?.message && <p role="alert">{live.message}</p>}
           {notice && <p role="alert">{notice.message}</p>}

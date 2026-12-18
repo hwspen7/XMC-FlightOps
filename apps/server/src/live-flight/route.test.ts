@@ -443,7 +443,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-26');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-27');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -1297,6 +1297,90 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   expect(()=>pilot.update(t,.05)).not.toThrow();
   expect(pilot.progress?.stage).toBe('Flare');
   expect(pilot.recoveryCircuit).toBe(6);
+ });
+ // First contact to final accepted airborne observation. Flight-relative
+ // clock, AGL ft, pitch, pitch rate, G, main strut forces, VSI and spoiler.
+ const reboundFrames=[
+  [0.003479,1.673889,3.620495,-0.2697495,1.111579,0,49986.16,-229.6994,0],
+  [0.06604,1.581512,3.597487,-0.471827,1.176623,44261.58,61405.69,-220.4834,0],
+  [0.129395,1.487355,3.561053,-0.6366916,1.175282,54244.84,59173.83,-211.2837,0],
+  [0.194214,1.42657,3.518519,-0.6597944,1.166923,54662.01,60088.12,-201.8078,0],
+  [0.257935,1.42802,3.477045,-0.6211244,1.145278,48704.1,55456.34,-191.8947,0.029169],
+  [0.321472,1.391944,3.439137,-0.5724847,1.12071,40164.92,49733.22,-181.7891,0.057843],
+  [0.386047,1.364822,3.403593,-0.5392139,1.114116,39878.35,49091.14,-171.2336,0.086435],
+  [0.41626,1.359113,3.386767,-0.5592041,1.110668,38141.97,50357.8,-166.0479,0.115493],
+  [0.478394,1.407188,3.350191,-0.6365393,1.078178,29280.54,41113.59,-155.5701,0.129089],
+  [0.541321,1.470464,3.307584,-0.6988083,1.030845,12797.77,27429.71,-144.4986,0.151102],
+  [0.605286,1.550176,3.263365,-0.6788427,0.9847038,0,9099.136,-133.2248,0.179419],
+  [0.669373,1.544412,3.221155,-0.6334987,0.9822174,0,9907.785,-121.9176,0],
+  [0.737061,1.574047,3.18056,-0.5708045,0.9728131,0,5601.303,-110.3239,0],
+  [0.800232,1.60516,3.146809,-0.5008655,0.966535,0,2882.647,-99.89251,0],
+  [0.927734,1.689115,3.093436,-0.3430997,0.9598845,0,0,-80.52669,0],
+  [0.990967,1.793113,3.074714,-0.2462906,0.9539245,0,0,-71.92275,0],
+  [1.054077,1.876213,3.063897,-0.1086481,0.9539697,0,0,-64.02175,0],
+  [1.117249,1.938927,3.061286,0.009512385,0.956091,0,0,-56.88872,0],
+  [1.179993,1.97355,3.065165,0.1007244,0.9583731,0,0,-50.5887,0],
+  [1.243286,2.003671,3.073957,0.1689735,0.9606845,0,0,-45.02737,0]
+ ];
+ function replayUnloading(){
+  const {pilot,t}=nearContact(461,4006);
+  pilot.manualHandover=true;
+  pilot.inputs.pitch=.589095;
+  Object.assign(t,{routeActive:1,routeChecks:11,routeReverseDemand:0,routeReverseAttempt:0,routeReverseHandle:0,
+   wheelForce0:0,groundSpeedKnots:160,indicatedAirspeedKnots:160,grossWeightKg:76956,regionRunwayFrictionCode:0,throttleRatio:0});
+  let previous=-.059875;
+  for(const [time,aglFeet,pitchDegrees,pitchRateDegreesPerSecond,normalLoadG,wheelForce1,wheelForce2,verticalSpeedFpm,speedbrakeRatio] of reboundFrames){
+   if(time===.927734)pilot.interruptContactDwell();
+   const before=pilot.inputs.pitch;
+   Object.assign(t,{onGround:wheelForce2>0?1:0,wheelGround1:wheelForce1>0?1:0,wheelGround2:wheelForce2>0?1:0,
+    wheelForce1,wheelForce2,aglFeet,pitchDegrees,pitchRateDegreesPerSecond,normalLoadG,verticalSpeedFpm,speedbrakeRatio,simJoystickPitchRatio:before});
+   pilot.update(t,time-previous);
+   if(time>.6)expect(pilot.inputs.pitch).toBeLessThanOrEqual(before+1e-8);
+   if(!wheelForce2){
+    expect(pilot.inputs.brakes).toBe(0);expect(pilot.inputs.reverse).toBeUndefined();expect(pilot.inputs.spoiler).toBe(0);
+   }
+   previous=time;
+  }
+  // Rejected measurement. No trajectory beyond this point was recorded.
+  Object.assign(t,{aglFeet:2.053271,mslVelocityMps:-.069049,verticalSpeedFpm:-40.16719,
+    pitchDegrees:3.086477,pitchRateDegreesPerSecond:.2190776,normalLoadG:.9625435});
+  return {pilot,t};
+ }
+ it('keeps the low ZGSD rebound airborne without a pull-up pulse or ground authority, then reacquires mains',()=>{
+  const {pilot,t}=replayUnloading();
+  pilot.update(t,.062195);
+  expect(pilot.progress?.stage).toBe('Landing bounce');
+  expect(pilot.progress?.landingDecision?.reasons[0]).toContain('Low rebound');
+  expect(pilot.recoveryAttempts).toBe(0);
+  expect(pilot.inputs.pitch).toBeLessThan(.46);
+  expect(pilot.inputs.brakes).toBe(0);expect(pilot.inputs.reverse).toBeUndefined();expect(pilot.inputs.spoiler).toBe(0);
+  // Constructed return, starting with one wheel. Bilateral dwell must restart.
+  Object.assign(t,{onGround:1,wheelGround2:1,wheelForce2:15000});
+  pilot.update(t,.0625);
+  expect(pilot.inputs.brakes).toBe(0);
+  Object.assign(t,{wheelGround1:1,wheelForce1:20000});
+  pilot.update(t,.0625);
+  expect(pilot.progress?.stage).toBe('Rollout');
+  expect(pilot['mainStableSeconds']).toBe(0);
+  expect(pilot.inputs.reverse).toBe(0);
+  Object.assign(t,{onGround:0,wheelGround1:0,wheelGround2:0,wheelForce1:0,wheelForce2:0});
+  expect(()=>pilot.update(t,.0625)).toThrow(/Rebound history/);
+ });
+ it('rejects unsupported settling, expires persistent unloading and retains elevated recovery',()=>{
+  for(const patch of [{mslVelocityMps:null},{mslVelocityMps:1},{mslVelocityMps:-2},{wheelForce2:7000},{wheelForce1:null},
+    {routeChecks:9},{routeControlMatched:0},{routeReverseDemand:.2},{routeReverseStowed:0},{routeReverseAttempt:1},{leftBrakeRatio:.2},{speedbrakeRatio:.1},
+    {gearDeploy1Ratio:0},{rollDegrees:5},{aglFeet:5},{pitchRateDegreesPerSecond:3}]){
+   const {pilot,t}=replayUnloading();
+   expect(()=>pilot.update({...t,...patch},.062195)).toThrow(/Sustained bounce/);
+   expect(pilot.latestLandingDecision?.outcome).toBe('rejected-contact');
+  }
+  const {pilot,t}=replayUnloading();
+  for(let i=0;i<9;i++)pilot.update(t,.1);
+  expect(()=>pilot.update(t,.1)).toThrow(/Rebound history/);
+  const other=replayUnloading();
+  Object.assign(other.t,{aglFeet:15,verticalSpeedFpm:200,mslVelocityMps:1});
+  other.pilot.update(other.t,.062195);
+  expect(other.pilot.progress?.stage).toBe('Go-around');
  });
  it('bounds stalled final re-entry separately and resets only on forward runway progress',()=>{
   const {pilot,t}=nearContact(-5000);pilot.manualHandover=true;

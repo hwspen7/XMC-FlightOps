@@ -19,6 +19,12 @@ function socketAddress(): string {
   return `${protocol}//${window.location.host}/control`;
 }
 
+export function withFlightReport(previous:ServerStatus,next:ServerStatus):ServerStatus {
+  const live=next.liveFlight, report=previous.liveFlight?.evidence;
+  if(!report||!live?.paired||live.phase!=='stopped'||live.evidence||live.evidenceSession!==report.session)return next;
+  return {...next,liveFlight:{...live,evidence:report}};
+}
+
 export function useControlSocket() {
   const socket = useRef<WebSocket | null>(null);
   const [connected, setConnected] = useState(false);
@@ -136,7 +142,7 @@ export function useControlSocket() {
           if (message.event === 'status') {
             const status = message.data as ServerStatus;
             liveOwner = !!status.liveFlight?.owner;
-            setServerStatus(status);
+            setServerStatus(previous=>withFlightReport(previous,status));
           }
           if (message.event === 'notice') setNotice(message.data as ServerNotice);
           if (message.event === 'recording-csv') {

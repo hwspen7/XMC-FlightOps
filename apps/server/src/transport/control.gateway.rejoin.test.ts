@@ -62,3 +62,36 @@ describe('Reconnect without renewed six-digit pairing', () => {
     }
   });
 });
+
+it('delivers the finalized report once per paired socket and permits explicit recovery without arming',()=>{
+  const sim={status:()=>({reachable:true,outputEnabled:true,transport:'native'})} as unknown as XPlaneService;
+  const control={isArmed:()=>false,isOwner:()=>false,metrics:()=>({}),suspend:vi.fn()} as unknown as ControlService;
+  const gateway=new ControlGateway(control,sim);
+  const first=mockClient(),second=mockClient();
+  const report={session:42,message:'Interrupted',gaps:['Flight interrupted']};
+  const status=(client:WebSocket)=>JSON.parse((client.send as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0]).data.liveFlight;
+  try{
+    Object.assign(gateway['live'],{message:report.message,last:report,pendingStop:report});
+    gateway.lastFlightReport(first,{pairingCode:settings.pairingCode});
+    expect(status(first).evidence).toBeUndefined();
+    Object.assign(gateway['live'],{pendingStop:undefined});
+    gateway['sendStatus'](first);
+    expect(status(first).evidence).toEqual(report);
+    gateway['sendStatus'](first);
+    expect(status(first).evidence).toBeUndefined();
+    expect(status(first).evidenceSession).toBe(42);
+    gateway.lastFlightReport(second,{pairingCode:'wrong'});
+    gateway['sendStatus'](second);
+    expect(status(second).paired).toBe(false);
+    expect(status(second).evidenceSession).toBeUndefined();
+    expect(status(second).evidence).toBeUndefined();
+    gateway.lastFlightReport(second,{pairingCode:settings.pairingCode});
+    expect(status(second).evidence).toEqual(report);
+    expect(status(second).owner).toBe(false);
+    report.gaps.push('Save error');
+    gateway['sendStatus'](second);
+    expect(status(second).evidence).toEqual(report);
+    gateway.lastFlightReport(first,{});
+    expect(status(first).evidence).toEqual(report);
+  }finally{gateway.onModuleDestroy();}
+});
