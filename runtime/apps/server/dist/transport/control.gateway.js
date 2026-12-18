@@ -34,6 +34,18 @@ let ControlGateway = ControlGateway_1 = class ControlGateway {
     logger = new common_1.Logger(ControlGateway_1.name);
     clock = setInterval(() => this.tick(), 50);
     lastStatusAt = 0;
+    sentReport = new WeakMap();
+    lastFlightReport(client, data) {
+        if (!this.live.isPaired(client) && !this.validPairing(client, data)) {
+            this.notice(client, 'Check the server pairing code.', 'error');
+            return;
+        }
+        this.live.pairReportViewer(client);
+        this.sentReport.delete(client);
+        if (!this.live.status(client).evidence)
+            this.notice(client, 'No stopped physics report available on this server.', 'error');
+        this.sendStatus(client);
+    }
     attempts = new WeakMap();
     session = new controller_session_1.ControllerSession();
     sessionClient = null;
@@ -293,8 +305,22 @@ let ControlGateway = ControlGateway_1 = class ControlGateway {
     }
     sendStatus(client) {
         const simulator = this.simulator.status();
+        const liveFlight = this.live.status(client);
+        const report = liveFlight.evidence;
+        // Final reports may be many megabytes. Do not enqueue a full audit at
+        // telemetry frequency. Retransmit on reconnect, request or save error.
+        if (!report || this.live.reportPending) {
+            this.sentReport.delete(client);
+            delete liveFlight.evidence;
+        }
+        else {
+            const previous = this.sentReport.get(client);
+            liveFlight.evidenceSession = report.session;
+            if (previous?.session === report.session && previous.gaps === report.gaps.length)
+                delete liveFlight.evidence;
+        }
         this.send(client, 'status', {
-            liveFlight: this.live.status(client),
+            liveFlight,
             armed: this.control.isArmed(),
             ownedByYou: this.control.isOwner(client),
             simulator,
@@ -302,6 +328,8 @@ let ControlGateway = ControlGateway_1 = class ControlGateway {
             control: this.control.metrics(),
             recording: this.recording.status(),
         });
+        if (liveFlight.evidence && client.readyState === ws_1.WebSocket.OPEN)
+            this.sentReport.set(client, { session: liveFlight.evidence.session, gaps: liveFlight.evidence.gaps.length });
     }
     broadcastStatus() {
         if (!this.server)
@@ -328,6 +356,14 @@ let ControlGateway = ControlGateway_1 = class ControlGateway {
     }
 };
 exports.ControlGateway = ControlGateway;
+__decorate([
+    (0, websockets_1.SubscribeMessage)('last-flight-report'),
+    __param(0, (0, websockets_1.ConnectedSocket)()),
+    __param(1, (0, websockets_1.MessageBody)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [ws_1.WebSocket, Object]),
+    __metadata("design:returntype", void 0)
+], ControlGateway.prototype, "lastFlightReport", null);
 __decorate([
     (0, websockets_1.WebSocketServer)(),
     __metadata("design:type", ws_1.Server)

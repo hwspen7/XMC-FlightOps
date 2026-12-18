@@ -8,6 +8,7 @@ exports.measurePrecision = measurePrecision;
 exports.stationFlareSink = stationFlareSink;
 exports.mainUnloadRelief = mainUnloadRelief;
 exports.derotationSupport = derotationSupport;
+exports.settlingPitch = settlingPitch;
 // Simulator quality and shaping targets. These never authorize a landing,
 // relax a stopping constraint, or reject a ground transition.
 const unit = (x) => Math.max(0, Math.min(1, x));
@@ -144,7 +145,10 @@ function mainUnloadRelief(t) {
         mass < 35000 || mass > 95000 || left < 0 || right < 0 || left + right <= 0 || elapsed < .12 || elapsed >= 1.2)
         return 0;
     const fraction = (left + right) / (mass * 9.81);
-    return unit((.14 - fraction) / .085) * unit((pitch - 2.4) / 1.1) * unit((rate + 1.45) / .65) *
+    // During early decompression start easing before the struts are almost
+    // unloaded. Keep the original response for lower attitudes or fast nose drop.
+    const high = unit((pitch - 2.8) / .5) * unit((rate + 1.05) / .4);
+    return unit((.14 + .035 * high - fraction) / .085) * unit((pitch - 2.4) / 1.1) * unit((rate + 1.45) / .65) *
         unit((1.16 - load) / .1) * unit((load - .75) / .15) * unit((1.2 - elapsed) / .35);
 }
 // Loaded mains only. Arrest a developing nose drop before reaching the
@@ -167,5 +171,12 @@ function derotationSupport(t) {
     // aft response and a continuing nose drop. No integral state to unwind.
     const extra = .05 * closing * unit((2.05 - pitch) / .70) * unit((-rate - 1.02) / .31) * unit((readback - .8) / .1);
     return { add, extra, ease };
+}
+// Avoid retrieving the original touchdown attitude as the mains unload.
+// Never push through neutral or suppress damping during a fast nose drop.
+function settlingPitch(request, previous, entry, angle, rate, seconds) {
+    const ease = unit((angle - 1.6) / 1.1) * unit((rate + 1.45) / .65);
+    const cap = Math.max(0, Math.min(previous, entry - .13 - .12 * unit(seconds / .6)));
+    return request - ease * Math.max(0, request - cap);
 }
 //# sourceMappingURL=landing-precision.js.map

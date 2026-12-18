@@ -304,6 +304,9 @@ class RoutePilot {
     missedFrom;
     terrainTime = 0;
     bounceTime = 0;
+    reboundCount = 0;
+    reboundActive = false;
+    reboundDwell = 0;
     verticalDisturbance = { seconds: 0 };
     windGuard = { iasRate: 0, windRate: 0, seconds: 0 };
     rolloutState = { decel: 0 };
@@ -370,6 +373,7 @@ class RoutePilot {
     get recoveryDirect() { return !this.managed || this.directSeconds >= .65 - 1e-9; }
     // An isolated packet cannot prove continuous main or nose support.
     interruptContactDwell() {
+        this.reboundDwell = 0;
         this.previousBilateralMain = this.nosePreviousVerified = false;
         this.mainStableSeconds = this.noseStableSeconds = 0;
         this.coordinatedState.contact = this.coordinatedState.stopSeconds = 0;
@@ -486,6 +490,8 @@ class RoutePilot {
         this.landingWheelLayout = undefined;
         this.contactElapsed = 0;
         this.bounceTime = 0;
+        this.reboundCount = this.reboundDwell = 0;
+        this.reboundActive = false;
         this.windGuard = { iasRate: 0, windRate: 0, seconds: 0 };
         this.verticalDisturbance = { seconds: 0 };
         this.pitchBias = this.speedBias = this.noProgress = 0;
@@ -796,10 +802,22 @@ class RoutePilot {
                 observeLandingDecision('continue', ['Brief all-wheel unloading; inhibit ground deceleration devices']);
             }
             this.previousBilateralMain = false;
+            this.mainStableSeconds = 0;
+            // Keep an upper bound including any contact ambiguity. Separately
+            // measure time bracketed by consecutive verified airborne readings.
+            if (!this.reboundActive)
+                this.reboundCount++;
+            else if (landingContact?.status === 'verified')
+                this.reboundDwell += dt;
+            this.reboundActive = true;
             this.bounceTime += dt;
         }
-        else if (!nativeContact || !this.touchdown)
-            this.bounceTime = 0;
+        else {
+            this.reboundActive = false;
+            this.reboundDwell = 0;
+            if (!nativeContact || !this.touchdown)
+                this.bounceTime = this.reboundCount = 0;
+        }
         if (this.recoveryGroundSeen && !p.ground) {
             // An unloaded wheel sample is not by itself an established climb.
             // Keep the original bounded ground-contact budget across a brief bounce.
@@ -863,15 +881,52 @@ class RoutePilot {
         const dist = -arr.along;
         if (this.touchdown && !p.ground && (this.bounceTime > .45 || agl > 4)) {
             const wheels = (0, gear_evidence_1.gearContact)(t);
-            const canRecover = !!wheels && !wheels.nose && !wheels.left && !wheels.right && (0, guidance_shaping_2.bounceRecoverable)(ias, reference, agl, p.climbMps, arrival.length - arr.along, gs, p.roll, p.pitch, t.speedbrakeRatio ?? NaN, this.noseContactLatched, this.circuit, gearDown, (0, trajectory_1.shortest)(arrival.course - p.heading), arr.lateral, arrival.width);
-            if (!canRecover)
-                throw Error('Sustained bounce after touchdown: recovery conditions unverified.');
-            this.touchdown = false;
-            this.contactElapsed = this.bounceTime = this.stopped = 0;
-            this.rolloutState = { decel: 0 };
-            this.coordinatedState = (0, guidance_shaping_2.newRolloutState)();
-            observeLandingDecision('go-around', ['Sustained bounce · conditional recovery']);
-            this.retry('Sustained bounce · conditional recovery', p);
+            const unloaded = !!wheels && !wheels.nose && !wheels.left && !wheels.right;
+            const heading = (0, trajectory_1.shortest)(arrival.course - p.heading);
+            const available = arrival.length - arr.along;
+            const canRecover = unloaded && (0, guidance_shaping_2.bounceRecoverable)(ias, reference, agl, p.climbMps, available, gs, p.roll, p.pitch, t.speedbrakeRatio ?? NaN, this.noseContactLatched, this.circuit, gearDown, heading, arr.lateral, arrival.width);
+            if (canRecover) {
+                this.touchdown = false;
+                this.contactElapsed = this.bounceTime = this.stopped = 0;
+                this.rolloutState = { decel: 0 };
+                this.coordinatedState = (0, guidance_shaping_2.newRolloutState)();
+                observeLandingDecision('go-around', ['Sustained bounce · conditional recovery']);
+                this.retry('Sustained bounce · conditional recovery', p);
+            }
+            else {
+                // A low, settling first rebound cannot qualify for the elevated
+                // bounce go-around. Require positive evidence on every new frame.
+                const reasons = [];
+                if (!this.manualHandover || !this.adaptiveLanding || this.noseContactLatched || this.circuit ||
+                    !this.bothMainContactSeen || this.contactElapsed < .12 || this.reboundCount !== 1 ||
+                    this.bounceTime > 1.35 || this.reboundDwell < .20 || dt <= 0 || dt > .15)
+                    reasons.push('Rebound history or time limit');
+                const forces = (0, gear_evidence_1.wheelForceObservation)(t);
+                if (!wheels || !unloaded || landingContact?.status !== 'verified' || !gearDown ||
+                    ![wheels.layout.left, wheels.layout.right, wheels.layout.nose].every(i => forces[i] === 0))
+                    reasons.push('Independent unloading unavailable');
+                if (!(agl >= 0 && agl < 1.2 && p.climbMps >= -1.3 && p.climbMps <= .3 &&
+                    t.mslVelocityMps != null && t.mslVelocityMps >= -1.3 && t.mslVelocityMps <= .10 &&
+                    Math.abs(t.mslVelocityMps - p.climbMps) < .8 && t.normalLoadG != null && t.normalLoadG >= .8 && t.normalLoadG <= 1.15))
+                    reasons.push('Low settling motion unverified');
+                if (!(ias >= reference - 5 && ias <= reference + 25 && Math.abs(p.roll) <= 4 && p.pitch >= 1 && p.pitch <= 7 &&
+                    Math.abs(t.pitchRateDegreesPerSecond) <= 2 && Math.abs(heading) <= 6 && Math.abs(arr.lateral) < arrival.width * .25 &&
+                    arr.along >= 0 && available > Math.max(1200, gs * 12) && actualReserveM > 0))
+                    reasons.push('Alignment, energy or stopping margin');
+                if (degraded || faultControl.mode !== 'normal' || this.coordinatedState.reversePhase !== 'waiting' ||
+                    t.routeActive !== 1 || ((t.routeChecks ?? 0) & 27) !== 11 || ((t.routeControlMatched ?? 0) & 304) !== 304 ||
+                    t.routeReverseReady !== 1 || t.routeReverseAttempt !== this.reverseEpoch ||
+                    t.routeReverseState !== 0 || t.routeReverseDemand !== 0 || t.routeReverseStowed !== 1 ||
+                    !(0, guidance_shaping_1.nativeReverseFeedbackValid)({ state: t.routeReverseState, demand: t.routeReverseDemand, handle: t.routeReverseHandle, left: t.routeReverseLeft, right: t.routeReverseRight, stowed: true }) ||
+                    ![t.throttleRatio, t.leftBrakeRatio, t.rightBrakeRatio, t.speedbrakeRatio].every(v => v != null && Math.abs(v) <= .025))
+                    reasons.push('Control or deceleration device feedback');
+                const detail = 'Airborne budget ' + this.bounceTime.toFixed(3) + ' s, confirmed ' + this.reboundDwell.toFixed(3) + ' s, AGL ' + agl.toFixed(2) + ' m';
+                if (reasons.length) {
+                    observeLandingDecision('rejected-contact', [detail, ...reasons]);
+                    throw Error('Sustained bounce after touchdown: recovery conditions unverified. ' + detail + '. ' + reasons.join(', '));
+                }
+                observeLandingDecision('continue', ['Low rebound settling under observation', detail]);
+            }
         }
         if (this.airborne && !this.touchdown && ias < reference * 0.72)
             throw Error('Airspeed outside the flight envelope.');
@@ -1137,6 +1192,8 @@ class RoutePilot {
                 const both = !!wheels?.left && !!wheels?.right;
                 // Nose-wheel unloading alone is not loss of runway support.
                 // Retain independently verified bilateral mains, runway and ownership guards.
+                if (!both)
+                    this.mainStableSeconds = 0;
                 if (this.noseContactLatched && !both) {
                     this.mainStableSeconds = 0;
                     this.mainUnstableSeconds += dt;
@@ -1563,6 +1620,11 @@ class RoutePilot {
         if (relief > 0) {
             const cap = Math.max(0, Math.min(input.pitch, this.contactCommand - .13 * relief));
             pitchRequest -= relief * Math.max(0, pitchRequest - cap);
+        }
+        if (this.manualHandover && this.adaptiveLanding && this.touchdown && this.bothMainContactSeen &&
+            !this.noseContactLatched && !this.noseRecovery && support && !support.nose &&
+            (!p.ground || !support.left || !support.right || this.reboundCount > 0 && this.mainStableSeconds < .3)) {
+            pitchRequest = (0, landing_precision_1.settlingPitch)(pitchRequest, input.pitch, this.contactCommand, p.pitch, t.pitchRateDegreesPerSecond, this.bounceTime);
         }
         input.pitch = this.adaptiveLanding && this.touchdown && this.manualHandover
             ? (0, guidance_shaping_2.rolloutPitchStep)(input.pitch, pitchRequest, t.pitchRateDegreesPerSecond, dt, this.noseContactLatched, !!p.ground && nativeContact && this.previousBilateralMain)
