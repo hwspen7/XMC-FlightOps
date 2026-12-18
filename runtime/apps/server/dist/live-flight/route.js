@@ -1413,7 +1413,12 @@ class RoutePilot {
                 const attemptReference = (0, guidance_shaping_2.flareAttemptReference)(reference, this.flareReference);
                 this.flareReference = attemptReference;
                 flareFeedback = (0, guidance_shaping_2.measuredFlare)(this.flareResponse, { dt, height: agl, start: this.flareHeight, sink: p.climbMps, target: sink, pitch: p.pitch, rate: t.pitchRateDegreesPerSecond, g: t.normalLoadG, ias, reference: attemptReference, power: this.flareThrust, command: this.inputs.pitch, tasKt: t.trueAirspeedKnots, normalLanding: this.manualHandover ? true : undefined,
-                    closingWithoutTrend: !!closure,
+                    // Keep the first fallback frame continuous even when the terrain
+                    // channel has not yet corroborated the SDK descent. This controls
+                    // pitch only and grants no extra time to the approach guard.
+                    closingWithoutTrend: this.verticalCheck.source === 'sdk' && agl <= 1.8 && arr.along > 0 &&
+                        dynamic?.trendObserved && dynamic.trendSeconds === null && forecast?.mode === 'unverified' &&
+                        dynamic.seconds != null && dynamic.seconds <= 3 && dynamic.reserveM != null && dynamic.reserveM > 300,
                     motion: vy != null && !schedulePlan.short ? { vy, along: arr.along, gs, aimM: (0, landing_precision_1.precisionZone)(arrival.length).aimM } : undefined,
                     runwayRoomSec: room, precisionAllowance: allowance, previousRequest: this.manualHandover ? { pitch: this.inputs.pitch, power: this.inputs.throttle } : undefined,
                     thrustN: t.engineRunningLeft === 1 && t.engineRunningRight === 1 && t.engThrust0 != null && t.engThrust1 != null && Number.isFinite(t.engThrust0) && Number.isFinite(t.engThrust1) && t.engThrust0 >= 0 && t.engThrust1 >= 0 ? t.engThrust0 + t.engThrust1 : null });
@@ -1645,7 +1650,7 @@ class RoutePilot {
             approachPrecision: precision ? { ...precision, entry, courseTrimDeg: trim?.course, verifiedVy: vy } : undefined,
             flareReferenceKt: this.flare && !this.touchdown ? this.flareReference : undefined,
             flareController: flareFeedback && this.manualHandover && !this.touchdown ? {
-                revision: 'terminal-response-11', controllerState, fallbackSeconds: this.fallbackSeconds,
+                revision: 'terminal-response-12', controllerState, fallbackSeconds: this.fallbackSeconds,
                 mslVelocityMps: t.mslVelocityMps ?? null, verticalSource: this.verticalCheck.source,
                 verticalReason: this.verticalCheck.reason, verticalCorrectionMps: this.verticalCheck.residual,
                 localVy: Number.isFinite(t.localVy) ? t.localVy : null, verifiedVy: vy,
