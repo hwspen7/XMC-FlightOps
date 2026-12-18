@@ -443,7 +443,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-24');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-25');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -1243,7 +1243,7 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   Object.assign(t,{regionRunwayFrictionCode:0,verticalSpeedFpm:-390,aglFeet:7});
   pilot.update(t,.05);
   const response=pilot.progress?.flareController;
-  expect(response?.revision).toBe('terminal-response-12');
+  expect(response?.revision).toBe('terminal-response-13');
   expect(response?.stationAdjustmentMps).toBe(0);
   expect(response?.unloadAssist).toBe(0);
   expect(response?.runwayRoomSec).toBeGreaterThan(6);
@@ -1376,6 +1376,65 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
    }else{
     expect(pilot.progress?.stage).toBe('Go-around');
     expect(pilot.progress?.recovery).toContain(mode==='request'?'Console request':'Measured descent arrest');
+   }
+  }
+ });
+ it('continues the first ZGSD flare through a delayed instrument trend across 81 longitudinal perturbations',()=>{
+  // Start at the last frame with a valid trend. Seed the controller from
+  // the preceding replay. From here the plant sees actuator requests only.
+  // The clearance stop is a model boundary, not a wheel observation.
+  for(const gain of [.97,1,1.03])for(const liftBias of [-.08,0,.08])
+  for(const slopeRate of [0,.12,.24])for(const step of [.04,.0625,.1]){
+   const {pilot,t}=nearContact(437.469,4006.38);
+   let stationM=437.469,h=1.23880047,msl=7.461232,v=-.487835,ind=-1.256633,
+       p=3.888375,rate=-.7075163,ias=160.8767,gs=161.6735/kt,thrust=29254.28/50000;
+   pilot.manualHandover=true;
+   Object.assign(pilot.inputs,{pitch:.52927783,throttle:.165602});
+   Object.assign(pilot,{
+    elapsed:7.688172,flareElapsed:7.688172,flareReference:158,flareHeight:27.66214,flareEntrySink:-4.92,flareThrust:.269156,
+    contactTrend:{sink:ind,speed:gs,observed:9.688,accel:.926586,speedRate:-.49576},
+    verticalCheck:{altitude:msl,velocity:-1.566422,
+      history:[{dt:.065491,rise:-.038127,local:-.109457},{dt:.062011,rise:-.035116,local:-.101574},
+        {dt:.064087,rise:-.033487,local:-.103024},{dt:.061463,rise:-.031028,local:-.097091}]},
+    closure:{spent:0,unconfirmed:0,history:[
+     {time:7.43512,agl:1.46894,msl:7.59899,sdk:-.6081},{time:7.500611,agl:1.4232,msl:7.56086,sdk:-.5734},
+     {time:7.562622,agl:1.37191,msl:7.52575,sdk:-.5423},{time:7.626709,agl:1.3011,msl:7.49226,sdk:-.5134},
+     {time:7.688172,agl:h,msl,sdk:-.48748}]},
+    flareResponse:{entryPitch:1.015318,entryPower:.269156,entryCommand:.222038,pitch:5.0362,power:.165602,
+     command:.529278,lastSink:ind,lastIas:ias,iasRate:-.61325,accel:.926586,sinkBias:.12,filteredError:.66453,
+     initialized:true,entrySink:-4.92,entrySpeed:84.67565,entryThrustN:52500.9,targetRate:.152755,
+     lastTarget:-.936746,terminalSupport:.91086,arrestMemory:.70023,landingDemand:.49274,
+     motion:{samplePeriod:.0624,profile:false,equilibrium:.527624,active:true}}
+   });
+   let outage=0,projected=false;
+   for(let i=0;i<60;i++){
+    const {pitch:u,throttle:power}=pilot.inputs;
+    const angle=p-Math.atan2(v,ias/kt)*180/Math.PI,ge=Math.exp(-h/8);
+    const dq=1.17848+10.73311*u*gain-.41579*rate-.96905*angle-4.16416*ge+1.05847*thrust;
+    const dv=-3.77053+.68863*angle-.10912*rate+1.00412*ge+.27541*thrust+.18018*(ias-160)+liftBias;
+    const di=-.64613-.19690*angle+1.36744*thrust-.00651*v;
+    thrust=Math.max(0,thrust+step*(-.00628+3.30490*power-.83256*thrust));
+    rate+=dq*step;p+=rate*step;ind+=(v-ind)*step;v+=dv*step;ias+=di*step;
+    gs+=step*di/kt;stationM+=gs*step;h+=(v-slopeRate)*step;msl+=v*step;
+    if(h<=.48)break;
+    Object.assign(t,{longitudeDegrees:(60000+stationM)/111195,altitudeFeet:msl/.3048,aglFeet:h/.3048,
+     indicatedAirspeedKnots:ias,trueAirspeedKnots:ias,groundSpeedKnots:gs*kt,grossWeightKg:76956,
+     regionRunwayFrictionCode:0,verticalSpeedFpm:ind/.00508,mslVelocityMps:v,localVy:v-1.08,pitchDegrees:p,
+     pitchRateDegreesPerSecond:rate,normalLoadG:1+dv/9.81,angleOfAttackDegrees:angle,
+     engThrust0:thrust*25000,engThrust1:thrust*25000,simJoystickPitchRatio:u,throttleRatio:power});
+    pilot.update(t,step);
+    expect(pilot.progress?.stage).toBe('Flare');
+    projected||=pilot.latestLandingDecision?.performance?.closure?.rateStation!=null;
+    outage=pilot.progress?.flareController?.controllerState==='active'?0:outage+step;
+    expect(outage).toBeLessThanOrEqual(.5+1e-9);
+   }
+   expect(projected).toBe(true);
+   expect(h).toBeLessThanOrEqual(.48);
+   expect(stationM).toBeGreaterThan(350);expect(stationM).toBeLessThan(600);
+   expect(p).toBeGreaterThan(2);
+   for(const speed of [v,ind]){
+    expect(speed/.00508).toBeGreaterThan(-250);
+    expect(speed).toBeLessThan(0);
    }
   }
  });

@@ -383,7 +383,7 @@ export function flareArrestReserve(height:number,sink:number,error:number,filter
  const c=(x:number)=>Math.max(0,Math.min(1,x));
  return c((14-height)/5)*c((-sink-1.27)/.9)*c((Math.min(error,filteredError)-.08)/.55)*c((.30-pitchRate)/.7)*c((reference+8-ias)/4);
 }
-export function measuredFlare(s:FlareResponse,t:{closingWithoutTrend?:boolean;motion?:MotionInput;dt:number;height:number;start:number;sink:number;target:number;pitch:number;rate:number;g:number;ias:number;reference:number;power:number;command:number;normalLanding?:boolean;tasKt?:number|null;thrustN?:number|null;runwayRoomSec?:number|null;precisionAllowance?:number;previousRequest?:{pitch:number;power:number}}){
+export function measuredFlare(s:FlareResponse,t:{motionRoomSec?:number|null;closingWithoutTrend?:boolean;motion?:MotionInput;dt:number;height:number;start:number;sink:number;target:number;pitch:number;rate:number;g:number;ias:number;reference:number;power:number;command:number;normalLanding?:boolean;tasKt?:number|null;thrustN?:number|null;runwayRoomSec?:number|null;precisionAllowance?:number;previousRequest?:{pitch:number;power:number}}){
  if(![t.dt,t.height,t.start,t.sink,t.target,t.pitch,t.rate,t.g,t.ias,t.reference,t.power,t.command].every(Number.isFinite)||t.dt<0||t.dt>.2||t.start<=0||t.height<0||t.ias<0||t.reference<=0||t.power<0||t.power>1||Math.abs(t.command)>1)throw Error('Invalid measured simulator flare feedback');
  const c=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
  if(t.previousRequest&&(!Number.isFinite(t.previousRequest.pitch)||Math.abs(t.previousRequest.pitch)>1||!Number.isFinite(t.previousRequest.power)||t.previousRequest.power<0||t.previousRequest.power>1))throw Error('Invalid previous simulator flare request');
@@ -538,8 +538,11 @@ export function measuredFlare(s:FlareResponse,t:{closingWithoutTrend?:boolean;mo
  // Establish the initial pitch response before learning equilibrium. Use
  // measured descent through a fraction of entry vertical speed, not a timer.
  const established=t.height<=t.start-.35*Math.max(0,-(s.entrySink??t.sink));
- const active=established&&sync&&t.motion&&room!=null?motionCommand(mode,{...t.motion,dt,height:t.height,
-  pitch:t.pitch,rate:t.rate,load:t.g,previous:s.command,room,speedMargin:t.ias-t.reference}):null;
+ // The independent short-horizon projection can maintain rate feedback
+ // only. It never funds the energy floors or discretionary flare support.
+ const motionRoom=room??t.motionRoomSec;
+ const active=established&&sync&&t.motion&&motionRoom!=null?motionCommand(mode,{...t.motion,dt,height:t.height,
+  pitch:t.pitch,rate:t.rate,load:t.g,previous:s.command,room:motionRoom,speedMargin:t.ias-t.reference}):null;
  if(active===null)s.motion=undefined;
  // Do not add an aft pulse solely because the VSI trend dropped out
  // during measured shallow closure. Restore full response on renewed sink.
@@ -547,7 +550,8 @@ export function measuredFlare(s:FlareResponse,t:{closingWithoutTrend?:boolean;mo
    t.motion.vy>=-.65&&t.motion.vy<-.25&&t.ias>=t.reference&&t.g>=1&&t.g<1.12&&
    t.pitch>=3&&t.rate>=-1&&t.sink>=-1.3;
  const fallback=primary+Math.min(.18,.5*(.8-primary))*assistance;
- const desired=active??(settling?Math.min(s.command,fallback):fallback);
+ const shallowRelease=settling?.20*dt*c((.55+t.motion!.vy)/.2,0,1)*c((t.rate+1)/.35,0,1):0;
+ const desired=active??(settling?Math.min(s.command-Math.min(Math.max(0,s.command),shallowRelease),fallback):fallback);
  s.desiredCommand=desired;
  s.command=c(desired,s.command-.45*dt,s.command+(sync?.85:.9)*dt);
  // Do not cut the captured energy solely on elapsed flare time. The

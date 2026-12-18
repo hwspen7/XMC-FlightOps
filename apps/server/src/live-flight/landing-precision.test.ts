@@ -176,3 +176,24 @@ it('does not renew the missing trend budget or defer for terrain change alone',(
   expect(state.spent).toBeLessThanOrEqual(1.25);
  }
 });
+
+it('requires measured load and a sustainable descent for additional pitch feedback and bounds total time',()=>{
+ const plan=landingPlan(4006,76956,83,0,0);
+ for(const load of [1,1.11,null]){
+  const state=newClosureCheck();
+  let observed=0,active=0;
+  for(let i=0;i<35;i++){
+   const time=i*.1;
+   const x=observeClosure(state,{time,dt:.1,agl:1.7-.45*time,msl:9-.45*time,
+    sink:-.65,sdk:-.45,load,speed:83,along:410+83*time,length:4006,plan,eligible:true,missingTrend:true});
+   if(x)observed++;
+   if(x?.motionRoomSec!=null){
+    active++;
+    expect(x.motionRoomSec).toBeGreaterThan(3);
+    expect(x.rateStation).toBeLessThanOrEqual(plan.touchdownBudgetM);
+   }
+  }
+  expect(observed).toBe(load===1?25:12);
+  expect(active).toBe(load===1?25:0);
+ }
+});
