@@ -165,3 +165,16 @@ export function settlingPitch(request:number,previous:number,entry:number,angle:
  const cap=Math.max(0,Math.min(previous,entry-.13-.12*unit(seconds/.6)));
  return request-ease*Math.max(0,request-cap);
 }
+
+// High initial attitude with light strut loading: avoid increasing aft
+// demand during compression. Fade out if the nose is dropping rapidly.
+export function compressionPitch(request:number,previous:number,entry:number,t:Parameters<typeof mainUnloadRelief>[0]){
+ const {left,right,mass,pitch,rate,elapsed,load}=t;
+ if(left==null||right==null||left<=0||right<=0||mass<35000||mass>95000||
+    ![left,right,mass,pitch,rate,elapsed,load].every(Number.isFinite)||elapsed<0||load<.85||load>1.35)return request;
+ const share=(left+right)/(mass*9.81);
+ const high=unit((pitch-2.85)/.5)*unit((rate+1.2)/.45)*unit((.9-elapsed)/.25);
+ const light=unit((.22-share)/.065);
+ const cap=Math.max(0,Math.min(previous,entry+.06-.19*unit((.155-share)/.1)));
+ return request-high*light*Math.max(0,request-cap);
+}

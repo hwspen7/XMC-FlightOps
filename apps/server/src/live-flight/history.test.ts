@@ -339,6 +339,73 @@ describe('Historical replay', () => {
       status:'isolated',wheels:{left:false,right:true,nose:false}});
     expect(run.feedbackDiagnostics.contactEvents?.[2].status).toBe(mode==='air'||mode==='ground'?'candidate':'expired');
    });
+  it.each(['release','loaded','clock','ack','epoch','spoiler','ownership','reverse','unresolved','nose','overdue','missing force','layout','stale'])(
+   'replays the ZGSD dual-clock contact ambiguity through session and pilot (%s)',async mode=>{
+    const {session,owner,sim,liveFrame,tick}=await trackingSession();
+    const run=session['run']!,route=run.route!,pilot=route.pilot,f=pilot.flight,t=sim.telemetry;
+    pilot.progress!.stage='Rollout';
+    Object.assign(f,{rolling:true,airborne:true,final:true,flare:true,adaptiveLanding:true,touchdown:true,
+      contactElapsed:.552613,bothMainContactSeen:true,previousBilateralMain:true,mainStableSeconds:.552613,
+      contactPitch:3.77111,contactCommand:.5735,landingWheelLayout:'0/1/2'});
+    Object.assign(f.path,{distance:f.path.total,index:f.path.distances.length-2});
+    Object.assign(route.command.inputs,{brakes:.01111118,spoiler:.1919313,reverse:0,throttle:0,pitch:.483389,gear:1,flap:.875});
+    Object.assign(f.inputs,route.command.inputs);
+    Object.assign(run,{lastStamp:25673,lastSimTime:763.817322,lastNativeSource:9769403295});
+    Object.assign(t,{routeControlFault:0,routeFault:0,routeChecks:11,routeReverseAttempt:0,routeDirector:0,routeReverseReady:1,
+      routeReverseStowed:1,routeReverseLeft:0,routeReverseRight:0,routeReverseHandle:0,routeReverseState:0,routeReverseDemand:0,
+      speedbrakeRatio:.1919313,leftBrakeRatio:.0111,rightBrakeRatio:.0111,groundSpeedKnots:160,aglFeet:1.6,pitchDegrees:3.35,
+      altitudeFeet:2,longitudeDegrees:.305,flapDeployRatio:.875,indicatedAirspeedKnots:160,trueAirspeedKnots:160,
+      normalLoadG:.98,pitchRateDegreesPerSecond:-.55,verticalSpeedFpm:-110,mslVelocityMps:.32,routeControlMatched:32767,
+      engineRunningLeft:1,engineRunningRight:1,grossWeightKg:76957,throttleRatio:0,simJoystickPitchRatio:.483389,onGround:1,nativePathIssuedMs:Date.now()});
+    for(let i=0;i<10;i++)Object.assign(t,{['wheelRadius'+i]:i===0?.347:i<3?.564:0,['wheelX'+i]:i===1?-2.85:i===2?2.85:0,
+      ['wheelAttachX'+i]:i===1?-2.85:i===2?2.85:0,['wheelDeploy'+i]:1,['wheelGround'+i]:0,['wheelForce'+i]:0});
+    const before=liveFrame.mock.calls.length;
+    const sample=(ms:number,clock:number,source:number,seq:number)=>{
+      Object.assign(t,{routeSimTimeSec:clock-ms/1000,nativeSampleTimeUs:source-ms*1000,nativeSampleSequence:seq-1});
+      tick(ms);
+    };
+    sample(62,763.885254,9769471213,25675);
+    if(mode==='missing force')t.wheelForce2=null;
+    if(mode==='layout')Object.assign(t,{wheelX1:2.85,wheelX2:-2.85,wheelAttachX1:2.85,wheelAttachX2:-2.85});
+    sample(63,763.94989,9769535764,25677);
+    expect(liveFrame.mock.calls.length).toBe(before);
+    expect(run.lastStamp).toBe(25673);
+    t.onGround=mode==='unresolved'?1:0;
+    if(mode==='loaded')t.wheelForce1=2600;
+    if(mode==='epoch')t.routeReverseAttempt=1;
+    if(mode==='reverse')t.routeReverseStowed=0;
+    if(mode==='spoiler')t.speedbrakeRatio=.5;
+    if(mode==='ack')t.nativePathIssuedMs=Date.now()-20;
+    if(mode==='ownership')t.routeChecks=17;
+    if(mode==='nose')Object.assign(f,{noseContactLatched:true});
+    if(mode==='stale')sim.lastHeartbeatAgeMs=170;
+    const time=run.feedbackDiagnostics.simulatedSeconds;
+    sample(mode==='overdue'?80:63,764.018188,mode==='clock'?9769624009:9769604009,25679);
+    if(mode==='release'){
+      expect(session.status(owner).message).toBe('');
+      expect(session.active).toBe(true);
+      expect(run.feedbackDiagnostics.simulatedSeconds).toBe(time);
+      expect(run.feedbackDiagnostics.contactEvents?.at(-1)).toMatchObject({status:'candidate',controlStepSec:0,gapMs:188});
+      expect(run.lastStamp).toBe(25679);
+      expect(f['bounceTime']).toBeCloseTo(.200866,6);
+      expect(f['reboundDwell']).toBe(0);
+      expect(f['mainStableSeconds']).toBe(0);
+      expect(pilot.progress?.stage).toBe('Landing bounce');
+      expect(liveFrame.mock.calls.length).toBe(before+1);
+      expect(route.command.inputs).toMatchObject({throttle:0,brakes:0,spoiler:0,pitch:.483389});
+      expect(route.command.inputs.reverse).toBeUndefined();
+      t.nativePathIssuedMs=Date.now();t.leftBrakeRatio=t.rightBrakeRatio=t.speedbrakeRatio=0;
+      tick(63);
+      expect(session.active).toBe(true);
+      expect(f['bounceTime']).toBeCloseTo(.263866,6);
+      expect(f['reboundDwell']).toBeCloseTo(.063,6);
+    }else{
+      expect(session.active).toBe(false);
+      expect(run.lastStamp).toBe(25673);
+      expect(run.feedbackDiagnostics.contactEvents?.at(-1)?.status).toBe('expired');
+      expect(liveFrame.mock.calls.slice(before).every(call=>call[2]===null)).toBe(true);
+    }
+  });
   it('locks physics to its owner, recovers stationary feedback, and stops at the hard deadline', async () => {
     const {session,owner,sim,liveFrame,tick,start}=await trackingSession();
     tick(500);

@@ -324,7 +324,10 @@ export interface NativeLinkDiagnostics {
 export interface PhysicsFeedbackDiagnostics {
   discardedReorderedFrames?:number;
   isolatedContactFrames?:number;
-  contactEvents?:{gapMs:number;sourceUs:number|null;issuedMs:number|null;attempt:number|null;sequence:number|null;clock:number|null;ground:number|null;
+  contactEvents?:{simGapMs?:number;sourceGapMs?:number;controlStepSec?:number;reason?:string;
+    brakeRequest?:number;spoilerRequest?:number;brakes?:[number|null,number|null];spoiler?:number|null;
+    pitch?:number|null;pitchRate?:number|null;aglFt?:number|null;mslVelocityMps?:number|null;
+    gapMs:number;sourceUs:number|null;issuedMs:number|null;attempt:number|null;sequence:number|null;clock:number|null;ground:number|null;
     wheels:{layout:{nose:number;left:number;right:number};nose:boolean;left:boolean;right:boolean}|null;
     forces:(number|null)[];status:'isolated'|'candidate'|'expired'}[];
   dispatchFailure?:{message:string;stage:string|null;initialize:boolean;inputs:PilotInputs;ops:{engage:boolean;park:boolean;tow:number;moment:number}|null};
@@ -768,7 +771,7 @@ export interface FlightQuality {
   handling?:HandlingEvidence;
   airData?:{samples:number;armedSamples:number;isolatedSamples:number;ambiguousSamples:number;latest:AirDataState;events:{clock:number;state:AirDataState['state'];isolated:string[]}[]};
  controlReadback?:ControlReadbackEvidence;
-  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9'|'flare-response-10'|'flare-response-11'|'flare-response-12'|'flare-response-13'|'flare-response-14'|'flare-response-15'|'flare-response-16'|'flare-response-17'|'flare-response-18'|'flare-response-19'|'flare-response-20'|'flare-response-21'|'flare-response-22'|'flare-response-23'|'flare-response-24'|'flare-response-25'|'flare-response-26'|'flare-response-27';
+  landingControlRevision?:'flare-response-3'|'flare-response-4'|'flare-response-5'|'flare-response-6'|'flare-response-7'|'flare-response-8'|'flare-response-9'|'flare-response-10'|'flare-response-11'|'flare-response-12'|'flare-response-13'|'flare-response-14'|'flare-response-15'|'flare-response-16'|'flare-response-17'|'flare-response-18'|'flare-response-19'|'flare-response-20'|'flare-response-21'|'flare-response-22'|'flare-response-23'|'flare-response-24'|'flare-response-25'|'flare-response-26'|'flare-response-27'|'flare-response-28';
   groundMotionEvidence?:GroundMotionEvidence;
   groundMotionQualification?:LandingQualification;
   groundMotionMetrics?:Record<string,{samples:number;seconds:number;maxPitchRate:number;maxRollRate:number;maxYawRate:number;maxNormalJerk:number;maxSpeedAcceleration:number;maxFilteredLongitudinalJerk:number;maxYawCommandSlew:number;maxBrakeCommandSlew:number;maxThrottleCommandSlew:number;maxCrossTrackM:number}>;

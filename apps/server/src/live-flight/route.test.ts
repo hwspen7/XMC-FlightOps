@@ -443,7 +443,7 @@ describe('Physics flight', () => {
     audit.record({...t,routeSimTimeSec:10.1},rollout,1100,1050);
     expect(audit.report.flightQuality?.touchdown).toBeUndefined();
     expect(audit.report.flightQuality?.landingTrace?.map(x=>[x.stage,x.sinkFpm])).toEqual([['Flare',null],['Rollout',null]]);
-    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-27');
+    expect(audit.report.flightQuality?.landingControlRevision).toBe('flare-response-28');
     audit.record({...t,routeSimTimeSec:10.2},{...p,stage:'Landing bounce'},1200,1150);
     expect(qualifyLanding(audit.report.flightQuality!,true).failures).toContain('Airborne interval after touchdown observed');
   });
@@ -1297,6 +1297,42 @@ describe('LD-R12–18 simulator recovery transition regression',()=>{
   expect(()=>pilot.update(t,.05)).not.toThrow();
   expect(pilot.progress?.stage).toBe('Flare');
   expect(pilot.recoveryCircuit).toBe(6);
+ });
+ it('limits the initial aft pulse and its return while the measured V27 mains unload',()=>{
+  // Relative time, pitch, pitch rate, normal load, left/right force, prior request.
+  const frames=[
+   [0.203369,3.77111,-0.2783755,1.120056,0,53179.32,0.6296105081146348],
+   [0.264709,3.745038,-0.5423633,1.175102,44464.77,58013.2,0.6848165081147127],
+   [0.326904,3.706974,-0.6706168,1.172277,48787.59,59101.98,0.7407920081146896],
+   [0.389099,3.663356,-0.6971501,1.17067,51092.2,63111.6,0.756366135602864],
+   [0.451172,3.620824,-0.6778294,1.15704,46909.06,63374.99,0.7364041181397305],
+   [0.542419,3.561404,-0.6142583,1.101328,31060.13,45291.81,0.6542818181397728],
+   [0.605469,3.522101,-0.6569649,1.065995,20876.83,32315.76,0.5975368181397948],
+   [0.666443,3.481123,-0.6768642,1.053234,16083.67,30746.75,0.542660218139806],
+   [0.697571,3.460239,-0.6798406,1.047597,14969.97,28269.52,0.5146450181397334],
+   [0.753418,3.42428,-0.68905,1.029564,11070.9,21950.08,0.4685975162480245],
+   [0.817322,3.377777,-0.7181957,1.007462,6904.803,13320.96,0.4833888357165077]
+  ];
+  const {pilot,t}=nearContact(479,4006);
+  pilot.manualHandover=true;
+  pilot.inputs.pitch=.5735;
+  Object.assign(t,{onGround:1,aglFeet:1.6,wheelGround2:1,groundSpeedKnots:160,indicatedAirspeedKnots:160,
+   grossWeightKg:76957,regionRunwayFrictionCode:0,routeReverseDemand:0});
+  let prev=.141052,peak=0;
+  for(const [clock,pitchDegrees,pitchRateDegreesPerSecond,normalLoadG,wheelForce1,wheelForce2,prior] of frames){
+   const last=pilot.inputs.pitch;
+   Object.assign(t,{pitchDegrees,pitchRateDegreesPerSecond,normalLoadG,wheelForce1,wheelForce2,
+     simJoystickPitchRatio:last,wheelGround1:wheelForce1>0?1:0});
+   pilot.update(t,clock-prev);
+   peak=Math.max(peak,pilot.inputs.pitch);
+   expect(Math.abs(pilot.inputs.pitch-last)).toBeLessThanOrEqual(.9*(clock-prev)+1e-8);
+   expect(pilot.inputs.pitch).toBeLessThanOrEqual(prior+.001);
+   if(clock>.26)expect(pilot.inputs.pitch).toBeLessThanOrEqual(last+1e-8);
+   expect(pilot.inputs.pitch).toBeGreaterThan(0);
+   expect(pilot.inputs.reverse).toBe(0);
+   prev=clock;
+  }
+  expect(peak).toBeLessThan(.64);
  });
  // First contact to final accepted airborne observation. Flight-relative
  // clock, AGL ft, pitch, pitch rate, G, main strut forces, VSI and spoiler.

@@ -1,5 +1,5 @@
 import {entryWindow,finalTrim,trackTrim,verifiedVertical,type VerticalCheck} from './terminal-motion';
-import {settlingPitch,derotationSupport,mainUnloadRelief,precisionZone,stationFlareSink,mainGearPitch,precisionAllowance,precisionApproach} from './landing-precision';
+import {compressionPitch,settlingPitch,derotationSupport,mainUnloadRelief,precisionZone,stationFlareSink,mainGearPitch,precisionAllowance,precisionApproach} from './landing-precision';
 import { requireControlDt } from './feedback';
 import {assessApproach,newApproachGuard} from './approach-guard';
 import {newClosureCheck,observeClosure,flareRoomSeconds,terminalSchedule,normalFlareSink,retrySchedule,recoveryFuel,landingPlan,plannedReserve,newContactTrend,updateContactTrend,dynamicContact,approachAdaptation,plannedFlareSink,arrivalBudgetContext,assessContactForecast,retainApproachConstraint,assessLandingBudget,recoveryAdaptation} from './landing-planning';
@@ -384,7 +384,19 @@ export class RoutePilot {
   private directSeconds=0;
   get recoveryDirect(){return !this.managed||this.directSeconds>=.65-1e-9;}
   // An isolated packet cannot prove continuous main or nose support.
-  interruptContactDwell(){
+  get canRebaseMainRelease(){
+    return this.manualHandover&&this.adaptiveLanding&&this.touchdown&&this.bothMainContactSeen&&
+      !this.noseContactLatched&&!this.reboundCount&&!this.circuit&&!this.loss&&this.contactElapsed>=.12&&
+      this.faultController.latest.mode==='normal'&&this.coordinatedState.reversePhase==='waiting';
+  }
+  interruptContactDwell(skippedSeconds=0){
+    if(skippedSeconds!==0){
+      if(!this.canRebaseMainRelease||!(skippedSeconds>0&&skippedSeconds<=.24))
+        throw Error('Invalid main release rebase.');
+      // All unobserved time counts against the existing rebound ceiling,
+      // but earns no dwell or actuator movement.
+      this.bounceTime+=skippedSeconds;
+    }
     this.reboundDwell=0;
     this.previousBilateralMain=this.nosePreviousVerified=false;
     this.mainStableSeconds=this.noseStableSeconds=0;
@@ -1409,6 +1421,12 @@ export class RoutePilot {
             0.8,
           )
     );
+    if(mainsOnly&&support&&faultControl.mode==='normal'&&aircraftHealth.performance.massSource==='measured'){
+      const forces=wheelForceObservation(t);
+      pitchRequest=compressionPitch(pitchRequest,input.pitch,this.contactCommand,{
+        left:forces[support.layout.left],right:forces[support.layout.right],mass,pitch:p.pitch!,
+        rate:t.pitchRateDegreesPerSecond!,elapsed:this.contactElapsed,load:t.normalLoadG!});
+    }
     // A single main after bilateral support must not cause a fresh
     // pull-up pulse. Release only toward the captured command or neutral.
     if(relief>0){

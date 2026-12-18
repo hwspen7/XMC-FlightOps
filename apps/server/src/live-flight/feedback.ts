@@ -1,5 +1,5 @@
 import type { FlightTelemetry } from '@xplane/shared';
-import {landingContactObservation} from './gear-evidence';
+import {landingContactObservation,wheelForceObservation} from './gear-evidence';
 
 export function feedbackIssue(t: FlightTelemetry, now: number, age: number | null | undefined, sent: ReadonlyMap<number, unknown>, lastStamp: number): string {
     if (t.routeActive !== 1) return 'Native physics state not active';
@@ -189,7 +189,7 @@ export function enrouteGapStep(t:FlightTelemetry,x:EnrouteGapContext):'normal'|'
 // At ~16 Hz two discarded samples put the next observation at ~187 ms.
 // Only a *resolved*, independently advancing rollout sample can use the
 // remainder of the controller interval. Never wait longer on a bad frame.
-export type ContactAnchor={sequence:number;source:number;clock:number;ack:number};
+export type ContactAnchor={sequence:number;source:number;clock:number;ack:number;unloadedLayout?:string};
 export function resolvedRolloutFrame(t:FlightTelemetry,x:ContactContext,anchor:ContactAnchor,
  lastClock:number|null,lastSource:number|null,attempt:number){
  if(x.stage!=='Rollout'||!quietContact(t,x)||x.brakeRequest!==0||x.spoilerRequest!==0||
@@ -204,4 +204,45 @@ export function resolvedRolloutFrame(t:FlightTelemetry,x:ContactContext,anchor:C
    clock>anchor.clock&&anchor.clock>lastClock&&clock-lastClock<=.2005&&
    source>anchor.source&&anchor.source>lastSource&&source-lastSource<=200500&&
    sequence>anchor.sequence&&ack>=anchor.ack;
+}
+
+
+// During tire release the aggregate ground bit can lag all three tires.
+// A conflicting frame may establish timing and wheel identity only. It must
+// never advance the controller, assert liftoff, or refresh a command.
+export function unloadedLayout(t:FlightTelemetry,x:ContactContext,attempt:number){
+ if(x.stage!=='Rollout'||!quietContact(t,x)||t.routeControlFault!==0||
+    !(t.routeDirector===0||t.routeDirector===3)||t.routeReverseReady!==1||
+    t.routeReverseState!==0||t.routeReverseAttempt!==attempt||
+    t.throttleRatio==null||Math.abs(t.throttleRatio)>.025||!Number.isFinite(t.throttleRatio)||
+    t.aglFeet!>6||t.pitchDegrees!<1||t.pitchDegrees!>7||Math.abs(t.rollDegrees!)>4)return;
+ const wheels=landingContactObservation(t).wheels;
+ if(!wheels||wheels.left||wheels.right||wheels.nose)return;
+ const {left,right,nose}=wheels.layout,forces=wheelForceObservation(t);
+ if(forces[left]===0&&forces[right]===0&&forces[nose]===0)return [nose,left,right].join('/');
+}
+
+// A fresh airborne snapshot can reseed the controller without integrating
+// across the conflict. Bound both clocks independently, including every hop.
+export function releaseClockStep(fromClock:number,fromSource:number,clock:number,source:number){
+ const sim=clock-fromClock,native=(source-fromSource)/1e6;
+ return Number.isSafeInteger(source)&&Number.isSafeInteger(fromSource)&&
+   sim>0&&sim<=.1&&native>0&&native<=.1&&Math.abs(sim-native)<=.005;
+}
+export function releaseRebaseIssue(t:FlightTelemetry,x:ContactContext,anchor:ContactAnchor,
+ lastClock:number|null,lastSource:number|null,attempt:number){
+ const {routeSimTimeSec:clock,nativeSampleTimeUs:source,nativeSampleSequence:seq,nativePathIssuedMs:ack}=t;
+ if(!anchor.unloadedLayout||t.onGround!==0||unloadedLayout(t,x,attempt)!==anchor.unloadedLayout)
+   return 'Unloaded wheels, command limits or ownership unverified';
+ if(clock==null||source==null||seq==null||ack==null||lastClock==null||lastSource==null||
+    ![seq,ack,anchor.sequence,anchor.ack].every(Number.isSafeInteger)||seq<=anchor.sequence||ack<anchor.ack||
+    !releaseClockStep(anchor.clock,anchor.source,clock,source))return 'Release identity or timing discontinuity';
+ const sim=clock-lastClock,native=(source-lastSource)/1e6,wall=(x.now-x.lastFeedback)/1000;
+ if(!(anchor.clock>lastClock&&anchor.source>lastSource&&sim<=.24&&native<=.24&&
+    Math.abs(sim-native)<=.005&&Math.abs(wall-native)<=.04))return 'Release clock budget or agreement exceeded';
+ if(((t.routeChecks??0)&27)!==11||((t.routeControlMatched??0)&304)!==304||
+    t.normalLoadG==null||!(t.normalLoadG>=.8&&t.normalLoadG<=1.2)||
+    t.pitchRateDegreesPerSecond==null||!(Math.abs(t.pitchRateDegreesPerSecond)<=2)||
+    t.mslVelocityMps==null||!(Math.abs(t.mslVelocityMps)<=1.3))return 'Release motion or readback unverified';
+ return '';
 }
