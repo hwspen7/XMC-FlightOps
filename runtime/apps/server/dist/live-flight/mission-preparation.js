@@ -22,7 +22,9 @@ async function prepareIndependentMission(request, resolve, nav, root, now = Date
     if (strict) {
         plan.terrain = await (0, terrain_corridor_1.screenTerrain)(leg.points, plan.departure, plan.arrival, make());
         if (plan.navigation)
-            plan.navigation.terminalClearance = 'terrain-screened-synthetic';
+            plan.navigation.terminalClearance = plan.navigation.procedures ? 'terrain-screened-procedures' : 'terrain-screened-synthetic';
+        if (plan.navigation?.procedures)
+            plan.terrain.terminalScope = 'published-procedure-corridor';
     }
     let alternateTerrain, alternateRouteDistanceM = null, alternateDigest, alternateAirwayPlan;
     if (q.alternate && q.alternateRunway) {
@@ -35,9 +37,12 @@ async function prepareIndependentMission(request, resolve, nav, root, now = Date
         if (strict)
             alternateTerrain = await (0, terrain_corridor_1.screenTerrain)(alt.points, alt.info.plan.departure, alt.info.plan.arrival, make());
         alt.info.plan.terrain = alternateTerrain;
-        if (strict && alt.info.plan.navigation)
-            alt.info.plan.navigation.terminalClearance = 'terrain-screened-synthetic';
         alternateAirwayPlan = alt.info.plan.navigation;
+        if (alternateTerrain && alternateAirwayPlan) {
+            alternateAirwayPlan.terminalClearance = alternateAirwayPlan.procedures ? 'terrain-screened-procedures' : 'terrain-screened-synthetic';
+            if (alternateAirwayPlan.procedures)
+                alternateTerrain.terminalScope = 'published-procedure-corridor';
+        }
         alternateDigest = missionDigest(alt.points, alt.info.plan);
     }
     plan.missionEvidence = { version: 'independent-mission-1', digest: '', routeDistanceM: plan.distanceM, fixCount: leg.points.length, source: 'local-scenery', navigation: plan.navigation ? 'airway' : 'geometry', alternateRouteDistanceM, ...(plan.terrain ? { terrain: plan.terrain } : {}), ...(alternateTerrain ? { alternateTerrain } : {}), airwayPlan: plan.navigation, alternateAirwayPlan, alternateDigest, alternateRunway: leg.info.missionAlternate?.runway, alternatePhaseDistances: leg.info.missionAlternate?.phaseDistances };

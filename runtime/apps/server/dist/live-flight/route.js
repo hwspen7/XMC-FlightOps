@@ -9,6 +9,8 @@ exports.recoveryDistance = recoveryDistance;
 exports.planRoute = planRoute;
 exports.onRunway = onRunway;
 exports.measured = measured;
+const climb_profile_1 = require("./climb-profile");
+const published_profile_1 = require("./published-profile");
 const terminal_motion_1 = require("./terminal-motion");
 const landing_precision_1 = require("./landing-precision");
 const feedback_1 = require("./feedback");
@@ -104,6 +106,7 @@ class FlightRoute {
     points;
     distances = [0];
     total;
+    publishedSpeedStations;
     index = 0;
     distance = 0;
     constructor(path, plan, airborneStart = false, independentProfile = false) {
@@ -147,13 +150,17 @@ class FlightRoute {
         for (let i = 1; i < this.points.length; i++)
             this.distances.push(this.distances[i - 1] + Math.max(0.01, (0, trajectory_1.separationM)(this.points[i - 1], this.points[i])));
         this.total = this.distances.at(-1);
+        this.publishedSpeedStations = !airborneStart && plan.navigation?.procedures ? (0, published_profile_1.publishedSpeedStations)(plan.navigation, this.points, this.distances) : [];
         // Experimental mission profile derived from geometry, not archive kinematics.
-        if (independentProfile && !airborneStart) {
+        if (independentProfile && !airborneStart && plan.navigation?.procedures) {
+            (0, published_profile_1.applyPublishedProfile)(this.points, this.distances, departure, arrival, plan.navigation);
+        }
+        else if (independentProfile && !airborneStart) {
             const ceiling = plan.navigation ? plan.navigation.cruiseAltitudeFt * .3048 : Math.max(departure.elevation, arrival.elevation) + clamp(this.total * .034, 1100, 10500);
             this.points.forEach((fix, i) => {
                 const s = this.distances[i], remaining = this.total - s;
                 const height = i === 0 ? departure.elevation : i === this.points.length - 1 ? arrival.elevation :
-                    Math.min(ceiling, departure.elevation + Math.max(0, s - 1400) * .08, arrival.elevation + Math.max(0, remaining - 300) * .0524 + 15);
+                    Math.min(ceiling, (0, climb_profile_1.climbLimit)(departure.elevation, s - 1400), arrival.elevation + Math.max(0, remaining - 300) * .0524 + 15);
                 this.points[i] = { ...fix, mslM: height, speedMps: i === 0 || i === this.points.length - 1 ? 0 : 230 / kt, climbMps: 0, systems: undefined };
             });
         }
@@ -541,7 +548,7 @@ class RoutePilot {
         this.reason = 'Replanned arrival · ' + arrival.name;
     }
     installRecoveryRoute(arrival, points) {
-        const plan = { ...this.plan, arrival, first: 1, last: points.length - 2 };
+        const plan = { ...this.plan, arrival, first: 1, last: points.length - 2, navigation: undefined, missionEvidence: undefined, terrain: undefined };
         const next = new FlightRoute(points, plan, true);
         if (!Number.isFinite(next.total) || next.total < 12000)
             throw Error('Invalid recovery geometry.');
@@ -1377,6 +1384,10 @@ class RoutePilot {
             targetKt += clamp((headwind - 10) * .35, 0, 10);
         if (degraded && !approach && !initial && !missed && !departureRoll)
             targetKt = clamp(targetKt, reference + 35, 230);
+        if (route.plan.navigation?.procedures && !this.touchdown && !missed && !initial && !departureRoll) {
+            const publishedCap = (0, published_profile_1.publishedSpeedLimit)(route.publishedSpeedStations, s);
+            targetKt = Math.min(targetKt, Math.max(reference + 5, publishedCap));
+        }
         if (this.touchdown)
             targetKt = 0;
         const envelope = (0, guidance_shaping_2.speedEnvelope)(ias, t.machNumber, p.mslM, t.flapDeployRatio, Math.max(t.gearDeploy0Ratio, t.gearDeploy1Ratio, t.gearDeploy2Ratio), t.speedVfeKnots, t.speedVneKnots);
@@ -1721,7 +1732,7 @@ class RoutePilot {
                                                 : vs > 1.5 ? 'Climb' : vs < -1.5 ? 'Descent' : 'Cruise';
         this.progress = {
             stage,
-            missionProfile: this.independentProfile ? 'geometry-based' : 'historical-reference',
+            missionProfile: this.plan.navigation?.procedures ? 'published-procedures' : this.independentProfile ? 'geometry-based' : 'historical-reference',
             aircraftHealth,
             controlAuthority,
             faultControl,

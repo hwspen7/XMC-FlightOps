@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.RouteExecution = void 0;
 exports.buildFms = buildFms;
 exports.normalLightMask = normalLightMask;
+const published_profile_1 = require("./published-profile");
 const recovery_fms_1 = require("./recovery-fms");
 const feedback_1 = require("./feedback");
 const guidance_shaping_1 = require("./guidance-shaping");
@@ -34,7 +35,17 @@ function buildFms(route) {
         }
         return { first, last, index, score };
     }
-    const indices = [0, fixes.length - 1], queue = [segment(0, fixes.length - 1)];
+    const mandatory = new Map();
+    if (route.plan.navigation?.procedures)
+        for (const fix of (0, published_profile_1.namedFixes)(route.plan.navigation)) {
+            const i = fixes.findIndex(p => (0, route_1.delta)(p, fix).distance < 1);
+            if (i < 0)
+                throw Error('Published FMS waypoint unavailable: ' + fix.id);
+            mandatory.set(i, fix.id);
+        }
+    const indices = [...new Set([0, ...mandatory.keys(), fixes.length - 1])].sort((a, b) => a - b), queue = indices.slice(1).map((n, i) => segment(indices[i], n));
+    if (indices.length > 96)
+        throw Error('Published FMS waypoint capacity exceeded');
     while (indices.length < 96) {
         const best = queue.sort((a, b) => b.score - a.score).shift();
         if (!best || best.index < 0)
@@ -49,6 +60,7 @@ function buildFms(route) {
         lon: fixes[i].lon,
         altitude: Math.round(fixes[i].mslM / 0.3048),
         distance: dist[i],
+        ...(mandatory.has(i) ? { ident: mandatory.get(i) } : {}),
     }));
 }
 const clip = (x, a, b) => Math.min(b, Math.max(a, x));
