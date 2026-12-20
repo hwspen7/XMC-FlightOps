@@ -125,3 +125,11 @@ it('checks both final path altitude and procedure minima against the modeled app
  expect(()=>withFinal('02100','-300')).toThrow();
  expect(()=>withFinal('01197','-350')).toThrow();
 });
+
+it('surfaces database exclusions separately from procedure feasibility without switching navigation mode',()=>{
+ const d=db();
+ d.diagnostics={rejected:1,examples:['earth_fix.dat:6 unsupported identifier']};
+ expect(missionRoute(req,resolve,0,d).info.plan?.navigation?.excludedData).toMatchObject({rejected:1,unresolved:0});
+ expect(()=>missionRoute({...req,procedures:{sid:'MISSING'}},resolve,0,d))
+  .toThrow(/AAAA 09 SID: 0.*AIRAC 2601.*earth_fix.dat:6/);
+});

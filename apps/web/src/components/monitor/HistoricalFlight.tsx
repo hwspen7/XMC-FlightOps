@@ -321,6 +321,11 @@ export function HistoricalFlight({ planning, socket, tabs, checks, initialHex }:
           {progress?.gainTrial&&<p role="alert">EXPERIMENTAL SIMULATOR GAIN TRIAL · {progress.gainTrial.profile.regime} · {progress.gainTrial.status} · {Math.round(progress.gainTrial.activeSeconds)} s applied. {progress.gainTrial.abortReason??''}</p>}
           {progress?.fuelPlan&&<div className="xinc"><small>SIMULATOR FUEL BUDGET · {progress.fuelPlan.status.toUpperCase()}</small><p>Trip {Math.round(progress.fuelPlan.tripKg)} kg · reserve {Math.round(progress.fuelPlan.reserveKg)} kg · alternate {progress.fuelPlan.alternateKg==null?'unverified':Math.round(progress.fuelPlan.alternateKg)+' kg'} · total {progress.fuelPlan.requiredKg==null?'unverified':Math.round(progress.fuelPlan.requiredKg)+' kg'}. {progress.fuelPlan.scope}.</p></div>}
           {leg?.plan?.navigation&&<p>Local AIRAC {leg.plan.navigation.cycle} · {leg.plan.navigation.airways.join(' / ')} · {leg.plan.navigation.cruiseAltitudeFt} ft · enroute MORA max {leg.plan.navigation.moraMaxFt} ft. Terminal terrain {leg.plan.navigation.terminalClearance}. {leg.plan.navigation.procedures?'Obstacle and flown-procedure compliance unverified.':'Published procedure / obstacle clearance unverified.'}</p>}
+          {leg?.plan?.navigation?.excludedData&&<details>
+            <summary>Local navigation data exclusions</summary>
+            <p>Database-wide · {leg.plan.navigation.excludedData.rejected} rejected records · {leg.plan.navigation.excludedData.unresolved} unresolved airway segments</p>
+            {leg.plan.navigation.excludedData.examples.map(example=><p key={example}>{example}</p>)}
+          </details>}
           {leg?.plan?.navigation?.procedures&&<details open><summary>Published procedure route</summary>
             <p>SID {leg.plan.navigation.procedures.sid} {leg.plan.navigation.procedures.sidTransition} · STAR {leg.plan.navigation.procedures.star} {leg.plan.navigation.procedures.starTransition} · APP {leg.plan.navigation.procedures.approach} {leg.plan.navigation.procedures.approachTransition}</p>
             <p>{leg.plan.navigation.fixes.map(f=>f.id.split(' ')[0]).join(' → ')}</p>

@@ -945,6 +945,7 @@ export interface PublishedProcedures {
  source:'local-cifp'; airportDigests:string[];
 }
 export interface MissionNavigation {
+ excludedData?:{rejected:number;examples:string[];unresolved:number};
  cycle:string; source:'default'|'custom'; cruiseAltitudeFt:number;
  fixes:{id:string;lat:number;lon:number;key?:string}[]; airways:string[]; minAltitudeFt:number; maxAltitudeFt:number; moraMaxFt:number;
  terminalClearance:'unverified'|'terrain-screened-synthetic'|'terrain-screened-procedures';

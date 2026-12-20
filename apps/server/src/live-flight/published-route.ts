@@ -193,7 +193,9 @@ export function publishedCandidates(d:NavData,dep:RouteRunway,arr:RouteRunway,al
  const sids=terminal(d,origin,db,dep,'SID').filter(p=>selected(p,selection.sid,selection.sidTransition));
  const stars=terminal(d,destination,ab,arr,'STAR').filter(p=>selected(p,selection.star,selection.starTransition));
  const apps=approaches(d,destination,ab,arr).filter(p=>selected(p,selection.approach,selection.approachTransition));
- if(!sids.length||!stars.length||!apps.length)throw Error('No supported runway-compatible SID, STAR or straight-final approach (IF/TF or aligned final CF only)');
+ if(!sids.length||!stars.length||!apps.length)throw Error(
+  'No compatible procedure chain. '+dep.name+' SID: '+sids.length+' · '+arr.name+' STAR: '+stars.length+' · straight final: '+apps.length+
+  '. Check runway and procedure selections. Airways + synthetic terminals is a separate mode.');
  const choices:{sid:Path;star:Path;app:Path;start:NavNode;end:NavNode;cost:number}[]=[];
  for(const sid of sids)for(const star of stars)for(const app of apps){
   const start=d.nodes.get(sid.fixes.at(-1)!.key),end=d.nodes.get(star.fixes[0].key);

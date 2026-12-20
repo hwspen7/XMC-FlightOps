@@ -11,6 +11,15 @@ const valid=(v:unknown):v is string=>typeof v==='string'&&/^[A-Z0-9]{4}$/.test(v
 const runway=(v:unknown):v is string=>typeof v==='string'&&/^(0[1-9]|[12][0-9]|3[0-6])[LCR]?$/.test(v);
 // Simulation-only route geometry, not a navigational clearance or airport performance release.
 export function missionRoute(request:unknown,resolve=namedRunway,now=Date.now(),nav?:NavData):Leg{
+ try{return resolveMission(request,resolve,now,nav);}
+ catch(e){
+  if(!nav||!(e instanceof Error))throw e;
+  const invalid=nav.diagnostics?.rejected??0;
+  const detail=invalid?' Excluded '+invalid+' records. '+nav.diagnostics!.examples.slice(0,3).join(' · '):'';
+  throw Error(e.message+' · AIRAC '+nav.cycle+' ('+nav.source+'), '+nav.nodes.size+' enroute nodes, '+nav.unresolved+' unresolved airway segments.'+detail);
+ }
+}
+function resolveMission(request:unknown,resolve:typeof namedRunway,now:number,nav?:NavData):Leg{
  const q=request as {origin?:unknown;destination?:unknown;departureRunway?:unknown;arrivalRunway?:unknown;alternate?:unknown;alternateRunway?:unknown;navigationMode?:unknown;cruiseAltitudeFt?:unknown;procedures?:ProcedureSelection};
  if(!q||!valid(q.origin)||!valid(q.destination)||!runway(q.departureRunway)||!runway(q.arrivalRunway)||q.origin===q.destination)throw Error('Enter distinct ICAO airports and explicit runway identifiers.');
  const {origin,destination}=q;
@@ -55,6 +64,9 @@ export function missionRoute(request:unknown,resolve=namedRunway,now=Date.now(),
  }
  if(points.length<5||!Number.isFinite(distanceM)||distanceM>direct*3)throw Error('Synthetic geometry is incomplete.');
  points[0].ground=true;points[points.length-1].ground=true;
+ if(navigation&&nav&&(nav.diagnostics?.rejected||nav.unresolved)){
+  navigation.excludedData={rejected:nav.diagnostics?.rejected??0,examples:nav.diagnostics?.examples??[],unresolved:nav.unresolved};
+ }
  const plan:RoutePlan={departure:dep,arrival:arr,distanceM,first:1,last:points.length-2,navigation};
  const profile=new FlightRoute(points,plan,false,true);
  const modeled=profile.points;
