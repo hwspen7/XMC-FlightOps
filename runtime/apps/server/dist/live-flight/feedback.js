@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.CALLBACK_OBSERVATION_MS = void 0;
 exports.feedbackIssue = feedbackIssue;
 exports.startupMayWait = startupMayWait;
 exports.stationaryLease = stationaryLease;
@@ -209,43 +210,59 @@ function enrouteEnvelope(t) {
 }
 // This path is only for a measured interruption of X-Plane callbacks. A
 // delayed packet, a stale ACK or a cumulative loop-gap maximum is not proof.
-function callbackStep(t, x) {
+exports.CALLBACK_OBSERVATION_MS = 200;
+function callbackStep(t, x, onReject) {
     const ms = t.routeStallMs, a = x.anchor;
     const { nativeSampleSequence: seq, nativeSampleTimeUs: source, routeSimTimeSec: clock, nativePathIssuedMs: ack } = t;
     const silence = ms === 0 && !a && x.age != null && x.age > 300 && seq === x.lastSequence;
     if (!silence && !a && !ms)
         return 'normal';
+    const reject = (reason) => { onReject?.(reason); return 'stop'; };
     const wall = x.now - x.lastFeedback;
     // Only the verified second member of a pair may use the cooldown.
     // Count accepted control frames between the two gaps, never silent time.
     const paired = x.lastRecovery > 0 && x.now - x.lastRecovery < 10000;
     const ready = x.briefRecoveryAt === x.lastRecovery && x.lastFeedback - x.lastRecovery >= 500 && (x.stableFrames ?? 0) >= 6;
     if (!x.eligible || !['Climb', 'Cruise', 'Descent'].includes(x.stage ?? '') || !enrouteEnvelope(t) ||
-        !valid(t.aglFeet, 5000, 60000) || x.recoveries >= 3 || (paired && !ready) ||
-        !valid(wall, 0, 1249) || x.lastFeedback <= 0 || !valid(x.lastClock, 0, 1e9) || !valid(x.lastSource, 0, Number.MAX_SAFE_INTEGER) ||
+        !valid(t.aglFeet, 5000, 60000))
+        return silence ? 'normal' : reject('ineligible flight state');
+    if (x.recoveries >= 3 || (paired && !ready))
+        return silence ? 'normal' : reject('recovery limit or cooldown');
+    if (!valid(wall, 0, 1249) || x.lastFeedback <= 0 || !valid(x.lastClock, 0, 1e9) || !valid(x.lastSource, 0, Number.MAX_SAFE_INTEGER) ||
         !valid(clock, x.lastClock, x.lastClock + .30) || !valid(ack, x.lastApplied, x.lastFeedback + 150) ||
         !x.sent.has(ack) || !valid(source, x.lastSource, Number.MAX_SAFE_INTEGER) || !valid(seq, x.lastSequence, Number.MAX_SAFE_INTEGER) ||
         ![seq, source, ack].every(Number.isSafeInteger))
-        return silence ? 'normal' : 'stop';
+        return silence ? 'normal' : reject('invalid clock, identity or acknowledgement');
     if (silence)
-        return clock === x.lastClock && source === x.lastSource && ack === x.lastApplied && valid(x.age, 301, 1249) ? 'silent' : 'stop';
-    if (!valid(ms, 300, 1050) || !Number.isInteger(ms) || !valid(x.age, 0, 150) || seq <= x.lastSequence || source <= x.lastSource ||
+        return clock === x.lastClock && source === x.lastSource && ack === x.lastApplied && valid(x.age, 301, 1249) ? 'silent' : reject('inconsistent silent frame');
+    if (a && x.now >= a.deadline)
+        return reject('observation deadline expired');
+    if (!valid(ms, 300, 1050) || !Number.isInteger(ms) || seq <= x.lastSequence || source <= x.lastSource ||
         ack > x.now || x.now - ack > 1400)
-        return 'stop';
+        return reject('invalid stall marker or pre-stall command');
+    // A poll can see the same accepted anchor until the native observation
+    // window closes. It can only wait. New evidence still has to be fresh.
+    const duplicate = a != null && seq === a.sequence;
+    if (!valid(x.age, 0, duplicate ? exports.CALLBACK_OBSERVATION_MS - 1 : 150))
+        return reject('stale callback sample');
+    const nativeWait = t.routeStallWaitMs ?? 0;
+    if (!valid(nativeWait, 0, exports.CALLBACK_OBSERVATION_MS - 1) || nativeWait + x.age >= exports.CALLBACK_OBSERVATION_MS)
+        return reject('native observation deadline expired');
     const sourceMs = (source - x.lastSource) / 1000;
     if (Math.abs(sourceMs - (wall - x.age)) > 150 || sourceMs < ms - 100 || sourceMs > ms + 300)
-        return 'stop';
+        return reject('source and wall clocks disagree');
     if (!a)
-        return clock - x.lastClock <= (paired ? .10025 : .2005) ? 'anchor' : 'stop';
-    if (x.now >= a.deadline || ms !== a.telemetry.routeStallMs || ack !== a.ack || seq < a.sequence || source < a.source || clock < a.clock)
-        return 'stop';
-    if (seq === a.sequence)
-        return source === a.source && clock === a.clock ? 'wait' : 'stop';
+        return clock - x.lastClock <= (paired ? .10025 : .2005) ? 'anchor' : reject('pre-anchor simulator interval exceeded');
+    if (ms !== a.telemetry.routeStallMs || ack !== a.ack || seq < a.sequence || source < a.source || clock < a.clock)
+        return reject('stall identity changed or time regressed');
+    if (duplicate)
+        return source === a.source && clock === a.clock && t.routeStallWaitMs === a.telemetry.routeStallWaitMs ?
+            'wait' : reject('duplicate sequence changed timing');
     if (source <= a.source || source - a.source > 200500)
-        return 'stop';
+        return reject('invalid post-anchor source interval');
     if (clock === a.clock)
         return 'wait';
-    return clock - a.clock <= .2005 ? 'resume' : 'stop';
+    return clock - a.clock <= .2005 ? 'resume' : reject('post-anchor simulator interval exceeded');
 }
 function enrouteGapStep(t, x) {
     const clock = t.routeSimTimeSec, seq = t.nativeSampleSequence, source = t.nativeSampleTimeUs, ack = t.nativePathIssuedMs;

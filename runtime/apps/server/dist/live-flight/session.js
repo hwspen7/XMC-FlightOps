@@ -614,6 +614,16 @@ class LiveSession {
             run.pending = false;
         }
     }
+    // A timer poll may be further away than the remaining observation budget.
+    // Only marked recovery packets get a wake-up. Use the same session checks
+    // and dispatch path as the timer, including the pending-ACK interlock.
+    onCallbackSnapshot(status) {
+        const run = this.run;
+        if (!run?.route || !run.playback || run.phase !== 'tracking' || run.callbackSent ||
+            !status.telemetry.routeStallMs || status.livePlugin?.session !== run.session)
+            return;
+        this.tick();
+    }
     tick() {
         try {
             this.tickFrame();
@@ -724,11 +734,12 @@ class LiveSession {
                     pilot.flight.recoveryCircuit === 0 && pilot.flight.recoveryAttempts === 0 && pilot.flight.faultController.latest.mode === 'normal' &&
                     (pilot.progress?.remainingM ?? 0) > 18000;
                 const t = sim.telemetry;
-                const noteCallback = (action) => {
+                const noteCallback = (action, reason) => {
                     const events = diag.callbackEvents ??= [];
                     if (events.length >= 64)
                         events.splice(0, 1);
-                    events.push({ atMs: now - run.started, stage: stage ?? 'unknown', action, heartbeatMs: age ?? null,
+                    events.push({ atMs: now - run.started, stage: stage ?? 'unknown', action, reason, heartbeatMs: age ?? null,
+                        observationRemainingMs: run.callbackAnchor ? run.callbackAnchor.deadline - now : undefined,
                         ackAgeMs: issued == null ? null : now - issued, wallGapMs: now - run.lastFeedback,
                         sourceGapMs: t.nativeSampleTimeUs == null || run.lastNativeSource == null ? null : (t.nativeSampleTimeUs - run.lastNativeSource) / 1000,
                         simGapMs: clock == null || run.lastSimTime == null ? null : (clock - run.lastSimTime) * 1000,
@@ -759,11 +770,12 @@ class LiveSession {
                     run.callbackSent = 0;
                     diag.callbackRecoveries = (diag.callbackRecoveries ?? 0) + 1;
                 }
+                let rejection;
                 const callback = (0, feedback_1.callbackStep)(t, { stage, eligible: eligible && !run.clockGap && !run.contactAnchor && !run.recoverySince,
                     now, age, lastFeedback: run.lastFeedback, lastClock: run.lastSimTime, lastSequence: run.lastStamp, lastSource: run.lastNativeSource,
                     lastApplied: run.lastApplied, lastRecovery: run.lastClockGapRecovery, recoveries: diag.clockGapRecoveries ?? 0,
                     briefRecoveryAt: run.briefRecoveryAt, stableFrames: run.callbackStableFrames,
-                    anchor: run.callbackAnchor, sent: run.sent });
+                    anchor: run.callbackAnchor, sent: run.sent }, reason => { rejection = reason; });
                 if (callback === 'silent') {
                     if (!run.callbackSilent) {
                         noteCallback('heartbeat-silent');
@@ -774,19 +786,23 @@ class LiveSession {
                     return;
                 }
                 if (callback === 'stop' || (run.callbackSilent && callback === 'normal' && now - run.lastFeedback >= 450)) {
-                    noteCallback('rejected');
-                    return this.stop('Enroute callback recovery unavailable. Native timing or flight state unverified.');
+                    const reason = rejection ?? 'silence ended without a native stall marker';
+                    noteCallback('rejected', reason);
+                    return this.stop('Enroute callback recovery unavailable: ' + reason + '.');
                 }
                 run.callbackSilent = false;
                 if (callback === 'anchor') {
                     run.callbackAnchor = { clock: clock, sequence: t.nativeSampleSequence, source: t.nativeSampleTimeUs, ack: issued,
-                        deadline: Math.min(now - (age ?? 0) + 200, run.lastFeedback + 1250), telemetry: { ...t } };
+                        deadline: Math.min(now - (age ?? 0) - (t.routeStallWaitMs ?? 0) + feedback_1.CALLBACK_OBSERVATION_MS, run.lastFeedback + 1250), telemetry: { ...t } };
                     noteCallback('callback-gap');
                     run.warning = 'Native callbacks resumed. Checking independent simulator observations.';
                     return;
                 }
-                if (callback === 'wait')
+                if (callback === 'wait') {
+                    if (diag.callbackEvents?.at(-1)?.action !== 'waiting')
+                        noteCallback('waiting');
                     return;
+                }
                 // The stale pre-stall ACK identifies the last applied command only.
                 // callbackStep already checked its origin and two fresh observations.
                 const resumed = callback === 'resume' ? run.callbackAnchor : null;
