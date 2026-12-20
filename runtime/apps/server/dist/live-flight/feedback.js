@@ -14,6 +14,7 @@ exports.controllerClockStep = controllerClockStep;
 exports.requireControlDt = requireControlDt;
 exports.discardReorderedFrame = discardReorderedFrame;
 exports.deferContactDisagreement = deferContactDisagreement;
+exports.callbackWindow = callbackWindow;
 exports.callbackStep = callbackStep;
 exports.enrouteGapStep = enrouteGapStep;
 exports.resolvedRolloutFrame = resolvedRolloutFrame;
@@ -211,6 +212,17 @@ function enrouteEnvelope(t) {
 // This path is only for a measured interruption of X-Plane callbacks. A
 // delayed packet, a stale ACK or a cumulative loop-gap maximum is not proof.
 exports.CALLBACK_OBSERVATION_MS = 200;
+const CALLBACK_GAP_MS = 1050;
+// The matching native plugin can reserve the unused part of the original
+// callback budget. Only the initial marker can establish this deadline.
+function callbackWindow(t, lastClock, paired) {
+    const ms = t.routeStallMs, window = t.routeStallWindowMs, clock = t.routeSimTimeSec;
+    if (!paired && valid(ms, 300, CALLBACK_GAP_MS) && Number.isInteger(ms) && window === CALLBACK_GAP_MS - ms &&
+        window > exports.CALLBACK_OBSERVATION_MS && t.routeStallWaitMs === 0 && t.routeStallAgeMs === 0 &&
+        lastClock !== null && valid(clock, lastClock, lastClock + .10025))
+        return window;
+    return exports.CALLBACK_OBSERVATION_MS;
+}
 function callbackStep(t, x, onReject) {
     const ms = t.routeStallMs, a = x.anchor;
     const { nativeSampleSequence: seq, nativeSampleTimeUs: source, routeSimTimeSec: clock, nativePathIssuedMs: ack } = t;
@@ -243,21 +255,35 @@ function callbackStep(t, x, onReject) {
     // A poll can see the same accepted anchor until the native observation
     // window closes. It can only wait. New evidence still has to be fresh.
     const duplicate = a != null && seq === a.sequence;
-    if (!valid(x.age, 0, duplicate ? exports.CALLBACK_OBSERVATION_MS - 1 : 150))
+    const window = a ? callbackWindow(a.telemetry, x.lastClock, paired) : exports.CALLBACK_OBSERVATION_MS;
+    if (!valid(x.age, 0, duplicate ? window - 1 : 150))
         return reject('stale callback sample');
     const nativeWait = t.routeStallWaitMs ?? 0;
-    if (!valid(nativeWait, 0, exports.CALLBACK_OBSERVATION_MS - 1) || nativeWait + x.age >= exports.CALLBACK_OBSERVATION_MS)
+    const extended = !!a && !duplicate && nativeWait >= exports.CALLBACK_OBSERVATION_MS;
+    const limit = duplicate || extended ? window : exports.CALLBACK_OBSERVATION_MS;
+    if (!valid(nativeWait, 0, limit - 1) || nativeWait + x.age >= limit)
         return reject('native observation deadline expired');
     const sourceMs = (source - x.lastSource) / 1000;
-    if (Math.abs(sourceMs - (wall - x.age)) > 150 || sourceMs < ms - 100 || sourceMs > ms + 300)
+    if (Math.abs(sourceMs - (wall - x.age)) > 150 || sourceMs < ms - 100 || (!extended && sourceMs > ms + 300))
         return reject('source and wall clocks disagree');
     if (!a)
         return clock - x.lastClock <= (paired ? .10025 : .2005) ? 'anchor' : reject('pre-anchor simulator interval exceeded');
     if (ms !== a.telemetry.routeStallMs || ack !== a.ack || seq < a.sequence || source < a.source || clock < a.clock)
         return reject('stall identity changed or time regressed');
     if (duplicate)
-        return source === a.source && clock === a.clock && t.routeStallWaitMs === a.telemetry.routeStallWaitMs ?
+        return source === a.source && clock === a.clock && t.routeStallWaitMs === a.telemetry.routeStallWaitMs &&
+            t.routeStallWindowMs === a.telemetry.routeStallWindowMs && t.routeStallAgeMs === a.telemetry.routeStallAgeMs ?
             'wait' : reject('duplicate sequence changed timing');
+    if (extended) {
+        // No third observation can substitute for the first post-anchor callback.
+        // Both native clocks must show the second freeze, to within one telemetry period.
+        const elapsed = (source - a.source) / 1000;
+        if (window <= exports.CALLBACK_OBSERVATION_MS || t.routeStallWindowMs !== window || seq !== a.sequence + 1 ||
+            t.routeStallAgeMs !== 0 || !Number.isInteger(nativeWait) || elapsed <= 0 || Math.abs(elapsed - nativeWait) > 25 ||
+            clock <= a.clock || clock - a.clock > .10025)
+            return reject('unverified consecutive callback freeze');
+        return 'resume';
+    }
     if (source <= a.source || source - a.source > 200500)
         return reject('invalid post-anchor source interval');
     if (clock === a.clock)
