@@ -115,14 +115,16 @@ let ControlGateway = ControlGateway_1 = class ControlGateway {
         }
     }
     async history(client, data) {
+        const token = data?.planRequestId;
+        const correlation = typeof token === 'string' && /^[a-f0-9-]{36}$/i.test(token) ? { planRequestId: token } : {};
         try {
             if (!this.live.isPaired(client) && !this.validPairing(client, data))
                 throw new Error('Check the server pairing code.');
             const legs = await this.live.history(client, (data ?? {}));
-            this.send(client, 'flight-history', { legs });
+            this.send(client, 'flight-history', { legs, ...correlation });
         }
         catch (e) {
-            this.send(client, 'flight-history', { legs: [], error: e instanceof Error ? e.message : 'Trace unavailable.' });
+            this.send(client, 'flight-history', { legs: [], ...correlation, error: e instanceof Error ? e.message : 'Trace unavailable.' });
         }
     }
     async weather(client, id) {
