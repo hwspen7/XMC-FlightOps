@@ -16,6 +16,7 @@ exports.discardReorderedFrame = discardReorderedFrame;
 exports.deferContactDisagreement = deferContactDisagreement;
 exports.callbackWindow = callbackWindow;
 exports.callbackStep = callbackStep;
+exports.catchUpSignal = catchUpSignal;
 exports.enrouteGapStep = enrouteGapStep;
 exports.resolvedRolloutFrame = resolvedRolloutFrame;
 exports.unloadedLayout = unloadedLayout;
@@ -290,6 +291,24 @@ function callbackStep(t, x, onReject) {
         return 'wait';
     return clock - a.clock <= .2005 ? 'resume' : reject('post-anchor simulator interval exceeded');
 }
+// A 1x setting does not guarantee a 1:1 ratio between the physics and
+// monotonic capture clocks. Prefer processing each available measurement.
+function catchUpSignal(t) {
+    return valid(t.routeSceneryLoadAgeMs, 0, 1000) || valid(t.simRate, 1.5, 6);
+}
+// A second large advance cannot be used as a controller step. Require two
+// clean adjacent native samples and independent evidence of accelerated
+// physics before establishing a zero-duration baseline at the newer one.
+function verifiedCatchUp(t, a, step, sourceUs) {
+    const locked = (v) => v.routeClockReady === 1 && v.routeSimRateSet === 1 && v.routeGroundRateSet === 1 &&
+        v.routeStallMs === 0 && valid(v.aglFeet, 5000, 60000);
+    if (!locked(a.telemetry) || !locked(t) || !catchUpSignal(t) || t.nativeSampleSequence !== a.sequence + 1 ||
+        !valid(step, 0, .30) || !valid(sourceUs, 25000, 200500))
+        return false;
+    // The plugin samples at most once per 25 ms. Bound the ratio as well as
+    // both intervals so a normal-speed second gap or clock reset cannot pass.
+    return valid(step * 1e6 / sourceUs, 1.5, 6);
+}
 function enrouteGapStep(t, x) {
     const clock = t.routeSimTimeSec, seq = t.nativeSampleSequence, source = t.nativeSampleTimeUs, ack = t.nativePathIssuedMs;
     if (!valid(clock, 0, 1e9) || !valid(x.lastClock, 0, 1e9) || clock < x.lastClock)
@@ -306,7 +325,7 @@ function enrouteGapStep(t, x) {
         return 'stop';
     if (x.anchor) {
         const a = x.anchor;
-        if (x.now >= a.deadline || gap > .45 || seq < a.sequence || source < a.source || ack < a.ack || clock < a.clock)
+        if (x.now >= a.deadline || seq < a.sequence || source < a.source || ack < a.ack || clock < a.clock)
             return 'stop';
         if (seq === a.sequence)
             return source === a.source && clock === a.clock && ack === a.ack ? 'wait' : 'stop';
@@ -314,7 +333,12 @@ function enrouteGapStep(t, x) {
             return 'stop';
         if (clock === a.clock)
             return 'wait';
-        return clock - a.clock <= .2005 && source - a.source <= 200500 ? 'resume' : 'stop';
+        const step = clock - a.clock, sourceUs = source - a.source;
+        if (gap <= .45 && step <= .2005 && sourceUs <= 200500)
+            return 'resume';
+        if (!verifiedCatchUp(t, a, step, sourceUs))
+            return 'stop';
+        return step <= .2005 ? 'resume' : 'rebase';
     }
     // Retain the original 200.5 ms integration limit. Only a small gap can
     // supply an observation anchor, and only three isolated events per mission.
