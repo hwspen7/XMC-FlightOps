@@ -216,8 +216,12 @@ function callbackStep(t, x) {
     if (!silence && !a && !ms)
         return 'normal';
     const wall = x.now - x.lastFeedback;
+    // Only the verified second member of a pair may use the cooldown.
+    // Count accepted control frames between the two gaps, never silent time.
+    const paired = x.lastRecovery > 0 && x.now - x.lastRecovery < 10000;
+    const ready = x.briefRecoveryAt === x.lastRecovery && x.lastFeedback - x.lastRecovery >= 500 && (x.stableFrames ?? 0) >= 6;
     if (!x.eligible || !['Climb', 'Cruise', 'Descent'].includes(x.stage ?? '') || !enrouteEnvelope(t) ||
-        !valid(t.aglFeet, 5000, 60000) || x.recoveries >= 3 || (x.lastRecovery > 0 && x.now - x.lastRecovery < 10000) ||
+        !valid(t.aglFeet, 5000, 60000) || x.recoveries >= 3 || (paired && !ready) ||
         !valid(wall, 0, 1249) || x.lastFeedback <= 0 || !valid(x.lastClock, 0, 1e9) || !valid(x.lastSource, 0, Number.MAX_SAFE_INTEGER) ||
         !valid(clock, x.lastClock, x.lastClock + .30) || !valid(ack, x.lastApplied, x.lastFeedback + 150) ||
         !x.sent.has(ack) || !valid(source, x.lastSource, Number.MAX_SAFE_INTEGER) || !valid(seq, x.lastSequence, Number.MAX_SAFE_INTEGER) ||
@@ -232,7 +236,7 @@ function callbackStep(t, x) {
     if (Math.abs(sourceMs - (wall - x.age)) > 150 || sourceMs < ms - 100 || sourceMs > ms + 300)
         return 'stop';
     if (!a)
-        return clock - x.lastClock <= .2005 ? 'anchor' : 'stop';
+        return clock - x.lastClock <= (paired ? .10025 : .2005) ? 'anchor' : 'stop';
     if (x.now >= a.deadline || ms !== a.telemetry.routeStallMs || ack !== a.ack || seq < a.sequence || source < a.source || clock < a.clock)
         return 'stop';
     if (seq === a.sequence)
