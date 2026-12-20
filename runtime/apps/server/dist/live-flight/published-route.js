@@ -263,7 +263,8 @@ function publishedCandidates(d, dep, arr, alt, selection = {}) {
     const stars = terminal(d, destination, ab, arr, 'STAR').filter(p => selected(p, selection.star, selection.starTransition));
     const apps = approaches(d, destination, ab, arr).filter(p => selected(p, selection.approach, selection.approachTransition));
     if (!sids.length || !stars.length || !apps.length)
-        throw Error('No supported runway-compatible SID, STAR or straight-final approach (IF/TF or aligned final CF only)');
+        throw Error('No compatible procedure chain. ' + dep.name + ' SID: ' + sids.length + ' · ' + arr.name + ' STAR: ' + stars.length + ' · straight final: ' + apps.length +
+            '. Check runway and procedure selections. Airways + synthetic terminals is a separate mode.');
     const choices = [];
     for (const sid of sids)
         for (const star of stars)

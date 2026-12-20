@@ -12,6 +12,18 @@ const valid = (v) => typeof v === 'string' && /^[A-Z0-9]{4}$/.test(v);
 const runway = (v) => typeof v === 'string' && /^(0[1-9]|[12][0-9]|3[0-6])[LCR]?$/.test(v);
 // Simulation-only route geometry, not a navigational clearance or airport performance release.
 function missionRoute(request, resolve = review_1.namedRunway, now = Date.now(), nav) {
+    try {
+        return resolveMission(request, resolve, now, nav);
+    }
+    catch (e) {
+        if (!nav || !(e instanceof Error))
+            throw e;
+        const invalid = nav.diagnostics?.rejected ?? 0;
+        const detail = invalid ? ' Excluded ' + invalid + ' records. ' + nav.diagnostics.examples.slice(0, 3).join(' · ') : '';
+        throw Error(e.message + ' · AIRAC ' + nav.cycle + ' (' + nav.source + '), ' + nav.nodes.size + ' enroute nodes, ' + nav.unresolved + ' unresolved airway segments.' + detail);
+    }
+}
+function resolveMission(request, resolve, now, nav) {
     const q = request;
     if (!q || !valid(q.origin) || !valid(q.destination) || !runway(q.departureRunway) || !runway(q.arrivalRunway) || q.origin === q.destination)
         throw Error('Enter distinct ICAO airports and explicit runway identifiers.');
@@ -78,6 +90,9 @@ function missionRoute(request, resolve = review_1.namedRunway, now = Date.now(),
             throw Error('Synthetic geometry is incomplete.');
         points[0].ground = true;
         points[points.length - 1].ground = true;
+        if (navigation && nav && (nav.diagnostics?.rejected || nav.unresolved)) {
+            navigation.excludedData = { rejected: nav.diagnostics?.rejected ?? 0, examples: nav.diagnostics?.examples ?? [], unresolved: nav.unresolved };
+        }
         const plan = { departure: dep, arrival: arr, distanceM, first: 1, last: points.length - 2, navigation };
         const profile = new route_1.FlightRoute(points, plan, false, true);
         const modeled = profile.points;
