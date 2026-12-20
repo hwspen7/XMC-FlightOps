@@ -476,6 +476,57 @@ int main(int argc,char** argv){
     f.accept(launch,false,103150,now+3150ms);
     assert(!f.active() && paused && f.operations().find("|routeFault=12")!=std::string::npos);
     assert(initializations==1);launch.live.initialize=false;paused=0;
+    // Recreate the callback silence separately from a live loop losing commands.
+    for(int scenario=0;scenario<6;++scenario){
+        paused=0;
+        position("psi")=90;position("groundspeed")=0;
+        values["sim/flightmodel/failures/onground_any"]=1;
+        LiveFlight cruise;cruise.resolve();
+        auto h=*parse("FLY|104000|104000|0|10|90|0|0|0|0|0|1|1|0.375|0|15");
+        auto& sim=values["sim/time/total_flight_time_sec"];
+        sim=120;
+        cruise.accept(h,false,104000,now);cruise.tick(now);
+        assert(cruise.applied_at()==104000);
+        position("y_agl")=10000;position("groundspeed")=234;
+        values["sim/flightmodel/failures/onground_any"]=0;
+        h.live.pilot.gear=h.live.pilot.flap=h.live.pilot.brakes=0;
+        h.live.pilot.throttle=.5;h.live.issued=104050;
+        cruise.accept(h,false,104050,now+50ms);cruise.tick(now+50ms);
+        assert(cruise.applied_at()==104050);
+        if(scenario==1){
+            for(int i=1;i<=11;++i)cruise.tick(now+50ms+i*50ms);
+        }else{
+            sim+=scenario==2?.50:.04;
+            const auto post=now+1014ms;
+            h.live.issued=104100;h.live.pilot.pitch=.5;
+            cruise.accept(h,false,105014,post);
+            cruise.tick(post);
+            if(scenario!=2){
+                assert(cruise.active() && cruise.applied_at()==104050);
+                assert(cruise.operations().find("|routeStallMs=964|")!=std::string::npos);
+                assert(values["sim/joystick/yoke_pitch_ratio"]!=.5);
+                sim+=.06;
+                if(scenario==3)cruise.tick(post+200ms);
+                else{
+                    if(scenario==4)values["sim/cockpit2/autopilot/servos_on"]=1;
+                    const auto utc=std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::system_clock::now().time_since_epoch()).count()+80;
+                    h.live.issued=utc;
+                    cruise.accept(h,false,utc,post+80ms);cruise.tick(post+80ms);
+                    if(scenario!=4){
+                        assert(cruise.applied_at()==h.live.issued);
+                        assert(cruise.operations().find("|routeStallMs=0|")!=std::string::npos);
+                        if(scenario==5)cruise.tick(post+700ms);
+                        else { cruise.stop();assert(!cruise.active());continue; }
+                    }
+                }
+            }
+        }
+        assert(!cruise.active() && paused && cruise.operations().find("|routeFault=7|")!=std::string::npos);
+        values["sim/cockpit2/autopilot/servos_on"]=0;
+    }
+    position("y_agl")=0;position("groundspeed")=0;paused=0;
+    values["sim/flightmodel/failures/onground_any"]=1;
     // Real reported stalls: no new packet for 563 ms and 1430 ms while
     // stationary. Maintain the brakes without acknowledging a phantom frame.
     {

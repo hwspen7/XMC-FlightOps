@@ -1,4 +1,4 @@
-import {RecoveryFms} from './recovery-fms';
+import {RecoveryFms,verticalConflict} from './recovery-fms';
 import { requireControlDt } from './feedback';
 import { exitControl, nativeReverseFeedbackValid } from './guidance-shaping';
 import { gearContact } from './gear-evidence';
@@ -283,7 +283,7 @@ export class RouteExecution {
       if(p.aircraftHealth?.flags.length)this.released||='Measured aircraft systems degraded';
       if(p.airData?.armed&&p.airData.state!=='consistent')this.released||='Instrument airspeed consensus degraded';
       if(p.faultControl?.releaseAP)this.released||='Simulator fault-control reconfiguration';
-      if(t.routeFmsVerticalBlocked===1)this.released||='FMS vertical profile diverged; direct feedback retained';
+      if(verticalConflict(t))this.released||='FMS vertical profile diverged; direct feedback retained';
       const confirmed =
         t.routeDirector === 2 &&
         t.autopilotServosOn === 1 &&

@@ -12,6 +12,15 @@ constexpr double e2 = 0.00669437999014;
 constexpr auto moving_watchdog = std::chrono::milliseconds(500);
 constexpr auto stationary_watchdog = std::chrono::milliseconds(2500);
 constexpr auto command_freshness = std::chrono::milliseconds(450);
+// A missing flight-loop callback and a live loop with missing packets
+// are different failures. The latter always uses the 500 ms watchdog.
+constexpr auto callback_limit = std::chrono::milliseconds(1050);
+constexpr auto observation_limit = std::chrono::milliseconds(200);
+bool clean_cruise(const LiveFrame& f) {
+    return f.physics && !f.initialize && !f.incident_allowed && !f.incident_mask &&
+        !f.ops.engage && !f.ops.park && !f.ops.tow && !f.ops.moment && !f.ops.replan &&
+        !f.pilot.gear && !f.pilot.flap && !f.pilot.brakes && !f.pilot.reverse && !f.pilot.reverse_attempt;
+}
 bool safe_preparation(const LiveFrame& f) {
     const auto& p=f.pilot;
     return f.physics && p.throttle==0 && p.brakes==1 && p.gear==1 &&
@@ -142,6 +151,13 @@ bool LiveFlight::stationary_lease(Clock::time_point now) const {
         player()==player_ && !XPLMGetDatai(paused_) && override_value()==0 &&
         now>=received_ && now-received_<stationary_watchdog && route_.stationary_hold_ready();
 }
+bool LiveFlight::stall_valid(Clock::time_point now) const {
+    const float clock=XPLMGetDataf(sim_clock_);
+    return now>=stall_start_ && now-stall_start_<observation_limit && clock>=stall_clock_ &&
+        clock-stall_clock_<=.2005 && clock-last_physics_clock_<=.30 &&
+        route_.enroute_ready() && !XPLMGetDatai(paused_) && !override_value() &&
+        XPLMGetDatai(sim_speed_)==1 && XPLMGetDatai(ground_speed_)==1;
+}
 void LiveFlight::enter_hold() {
     if (!hold_) {
         hold_=true;
@@ -171,7 +187,16 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
             f.lat!=frame_.lat || f.lon!=frame_.lon || f.track!=frame_.track)) || f.cockpit!=frame_.cockpit || f.weather!=frame_.weather || f.pose!=frame_.pose) return fail(12);
         if (frame_.physics) {
             command_gap_ms_=std::max(command_gap_ms_,gap_ms(now-received_));
-            if (!placing_ && (hold_ || now-received_>moving_watchdog)) {
+            if (stall_ms_) {
+                if (!stall_valid(now)) return fail(7);
+                // The queue can contain datagrams from before the callback gap.
+                if (f.issued<=stall_barrier_ || f.issued>utc || utc-f.issued>150) return;
+                if (!clean_cruise(f) || XPLMGetDataf(sim_clock_)<=stall_clock_) return fail(7);
+            } else if (enroute_ && now-route_tick_>=std::chrono::milliseconds(300)) {
+                // tick() must inspect the actual simulator clock before any renewal.
+                if (stale_commands_<1000000000u) ++stale_commands_;
+                return;
+            } else if (!placing_ && (hold_ || now-received_>moving_watchdog)) {
                 if (!stationary_lease(now)) return fail(7);
                 enter_hold();
                 // Motion may never restart a lapsed session. Require a new safe
@@ -193,6 +218,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     applied_=0; fault_=10;
     preparing_=false; hold_=false; hold_count_=stale_commands_=loop_gap_ms_=command_gap_ms_=0;
     route_tick_=now;
+    stall_ms_=stall_count_=0; enroute_=false;
     clock_corrections_=blocked_commands_=0;
     environment_set_=false; scenery_status_=0; ground_probe_at_={}; sampled_={}; clearance_=-9999;
     terrain_misses_=terrain_attempts_=0;terrain_missing_mask_=0;
@@ -222,6 +248,7 @@ std::string LiveFlight::operations() const {
     return incidents_.telemetry()+route_.telemetry(active)+"|routeChecks="+std::to_string(flags)+"|routeFault="+std::to_string(fault_)+
         "|routeHold="+std::to_string(hold_?1:0)+"|routeHoldCount="+std::to_string(hold_count_)+
         "|routeLoopGapMs="+std::to_string(loop_gap_ms_)+"|routeCommandGapMs="+std::to_string(command_gap_ms_)+
+        "|routeStallMs="+std::to_string(active?stall_ms_:0)+
         "|routeStaleCommands="+std::to_string(stale_commands_)+
         "|routeEnvironmentReady="+std::to_string(environment_ready_?1:0)+
         "|routeEnvironmentSet="+std::to_string(environment_set_?1:0)+
@@ -273,7 +300,10 @@ void LiveFlight::tick(Clock::time_point now) {
     if (current!=player_ && !(placing_ && frame_.initialize && current.path.empty())) return fail(1);
     if (frame_.physics) {
         // This branch must never reach pose application or path ownership.
-        loop_gap_ms_=std::max(loop_gap_ms_,gap_ms(now-route_tick_));
+        const auto loop_gap=now-route_tick_;
+        const auto prior_tick=route_tick_;
+        const bool locked=clock_ready_ && XPLMGetDatai(sim_speed_)==1 && XPLMGetDatai(ground_speed_)==1;
+        loop_gap_ms_=std::max(loop_gap_ms_,gap_ms(loop_gap));
         route_tick_=now;
         if (override_value()!=0) return fail(2);
         if (current==player_ && !enforce_clock()) return fail(13);
@@ -296,6 +326,25 @@ void LiveFlight::tick(Clock::time_point now) {
         }
         if (XPLMGetDatai(paused_)) return fail(6);
         command_gap_ms_=std::max(command_gap_ms_,gap_ms(now-received_));
+        if (!stall_ms_ && enroute_ && loop_gap>=milliseconds(300)) {
+            const auto clock=XPLMGetDataf(sim_clock_);
+            if (loop_gap>callback_limit || !locked || applied_!=frame_.issued ||
+                prior_tick<received_ || prior_tick-received_>milliseconds(150) ||
+                !(clock>=last_physics_clock_ && clock-last_physics_clock_<=.2005) ||
+                !route_.enroute_ready() || stall_count_>=3 ||
+                (stall_count_ && now-last_stall_<seconds(10))) return fail(7);
+            ++stall_count_;
+            stall_start_=last_stall_=now;
+            stall_clock_=clock;
+            stall_ms_=gap_ms(loop_gap);
+            stall_barrier_=duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+            return; // Keep ownership briefly without writes or a synthetic ACK.
+        }
+        if (stall_ms_) {
+            if (!locked || !stall_valid(now)) return fail(7);
+            if (frame_.issued==applied_) return;
+            stall_ms_=0;
+        }
         if (now-received_>moving_watchdog || hold_) {
             if (!stationary_lease(now)) return fail(7);
             enter_hold();
@@ -312,6 +361,8 @@ void LiveFlight::tick(Clock::time_point now) {
         if (!route_.apply(frame_,now)) return fail(9);
         if (!incidents_.apply(frame_.incident_allowed,frame_.incident_mask)) return fail(15);
         applied_=frame_.issued;
+        last_physics_clock_=XPLMGetDataf(sim_clock_);
+        enroute_=clean_cruise(frame_) && route_.enroute_ready();
         // Once propulsion, movement or another non-preparation mode starts,
         // the extended lease is permanently disabled for this session.
         preparing_=(first || preparing_) && safe_preparation(frame_) && route_.stationary_hold_ready();

@@ -403,6 +403,13 @@ public:
           std::abs(std::remainder(XPLMGetDataf(heading_)-f.track,360.))<8.;
     }
     // A lease is possible only with verified physical brake/idle readback and exclusive inputs.
+    bool enroute_ready() const {
+        const float agl=trim_sensors_[1]?XPLMGetDataf(trim_sensors_[1]):NAN;
+        return ownsAll() && clear() && !XPLMGetDatai(servos_) && !XPLMGetDatai(autothrottle_) &&
+            !XPLMGetDatai(ground_) && no_wheel_contact() && std::isfinite(agl) && agl>=1500 &&
+            reverse_ready_ && !reverse_owned_ && reverse_stowed() && !reverse_attempt_ &&
+            !XPLMGetDatai(inputs_[9].ref) && XPLMGetDataf(inputs_[7].ref)==0;
+    }
     bool stationary_hold_ready() const {
         if (!ownsAll() || !clear() || XPLMGetDatai(servos_) || XPLMGetDatai(autothrottle_) ||
             !XPLMGetDatai(ground_)) return false;

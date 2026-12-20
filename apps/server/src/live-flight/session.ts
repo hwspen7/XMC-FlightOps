@@ -1,3 +1,4 @@
+import {recordVerticalProfile} from './recovery-fms';
 import {gearContact,wheelForceObservation} from './gear-evidence';
 import {localTerrain} from './terrain-corridor';
 import {prepareIndependentMission,missionDigest} from './mission-preparation';
@@ -12,7 +13,7 @@ import {IncidentRun} from './incidents';
 import { FlightAudit, stopped, pauseAndReleaseObserved, reverseStowObserved, handoverRetryAllowed, terminalMotionObserved, saveEvidence, saveInterruptedEvidence } from './evidence';
 import { landingCompletionMessage } from './landing-qualification';
 import { captureLandingTerminal, qualifyLandingReport } from './landing-rollout-evidence';
-import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, controllerClockStep, nativeFrameIdentityIssue, reverseFrameIssue, stationaryLease, discardReorderedFrame, deferContactDisagreement, resolvedRolloutFrame, unloadedLayout, releaseClockStep, releaseRebaseIssue, type ContactAnchor, enrouteGapStep, type EnrouteGapAnchor } from './feedback';
+import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, controllerClockStep, nativeFrameIdentityIssue, reverseFrameIssue, stationaryLease, discardReorderedFrame, deferContactDisagreement, resolvedRolloutFrame, unloadedLayout, releaseClockStep, releaseRebaseIssue, type ContactAnchor, callbackStep, enrouteGapStep, type EnrouteGapAnchor } from './feedback';
 import { playerProfile, type FlightEvidence } from '@xplane/shared';
 import { onlineSearch, onlineTrack, type ProviderResult } from './flight-provider';
 import { RoutePilot, onRunway, initialInputs, measured, FlightRoute } from './route';
@@ -80,7 +81,7 @@ export class LiveSession {
         r.feedbackDiagnostics.nativeStaleCommands = Math.max(r.feedbackDiagnostics.nativeStaleCommands ?? 0, sim.telemetry.routeStaleCommands ?? 0);
         r.feedbackDiagnostics.clockCorrections = Math.max(r.feedbackDiagnostics.clockCorrections ?? 0, sim.telemetry.routeClockCorrections ?? 0);
         r.feedbackDiagnostics.blockedCommands = Math.max(r.feedbackDiagnostics.blockedCommands ?? 0, sim.telemetry.routeBlockedCommands ?? 0);
-        if(sim.telemetry.routeFmsAltitudeEvents!=null)r.feedbackDiagnostics.fmsAltitudeAudit={routeFmsAltitudeEvents:sim.telemetry.routeFmsAltitudeEvents,routeFmsAltitudeMismatchCount:sim.telemetry.routeFmsAltitudeMismatchCount,routeFmsVerticalBlocked:sim.telemetry.routeFmsVerticalBlocked,routeFmsAltitudeIndex:sim.telemetry.routeFmsAltitudeIndex,routeFmsAltitudeExpected:sim.telemetry.routeFmsAltitudeExpected,routeFmsAltitudeActual:sim.telemetry.routeFmsAltitudeActual,routeFmsAltitudeDelta:sim.telemetry.routeFmsAltitudeDelta};
+        recordVerticalProfile(r.feedbackDiagnostics,sim.telemetry,Date.now()-r.started,'terminal');
       }
     }
     else if (Date.now() - r.ended < 3500) {
@@ -587,7 +588,7 @@ export class LiveSession {
       if (plugin?.session === run.session && plugin.state === 'tracking') {
         const issued = sim.telemetry.nativePathIssuedMs;
         const diag = run.feedbackDiagnostics;
-        if(sim.telemetry.routeFmsAltitudeEvents!=null)diag.fmsAltitudeAudit={routeFmsAltitudeEvents:sim.telemetry.routeFmsAltitudeEvents,routeFmsAltitudeMismatchCount:sim.telemetry.routeFmsAltitudeMismatchCount,routeFmsVerticalBlocked:sim.telemetry.routeFmsVerticalBlocked,routeFmsAltitudeIndex:sim.telemetry.routeFmsAltitudeIndex,routeFmsAltitudeExpected:sim.telemetry.routeFmsAltitudeExpected,routeFmsAltitudeActual:sim.telemetry.routeFmsAltitudeActual,routeFmsAltitudeDelta:sim.telemetry.routeFmsAltitudeDelta};
+        recordVerticalProfile(diag,sim.telemetry,now-run.started,pilot.progress?.stage??'unknown');
         const age = sim.lastHeartbeatAgeMs;
         const clock = sim.telemetry.routeSimTimeSec;
         if (sim.telemetry.routeClockReady !== 1 || sim.telemetry.routeSimRateSet !== 1 || sim.telemetry.routeGroundRateSet !== 1)
@@ -619,7 +620,67 @@ export class LiveSession {
         if (run.lastFeedback) diag.maxFeedbackGapMs = Math.max(diag.maxFeedbackGapMs, now - run.lastFeedback);
         const reversePhase=pilot.progress?.rolloutControl?.reversePhase;
         const activeReverse=(command.inputs.reverse??0)>0||(sim.telemetry.routeReverseDemand??0)>0||reversePhase==='deploying'||reversePhase==='deployed'||reversePhase==='stowing'||sim.telemetry.routeReverseState===4;
-        const rawProblem = (issued != null && issued < run.lastApplied ? 'Regressed command acknowledgement' :
+        const stage=pilot.progress?.stage;
+        const eligible=pilot.manualHandover&&!run.route.scenario&&!pilot.flight.gainTrial&&!command.initialize&&!command.ops?.engage&&!activeReverse&&
+          pilot.flight.recoveryCircuit===0&&pilot.flight.recoveryAttempts===0&&pilot.flight.faultController.latest.mode==='normal'&&
+          (pilot.progress?.remainingM??0)>18000;
+        const t=sim.telemetry;
+        const noteCallback=(action:string)=>{
+          const events=diag.callbackEvents??=[];
+          if(events.length>=64)events.splice(0,1);
+          events.push({atMs:now-run.started,stage:stage??'unknown',action,heartbeatMs:age??null,
+            ackAgeMs:issued==null?null:now-issued,wallGapMs:now-run.lastFeedback,
+            sourceGapMs:t.nativeSampleTimeUs==null||run.lastNativeSource==null?null:(t.nativeSampleTimeUs-run.lastNativeSource)/1000,
+            simGapMs:clock==null||run.lastSimTime==null?null:(clock-run.lastSimTime)*1000,
+            loopGapMs:t.routeStallMs??null,sequence:t.nativeSampleSequence??null});
+        };
+        // A resumed command has to be applied by this plugin before any
+        // further control update. A repeated pending packet cannot renew it.
+        if(run.callbackSent){
+          if(now-run.callbackSent>=200||t.routeFault!==0||t.routeControlFault!==0||t.routeActive!==1||
+             nativeFrameIdentityIssue(t,run.lastStamp,run.lastNativeSource)){
+            noteCallback('confirmation-failed');
+            return this.stop('Enroute callback recovery lost native confirmation.');
+          }
+          if(t.routeStallMs)return;
+          if(t.routeStallMs!==0||issued!==run.callbackSent||!run.sent.has(issued)||t.nativeSampleSequence!<=run.lastStamp){
+            noteCallback('confirmation-mismatch');
+            return this.stop('Enroute callback command was not acknowledged.');
+          }
+          noteCallback('confirmed');
+          run.callbackSent=0;
+          diag.callbackRecoveries=(diag.callbackRecoveries??0)+1;
+        }
+        const callback=callbackStep(t,{stage,eligible:eligible&&!run.clockGap&&!run.contactAnchor&&!run.recoverySince,
+          now,age,lastFeedback:run.lastFeedback,lastClock:run.lastSimTime,lastSequence:run.lastStamp,lastSource:run.lastNativeSource,
+          lastApplied:run.lastApplied,lastRecovery:run.lastClockGapRecovery,recoveries:diag.clockGapRecoveries??0,
+          anchor:run.callbackAnchor,sent:run.sent});
+        if(callback==='silent'){
+          if(!run.callbackSilent){
+            noteCallback('heartbeat-silent');
+            run.callbackSilent=true;
+            run.warning='Enroute telemetry silent. Waiting for native clock evidence.';
+          }
+          diag.degradedTicks++;
+          return;
+        }
+        if(callback==='stop'||(run.callbackSilent&&callback==='normal'&&now-run.lastFeedback>=450)){
+          noteCallback('rejected');
+          return this.stop('Enroute callback recovery unavailable. Native timing or flight state unverified.');
+        }
+        run.callbackSilent=false;
+        if(callback==='anchor'){
+          run.callbackAnchor={clock:clock!,sequence:t.nativeSampleSequence!,source:t.nativeSampleTimeUs!,ack:issued!,
+            deadline:Math.min(now+200,run.lastFeedback+1250),telemetry:{...t}};
+          noteCallback('callback-gap');
+          run.warning='Native callbacks resumed. Checking independent simulator observations.';
+          return;
+        }
+        if(callback==='wait')return;
+        // The stale pre-stall ACK identifies the last applied command only.
+        // callbackStep already checked its origin and two fresh observations.
+        const resumed=callback==='resume'?run.callbackAnchor:null;
+        const rawProblem = resumed?'':(issued != null && issued < run.lastApplied ? 'Regressed command acknowledgement' :
           feedbackIssue(sim.telemetry, now, age, run.sent, run.lastStamp))||
           nativeFrameIdentityIssue(sim.telemetry,run.lastStamp,run.lastNativeSource,stationary&&!!run.recoverySince)||
           (activeReverse?reverseFrameIssue(sim.telemetry,run.lastStamp,run.lastNativeSource,issued==null?undefined:run.sentReverse.get(issued)):'');
@@ -718,11 +779,15 @@ export class LiveSession {
             const skippedRelease=rebaseRelease?clock!-run.lastSimTime!:0;
             let previousClock=rebaseRelease?clock!:run.lastSimTime;
             let recoveredClockGap=0;
-            if(run.clockGap||(!resetClock&&clock!=null&&previousClock!==null&&clock-previousClock>.2005)){
-              const stage=pilot.progress?.stage;
-              const eligible=pilot.manualHandover&&!run.route.scenario&&!pilot.flight.gainTrial&&!command.initialize&&!command.ops?.engage&&!activeReverse&&
-                pilot.flight.recoveryCircuit===0&&pilot.flight.recoveryAttempts===0&&pilot.flight.faultController.latest.mode==='normal'&&
-                (pilot.progress?.remainingM??0)>18000;
+            if(resumed){
+              if(previousClock===null)throw Error('Missing pre-stall clock.');
+              recoveredClockGap=resumed.clock-previousClock;
+              previousClock=resumed.clock;
+              pilot.flight.rebaseShortFeedbackGap(resumed.telemetry);
+              noteCallback('fresh-command');
+              run.callbackAnchor=null;
+              run.callbackSent=now;
+            }else if(run.clockGap||(!resetClock&&clock!=null&&previousClock!==null&&clock-previousClock>.2005)){
               const mode=enrouteGapStep(sim.telemetry,{stage,eligible,now,age,lastFeedback:run.lastFeedback,lastClock:previousClock,lastSequence:run.lastStamp,lastSource:run.lastNativeSource,lastApplied:run.lastApplied,lastRecovery:run.lastClockGapRecovery,recoveries:diag.clockGapRecoveries??0,anchor:run.clockGap});
               if(mode==='stop')throw Error('Simulator control interval exceeds observed controller limit (short enroute recovery unavailable).');
               if(mode==='anchor'){
@@ -766,7 +831,7 @@ export class LiveSession {
             if(rebaseRelease&&(pilot.progress?.stage!=='Landing bounce'||pilot.inputs.brakes!==0||
                pilot.inputs.spoiler!==0||pilot.inputs.throttle!==0||pilot.inputs.reverse!==undefined))
               throw Error('Main release did not clear ground commands.');
-            if(recoveredClockGap>0){
+            if(resumed||recoveredClockGap>0){
               diag.clockGapRecoveries=(diag.clockGapRecoveries??0)+1;
               diag.clockGapSkippedSeconds=(diag.clockGapSkippedSeconds??0)+recoveredClockGap;
               diag.maxRecoveredClockGapMs=Math.max(diag.maxRecoveredClockGapMs??0,recoveredClockGap*1000);
@@ -922,6 +987,9 @@ function newRun(owner: object, selected: LiveAircraft, sim: SimulatorStatus) {
     sentReverse:new Map<number,{reverse:number;attempt:number}>(),
     lastFeedback: 0,
     lastSimTime: null as number | null,
+    callbackSilent:false,
+    callbackAnchor:null as EnrouteGapAnchor|null,
+    callbackSent:0,
     clockGap:null as EnrouteGapAnchor|null,
     lastClockGapRecovery:0,
     feedbackStarted: 0,

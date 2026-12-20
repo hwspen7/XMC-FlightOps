@@ -162,3 +162,9 @@ it('keeps projected MSL and raw local-axis velocities distinct',()=>{
  const packet=Buffer.from(`XMT1|${TOKEN}|armed=1|localVy=-3.45|mslVelocityMps=-2.37`);
  expect(parseNativeTelemetry(packet,TOKEN)?.values).toMatchObject({localVy:-3.45,mslVelocityMps:-2.37});
 });
+
+it('accepts only bounded native callback-gap markers',()=>{
+ const read=(n:number)=>parseNativeTelemetry(Buffer.from(`XMT1|${TOKEN}|armed=0|routeStallMs=${n}`),TOKEN);
+ for(const ms of [0,300,964,1050])expect(read(ms)?.values.routeStallMs).toBe(ms);
+ for(const ms of [-1,1,299,500.5,1051])expect(read(ms)).toBeNull();
+});

@@ -125,6 +125,7 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   routeMcpVertical?: number | null;
   routeHold?: number | null;
   routeHoldCount?: number | null;
+  routeStallMs?: number | null;
   routeLoopGapMs?: number | null;
   routeCommandGapMs?: number | null;
   routeLoopWorkUs?: number | null;
@@ -331,6 +332,10 @@ export interface PhysicsFeedbackDiagnostics {
     wheels:{layout:{nose:number;left:number;right:number};nose:boolean;left:boolean;right:boolean}|null;
     forces:(number|null)[];status:'isolated'|'candidate'|'expired'}[];
   dispatchFailure?:{message:string;stage:string|null;initialize:boolean;inputs:PilotInputs;ops:{engage:boolean;park:boolean;tow:number;moment:number}|null};
+  callbackRecoveries?:number;
+  callbackEvents?:{atMs:number;stage:string;action:string;heartbeatMs:number|null;ackAgeMs:number|null;
+    wallGapMs:number;sourceGapMs:number|null;simGapMs:number|null;loopGapMs:number|null;sequence:number|null}[];
+  fmsAltitudeHistory?:{atMs:number;stage:string;epoch:number|null;event:number;index:number;expectedFt:number;actualFt:number;deltaFt:number;blocked:boolean}[];
   peakHeartbeatAgeMs: number;
   peakAckAgeMs: number;
   maxFeedbackGapMs: number;

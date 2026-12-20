@@ -1,5 +1,6 @@
-import {describe,expect,it} from 'vitest';
-import type {FlightTelemetry} from '@xplane/shared';
+import {describe,expect,it,vi} from 'vitest';
+import {LiveSession} from './session';
+import type {FlightTelemetry,SimulatorStatus,PhysicsFeedbackDiagnostics} from '@xplane/shared';
 import {nativeFrameIdentityIssue,controllerClockStep,requireControlDt,stationaryLease} from './feedback';
 import {boundedBias,smoothTarget} from './guidance-shaping';
 const frame=(seq:number,source:number)=>({nativeSampleSequence:seq,nativeSampleTimeUs:source} as FlightTelemetry);
@@ -56,7 +57,7 @@ it('only permits clock rebasing for independently observed stationary ownership'
  for(const patch of [{onGround:0},{groundSpeedKnots:4},{groundSpeedKnots:NaN},{groundSpeedKnots:null},{routeChecks:17},{routeActive:0},{routeFault:9},{autopilotServosOn:1},{autothrottleOn:1}])expect(stationaryLease({...t,...patch},true)).toBe(false);
 });
 
-import {enrouteGapStep,type EnrouteGapAnchor} from './feedback';
+import {enrouteGapStep,callbackStep,type EnrouteGapAnchor} from './feedback';
 describe('Bounded simulator enroute clock-gap recovery',()=>{
  // Observed timing from session 1797306238089, 65b9e59:
  // last accepted 147.849579, rejected 148.080490 (230.911 ms).
@@ -71,6 +72,83 @@ describe('Bounded simulator enroute clock-gap recovery',()=>{
  const x={stage:'Climb',eligible:true,now:100240,age:10,lastFeedback:100000,lastClock:147.849579,lastSequence:5301,lastSource:123000000,lastApplied:99980,lastRecovery:0,recoveries:0,anchor:null as EnrouteGapAnchor|null};
  const a:EnrouteGapAnchor={clock:t.routeSimTimeSec!,sequence:t.nativeSampleSequence!,source:t.nativeSampleTimeUs!,ack:t.nativePathIssuedMs!,deadline:100450,telemetry:t};
  const next={...t,routeSimTimeSec:148.140490,nativeSampleSequence:5311,nativeSampleTimeUs:123290911,nativePathIssuedMs:100200};
+ // Tokyo archive 1797633076898 recorded heartbeat ages of 354/479 ms
+ // and a 964.218 ms source maximum. Post-gap clocks are synthetic.
+ const descent={...t,routeStallMs:0,aglFeet:33000,nativeSampleSequence:x.lastSequence,
+   nativeSampleTimeUs:x.lastSource,nativePathIssuedMs:x.lastApplied,routeSimTimeSec:x.lastClock};
+ const context={...x,stage:'Descent',sent:new Map([[x.lastApplied,{}]])};
+ const first={...descent,routeStallMs:964,nativeSampleTimeUs:x.lastSource+964218,
+   nativeSampleSequence:x.lastSequence+1,routeSimTimeSec:x.lastClock+.04};
+ const second={...first,nativeSampleTimeUs:first.nativeSampleTimeUs+61000,
+   nativeSampleSequence:first.nativeSampleSequence+1,routeSimTimeSec:first.routeSimTimeSec+.061};
+ const seen={...context,now:100975,age:11};
+ const pending={...seen,now:101036,anchor:{clock:first.routeSimTimeSec,sequence:first.nativeSampleSequence,
+   source:first.nativeSampleTimeUs,ack:x.lastApplied,deadline:101175,telemetry:first}};
+ it('observes Tokyo heartbeat silence and uses two post-stall frames without integrating wall time',()=>{
+   for(const age of [354,479,940])expect(callbackStep(descent,{...context,age,now:100000+age})).toBe('silent');
+   expect(callbackStep(first,seen)).toBe('anchor');
+   expect(callbackStep(first,pending)).toBe('wait');
+   expect(callbackStep(second,pending)).toBe('resume');
+   expect(controllerClockStep(second.routeSimTimeSec,first.routeSimTimeSec,false)).toBeCloseTo(.061);
+ });
+ it('does not renew callback observation, accept reordered clocks or bypass ground and ownership checks',()=>{
+   for(const patch of [{age:151},{sent:new Map()},{stage:'Approach'},{recoveries:3},{lastRecovery:99000},
+     {eligible:false},{now:101250},{lastSource:null},{lastClock:null}])
+     expect(callbackStep(first,{...seen,...patch})).toBe('stop');
+   for(const patch of [{routeStallMs:299},{routeStallMs:1051},{routeFault:7},{routeControlFault:1},{routeDirector:2},
+     {routeChecks:17},{routeReverseDemand:.1},{onGround:1},{aglFeet:4900},{engineRunningRight:0},{pitchDegrees:30},
+     {standbyIasKt:269},{nativePathIssuedMs:99999},{routeSimTimeSec:x.lastClock+.201},{nativeSampleTimeUs:x.lastSource+550000}])
+     expect(callbackStep({...first,...patch},seen)).toBe('stop');
+   for(const patch of [{routeStallMs:0},{routeStallMs:961},{nativeSampleTimeUs:first.nativeSampleTimeUs},
+      {nativeSampleSequence:first.nativeSampleSequence},{routeSimTimeSec:x.lastClock+.25},{routeSimTimeSec:x.lastClock}])
+     expect(callbackStep({...second,...patch},pending)).toBe('stop');
+   expect(callbackStep(second,{...pending,now:pending.anchor.deadline})).toBe('stop');
+   expect(callbackStep({...first,routeStallMs:0},seen)).toBe('normal');
+   expect(callbackStep({...descent,routeStallMs:undefined},{...context,age:479})).toBe('normal');
+ });
+ it('dispatches once after independent observations and counts recovery only on a matching applied ACK',()=>{
+   const time=vi.spyOn(Date,'now');
+   try{
+     for(const acknowledge of [true,false]){
+       const telemetry={...descent,aircraftIcao:'B738',routeClockReady:1,routeSimRateSet:1,routeGroundRateSet:1};
+       const sim={telemetry,reachable:true,transport:'native',telemetryFresh:true,nativeArmed:false,outputEnabled:true,
+         simPaused:false,lastHeartbeatAgeMs:0,livePlugin:{state:'tracking',session:11,stockB738:true}} as SimulatorStatus;
+       const liveFrame=vi.fn(),session=new LiveSession({status:()=>sim,liveFrame});
+       const stop=vi.fn(),rebaseShortFeedbackGap=vi.fn(),update=vi.fn((_t:FlightTelemetry,_dt:number)=>({at:1}));
+       const inputs={pitch:0,throttle:.5,brakes:0,gear:0,spoiler:0};
+       const pilot={manualHandover:true,inputs,update,progress:{stage:'Descent',remainingM:80000},
+         flight:{recoveryCircuit:0,recoveryAttempts:0,faultController:{latest:{mode:'normal'}},
+           path:{sample:()=>({at:0})},rebaseShortFeedbackGap}};
+       const diag:PhysicsFeedbackDiagnostics={events:[],recoveries:0,degradedTicks:0,maxFeedbackGapMs:0,peakHeartbeatAgeMs:0,peakAckAgeMs:0};
+       const run={started:99000,lastTick:100000,lastFeedback:100000,phase:'tracking',session:11,playback:{},
+         route:{pilot,command:{inputs},audit:{report:{},record:vi.fn(),recordRejectedUpdate:vi.fn()}},
+         lastStamp:x.lastSequence,lastNativeSource:x.lastSource,lastApplied:x.lastApplied,lastSimTime:x.lastClock,
+         lastClockGapRecovery:0,feedbackDiagnostics:diag,sent:new Map(context.sent),sentReverse:new Map()};
+       Object.assign(session,{run,stop});
+       const tick=(now:number,age:number,patch:Partial<FlightTelemetry>={})=>{
+         time.mockReturnValue(now);sim.lastHeartbeatAgeMs=age;Object.assign(telemetry,patch);session.tick();
+       };
+       tick(100354,354);tick(100479,479);tick(100975,11,first);tick(100996,32);
+       expect(stop).not.toHaveBeenCalled();expect(liveFrame).not.toHaveBeenCalled();expect(update).not.toHaveBeenCalled();
+       tick(101036,11,second);
+       expect(rebaseShortFeedbackGap).toHaveBeenCalledOnce();
+       expect(update.mock.calls[0]?.[1]).toBeCloseTo(.061);
+       expect(liveFrame).toHaveBeenCalledOnce();expect(diag.callbackRecoveries).toBeUndefined();
+       tick(101060,35);
+       expect(liveFrame).toHaveBeenCalledOnce();
+       tick(101098,11,{routeStallMs:0,nativeSampleSequence:second.nativeSampleSequence+1,
+         nativeSampleTimeUs:second.nativeSampleTimeUs+62000,routeSimTimeSec:second.routeSimTimeSec+.062,
+         nativePathIssuedMs:acknowledge?101036:x.lastApplied});
+       if(acknowledge){
+         expect(stop).not.toHaveBeenCalled();expect(diag.callbackRecoveries).toBe(1);
+         expect(liveFrame).toHaveBeenCalledTimes(2);
+       }else{
+         expect(stop).toHaveBeenCalledWith(expect.stringMatching(/not acknowledged/));
+         expect(liveFrame).toHaveBeenCalledOnce();expect(diag.callbackRecoveries).toBeUndefined();
+       }
+     }
+   }finally{time.mockRestore();}
+ });
  it('anchors the observed 230.911 ms gap without a controller step and resumes on a fresh 60 ms physical interval',()=>{
    expect(enrouteGapStep(t,x)).toBe('anchor');
    expect(enrouteGapStep(t,{...x,anchor:a})).toBe('wait');
@@ -98,4 +176,18 @@ describe('Bounded simulator enroute clock-gap recovery',()=>{
      expect(enrouteGapStep({...next,...patch},{...x,anchor:a})).toBe('stop');
    }
  });
+});
+
+import {verticalConflict,recordVerticalProfile} from './recovery-fms';
+it('isolates the Tokyo FMS altitude change and records distinct native events without rewriting the route',()=>{
+ const t={routeFmsAltitudeEvents:6,routeFmsAltitudeMismatchCount:2,routeFmsVerticalBlocked:1,routeFmsAltitudeIndex:5,
+   routeFmsAltitudeExpected:34472,routeFmsAltitudeActual:30004,routeFmsAltitudeDelta:-4468} as FlightTelemetry;
+ const diag:Pick<import('@xplane/shared').PhysicsFeedbackDiagnostics,'fmsAltitudeHistory'|'fmsAltitudeAudit'>={};
+ recordVerticalProfile(diag,t,100,'Descent');
+ recordVerticalProfile(diag,t,160,'Descent');
+ expect(diag.fmsAltitudeHistory).toHaveLength(1);
+ expect(diag.fmsAltitudeHistory?.[0]).toMatchObject({index:5,deltaFt:-4468,stage:'Descent',blocked:true});
+ expect(verticalConflict({...t,routeFmsVerticalBlocked:0,routeFmsAltitudeMismatchCount:0})).toBe(true);
+ expect(verticalConflict({routeFmsVerticalBlocked:0,routeFmsAltitudeDelta:1} as FlightTelemetry)).toBe(false);
+ expect(t.routeFmsAltitudeExpected).toBe(34472);
 });

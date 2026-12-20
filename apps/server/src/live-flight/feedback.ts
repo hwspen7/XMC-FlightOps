@@ -148,14 +148,9 @@ export function deferContactDisagreement(t:FlightTelemetry,x:ContactContext){
 // or "wait". Neither repeats nor newly arriving bad frames renew the deadline.
 export type EnrouteGapAnchor={clock:number;sequence:number;source:number;ack:number;deadline:number;telemetry:FlightTelemetry};
 type EnrouteGapContext={stage:string|undefined;eligible:boolean;now:number;age:number|null|undefined;lastFeedback:number;lastClock:number|null;lastSequence:number;lastSource:number|null;lastApplied:number;lastRecovery:number;recoveries:number;anchor:EnrouteGapAnchor|null};
-export function enrouteGapStep(t:FlightTelemetry,x:EnrouteGapContext):'normal'|'anchor'|'wait'|'resume'|'stop' {
- const valid=(v:unknown,lo:number,hi:number):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=lo&&v<=hi;
- const clock=t.routeSimTimeSec,seq=t.nativeSampleSequence,source=t.nativeSampleTimeUs,ack=t.nativePathIssuedMs;
- if(!valid(clock,0,1e9)||!valid(x.lastClock,0,1e9)||clock<x.lastClock)return 'stop';
- const gap=clock-x.lastClock;
- if(!x.anchor&&gap<=.2005)return 'normal';
- if(!x.eligible||!['Climb','Cruise','Descent'].includes(x.stage??'')||!valid(x.now-x.lastFeedback,0,449)||x.lastFeedback<=0||!valid(x.age,0,150)||
-   t.routeActive!==1||!t.routeCapability||t.routeHold!==0||t.routeFault!==0||t.routeControlFault!==0||
+const valid=(v:unknown,lo:number,hi:number):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=lo&&v<=hi;
+function enrouteEnvelope(t:FlightTelemetry){
+ if(t.routeActive!==1||!t.routeCapability||t.routeHold!==0||t.routeFault!==0||t.routeControlFault!==0||
    ((t.routeChecks??0)&25)!==9||!(t.routeDirector===0||t.routeDirector===3)||t.autopilotServosOn!==0||t.autothrottleOn!==0||
    t.onGround!==0||t.engineRunningLeft!==1||t.engineRunningRight!==1||t.routeReverseStowed!==1||t.routeReverseDemand!==0||
    t.routeFmsLegSync===2||!valid(t.aglFeet,1500,60000)||!valid(t.indicatedAirspeedKnots,160,320)||
@@ -163,11 +158,49 @@ export function enrouteGapStep(t:FlightTelemetry,x:EnrouteGapContext):'normal'|'
    !valid(t.rollRateDegreesPerSecond,-8,8)||!valid(t.yawRateDegreesPerSecond,-5,5)||!valid(t.normalLoadG,.7,1.4)||
    !valid(t.verticalSpeedFpm,-6000,6000)||!valid(t.flapDeployRatio,0,.04)||
    ![t.gearDeploy0Ratio,t.gearDeploy1Ratio,t.gearDeploy2Ratio].every(v=>valid(v,0,.05))||
-   ![t.simJoystickPitchRatio,t.simJoystickRollRatio,t.rudderRatio].every(v=>valid(v,-1,1))||!valid(t.throttleRatio,0,1))return 'stop';
+   ![t.simJoystickPitchRatio,t.simJoystickRollRatio,t.rudderRatio].every(v=>valid(v,-1,1))||!valid(t.throttleRatio,0,1))return false;
  const readings=[t.pilotIasKt,t.copilotIasKt,t.standbyIasKt];
- if(!readings.every(v=>valid(v,160,320)))return 'stop';
+ if(!readings.every(v=>valid(v,160,320)))return false;
  const ias=readings as number[];
- if(Math.max(...ias)-Math.min(...ias)>8||Math.abs(ias.slice().sort((a,b)=>a-b)[1]-t.indicatedAirspeedKnots)>10)return 'stop';
+ if(Math.max(...ias)-Math.min(...ias)>8||Math.abs(ias.slice().sort((a,b)=>a-b)[1]-t.indicatedAirspeedKnots)>10)return false;
+ return true;
+}
+
+// This path is only for a measured interruption of X-Plane callbacks. A
+// delayed packet, a stale ACK or a cumulative loop-gap maximum is not proof.
+export function callbackStep(t:FlightTelemetry,x:EnrouteGapContext & {sent:ReadonlyMap<number,unknown>}):
+ 'normal'|'silent'|'anchor'|'wait'|'resume'|'stop' {
+ const ms=t.routeStallMs, a=x.anchor;
+ const {nativeSampleSequence:seq,nativeSampleTimeUs:source,routeSimTimeSec:clock,nativePathIssuedMs:ack}=t;
+ const silence=ms===0&&!a&&x.age!=null&&x.age>300&&seq===x.lastSequence;
+ if(!silence&&!a&&!ms)return 'normal';
+ const wall=x.now-x.lastFeedback;
+ if(!x.eligible||!['Climb','Cruise','Descent'].includes(x.stage??'')||!enrouteEnvelope(t)||
+    !valid(t.aglFeet,5000,60000)||x.recoveries>=3||(x.lastRecovery>0&&x.now-x.lastRecovery<10000)||
+    !valid(wall,0,1249)||x.lastFeedback<=0||!valid(x.lastClock,0,1e9)||!valid(x.lastSource,0,Number.MAX_SAFE_INTEGER)||
+    !valid(clock,x.lastClock,x.lastClock+.30)||!valid(ack,x.lastApplied,x.lastFeedback+150)||
+    !x.sent.has(ack)||!valid(source,x.lastSource,Number.MAX_SAFE_INTEGER)||!valid(seq,x.lastSequence,Number.MAX_SAFE_INTEGER)||
+    ![seq,source,ack].every(Number.isSafeInteger))return silence?'normal':'stop';
+ if(silence)return clock===x.lastClock&&source===x.lastSource&&ack===x.lastApplied&&valid(x.age,301,1249)?'silent':'stop';
+ if(!valid(ms,300,1050)||!Number.isInteger(ms)||!valid(x.age,0,150)||seq<=x.lastSequence||source<=x.lastSource||
+    ack>x.now||x.now-ack>1400)return 'stop';
+ const sourceMs=(source-x.lastSource)/1000;
+ if(Math.abs(sourceMs-(wall-x.age))>150||sourceMs<ms-100||sourceMs>ms+300)return 'stop';
+ if(!a)return clock-x.lastClock<=.2005?'anchor':'stop';
+ if(x.now>=a.deadline||ms!==a.telemetry.routeStallMs||ack!==a.ack||seq<a.sequence||source<a.source||clock<a.clock)return 'stop';
+ if(seq===a.sequence)return source===a.source&&clock===a.clock?'wait':'stop';
+ if(source<=a.source||source-a.source>200500)return 'stop';
+ if(clock===a.clock)return 'wait';
+ return clock-a.clock<=.2005?'resume':'stop';
+}
+
+export function enrouteGapStep(t:FlightTelemetry,x:EnrouteGapContext):'normal'|'anchor'|'wait'|'resume'|'stop' {
+ const clock=t.routeSimTimeSec,seq=t.nativeSampleSequence,source=t.nativeSampleTimeUs,ack=t.nativePathIssuedMs;
+ if(!valid(clock,0,1e9)||!valid(x.lastClock,0,1e9)||clock<x.lastClock)return 'stop';
+ const gap=clock-x.lastClock;
+ if(!x.anchor&&gap<=.2005)return 'normal';
+ if(!x.eligible||!['Climb','Cruise','Descent'].includes(x.stage??'')||!valid(x.now-x.lastFeedback,0,449)||x.lastFeedback<=0||!valid(x.age,0,150)||
+   !enrouteEnvelope(t))return 'stop';
  if(!Number.isSafeInteger(seq)||!Number.isSafeInteger(source)||!Number.isSafeInteger(ack)||
    !valid(seq,x.lastSequence+1,Number.MAX_SAFE_INTEGER)||!valid(x.lastSource,0,Number.MAX_SAFE_INTEGER)||
    !valid(source,x.lastSource+1,x.lastSource+450000)||!valid(ack,x.lastApplied,x.now)||x.now-ack>450)return 'stop';
