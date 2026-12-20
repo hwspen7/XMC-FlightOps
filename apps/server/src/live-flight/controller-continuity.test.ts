@@ -106,25 +106,67 @@ describe('Bounded simulator enroute clock-gap recovery',()=>{
    expect(callbackStep({...first,routeStallMs:0},seen)).toBe('normal');
    expect(callbackStep({...descent,routeStallMs:undefined},{...context,age:479})).toBe('normal');
  });
+ it('admits only a second short freeze after verified intervening controls',()=>{
+   const pair={...seen,lastRecovery:99357,briefRecoveryAt:99357,stableFrames:10,recoveries:1};
+   expect(callbackStep(first,pair)).toBe('anchor');
+   expect(callbackStep(second,{...pair,anchor:pending.anchor,now:101036})).toBe('resume');
+   expect(callbackStep({...first,routeSimTimeSec:x.lastClock+.11},pair)).toBe('stop');
+   expect(callbackStep(first,{...pair,stableFrames:5})).toBe('stop');
+   expect(callbackStep(first,{...pair,lastRecovery:99600,briefRecoveryAt:99600})).toBe('stop');
+   expect(callbackStep(first,{...pair,briefRecoveryAt:0,recoveries:2})).toBe('stop');
+ });
+ function dispatchFixture(){
+   const telemetry={...descent,aircraftIcao:'B738',routeClockReady:1,routeSimRateSet:1,routeGroundRateSet:1};
+   const sim={telemetry,reachable:true,transport:'native',telemetryFresh:true,nativeArmed:false,outputEnabled:true,
+     simPaused:false,lastHeartbeatAgeMs:0,livePlugin:{state:'tracking',session:11,stockB738:true}} as SimulatorStatus;
+   const liveFrame=vi.fn(),session=new LiveSession({status:()=>sim,liveFrame});
+   const stop=vi.fn(),rebaseShortFeedbackGap=vi.fn(),update=vi.fn((_t:FlightTelemetry,_dt:number)=>({at:1}));
+   const inputs={pitch:0,throttle:.5,brakes:0,gear:0,spoiler:0};
+   const pilot={manualHandover:true,inputs,update,progress:{stage:'Descent',remainingM:80000},
+     flight:{recoveryCircuit:0,recoveryAttempts:0,faultController:{latest:{mode:'normal'}},
+       path:{sample:()=>({at:0})},rebaseShortFeedbackGap}};
+   const diag:PhysicsFeedbackDiagnostics={events:[],recoveries:0,degradedTicks:0,maxFeedbackGapMs:0,peakHeartbeatAgeMs:0,peakAckAgeMs:0};
+   const run={started:99000,lastTick:100000,lastFeedback:100000,phase:'tracking',session:11,playback:{},
+     route:{pilot,command:{inputs},audit:{report:{},record:vi.fn(),recordRejectedUpdate:vi.fn()}},
+     lastStamp:x.lastSequence,lastNativeSource:x.lastSource,lastApplied:x.lastApplied,lastSimTime:x.lastClock,
+     lastClockGapRecovery:0,feedbackDiagnostics:diag,sent:new Map(context.sent),sentReverse:new Map()};
+   Object.assign(session,{run,stop});
+   return {telemetry,sim,session,stop,liveFrame,rebaseShortFeedbackGap,update,diag};
+ }
+ it('runs both verified callback interruptions through the live session without replaying a command',()=>{
+   const time=vi.spyOn(Date,'now');
+   try{
+     const {telemetry,sim,session,stop,liveFrame,rebaseShortFeedbackGap,diag}=dispatchFixture();
+     let now=100000;
+     const sample=(wall:number,physical:number,stall:number,ack:number)=>{
+       now+=wall;time.mockReturnValue(now);
+       telemetry.routeStallMs=stall;telemetry.nativePathIssuedMs=ack;
+       telemetry.nativeSampleSequence++;telemetry.nativeSampleTimeUs+=wall*1000;
+       telemetry.routeSimTimeSec+=physical;
+       session.tick();
+     };
+     sample(400,.04,400,x.lastApplied);sample(60,.06,400,x.lastApplied);
+     for(let j=0;j<10;j++)sample(64,.064,0,now);
+     expect(diag.callbackRecoveries).toBe(1);
+     const last=now-64;
+     for(const age of [354,479]){
+       sim.lastHeartbeatAgeMs=age;time.mockReturnValue(now+age);session.tick();
+     }
+     expect(liveFrame).toHaveBeenCalledTimes(11);
+     sim.lastHeartbeatAgeMs=0;
+     sample(964,.04,964,last);sample(60,.06,964,last);sample(64,.064,0,now);
+     expect(stop).not.toHaveBeenCalled();
+     expect(liveFrame).toHaveBeenCalledTimes(13);
+     expect(diag.callbackRecoveries).toBe(2);
+     expect(diag.clockGapSkippedSeconds).toBeCloseTo(.08);
+     expect(rebaseShortFeedbackGap).toHaveBeenCalledTimes(2);
+   }finally{time.mockRestore();}
+ });
  it('dispatches once after independent observations and counts recovery only on a matching applied ACK',()=>{
    const time=vi.spyOn(Date,'now');
    try{
      for(const acknowledge of [true,false]){
-       const telemetry={...descent,aircraftIcao:'B738',routeClockReady:1,routeSimRateSet:1,routeGroundRateSet:1};
-       const sim={telemetry,reachable:true,transport:'native',telemetryFresh:true,nativeArmed:false,outputEnabled:true,
-         simPaused:false,lastHeartbeatAgeMs:0,livePlugin:{state:'tracking',session:11,stockB738:true}} as SimulatorStatus;
-       const liveFrame=vi.fn(),session=new LiveSession({status:()=>sim,liveFrame});
-       const stop=vi.fn(),rebaseShortFeedbackGap=vi.fn(),update=vi.fn((_t:FlightTelemetry,_dt:number)=>({at:1}));
-       const inputs={pitch:0,throttle:.5,brakes:0,gear:0,spoiler:0};
-       const pilot={manualHandover:true,inputs,update,progress:{stage:'Descent',remainingM:80000},
-         flight:{recoveryCircuit:0,recoveryAttempts:0,faultController:{latest:{mode:'normal'}},
-           path:{sample:()=>({at:0})},rebaseShortFeedbackGap}};
-       const diag:PhysicsFeedbackDiagnostics={events:[],recoveries:0,degradedTicks:0,maxFeedbackGapMs:0,peakHeartbeatAgeMs:0,peakAckAgeMs:0};
-       const run={started:99000,lastTick:100000,lastFeedback:100000,phase:'tracking',session:11,playback:{},
-         route:{pilot,command:{inputs},audit:{report:{},record:vi.fn(),recordRejectedUpdate:vi.fn()}},
-         lastStamp:x.lastSequence,lastNativeSource:x.lastSource,lastApplied:x.lastApplied,lastSimTime:x.lastClock,
-         lastClockGapRecovery:0,feedbackDiagnostics:diag,sent:new Map(context.sent),sentReverse:new Map()};
-       Object.assign(session,{run,stop});
+       const {telemetry,sim,session,stop,liveFrame,rebaseShortFeedbackGap,update,diag}=dispatchFixture();
        const tick=(now:number,age:number,patch:Partial<FlightTelemetry>={})=>{
          time.mockReturnValue(now);sim.lastHeartbeatAgeMs=age;Object.assign(telemetry,patch);session.tick();
        };

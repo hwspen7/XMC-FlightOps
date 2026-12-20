@@ -63,7 +63,7 @@ private:
     std::uint64_t stall_barrier_{};
     std::uint32_t stall_ms_{}, stall_count_{};
     float last_physics_clock_{}, stall_clock_{};
-    bool enroute_{};
+    bool enroute_{}, short_stall_{}, paired_stall_{};
     bool stall_valid(Clock::time_point now) const;
     bool stationary_lease(Clock::time_point now) const;
     void enter_hold();

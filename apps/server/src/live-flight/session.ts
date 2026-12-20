@@ -654,6 +654,7 @@ export class LiveSession {
         const callback=callbackStep(t,{stage,eligible:eligible&&!run.clockGap&&!run.contactAnchor&&!run.recoverySince,
           now,age,lastFeedback:run.lastFeedback,lastClock:run.lastSimTime,lastSequence:run.lastStamp,lastSource:run.lastNativeSource,
           lastApplied:run.lastApplied,lastRecovery:run.lastClockGapRecovery,recoveries:diag.clockGapRecoveries??0,
+          briefRecoveryAt:run.briefRecoveryAt,stableFrames:run.callbackStableFrames,
           anchor:run.callbackAnchor,sent:run.sent});
         if(callback==='silent'){
           if(!run.callbackSilent){
@@ -786,6 +787,9 @@ export class LiveSession {
               pilot.flight.rebaseShortFeedbackGap(resumed.telemetry);
               noteCallback('fresh-command');
               run.callbackAnchor=null;
+              const paired=run.lastClockGapRecovery>0&&now-run.lastClockGapRecovery<10000;
+              run.briefRecoveryAt=!paired&&resumed.telemetry.routeStallMs!<=450&&recoveredClockGap<=.10025?now:0;
+              run.callbackStableFrames=0;
               run.callbackSent=now;
             }else if(run.clockGap||(!resetClock&&clock!=null&&previousClock!==null&&clock-previousClock>.2005)){
               const mode=enrouteGapStep(sim.telemetry,{stage,eligible,now,age,lastFeedback:run.lastFeedback,lastClock:previousClock,lastSequence:run.lastStamp,lastSource:run.lastNativeSource,lastApplied:run.lastApplied,lastRecovery:run.lastClockGapRecovery,recoveries:diag.clockGapRecoveries??0,anchor:run.clockGap});
@@ -848,6 +852,10 @@ export class LiveSession {
             run.lastStamp = stamp;
             if(sim.telemetry.nativeSampleTimeUs!=null)run.lastNativeSource=sim.telemetry.nativeSampleTimeUs;
             run.lastApplied = issued!;
+            if(run.briefRecoveryAt&&!resumed){
+              if(recovering||gap>150||run.lastClockGapRecovery!==run.briefRecoveryAt)run.briefRecoveryAt=0;
+              else run.callbackStableFrames++;
+            }
             run.lastFeedback = now;
             if (recovering) {
               diag.recoveries++;
@@ -987,6 +995,8 @@ function newRun(owner: object, selected: LiveAircraft, sim: SimulatorStatus) {
     sentReverse:new Map<number,{reverse:number;attempt:number}>(),
     lastFeedback: 0,
     lastSimTime: null as number | null,
+    briefRecoveryAt:0,
+    callbackStableFrames:0,
     callbackSilent:false,
     callbackAnchor:null as EnrouteGapAnchor|null,
     callbackSent:0,

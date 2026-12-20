@@ -168,15 +168,19 @@ function enrouteEnvelope(t:FlightTelemetry){
 
 // This path is only for a measured interruption of X-Plane callbacks. A
 // delayed packet, a stale ACK or a cumulative loop-gap maximum is not proof.
-export function callbackStep(t:FlightTelemetry,x:EnrouteGapContext & {sent:ReadonlyMap<number,unknown>}):
+export function callbackStep(t:FlightTelemetry,x:EnrouteGapContext & {sent:ReadonlyMap<number,unknown>;briefRecoveryAt?:number;stableFrames?:number}):
  'normal'|'silent'|'anchor'|'wait'|'resume'|'stop' {
  const ms=t.routeStallMs, a=x.anchor;
  const {nativeSampleSequence:seq,nativeSampleTimeUs:source,routeSimTimeSec:clock,nativePathIssuedMs:ack}=t;
  const silence=ms===0&&!a&&x.age!=null&&x.age>300&&seq===x.lastSequence;
  if(!silence&&!a&&!ms)return 'normal';
  const wall=x.now-x.lastFeedback;
+ // Only the verified second member of a pair may use the cooldown.
+ // Count accepted control frames between the two gaps, never silent time.
+ const paired=x.lastRecovery>0&&x.now-x.lastRecovery<10000;
+ const ready=x.briefRecoveryAt===x.lastRecovery&&x.lastFeedback-x.lastRecovery>=500&&(x.stableFrames??0)>=6;
  if(!x.eligible||!['Climb','Cruise','Descent'].includes(x.stage??'')||!enrouteEnvelope(t)||
-    !valid(t.aglFeet,5000,60000)||x.recoveries>=3||(x.lastRecovery>0&&x.now-x.lastRecovery<10000)||
+    !valid(t.aglFeet,5000,60000)||x.recoveries>=3||(paired&&!ready)||
     !valid(wall,0,1249)||x.lastFeedback<=0||!valid(x.lastClock,0,1e9)||!valid(x.lastSource,0,Number.MAX_SAFE_INTEGER)||
     !valid(clock,x.lastClock,x.lastClock+.30)||!valid(ack,x.lastApplied,x.lastFeedback+150)||
     !x.sent.has(ack)||!valid(source,x.lastSource,Number.MAX_SAFE_INTEGER)||!valid(seq,x.lastSequence,Number.MAX_SAFE_INTEGER)||
@@ -186,7 +190,7 @@ export function callbackStep(t:FlightTelemetry,x:EnrouteGapContext & {sent:Reado
     ack>x.now||x.now-ack>1400)return 'stop';
  const sourceMs=(source-x.lastSource)/1000;
  if(Math.abs(sourceMs-(wall-x.age))>150||sourceMs<ms-100||sourceMs>ms+300)return 'stop';
- if(!a)return clock-x.lastClock<=.2005?'anchor':'stop';
+ if(!a)return clock-x.lastClock<=(paired?.10025:.2005)?'anchor':'stop';
  if(x.now>=a.deadline||ms!==a.telemetry.routeStallMs||ack!==a.ack||seq<a.sequence||source<a.source||clock<a.clock)return 'stop';
  if(seq===a.sequence)return source===a.source&&clock===a.clock?'wait':'stop';
  if(source<=a.source||source-a.source>200500)return 'stop';

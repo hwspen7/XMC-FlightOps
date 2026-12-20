@@ -477,7 +477,7 @@ int main(int argc,char** argv){
     assert(!f.active() && paused && f.operations().find("|routeFault=12")!=std::string::npos);
     assert(initializations==1);launch.live.initialize=false;paused=0;
     // Recreate the callback silence separately from a live loop losing commands.
-    for(int scenario=0;scenario<6;++scenario){
+    for(int scenario=0;scenario<7;++scenario){
         paused=0;
         position("psi")=90;position("groundspeed")=0;
         values["sim/flightmodel/failures/onground_any"]=1;
@@ -497,13 +497,13 @@ int main(int argc,char** argv){
             for(int i=1;i<=11;++i)cruise.tick(now+50ms+i*50ms);
         }else{
             sim+=scenario==2?.50:.04;
-            const auto post=now+1014ms;
+            const auto post=now+(scenario==6?450ms:1014ms);
             h.live.issued=104100;h.live.pilot.pitch=.5;
             cruise.accept(h,false,105014,post);
             cruise.tick(post);
             if(scenario!=2){
                 assert(cruise.active() && cruise.applied_at()==104050);
-                assert(cruise.operations().find("|routeStallMs=964|")!=std::string::npos);
+                assert(cruise.operations().find(scenario==6?"|routeStallMs=400|":"|routeStallMs=964|")!=std::string::npos);
                 assert(values["sim/joystick/yoke_pitch_ratio"]!=.5);
                 sim+=.06;
                 if(scenario==3)cruise.tick(post+200ms);
@@ -517,7 +517,20 @@ int main(int argc,char** argv){
                         assert(cruise.applied_at()==h.live.issued);
                         assert(cruise.operations().find("|routeStallMs=0|")!=std::string::npos);
                         if(scenario==5)cruise.tick(post+700ms);
-                        else { cruise.stop();assert(!cruise.active());continue; }
+                        else if(scenario==6){
+                            for(int j=1;j<=12;++j){
+                                sim+=.05;h.live.issued+=50;
+                                cruise.accept(h,false,h.live.issued,post+80ms+j*50ms);
+                                cruise.tick(post+80ms+j*50ms);
+                            }
+                            const auto second=post+680ms+964ms;
+                            sim+=.04;cruise.tick(second);
+                            assert(cruise.active() && cruise.operations().find("|routeStallMs=964|")!=std::string::npos);
+                            sim+=.06;h.live.issued+=1044;
+                            cruise.accept(h,false,h.live.issued,second+80ms);cruise.tick(second+80ms);
+                            assert(cruise.applied_at()==h.live.issued);
+                            cruise.tick(second+700ms); // No third recovery in the pair.
+                        }else { cruise.stop();assert(!cruise.active());continue; }
                     }
                 }
             }
