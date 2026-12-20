@@ -29,9 +29,15 @@ export function PhysicsPanel({
   const t = sim.telemetry,
     plan = leg.plan;
   const initialize = t.routeCapability === 2 && setup;
+  const missingFeedback=t.routeHold==null||t.routeClockReady!==1||t.routeSimTimeSec==null||
+    t.routeSceneryStatus==null||t.routeTrimReady==null||t.routeMcpReady!==1;
   const issue = (autoDiversion&&weatherEnabled?"Switch to simulator weather before starting.":"") || (leg.scenarioId&&leg.scenarioId!==record.id?'Load the new case route or reselect its record.':'') || incidentIssue(incident,t) || (incident&&!armed?"Arm the selected scenario before starting.":"") || (
     t.routeChecks == null
       ? 'Update the simulator plugin to enable flight verification.'
+      : missingFeedback
+        ? 'Waiting for protocol 7 physics feedback and MCP readiness.'
+      : t.rollOverrideState||t.pitchOverrideState||t.rudderOverrideState
+        ? 'Another controller owns the flight controls.'
       : (t.routeChecks & 25) !== 17
         ? 'Check simulator input and flight path overrides.'
         : !t.routeCapability
@@ -106,7 +112,7 @@ export function PhysicsPanel({
                 </ol>
               </details>
             )}
-            <label><input type="checkbox" disabled={!!leg.plannedMission||t.routeEnvironmentReady!==1} checked={historicalTime&&!leg.plannedMission} onChange={e=>setHistoricalTime(e.target.checked)} /> Historical departure date / UTC daylight</label>
+            {!leg.plannedMission&&<label><input type="checkbox" disabled={t.routeEnvironmentReady!==1} checked={historicalTime} onChange={e=>setHistoricalTime(e.target.checked)} /> Historical departure date / UTC daylight</label>}
             {leg.sceneryCoverage && <footer>Default scenery tiles: {leg.sceneryCoverage.checked-leg.sceneryCoverage.missing.length}/{leg.sceneryCoverage.checked} present. {leg.sceneryCoverage.scope} {leg.sceneryCoverage.missing.slice(0,12).join(' ')}</footer>}
           </div>
           <p>Line up at the departure threshold or use automatic runway setup if available.</p>
@@ -125,10 +131,10 @@ export function PhysicsPanel({
           <button
             className="xlf-start"
             disabled={
-              !ready || !!issue || (native && !(caps & 2))
+              !ready || !!issue || (native && (!canLoad || !(caps & 2)))
             }
             onClick={() => {
-              arm(false);launch({ incident,armedFailures:armed,initialize, historicalTime, native: native && canLoad, fms: fms && canLoad });
+              arm(false);launch({ incident,armedFailures:armed,initialize, historicalTime:!leg.plannedMission&&historicalTime, native: native && canLoad, fms: fms && canLoad });
               setSetup(false);
             }}
           >

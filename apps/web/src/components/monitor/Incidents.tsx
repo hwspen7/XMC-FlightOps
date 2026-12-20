@@ -533,7 +533,7 @@ export function IncidentEditor({
       >
         <option value="off">Normal flight</option>
         <option value="scheduled">Scheduled failures</option>
-        <option value="historical">Historical reconstruction</option>
+        {!leg.plannedMission&&<option value="historical">Historical reconstruction</option>}
       </select>
       {plan && (
         <>

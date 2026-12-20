@@ -44,3 +44,15 @@ it('separates the planner from the archive and shows no replay actions for a dra
  }
  expect(draft).not.toContain('Fly route');
 });
+
+import {PhysicsPanel} from './PhysicsPanel';
+import {incidentCases,type SimulatorStatus} from '@xplane/shared';
+it('keeps planned launches on simulator time and hides unavailable reconstruction modes',()=>{
+ const leg={plannedMission:true,plan:{departure:{name:'RJTT 34R'},arrival:{name:'RJBB 24L'}}} as unknown as FlightLeg;
+ const sim={telemetry:{routeChecks:17,routeCapability:2,routeFeatures:3}} as unknown as SimulatorStatus;
+ const html=renderToStaticMarkup(<PhysicsPanel leg={leg} record={incidentCases[0]} sim={sim} ready={true} launch={()=>{}}/>);
+ expect(html).toContain('Scheduled failures');
+ expect(html).toContain('Waiting for protocol 7');
+ expect(html).not.toContain('Historical reconstruction');
+ expect(html).not.toContain('Historical departure');
+});
