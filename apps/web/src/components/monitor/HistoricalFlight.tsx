@@ -36,7 +36,8 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
     [hex, setHex] = useState(initialHex);
   const [record,selectRecord]=useState(incidentCases[0]);
   const [mission,setMission]=useState({origin:'',departureRunway:'',destination:'',arrivalRunway:'',alternate:'',alternateRunway:''});
-  const [airwayMode,setAirwayMode]=useState(false),[cruiseAltitude,setCruiseAltitude]=useState(18000),[terrainMode,setTerrainMode]=useState(false);
+  const [navigationMode,setNavigationMode]=useState<'procedure'|'airway'|'geometry'>('procedure'),
+    [procedures,setProcedures]=useState({sid:'',star:'',approach:'',sidTransition:'',starTransition:'',approachTransition:'',enroute:''}),[cruiseAltitude,setCruiseAltitude]=useState(18000),[terrainMode,setTerrainMode]=useState(false);
   const [day, setDay] = useState(date(Date.now() - 86400000));
   const [pending, setPending] = useState(false),
     [loading, setLoading] = useState(false);
@@ -167,11 +168,19 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               <summary>Plan independent flight</summary>
               {(['origin','departureRunway','destination','arrivalRunway'] as const).map(key=><label key={key}><input aria-label={key} placeholder={{origin:'Departure ICAO',departureRunway:'Departure runway',destination:'Arrival ICAO',arrivalRunway:'Arrival runway'}[key]} value={mission[key]} maxLength={4} onChange={e=>setMission({...mission,[key]:e.target.value.toUpperCase().trim()})}/></label>)}
               {(['alternate','alternateRunway'] as const).map(key=><label key={key}><input aria-label={key} placeholder={key==='alternate'?'Optional alternate ICAO':'Alternate runway'} value={mission[key]} maxLength={4} onChange={e=>setMission({...mission,[key]:e.target.value.toUpperCase().trim()})}/></label>)}
-              <button disabled={!pair||busy||!mission.origin||!mission.departureRunway||!mission.destination||!mission.arrivalRunway||!!mission.alternate!==!!mission.alternateRunway} onClick={()=>{setError('');if(send('flight-history',{pairingCode:code.trim(),mission:{...mission,navigationMode:airwayMode?'airway':'geometry',cruiseAltitudeFt:cruiseAltitude,terrainMode:terrainMode?'required':'preview'}}))setPending(true);}}>Generate simulation mission</button>
-              <label><input type="checkbox" checked={airwayMode} onChange={e=>setAirwayMode(e.target.checked)}/> Use local simulator airway/MORA data</label>
-              {airwayMode&&<label>Cruise altitude (ft)<input type="number" min={8000} max={34000} step={1000} value={cruiseAltitude} onChange={e=>setCruiseAltitude(Number(e.target.value))}/></label>}
+              <button disabled={!pair||busy||!mission.origin||!mission.departureRunway||!mission.destination||!mission.arrivalRunway||!!mission.alternate!==!!mission.alternateRunway} onClick={()=>{setError('');if(send('flight-history',{pairingCode:code.trim(),mission:{...mission,navigationMode,...(navigationMode==='procedure'?{procedures}:{}),cruiseAltitudeFt:cruiseAltitude,terrainMode:terrainMode?'required':'preview'}}))setPending(true);}}>Generate simulation mission</button>
+              <label>Navigation mode <select value={navigationMode} onChange={e=>setNavigationMode(e.target.value as typeof navigationMode)}>
+                <option value="procedure">Published procedures + airways</option>
+                <option value="airway">Airways + synthetic terminals</option>
+                <option value="geometry">Synthetic geometry</option>
+              </select></label>
+              {navigationMode==='procedure'&&<details><summary>Procedure selection and route import</summary>
+                {(['sid','sidTransition','star','starTransition','approach','approachTransition'] as const).map(key=><label key={key}>{key}<input aria-label={key} placeholder="Automatic" maxLength={8} value={procedures[key]} onChange={e=>setProcedures({...procedures,[key]:e.target.value.toUpperCase().trim()})}/></label>)}
+                <label>Enroute flight plan<textarea rows={4} maxLength={16384} placeholder="Paste .fms 1100 or FIX AIRWAY FIX …" value={procedures.enroute} onChange={e=>setProcedures({...procedures,enroute:e.target.value})}/></label>
+              </details>}
+              {navigationMode!=='geometry'&&<label>Cruise altitude (ft)<input type="number" min={8000} max={34000} step={1000} value={cruiseAltitude} onChange={e=>setCruiseAltitude(Number(e.target.value))}/></label>}
               <label><input type="checkbox" checked={terrainMode} onChange={e=>setTerrainMode(e.target.checked)}/> Require local DEM corridor screening (XMC_TERRAIN_ROOT)</label>
-              <p>{airwayMode?'Enroute airway and MORA screening. Synthetic terminals are not published procedures.':'Experimental geometry only. No ADS-B or airway clearance verification.'}</p>
+              <p>{navigationMode==='procedure'?'Local CIFP and AIRAC matching. Supported fixed-position legs and runway-aligned approach only. Unsupported procedures require another selection.':navigationMode==='airway'?'Enroute airway and MORA screening. Synthetic terminals.':'Experimental geometry only. No airway verification.'}</p>
             </details>
             <FlightCatalog
               socket={socket}
@@ -280,12 +289,17 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
              <p>Full sample stream for pose replay. Preview uses downsampled points. Missing ground speed, track and vertical speed are derived from positions. Validate placeholder values before use.</p>
              {p?.recorded&&<details open><summary>Nearest source sample</summary><div className="xlf-values">{Object.entries(p.recorded).map(([name,v])=><div key={name}><small>{name}</small><b>{v}</b></div>)}</div></details>}
           </div>}
-          {leg?.plannedMission&&<p role="alert">Independent simulation mission · generated geometry and estimated times · simulator weather only. {leg.missionAlternate?'Fuel alternate: '+leg.missionAlternate.runway:'No alternate selected; total fuel budget remains unverified.'}</p>}
+          {leg?.plannedMission&&<p role="alert">Independent simulation mission · {leg.plan?.navigation?.procedures?'published navigation data':'generated geometry'} · estimated times · simulator weather only. {leg.missionAlternate?'Fuel alternate: '+leg.missionAlternate.runway:'No alternate selected; total fuel budget remains unverified.'}</p>}
           {progress?.faultControl&&progress.faultControl.mode!=='normal'&&<p role="alert">SIMULATOR FAULT CONTROL · {progress.faultControl.mode.toUpperCase()} · {progress.faultControl.reasons.join(' · ')}</p>}
           {progress?.controlAuthority&&<p>Observed control authority · {(['pitch','roll','yaw'] as const).map(axis=>{const a=progress.controlAuthority!.axes[axis];return axis+' '+a.status+(a.ratio!=null?' ('+Math.round(a.ratio*100)+'% local response)':'')+(a.confidence==='unverified'?' [unverified]':'');}).join(' · ')}</p>}
           {progress?.gainTrial&&<p role="alert">EXPERIMENTAL SIMULATOR GAIN TRIAL · {progress.gainTrial.profile.regime} · {progress.gainTrial.status} · {Math.round(progress.gainTrial.activeSeconds)} s applied. {progress.gainTrial.abortReason??''}</p>}
           {progress?.fuelPlan&&<div className="xinc"><small>SIMULATOR FUEL BUDGET · {progress.fuelPlan.status.toUpperCase()}</small><p>Trip {Math.round(progress.fuelPlan.tripKg)} kg · reserve {Math.round(progress.fuelPlan.reserveKg)} kg · alternate {progress.fuelPlan.alternateKg==null?'unverified':Math.round(progress.fuelPlan.alternateKg)+' kg'} · total {progress.fuelPlan.requiredKg==null?'unverified':Math.round(progress.fuelPlan.requiredKg)+' kg'}. {progress.fuelPlan.scope}.</p></div>}
-          {leg?.plan?.navigation&&<p>Local AIRAC {leg.plan.navigation.cycle} · {leg.plan.navigation.airways.join(' / ')} · {leg.plan.navigation.cruiseAltitudeFt} ft · enroute MORA max {leg.plan.navigation.moraMaxFt} ft. Terminal terrain {leg.plan.navigation.terminalClearance}. Published procedure / obstacle clearance unverified.</p>}
+          {leg?.plan?.navigation&&<p>Local AIRAC {leg.plan.navigation.cycle} · {leg.plan.navigation.airways.join(' / ')} · {leg.plan.navigation.cruiseAltitudeFt} ft · enroute MORA max {leg.plan.navigation.moraMaxFt} ft. Terminal terrain {leg.plan.navigation.terminalClearance}. {leg.plan.navigation.procedures?'Obstacle and flown-procedure compliance unverified.':'Published procedure / obstacle clearance unverified.'}</p>}
+          {leg?.plan?.navigation?.procedures&&<details open><summary>Published procedure route</summary>
+            <p>SID {leg.plan.navigation.procedures.sid} {leg.plan.navigation.procedures.sidTransition} · STAR {leg.plan.navigation.procedures.star} {leg.plan.navigation.procedures.starTransition} · APP {leg.plan.navigation.procedures.approach} {leg.plan.navigation.procedures.approachTransition}</p>
+            <p>{leg.plan.navigation.fixes.map(f=>f.id.split(' ')[0]).join(' → ')}</p>
+            <p>FMS uses verified fix positions and planned altitudes. Missed approach uses separate simulator recovery.</p>
+          </details>}
           {leg?.plan?.terrain&&<p>Local DEM corridor · {leg.plan.terrain.tiles.length} tiles · {leg.plan.terrain.segments.length} segments · minimum margin {Math.round(leg.plan.terrain.minMarginM)} m. Synthetic simulator planning only; obstacles unverified.</p>}
           {leg?.scenarioId&&<p role="alert">Synthetic route · simulated guidance and times. No recorded flight track. {leg.scenarioId==='AO-2023-007'?'Runways assumed.':'Runways from the investigation.'}</p>}
           {p ? (

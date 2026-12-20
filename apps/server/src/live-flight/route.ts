@@ -1,3 +1,4 @@
+import {applyPublishedProfile,publishedSpeedLimit,publishedSpeedStations} from './published-profile';
 import {entryWindow,finalTrim,trackTrim,verifiedVertical,type VerticalCheck} from './terminal-motion';
 import {compressionPitch,settlingPitch,derotationSupport,mainUnloadRelief,precisionZone,stationFlareSink,mainGearPitch,precisionAllowance,precisionApproach} from './landing-precision';
 import { requireControlDt } from './feedback';
@@ -106,6 +107,7 @@ export class FlightRoute {
   readonly points: LivePoint[];
   readonly distances = [0];
   readonly total: number;
+  readonly publishedSpeedStations:{distance:number;maxKt:number}[];
   private index = 0;
   distance = 0;
   constructor(
@@ -157,8 +159,11 @@ export class FlightRoute {
         this.distances[i - 1] + Math.max(0.01, separationM(this.points[i - 1], this.points[i])),
       );
     this.total = this.distances.at(-1)!;
+    this.publishedSpeedStations=!airborneStart&&plan.navigation?.procedures?publishedSpeedStations(plan.navigation,this.points,this.distances):[];
     // Experimental mission profile derived from geometry, not archive kinematics.
-    if(independentProfile&&!airborneStart){
+    if(independentProfile&&!airborneStart&&plan.navigation?.procedures){
+      applyPublishedProfile(this.points,this.distances,departure,arrival,plan.navigation);
+    }else if(independentProfile&&!airborneStart){
       const ceiling=plan.navigation?plan.navigation.cruiseAltitudeFt*.3048:Math.max(departure.elevation,arrival.elevation)+clamp(this.total*.034,1100,10500);
       this.points.forEach((fix,i)=>{
         const s=this.distances[i],remaining=this.total-s;
@@ -1192,6 +1197,10 @@ export class RoutePilot {
       targetKt+=windWeight*approachSchedule.windAddition;
     }else if(this.final)targetKt+=clamp((headwind-10)*.35,0,10);
     if(degraded&&!approach&&!initial&&!missed&&!departureRoll)targetKt=clamp(targetKt,reference+35,230);
+    if(route.plan.navigation?.procedures&&!this.touchdown&&!missed&&!initial&&!departureRoll){
+      const publishedCap=publishedSpeedLimit(route.publishedSpeedStations,s);
+      targetKt=Math.min(targetKt,Math.max(reference+5,publishedCap));
+    }
     if (this.touchdown) targetKt = 0;
     const envelope=speedEnvelope(ias,t.machNumber,p.mslM,t.flapDeployRatio!,Math.max(t.gearDeploy0Ratio!,t.gearDeploy1Ratio!,t.gearDeploy2Ratio!),t.speedVfeKnots,t.speedVneKnots);
     targetKt=limitSpeedTarget(this.speedDemand,targetKt,dt,envelope.ceiling,departureRoll||this.touchdown||missed);
@@ -1497,7 +1506,7 @@ export class RoutePilot {
                         : vs>1.5?'Climb':vs< -1.5?'Descent':'Cruise';
     this.progress = {
       stage,
-      missionProfile:this.independentProfile?'geometry-based':'historical-reference',
+      missionProfile:this.plan.navigation?.procedures?'published-procedures':this.independentProfile?'geometry-based':'historical-reference',
       aircraftHealth,
       controlAuthority,
       faultControl,

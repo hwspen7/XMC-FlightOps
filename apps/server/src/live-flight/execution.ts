@@ -1,3 +1,4 @@
+import {namedFixes} from './published-profile';
 import {RecoveryFms,verticalConflict} from './recovery-fms';
 import { requireControlDt } from './feedback';
 import { exitControl, nativeReverseFeedbackValid } from './guidance-shaping';
@@ -46,8 +47,15 @@ export function buildFms(route: FlightRoute): RouteFix[] {
     }
     return { first, last, index, score };
   }
-  const indices = [0, fixes.length - 1],
-    queue = [segment(0, fixes.length - 1)];
+  const mandatory=new Map<number,string>();
+  if(route.plan.navigation?.procedures)for(const fix of namedFixes(route.plan.navigation)){
+    const i=fixes.findIndex(p=>delta(p,fix).distance<1);
+    if(i<0)throw Error('Published FMS waypoint unavailable: '+fix.id);
+    mandatory.set(i,fix.id);
+  }
+  const indices = [...new Set([0,...mandatory.keys(),fixes.length - 1])].sort((a,b)=>a-b),
+    queue = indices.slice(1).map((n,i)=>segment(indices[i],n));
+  if(indices.length>96)throw Error('Published FMS waypoint capacity exceeded');
   while (indices.length < 96) {
     const best = queue.sort((a, b) => b.score - a.score).shift();
     if (!best || best.index < 0) break;
@@ -61,6 +69,7 @@ export function buildFms(route: FlightRoute): RouteFix[] {
       lon: fixes[i].lon,
       altitude: Math.round(fixes[i].mslM / 0.3048),
       distance: dist[i],
+      ...(mandatory.has(i)?{ident:mandatory.get(i)}:{}),
     }));
 }
 const clip = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));

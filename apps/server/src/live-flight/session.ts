@@ -41,6 +41,12 @@ interface Bridge {
   liveFrame(session: number, at: number, target: LivePoint | null, command?: RouteCommand, handover?:boolean): void;
 }
 
+async function missionNavigationData(request:unknown){
+ const q=request as {navigationMode?:unknown;origin:string;destination:string;alternate?:string};
+ if(q.navigationMode!=='airway'&&q.navigationMode!=='procedure')return undefined;
+ return loadNavData(process.env.XMC_SIM_ROOT,q.navigationMode==='procedure'?[q.origin,q.destination,...(q.alternate?[q.alternate]:[])]:[]);
+}
+
 function blocked(sim: SimulatorStatus): string {
   if (sim.transport !== 'native' || !sim.outputEnabled)
     return 'Enable native transport and simulator output.';
@@ -147,7 +153,7 @@ export class LiveSession {
     this.loading.add(client);
     try {
       const online = this.results.get(client)?.find((x) => x.row.key === request.catalogId);
-      const legs = request.mission!=null?[await prepareIndependentMission(request.mission,await localMissionRunways(process.env.XMC_SIM_ROOT,request.mission),(request.mission as {navigationMode?:unknown}).navigationMode==='airway'?await loadNavData(process.env.XMC_SIM_ROOT):undefined,process.env.XMC_TERRAIN_ROOT)]:request.scenarioId!=null?[caseRoute(request.scenarioId)]:online
+      const legs = request.mission!=null?[await prepareIndependentMission(request.mission,await localMissionRunways(process.env.XMC_SIM_ROOT,request.mission),await missionNavigationData(request.mission),process.env.XMC_TERRAIN_ROOT)]:request.scenarioId!=null?[caseRoute(request.scenarioId)]:online
         ? await onlineTrack(online)
         : request.catalogId != null
           ? this.catalog().open(request.catalogId)
@@ -332,7 +338,7 @@ export class LiveSession {
     };
     if(scenario)run.route.audit.report.incident=scenario.report;
     run.route.audit.report.plannedMission=leg.info.plannedMission;
-    run.route.audit.report.missionProfile = pilot.independentProfile?'geometry-based':'historical-reference';
+    run.route.audit.report.missionProfile = plan.navigation?.procedures?'published-procedures':pilot.independentProfile?'geometry-based':'historical-reference';
     run.route.audit.report.sceneryCoverage = leg.info.sceneryCoverage;
     run.route.audit.report.weatherSource = weather ? 'historical' : 'simulator';
     run.route.audit.report.historicalClock = historicalClock;

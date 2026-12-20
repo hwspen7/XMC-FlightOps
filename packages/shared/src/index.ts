@@ -812,6 +812,7 @@ export interface FlightQuality {
 }
 export interface MissionExecutionEvidence {
  plan:MissionPlanEvidence; samples:number; airborneSamples:number; coveredM:number; maxDistanceM:number; continuityBreaks:number; missingProbeSamples:number; offCorridorSamples:number; lowTerrainSamples:number; replanDetected:boolean; stages:string[];
+ publishedFixPassages?:{key:string;clock:number;distanceM:number;lat:number;lon:number;altFt:number;iasKt:number}[];
  verdict:LandingQualification;
 }
 export interface FlightEvidence {
@@ -822,7 +823,7 @@ export interface FlightEvidence {
  sourceCommit?:string;
  gainTrial?:GainTrialEvidence;
   plannedMission?:boolean;
-  missionProfile?:'geometry-based'|'historical-reference';
+  missionProfile?:'geometry-based'|'published-procedures'|'historical-reference';
   incident?:IncidentReport;
   flightQuality?:FlightQuality;
   feedbackDiagnostics?: PhysicsFeedbackDiagnostics;
@@ -931,10 +932,21 @@ export interface RouteRunway {
   elevation: number;
   width: number;
 }
+export interface ProcedureFix {
+ id:string; key:string; lat:number; lon:number; minFt?:number; maxFt?:number; maxKt?:number;
+}
+export interface PublishedProcedures {
+ sid:string; sidTransition:string; star:string; starTransition:string; approach:string; approachTransition:string;
+ departure:ProcedureFix[]; arrival:ProcedureFix[]; approachFixes:ProcedureFix[];
+ source:'local-cifp'; airportDigests:string[];
+}
 export interface MissionNavigation {
  cycle:string; source:'default'|'custom'; cruiseAltitudeFt:number;
- fixes:{id:string;lat:number;lon:number}[]; airways:string[]; minAltitudeFt:number; maxAltitudeFt:number; moraMaxFt:number;
+ fixes:{id:string;lat:number;lon:number;key?:string}[]; airways:string[]; minAltitudeFt:number; maxAltitudeFt:number; moraMaxFt:number;
  terminalClearance:'unverified'|'terrain-screened-synthetic';
+ procedures?:PublishedProcedures;
+ importedRoute?:string;
+ waypointStations?:{fix:ProcedureFix;distanceM:number}[];
 }
 export interface TerrainRoutePlan {
  version:'hgt-corridor-1'; source:'local-hgt'; tiles:{name:string;sha256:string;resolution:number}[];
@@ -976,7 +988,7 @@ export interface SurfacePoint { lat:number; lon:number }
 export interface SurfaceLeg { gate:string; heading:number; nodes:SurfacePoint[]; via:string[] }
 export interface RunwayExitPlan { runways:RouteRunway[]; exits:SurfaceLeg[] }
 export interface SurfacePlan { outbound:SurfaceLeg; inbound:SurfaceLeg; alternatives?:SurfaceLeg[] }
-export interface RouteFix extends SurfacePoint { altitude:number; distance:number }
+export interface RouteFix extends SurfacePoint { altitude:number; distance:number; ident?:string }
 export interface RouteOperations {
  replan?:number;
  count:number; index:number; fix?:RouteFix; engage:boolean; knots:number; selected:number;
@@ -1023,7 +1035,7 @@ export interface RouteProgress {
  fuelPlan?:FuelPlan;
  airData?:AirDataState;
  aircraftHealth?:AircraftHealth;
-  missionProfile?:'geometry-based'|'historical-reference';
+  missionProfile?:'geometry-based'|'published-procedures'|'historical-reference';
   propulsion?:string;
   incident?: IncidentReport;
   speedCeilingKt?:number;

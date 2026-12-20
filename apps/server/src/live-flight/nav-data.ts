@@ -5,9 +5,10 @@ import {delta,offset,station} from './route';
 import {routeSceneryTiles} from './surface';
 import {shortest} from './trajectory';
 type Pos={lat:number;lon:number};
-type Node=Pos&{id:string;key:string};
+export type NavNode=Pos&{id:string;key:string};
+type Node=NavNode;
 type Edge={to:string;name:string;min:number;max:number};
-export interface NavData{cycle:string;source:'default'|'custom';nodes:Map<string,Node>;edges:Map<string,Edge[]>;mora:Map<string,number>;unresolved:number;}
+export interface NavData{cycle:string;source:'default'|'custom';nodes:Map<string,Node>;edges:Map<string,Edge[]>;mora:Map<string,number>;unresolved:number;terminalNodes?:Map<string,NavNode>;procedures?:Map<string,string>;}
 const key=(id:string,region:string,type:string)=>type+':'+region+':'+id;
 const valid=(x:number,a:number,b:number)=>Number.isFinite(x)&&x>=a&&x<=b;
 function rows(s:string,versions:number[]){
@@ -18,17 +19,17 @@ function rows(s:string,versions:number[]){
 }
 // Parse enroute nodes and directed airway edges; no editing of simulator data.
 // Formats: XPFIX1101/1200, XPNAV1150/1200, XPAWY1100, XPMORA1150.
-export function parseNavData(fix:string,nav:string,awy:string,mora:string,source:NavData['source']='default'):NavData{
+export function parseNavData(fix:string,nav:string,awy:string,mora:string,source:NavData['source']='default',terminalAirports?:ReadonlySet<string>):NavData{
  const f=rows(fix,[1101,1200]),n=rows(nav,[1150,1200]),a=rows(awy,[1100,1101]),m=rows(mora,[1150]);
  if(new Set([f.cycle,n.cycle,a.cycle,m.cycle]).size!==1)throw Error('Mixed AIRAC cycles are not supported');
- const nodes=new Map<string,Node>(),edges=new Map<string,Edge[]>(),grid=new Map<string,number>();let unresolved=0;
- const add=(id:string,region:string,type:string,lat:number,lon:number)=>{
+ const nodes=new Map<string,Node>(),edges=new Map<string,Edge[]>(),grid=new Map<string,number>(),terminalNodes=new Map<string,NavNode>();let unresolved=0;
+ const add=(id:string,region:string,type:string,lat:number,lon:number,area='ENRT')=>{
   if(!/^[A-Z0-9]{1,5}$/.test(id)||!/^[A-Z0-9]{2}$/.test(region)||!valid(lat,-90,90)||!valid(lon,-180,180))throw Error('Invalid enroute navigation node');
-  const k=key(id,region,type),old=nodes.get(k);if(old&&delta(old,{lat,lon}).distance>20)throw Error('Conflicting navigation node '+k);
-  nodes.set(k,{id:id+' '+region,key:k,lat,lon});
+  const k=area==='ENRT'?key(id,region,type):area+':'+key(id,region,type),map=area==='ENRT'?nodes:terminalNodes,old=map.get(k);if(old&&delta(old,{lat,lon}).distance>20)throw Error('Conflicting navigation node '+k);
+  map.set(k,{id:id+' '+region,key:k,lat,lon});
  };
- for(const x of f.data)if(x[3]==='ENRT')add(x[2],x[4],'11',Number(x[0]),Number(x[1]));
- for(const x of n.data)if(['2','3'].includes(x[0])&&x[8]==='ENRT')add(x[7],x[9],x[0],Number(x[1]),Number(x[2]));
+ for(const x of f.data)if(x[3]==='ENRT'||/^[A-Z0-9]{4}$/.test(x[3])&&(!terminalAirports||terminalAirports.has(x[3])))add(x[2],x[4],'11',Number(x[0]),Number(x[1]),x[3]);
+ for(const x of n.data)if(['2','3'].includes(x[0])&&(x[8]==='ENRT'||/^[A-Z0-9]{4}$/.test(x[8])&&(!terminalAirports||terminalAirports.has(x[8]))))add(x[7],x[9],x[0],Number(x[1]),Number(x[2]),x[8]);
  for(const x of n.data)if(x[0]==='13'&&x[8]==='ENRT'&&!nodes.has(key(x[7],x[9],'3')))add(x[7],x[9],'3',Number(x[1]),Number(x[2]));
  for(const x of a.data){
   if(x.length!==11||!['N','F','B'].includes(x[6])||!['1','2'].includes(x[7]))throw Error('Invalid airway record');
@@ -48,9 +49,9 @@ export function parseNavData(fix:string,nav:string,awy:string,mora:string,source
   }
  }
  if(!nodes.size||!edges.size||!grid.size)throw Error('Incomplete enroute navigation data');
- return {cycle:f.cycle,source,nodes,edges,mora:grid,unresolved};
+ return {cycle:f.cycle,source,nodes,edges,mora:grid,unresolved,terminalNodes};
 }
-export async function loadNavData(root:string|undefined):Promise<NavData>{
+export async function loadNavData(root:string|undefined,airports:string[]=[]):Promise<NavData>{
  if(!root)throw Error('Configure the X-Plane installation folder before requesting local airway routing');
  const names=['earth_fix.dat','earth_nav.dat','earth_awy.dat','earth_mora.dat'];
  const custom=join(root,'Custom Data'),base=join(root,'Resources','default data');
@@ -60,22 +61,34 @@ export async function loadNavData(root:string|undefined):Promise<NavData>{
  if(files.some(Boolean)&&!files.every(Boolean))throw Error('Custom enroute navigation files must be a complete same-cycle set');
  const source=files.every(Boolean)?'custom':'default',dir=source==='custom'?custom:base;
  const data=await Promise.all(names.map(async n=>{const p=join(dir,n),s=await stat(p);if(!s.isFile()||s.size>64*1024*1024)throw Error('Invalid navdata file: '+n);return readFile(p,'utf8');}));
- return parseNavData(data[0],data[1],data[2],data[3],source);
+ const result=parseNavData(data[0],data[1],data[2],data[3],source,new Set(airports));
+ if(airports.length){
+  // Do not mix the FAA per-airport override with the global CIFP layer.
+  if(await present(join(custom,'FAACIFP18')))throw Error('FAA CIFP override is not supported by the local procedure reader');
+  result.procedures=new Map();
+  for(const airport of new Set(airports)){
+   if(!/^[A-Z0-9]{4}$/.test(airport))throw Error('Invalid procedure airport');
+   const path=join(dir,'CIFP',airport+'.dat'),info=await stat(path).catch(()=>null);
+   if(!info?.isFile()||info.size>8*1024*1024)throw Error('Local same-layer procedures unavailable: '+airport);
+   result.procedures.set(airport,await readFile(path,'utf8'));
+  }
+ }
+ return result;
 }
-function moraFor(d:NavData,a:Pos,b:Pos):number|null{
+export function moraFor(d:NavData,a:Pos,b:Pos):number|null{
  const t=routeSceneryTiles([a,b]);if(t.invalidPoints||!t.tiles.length)return null;
  let result=0;for(const v of t.tiles){const m=d.mora.get(v.lat+','+v.lon);if(m===undefined)return null;result=Math.max(result,m);}return result;
 }
-export function planAirway(d:NavData,departure:RouteRunway,arrival:RouteRunway,alt:number):MissionNavigation{
+export function planAirway(d:NavData,departure:RouteRunway,arrival:RouteRunway,alt:number,exact?:{start:NavNode;end:NavNode}):MissionNavigation{
  if(!Number.isInteger(alt)||!valid(alt,8000,34000))throw Error('Invalid enroute cruise altitude');
  const direct=delta(departure,arrival).distance,start=station(departure,10000),end=station(arrival,-22000),height=alt*.3048;
  const connected=new Set([...d.edges.keys(),...[...d.edges.values()].flatMap(es=>es.map(e=>e.to))]);
  const candidates=[...d.nodes.values()].filter(n=>connected.has(n.key)&&delta(departure,n).distance+delta(n,arrival).distance<=direct*2.4);
- const starts=candidates.filter(n=>{const a=offset(departure,n,departure.course);return a.along>10000&&Math.abs(shortest(delta(start,n).course-departure.course))<=75&&delta(start,n).distance<=140000&&10000+delta(start,n).distance>=(height-departure.elevation)/.08+1500;});
- const ends=new Map(candidates.filter(n=>delta(n,end).distance<=180000&&delta(n,arrival).distance>=(height-arrival.elevation)/.0524+350).map(n=>[n.key,delta(n,end).distance+22000]));
+ const starts=exact?[exact.start]:candidates.filter(n=>{const a=offset(departure,n,departure.course);return a.along>10000&&Math.abs(shortest(delta(start,n).course-departure.course))<=75&&delta(start,n).distance<=140000&&10000+delta(start,n).distance>=(height-departure.elevation)/.08+1500;});
+ const ends=exact?new Map([[exact.end.key,0]]):new Map(candidates.filter(n=>delta(n,end).distance<=180000&&delta(n,arrival).distance>=(height-arrival.elevation)/.0524+350).map(n=>[n.key,delta(n,end).distance+22000]));
  if(!starts.length||!ends.size)throw Error('No reachable enroute entry or exit at the selected altitude');
  const dist=new Map<string,number>(),prev=new Map<string,{from:string;edge:Edge;mora:number}>(),queue=new Map<string,number>();
- for(const n of starts){const v=delta(start,n).distance+10000;dist.set(n.key,v);queue.set(n.key,v);}
+ for(const n of starts){const v=exact?0:delta(start,n).distance+10000;dist.set(n.key,v);queue.set(n.key,v);}
  let best:string|undefined,cost=Infinity,visited=0;
  while(queue.size){
   let id='',v=Infinity;for(const [k,n] of queue)if(n<v){id=k;v=n;}queue.delete(id);
@@ -93,6 +106,6 @@ export function planAirway(d:NavData,departure:RouteRunway,arrival:RouteRunway,a
  }
  if(!best)throw Error('No directed airway route with complete MORA and altitude coverage');
  const fixes:MissionNavigation['fixes']=[],airways:string[]=[];let min=0,max=60000,moraMax=0,k=best;
- while(true){const n=d.nodes.get(k)!;fixes.unshift({id:n.id,lat:n.lat,lon:n.lon});const p=prev.get(k);if(!p)break;airways.unshift(p.edge.name);min=Math.max(min,p.edge.min);max=Math.min(max,p.edge.max);moraMax=Math.max(moraMax,p.mora);k=p.from;if(fixes.length>60)throw Error('Enroute waypoint limit exceeded');}
+ while(true){const n=d.nodes.get(k)!;fixes.unshift({id:n.id,...(exact?{key:n.key}:{}),lat:n.lat,lon:n.lon});const p=prev.get(k);if(!p)break;airways.unshift(p.edge.name);min=Math.max(min,p.edge.min);max=Math.min(max,p.edge.max);moraMax=Math.max(moraMax,p.mora);k=p.from;if(fixes.length>60)throw Error('Enroute waypoint limit exceeded');}
  return {cycle:d.cycle,source:d.source,cruiseAltitudeFt:alt,fixes,airways,minAltitudeFt:min,maxAltitudeFt:max,moraMaxFt:moraMax,terminalClearance:'unverified'};
 }
