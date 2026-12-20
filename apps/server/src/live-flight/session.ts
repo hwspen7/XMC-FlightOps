@@ -445,6 +445,7 @@ export class LiveSession {
       replay: playback
         ? {
             physics: !!run?.route,
+            plannedMission: playback.leg.info.plannedMission,
             progress: run?.route?.pilot.progress,
             id: playback.leg.info.id,
             start: playback.leg.info.start,

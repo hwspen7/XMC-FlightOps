@@ -498,8 +498,9 @@ export interface FlightLeg {
   barometric: boolean;
   preview: LivePoint[];
 }
-export interface FlightHistory { legs: FlightLeg[]; error?: string }
+export interface FlightHistory { planRequestId?:string; legs: FlightLeg[]; error?: string }
 export interface ReplayStatus {
+  plannedMission?:boolean;
   physics?:boolean;
   progress?:RouteProgress;
   id: string;

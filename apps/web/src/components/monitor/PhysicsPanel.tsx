@@ -43,7 +43,7 @@ export function PhysicsPanel({
               : '');
   return (
     <div className="xlf-physics">
-      <h2>Physics flight</h2>
+      {!leg.plannedMission&&<h2>Physics flight</h2>}
       <p>Automatic landing · low-speed pilot handover · manual runway exit.</p>
       {!plan ? (
         <p>{leg.planError ?? 'No matching runway pair.'}</p>
@@ -100,7 +100,7 @@ export function PhysicsPanel({
                 <ol>
                   {leg.fms.map((fix, i) => (
                     <li key={i}>
-                      {n(fix.lat, 3)}°, {n(fix.lon, 3)}° · {fix.altitude} ft
+                      {fix.ident&&fix.ident+' · '}{n(fix.lat, 3)}°, {n(fix.lon, 3)}° · {fix.altitude} ft
                     </li>
                   ))}
                 </ol>

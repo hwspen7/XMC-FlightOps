@@ -121,3 +121,36 @@
 .xlf-report ol{font:12px/1.7 monospace;max-height:180px;overflow:auto;padding-left:28px}
 .xlf-report button{margin-top:12px}
 .xlf-physics [role=alert]{color:#ffcb84}
+
+/* Independent runway planning and archive navigation */
+.xlf .xlf-tabs{max-width:100%;flex-wrap:wrap}
+.xlf .xlf-tabs button{white-space:nowrap}
+.xplan .xlf-track,.xplan .xlf-directory,.xplan .xlf-sync{overflow-wrap:anywhere}
+.xplan .xlf-directory .xlf-fields{margin:0}
+.xplan form.xplan-form,.xplan-form fieldset{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:13px;margin:0;padding:0;border:0}
+.xplan-form fieldset:disabled{opacity:.72}
+.xplan .xplan-form label{display:grid;gap:5px;padding:0;border:none;background:none;font-size:12px;line-height:1.35;font-weight:600;color:#a6c6da}
+.xplan-form .xplan-pair{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:10px}
+.xplan .xplan-form :is(input:not([type=checkbox]),select,textarea){box-sizing:border-box;width:100%;min-width:0;max-width:100%;border:1px solid #30536b;border-radius:5px;background:#041524;color:#e7f5ff;padding:8px 9px;font-family:inherit;font-size:14px;font-weight:500;line-height:1.35}
+.xplan .xplan-form :is(select,input:not([type=checkbox])){height:38px}
+.xplan .xplan-form select{font-size:13px;text-overflow:ellipsis;cursor:pointer}
+.xplan .xplan-form textarea{resize:vertical}
+.xplan .xplan-form :is(input,select,textarea):focus{outline:2px solid #5ad4e7;outline-offset:1px}
+.xplan .xplan-form label.xplan-check{display:flex;cursor:pointer;gap:9px;align-items:center}
+.xplan .xplan-check input{width:16px;height:16px;flex:none;margin:0;accent-color:#62dbea}
+.xplan summary{color:#90d7ed;font-size:13px;cursor:pointer}
+.xplan-form details{padding-block:10px;border-block:1px solid #234156}
+.xplan-form details[open]>*+*{margin-top:10px}
+.xplan .xplan-form p{margin:0;font-size:12px;line-height:1.5}
+.xplan .xplan-form p[role=alert]{border-left:2px solid #f2c37e;padding:6px 10px;background:#35291d66}
+.xplan .xplan-form .xlf-start{margin:0}
+.xplan .xplan-preview>div{display:flex;align-items:center;gap:clamp(12px,3vw,50px);color:#6ad6e8;margin-bottom:18px}
+.xplan-preview>div span{display:grid;justify-items:center;gap:6px;min-width:72px}
+.xplan .xplan-preview>div b{font-size:23px;letter-spacing:.04em}
+.xplan-preview>span{max-width:340px}
+.xplan-launch{margin-top:18px}
+.xplan .xplan-launch p{margin-top:8px}
+.xplan .xlf-track details{margin-top:12px}
+@media(min-width:1161px){.xplan .xlf-grid{grid-template-columns:minmax(310px,1.1fr) minmax(0,2.1fr) minmax(265px,1fr)}}
+@media(max-width:1160px) and (min-width:781px){.xplan .xlf-grid{grid-template-columns:300px minmax(0,1fr)}}
+@media(max-width:780px){.xlf .xlf-tabs{gap:2px}.xlf .xlf-tabs button{padding:0 8px;font-size:11px}.xplan .xlf-grid{grid-template-columns:minmax(0,1fr)}.xplan .xlf-sync:has(.xlf-stop){grid-row:1}.xplan .xlf-directory:has(fieldset:disabled){order:3}}

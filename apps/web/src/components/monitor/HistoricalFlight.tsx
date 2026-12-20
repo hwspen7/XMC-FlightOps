@@ -1,3 +1,4 @@
+import {FlightPlanner,PlanPreview,emptyPlan,matchesPlan,missionRequest} from './FlightPlanner';
 import {IncidentArchive} from './Incidents';
 import {incidentCases} from '@xplane/shared';
 import { FlightResult, PhysicsPanel, PhysicsReadout } from './PhysicsPanel';
@@ -18,12 +19,13 @@ function state(p: LivePoint) {
   return p.climbMps > 1 ? 'Climb' : p.climbMps < -1 ? 'Descent' : 'Level flight';
 }
 interface Props {
+  planning:boolean;
   socket: ReturnType<typeof useControlSocket>;
   tabs: ReactNode;
   checks: ReadonlyArray<readonly [boolean | undefined, string]>;
   initialHex: string;
 }
-export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
+export function HistoricalFlight({ planning, socket, tabs, checks, initialHex }: Props) {
   const {
     archive,
     conditions,
@@ -35,9 +37,10 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
   const [code, setCode] = useState(''),
     [hex, setHex] = useState(initialHex);
   const [record,selectRecord]=useState(incidentCases[0]);
-  const [mission,setMission]=useState({origin:'',departureRunway:'',destination:'',arrivalRunway:'',alternate:'',alternateRunway:''});
-  const [navigationMode,setNavigationMode]=useState<'procedure'|'airway'|'geometry'>('procedure'),
-    [procedures,setProcedures]=useState({sid:'',star:'',approach:'',sidTransition:'',starTransition:'',approachTransition:'',enroute:''}),[cruiseAltitude,setCruiseAltitude]=useState(18000),[terrainMode,setTerrainMode]=useState(false);
+  const [draft,setDraft]=useState(emptyPlan);
+  const [planToken,setPlanToken]=useState('');
+  const [generated,setGenerated]=useState('');
+  const [planError,setPlanError]=useState('');
   const [day, setDay] = useState(date(Date.now() - 86400000));
   const [pending, setPending] = useState(false),
     [loading, setLoading] = useState(false);
@@ -53,7 +56,8 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
     physics = !!replay?.physics,
     progress = replay?.progress,
     owner = live?.owner;
-  const leg = archive?.legs.find((l) => l.id === (replay?.id ?? id));
+  const selectedId=replay?.id??(planning?generated:id);
+  const leg=archive?.legs.find(l=>l.id===selectedId&&(active||(planning?matchesPlan(draft,l):!l.plannedMission)));
   const samples = conditions?.id === leg?.id ? conditions?.samples : undefined;
   const rows = archive?.legs.filter((l) => l.callsign.includes(filter.trim().toUpperCase())) ?? [];
   const at = active ? (seek ?? live?.target?.at ?? replay.start) : cursor;
@@ -81,13 +85,14 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
           : '';
   const profile = playerProfile(sim);
   const ready = checks.every(([ok]) => ok) && sim.livePlugin?.replay;
-  const busy = pending || loading || active;
+  const busy = pending || !!planToken || loading || active;
   const canControl = owner && live?.phase === 'tracking';
   useEffect(() => {
     setPending(false);
+    if(!archive?.planRequestId) setGenerated('');
     setFilter('');
     const only = archive?.legs.length === 1 ? archive.legs[0] : undefined;
-    setId(only?.id ?? '');
+    setId(only&&!only.plannedMission?only.id:'');
     if (only) setCursor(only.start);
     setWeather(false);
   }, [archive]);
@@ -96,11 +101,44 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
     setWeather(!!conditions?.samples);
   }, [conditions]);
   useEffect(() => {
+    if(!connected){setPending(false);setLoading(false);setGenerated('');}
     if (live?.paired || !connected) setCode('');
   }, [connected, live?.paired]);
   useEffect(() => {
     if (!active) setSeek(null);
   }, [active]);
+  useEffect(()=>{
+    if(!planToken)return;
+    if(!connected){
+      setPlanError('Connection lost. Reconnect and generate the route again.');
+      setPlanToken('');
+      return;
+    }
+    if(archive?.planRequestId!==planToken)return;
+    const result=archive.legs.length===1?archive.legs[0]:undefined;
+    if(!archive.error&&result&&matchesPlan(draft,result)){
+      setGenerated(result.id);
+      setCursor(result.start);
+    }else setPlanError(archive.error||'The returned route does not match this plan. Generate it again.');
+    setPlanToken('');
+  },[connected,archive,planToken,draft]);
+  useEffect(()=>{
+    if(!planToken)return;
+    const timer=setTimeout(()=>{
+      setPlanToken('');
+      setPlanError('Planning timed out. Check the server and generate the route again.');
+    },60000);
+    return ()=>clearTimeout(timer);
+  },[planToken]);
+  function generate(){
+    const token=Array.from(crypto.getRandomValues(new Uint8Array(18)),v=>v.toString(16).padStart(2,'0')).join('');
+    setGenerated('');
+    setPlanError('');
+    setWeather(false);
+    if(send('flight-history',{pairingCode:code.trim(),planRequestId:token,mission:missionRequest(draft)}))
+      setPlanToken(token);
+    else setPlanError('Could not send the plan. Check the server connection.');
+  }
   function commitSeek() {
     if (active && seek != null) controls({ at: seek });
     setSeek(null);
@@ -121,26 +159,26 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
   const pair = connected && (live?.paired || !!code.trim());
   const controls = (data: object) => send('replay-control', data);
   return (
-    <main className="xlf xpd-dashboard">
+    <main className={planning?"xlf xpd-dashboard xplan":"xlf xpd-dashboard"}>
       <header>
         <div>
           <small>REAL-WORLD FLIGHT OPERATIONS</small>
-          <h1>Historical Flight</h1>
+          <h1>{planning?'Plan Flight':'Historical Flight'}</h1>
         </div>
         {tabs}
-        <div className="xlf-source">
+        {planning?<div className="xlf-source">B738 · Runway to runway</div>:<div className="xlf-source">
           <a href="https://www.adsb.lol/docs/open-data/historical" target="_blank" rel="noreferrer">
             adsb.lol
           </a>{' '}
           · ODbL 1.0
-        </div>
+        </div>}
       </header>
-      <IncidentArchive record={record} select={selectRecord} loadRoute={pair&&!busy?()=>request(undefined,undefined,record.id):undefined}/>
+      {!planning&&<IncidentArchive record={record} select={selectRecord} loadRoute={pair&&!busy?()=>request(undefined,undefined,record.id):undefined}/>}
       <div className="xlf-grid">
         <section className="xlf-directory">
           <div className="xlf-heading">
-            <h2>Flight archive</h2>
-            <small>B738 · UTC</small>
+            <h2>{planning?'Route setup':'Flight archive'}</h2>
+            <small>{planning?'B738':'B738 · UTC'}</small>
           </div>
           <div className="xlf-fields">
             {!live?.paired && (
@@ -155,6 +193,8 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                 />
               </label>
             )}
+            {planning?<FlightPlanner draft={draft} busy={busy} pending={!!planToken} paired={!!pair} connected={connected}
+              error={planError} ready={!!leg} change={next=>{setGenerated('');setPlanError('');setDraft(next);}} generate={generate}/>:<>
             <label>
               <input
                 aria-label="UTC date"
@@ -164,24 +204,6 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                 onChange={(e) => setDay(e.target.value)}
               />
             </label>
-            <details>
-              <summary>Plan independent flight</summary>
-              {(['origin','departureRunway','destination','arrivalRunway'] as const).map(key=><label key={key}><input aria-label={key} placeholder={{origin:'Departure ICAO',departureRunway:'Departure runway',destination:'Arrival ICAO',arrivalRunway:'Arrival runway'}[key]} value={mission[key]} maxLength={4} onChange={e=>setMission({...mission,[key]:e.target.value.toUpperCase().trim()})}/></label>)}
-              {(['alternate','alternateRunway'] as const).map(key=><label key={key}><input aria-label={key} placeholder={key==='alternate'?'Optional alternate ICAO':'Alternate runway'} value={mission[key]} maxLength={4} onChange={e=>setMission({...mission,[key]:e.target.value.toUpperCase().trim()})}/></label>)}
-              <button disabled={!pair||busy||!mission.origin||!mission.departureRunway||!mission.destination||!mission.arrivalRunway||!!mission.alternate!==!!mission.alternateRunway} onClick={()=>{setError('');if(send('flight-history',{pairingCode:code.trim(),mission:{...mission,navigationMode,...(navigationMode==='procedure'?{procedures}:{}),cruiseAltitudeFt:cruiseAltitude,terrainMode:terrainMode?'required':'preview'}}))setPending(true);}}>Generate simulation mission</button>
-              <label>Navigation mode <select value={navigationMode} onChange={e=>setNavigationMode(e.target.value as typeof navigationMode)}>
-                <option value="procedure">Published procedures + airways</option>
-                <option value="airway">Airways + synthetic terminals</option>
-                <option value="geometry">Synthetic geometry</option>
-              </select></label>
-              {navigationMode==='procedure'&&<details><summary>Procedure selection and route import</summary>
-                {(['sid','sidTransition','star','starTransition','approach','approachTransition'] as const).map(key=><label key={key}>{key}<input aria-label={key} placeholder="Automatic" maxLength={8} value={procedures[key]} onChange={e=>setProcedures({...procedures,[key]:e.target.value.toUpperCase().trim()})}/></label>)}
-                <label>Enroute flight plan<textarea rows={4} maxLength={16384} placeholder="Paste .fms 1100 or FIX AIRWAY FIX …" value={procedures.enroute} onChange={e=>setProcedures({...procedures,enroute:e.target.value})}/></label>
-              </details>}
-              {navigationMode!=='geometry'&&<label>Cruise altitude (ft)<input type="number" min={8000} max={34000} step={1000} value={cruiseAltitude} onChange={e=>setCruiseAltitude(Number(e.target.value))}/></label>}
-              <label><input type="checkbox" checked={terrainMode} onChange={e=>setTerrainMode(e.target.checked)}/> Require local DEM corridor screening (XMC_TERRAIN_ROOT)</label>
-              <p>{navigationMode==='procedure'?'Local CIFP and AIRAC matching. Supported fixed-position legs and runway-aligned approach only. Unsupported procedures require another selection.':navigationMode==='airway'?'Enroute airway and MORA screening. Synthetic terminals.':'Experimental geometry only. No airway verification.'}</p>
-            </details>
             <FlightCatalog
               socket={socket}
               changeDay={setDay}
@@ -220,11 +242,13 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                 e.target.value = '';
               }}
             />
+            </>}
           </div>
-          {(error || archive?.error) && <p role="alert">{error || archive?.error}</p>}
+          {!planning&&<>
+          {(error || (!archive?.planRequestId&&archive?.error)) && <p role="alert">{error || archive?.error}</p>}
           {pending ? (
             <p role="status">Reading trace…</p>
-          ) : !archive?.legs.length ? (
+          ) : archive?.planRequestId || !archive?.legs.length ? (
             <p>Choose a date and index it once. You can also import a local B738 trace.</p>
           ) : (
             <>
@@ -269,19 +293,21 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               </footer>
             </>
           )}
+          </>}
         </section>
         <section className="xlf-track">
           <div className="xlf-heading">
             <div>
-              <h2>{leg?.callsign ?? live?.source?.callsign ?? 'Flight path'}</h2>
+              <h2>{leg?.callsign ?? (planning?'Flight path':live?.source?.callsign ?? 'Flight path')}</h2>
               <small>
-                {leg
-                  ? date(leg.start) + ' · ' + leg.hex.toUpperCase() + ' · ' + leg.count + ' FIXES'
+                {leg?.plannedMission&&leg.plan
+                  ? leg.plan.departure.name+' → '+leg.plan.arrival.name+' · '+Math.round(leg.plan.distanceM/1852)+' NM'
+                  : leg ? date(leg.start) + ' · ' + leg.hex.toUpperCase() + ' · ' + leg.count + ' FIXES'
                   : 'BOEING 737-800'}
               </small>
             </div>
             <strong role="status" className={live?.phase === 'tracking' ? 'xlf-confirmed' : ''}>
-              {active ? (replay.paused ? 'HOLDING' : live?.phase.toUpperCase()) : leg ? 'PREVIEW' : 'ARCHIVE'}
+              {active ? (replay.paused ? 'HOLDING' : live?.phase.toUpperCase()) : leg ? 'PREVIEW' : planning ? (planToken?'PLANNING':planError?'CHECK PLAN':'DRAFT') : 'ARCHIVE'}
             </strong>
           </div>
           {leg?.recorder&&<div className="xinc">
@@ -289,7 +315,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
              <p>Full sample stream for pose replay. Preview uses downsampled points. Missing ground speed, track and vertical speed are derived from positions. Validate placeholder values before use.</p>
              {p?.recorded&&<details open><summary>Nearest source sample</summary><div className="xlf-values">{Object.entries(p.recorded).map(([name,v])=><div key={name}><small>{name}</small><b>{v}</b></div>)}</div></details>}
           </div>}
-          {leg?.plannedMission&&<p role="alert">Independent simulation mission · {leg.plan?.navigation?.procedures?'published navigation data':leg.plan?.navigation?'airways with synthetic terminals':'generated geometry'} · estimated times · simulator weather only. {leg.missionAlternate?'Fuel alternate: '+leg.missionAlternate.runway:'No alternate selected; total fuel budget remains unverified.'}</p>}
+          {leg?.plannedMission&&<p>Route source · {leg.plan?.navigation?.procedures?'published navigation data':leg.plan?.navigation?'airways with synthetic terminals':'generated geometry'} · Estimated times. {leg.missionAlternate?'Fuel alternate: '+leg.missionAlternate.runway:'No alternate selected; total fuel budget remains unverified.'}</p>}
           {progress?.faultControl&&progress.faultControl.mode!=='normal'&&<p role="alert">SIMULATOR FAULT CONTROL · {progress.faultControl.mode.toUpperCase()} · {progress.faultControl.reasons.join(' · ')}</p>}
           {progress?.controlAuthority&&<p>Observed control authority · {(['pitch','roll','yaw'] as const).map(axis=>{const a=progress.controlAuthority!.axes[axis];return axis+' '+a.status+(a.ratio!=null?' ('+Math.round(a.ratio*100)+'% local response)':'')+(a.confidence==='unverified'?' [unverified]':'');}).join(' · ')}</p>}
           {progress?.gainTrial&&<p role="alert">EXPERIMENTAL SIMULATOR GAIN TRIAL · {progress.gainTrial.profile.regime} · {progress.gainTrial.status} · {Math.round(progress.gainTrial.activeSeconds)} s applied. {progress.gainTrial.abortReason??''}</p>}
@@ -316,7 +342,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                 flightPathDegrees: (Math.atan2(p.climbMps, p.speedMps) * 180) / Math.PI,
               }}
             />
-          ) : (
+          ) : planning&&!active ? <PlanPreview draft={draft} pending={!!planToken} error={planError}/> : (
             <div className="xlf-empty">
               <History size={40} strokeWidth={1.2} />
               <b>{physics ? 'Waiting for flight telemetry' : 'Choose a recorded segment'}</b>
@@ -336,7 +362,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               </div>
               <input
                 type="range"
-                aria-label="Replay time"
+                aria-label={planning?'Route preview position':'Replay time'}
                 min={leg.start}
                 max={leg.end - 1}
                 step={1}
@@ -358,7 +384,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                   </button>
                 )}
                 <span>{physics ? (progress?.stage ?? 'Loading runway') : stage}</span>
-                <select
+                {!planning&&<select
                   aria-label="Replay speed"
                   disabled={physics || (active && !canControl)}
                   value={replay?.rate ?? rate}
@@ -371,11 +397,11 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
                       {n}×
                     </option>
                   ))}
-                </select>
+                </select>}
               </div>
             </div>
           )}
-          {p && (
+          {p && (!planning||active) && (
             <>
               <div className="xlf-values">
                 {[
@@ -407,7 +433,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
           {physics ? (
             progress && <PhysicsReadout progress={progress} sim={sim} />
           ) : (
-            <SystemsPanel point={p} sim={sim} active={active && seek === null} />
+            !planning&&<SystemsPanel point={p} sim={sim} active={active && seek === null} />
           )}
           {leg && !leg.scenarioId && !leg.plannedMission && <FlightReview leg={leg} weather={samples} jump={active ? undefined : setCursor} />}
         </section>
@@ -422,13 +448,17 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               return (
                 <span key={label} className={pass ? 'xlf-check' : ''}>
                   {pass ? <CheckCircle2 size={15} /> : <Circle size={15} />}
-                  {i === 0 ? 'Reconstruction plugin' : label}
+                  {i === 0 && !planning ? 'Reconstruction plugin' : label}
                 </span>
               );
             })}
           </div>
           {sim.telemetryFresh && profile.issue && <p role="alert">{profile.issue}</p>}
-          <div className="xlf-weather">
+          {planning?<div className="xplan-launch">
+            <h2>Physics flight</h2>
+            <p>Simulator time and weather · 1×</p>
+            {!active&&!leg&&<p>Generate a route to unlock flight setup.</p>}
+          </div>:<div className="xlf-weather">
             <h2>Route weather</h2>
             {!active && (
               <button
@@ -461,11 +491,11 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               · CC BY 4.0 · Loading sends route samples and dates. Weather replaces regional settings during
               replay or physics flight. Historical weather is optional and independent of installed scenery.
             </footer>
-          </div>
+          </div>}
           {leg && leg.route?.aircraft !== 'B738' && (
             <p>Analysis only. B738 replay requires a matching flight.</p>
           )}
-          {weather && !sim.livePlugin?.weather && (
+          {!planning && weather && !sim.livePlugin?.weather && (
             <p role="alert">Weather controls unavailable. Check the plugin or use simulator weather.</p>
           )}
           {live?.phase==='stopped' && !busy && !live.evidence && <>
@@ -474,7 +504,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               Retrieve last flight report
             </button>
           </>}
-          {live?.evidence && !busy && <FlightResult report={live.evidence} />}
+          {live?.evidence && !busy && !planning && <FlightResult report={live.evidence} />}
           {!live?.evidence && live?.message && <p role="alert">{live.message}</p>}
           {notice && <p role="alert">{notice.message}</p>}
           {active && (
@@ -487,14 +517,14 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
           {!busy && leg?.route?.aircraft === 'B738' && (
             <PhysicsPanel
               key={leg.id + profile.name + JSON.stringify(record)}
-              record={record} weatherEnabled={weather}
+              record={record} weatherEnabled={!planning&&weather}
               leg={leg}
               sim={sim}
-              ready={!!ready && (!weather || !!sim.livePlugin?.weather)}
-              launch={(options) => send('route-start', { id: leg.id, weather, ...options })}
+              ready={!!ready && (planning || !weather || !!sim.livePlugin?.weather)}
+              launch={(options) => send('route-start', { id: leg.id, weather:!planning&&weather, ...options })}
             />
           )}
-          <p>
+          {(!planning||active)&&<p>
             {physics
               ? 'Physics flight · ' +
                 (progress?.stage ?? 'Loading runway') +
@@ -502,7 +532,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               : live?.phase === 'positioning'
                 ? 'Waiting for scenery and native tracking…'
                 : 'Replay moves the player aircraft. Stop or completion requests a pause. Reload the flight before resuming.'}
-          </p>
+          </p>}
           {physics && owner && progress?.stage === 'Final approach' && !progress.attempts && (
             <button className="xlf-goaround" onClick={() => send('route-go-around')}>
               Go around
@@ -513,7 +543,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
               <Square size={14} />
               {owner ? (physics ? 'Stop flight' : 'Stop replay') : 'In use by another console'}
             </button>
-          ) : (
+          ) : !planning&&(
             <button
               className="xlf-start"
               disabled={
@@ -531,6 +561,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
           )}
         </section>
       </div>
+      {planning&&live?.evidence&&!busy&&<FlightResult report={live.evidence}/>}
     </main>
   );
 }

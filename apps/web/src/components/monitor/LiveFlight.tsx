@@ -20,7 +20,7 @@ export function LiveFlight({socket,visible}:{socket:ReturnType<typeof useControl
   const { directory, serverStatus, connected, send, notice } = socket;
   const { liveFlight: live, simulator: sim } = serverStatus;
   const [code,setCode] = useState(''), [query,setQuery] = useState(''), [hex,setHex] = useState('');
-  const [past,setPast]=useState(false);
+  const [view,setView]=useState<'live'|'plan'|'history'>('live');
   const [busy,setBusy] = useState(false);
   const [history,setHistory] = useState<{at:number; latitude:number; longitude:number}[]>([]);
   const running = live && !['idle','stopped'].includes(live.phase);
@@ -53,12 +53,12 @@ export function LiveFlight({socket,visible}:{socket:ReturnType<typeof useControl
   const refresh = () => {
     if (send('live-directory',{pairingCode: code.trim()})) {setBusy(true); setHex('');}
   };
-  const historical=running?!!live?.replay:past;
-  const tabs=<div className="xlf-tabs">
-    <button aria-pressed={!historical} disabled={running} onClick={()=>setPast(false)}>Live Flight</button>
-    <button aria-pressed={historical} disabled={running} onClick={()=>setPast(true)}>Historical Flight</button>
+  const current=running?(live?.replay?(live.replay.plannedMission?'plan':'history'):'live'):view;
+  const tabs=<div className="xlf-tabs" role="group" aria-label="Flight mode">
+    {([['live','Live Flight'],['plan','Plan Flight'],['history','Historical Flight']] as const).map(([key,label])=>
+      <button key={key} aria-pressed={current===key} disabled={running} onClick={()=>setView(key)}>{label}</button>)}
   </div>;
-  if (historical) return <HistoricalFlight socket={socket} tabs={tabs} checks={checks} initialHex={hex}/>;
+  if (current!=='live') return <HistoricalFlight planning={current==='plan'} socket={socket} tabs={tabs} checks={checks} initialHex={hex}/>;
   return <main className="xlf xpd-dashboard">
     <header><div><small>REAL-WORLD FLIGHT OPERATIONS</small><h1>Live Flight</h1></div>
       {tabs}
