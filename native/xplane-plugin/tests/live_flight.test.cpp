@@ -477,7 +477,7 @@ int main(int argc,char** argv){
     assert(!f.active() && paused && f.operations().find("|routeFault=12")!=std::string::npos);
     assert(initializations==1);launch.live.initialize=false;paused=0;
     // Recreate the callback silence separately from a live loop losing commands.
-    for(int scenario=0;scenario<12;++scenario){
+    for(int scenario=0;scenario<14;++scenario){
         paused=0;
         position("psi")=90;position("groundspeed")=0;
         values["sim/flightmodel/failures/onground_any"]=1;
@@ -493,7 +493,28 @@ int main(int argc,char** argv){
         h.live.pilot.throttle=.5;h.live.issued=104050;
         cruise.accept(h,false,104050,now+50ms);cruise.tick(now+50ms);
         assert(cruise.applied_at()==104050);
-        if(scenario>=7){
+        if(scenario>=12){
+            // 1797740147644: the server polled the same anchor at +38 and
+            // +163 ms. A second observation and its delivery are synthetic.
+            const auto post=now+351ms;
+            sim+=.050171;cruise.tick(post);
+            assert(cruise.active() && cruise.applied_at()==104050);
+            assert(cruise.operations().find("|routeStallMs=301|")!=std::string::npos);
+            if(scenario==12){
+                sim+=.05;cruise.tick(post+180ms);
+                assert(cruise.active() && cruise.applied_at()==104050);
+                const auto base=std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count();
+                h.live.issued=base+180;
+                sim+=.05;
+                cruise.accept(h,false,base+240,post+240ms);
+                cruise.tick(post+240ms);
+                assert(cruise.active() && cruise.applied_at()==h.live.issued);
+                assert(cruise.operations().find("|routeStallMs=0|")!=std::string::npos);
+                cruise.stop();continue;
+            }
+            cruise.tick(post+200ms);
+        }else if(scenario>=7){
             // Archive 1797733420056: 425 ms callback gap, another sample
             // 89.661 ms later, dispatch at +113 ms, failure at +290 ms.
             // The third clock and arrival time are simulated bounds.

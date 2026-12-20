@@ -133,6 +133,116 @@ describe('Bounded simulator enroute clock-gap recovery',()=>{
    Object.assign(session,{run,stop});
    return {telemetry,sim,session,stop,liveFrame,rebaseShortFeedbackGap,update,diag};
  }
+ // Report 1797740147644. The archive ends on the repeated frame.
+ // Absolute source origin, other aircraft fields and subsequent packets are synthetic.
+ function tokyoDescent(){
+   const fixture=dispatchFixture();
+   const {session,sim,telemetry}=fixture;
+   const ack=100000-189;
+   Object.assign(session['run']!,{lastApplied:ack,sent:new Map([[ack,{}]]),lastStamp:42034});
+   Object.assign(telemetry,{nativeSampleSequence:42035,nativeSampleTimeUs:x.lastSource+301141,
+     routeSimTimeSec:x.lastClock+.050171,routeStallMs:301,routeStallWaitMs:0,routeStallAgeMs:0,nativePathIssuedMs:ack});
+   const poll=(wall:number,age:number)=>{
+     vi.mocked(Date.now).mockReturnValue(100000+wall);
+     sim.lastHeartbeatAgeMs=age;
+     session.tick();
+   };
+   return {...fixture,poll};
+ }
+ it('keeps the repeated Tokyo descent sample observe-only through 199 ms and expires at 200 ms',()=>{
+   const time=vi.spyOn(Date,'now');
+   try{
+     const {poll,liveFrame,stop,diag,update,rebaseShortFeedbackGap}=tokyoDescent();
+     poll(313,38);
+     expect(diag.callbackEvents?.[0]).toMatchObject({action:'callback-gap',sequence:42035,ackAgeMs:502});
+     poll(438,163);
+     expect(stop).not.toHaveBeenCalled();
+     expect(diag.callbackEvents?.at(-1)).toMatchObject({action:'waiting',ackAgeMs:627,observationRemainingMs:37});
+     poll(474,199);
+     expect(stop).not.toHaveBeenCalled();
+     poll(475,200);
+     expect(diag.callbackEvents?.at(-1)).toMatchObject({action:'rejected',reason:'observation deadline expired',observationRemainingMs:0});
+     expect(stop).toHaveBeenCalledOnce();
+     expect(liveFrame).not.toHaveBeenCalled();
+     expect(update).not.toHaveBeenCalled();
+     expect(rebaseShortFeedbackGap).not.toHaveBeenCalled();
+     expect(diag.callbackRecoveries).toBeUndefined();
+   }finally{time.mockRestore();}
+ });
+ it('rejects stale new packets and changes to the identity or authority of a pending frame',()=>{
+   const held={...pending,now:101127,age:163};
+   expect(callbackStep(first,held)).toBe('wait');
+   for(const age of [0,50,150,151,163,199]){
+     const check={...pending,now:100964+age,age};
+     expect(callbackStep(first,check)).toBe('wait');
+   }
+   for(const patch of [{nativeSampleTimeUs:first.nativeSampleTimeUs+1},{routeSimTimeSec:first.routeSimTimeSec+.01},
+     {routeStallMs:0},{routeFault:7},{routeControlFault:1},{routeActive:0},{routeChecks:17},{onGround:1},
+     {nativePathIssuedMs:x.lastApplied+1},{routeStallWaitMs:200}]){
+     expect(callbackStep({...first,...patch},held)).toBe('stop');
+   }
+   expect(callbackStep(second,{...held,now:101176,age:151,anchor:{...held.anchor,deadline:101190}})).toBe('stop');
+   for(const age of [NaN,-1,200,null])expect(callbackStep(first,{...held,age})).toBe('stop');
+ });
+ it('consumes a marked native snapshot before the next poll and sends once until an applied ACK',()=>{
+   const time=vi.spyOn(Date,'now');
+   try{
+     const {session,sim,telemetry,poll,liveFrame,stop,diag,update,rebaseShortFeedbackGap}=tokyoDescent();
+     time.mockReturnValue(100275);
+     session.onCallbackSnapshot(sim);
+     poll(313,38);
+     poll(438,163);
+     expect(liveFrame).not.toHaveBeenCalled();
+     expect(stop).not.toHaveBeenCalled();
+     // Hypothetical second observation arrives 180 ms after the anchor.
+     // The next 50 ms timer would run at 100488, beyond the 100475 deadline.
+     time.mockReturnValue(100455);
+     sim.lastHeartbeatAgeMs=0;
+     telemetry.nativeSampleSequence++;
+     telemetry.nativeSampleTimeUs+=180000;
+     telemetry.routeSimTimeSec+=.05;
+     telemetry.routeStallWaitMs=180;
+     session.onCallbackSnapshot(sim);
+     expect(liveFrame).toHaveBeenCalledOnce();
+     expect(rebaseShortFeedbackGap).toHaveBeenCalledOnce();
+     expect(update.mock.calls[0]?.[1]).toBeCloseTo(.05);
+     expect(diag.clockGapSkippedSeconds).toBeCloseTo(.050171);
+     session.onCallbackSnapshot(sim);
+     poll(488,33);
+     expect(liveFrame).toHaveBeenCalledOnce();
+     expect(diag.callbackRecoveries).toBeUndefined();
+     telemetry.nativeSampleSequence++;
+     telemetry.nativeSampleTimeUs+=60000;
+     telemetry.routeSimTimeSec+=.05;
+     Object.assign(telemetry,{nativePathIssuedMs:100455,routeStallMs:0,routeStallWaitMs:240,routeStallAgeMs:60});
+     poll(538,23);
+     expect(stop).not.toHaveBeenCalled();
+     expect(diag.callbackRecoveries).toBe(1);
+     expect(liveFrame).toHaveBeenCalledTimes(2);
+     expect(diag.callbackEvents?.map(e=>e.action)).toEqual(['callback-gap','waiting','fresh-command','confirmed']);
+   }finally{time.mockRestore();}
+ });
+ it('charges native time already spent before the first observed marker and ignores ordinary traffic',()=>{
+   const time=vi.spyOn(Date,'now');
+   try{
+     const {session,sim,telemetry,poll,liveFrame,stop,diag}=tokyoDescent();
+     time.mockReturnValue(100275);
+     telemetry.routeStallMs=0;
+     session.onCallbackSnapshot(sim);
+     telemetry.routeStallMs=301;
+     session.onCallbackSnapshot({...sim,livePlugin:{...sim.livePlugin!,session:12}});
+     expect(diag.callbackEvents).toBeUndefined();
+     expect(liveFrame).not.toHaveBeenCalled();
+     telemetry.routeStallWaitMs=40;
+     poll(313,38);
+     expect(diag.callbackEvents?.[0]?.observationRemainingMs).toBe(122);
+     poll(434,159);
+     expect(stop).not.toHaveBeenCalled();
+     poll(435,160);
+     expect(stop).toHaveBeenCalledOnce();
+     expect(liveFrame).not.toHaveBeenCalled();
+   }finally{time.mockRestore();}
+ });
  it('uses Tokyo descent callback timing and accepts only an on-time applied ACK even if polling runs later',()=>{
    const time=vi.spyOn(Date,'now');
    try{

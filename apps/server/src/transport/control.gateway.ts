@@ -47,7 +47,10 @@ export class ControlGateway implements OnGatewayConnection, OnGatewayDisconnect,
   ) {
     this.live = new LiveSession(this.simulator);
     // Capture every accepted native packet; polling is only for legacy UDP and link maintenance.
-    this.detachSnapshot=this.simulator.onNativeSnapshot?.(status=>this.flightPackage.capture(status,this.control.metrics(),Date.now(),this.live.reference(status)));
+    this.detachSnapshot=this.simulator.onNativeSnapshot?.(status=>{
+      this.live.onCallbackSnapshot(status);
+      this.flightPackage.capture(status,this.control.metrics(),Date.now(),this.live.reference(status));
+    });
   }
 
   handleConnection(client: WebSocket): void {

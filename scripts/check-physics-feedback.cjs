@@ -455,3 +455,22 @@ test('LD-12 built offline reviewer recomputes complete synthetic rollout and rej
  const hard=make();hard.flightQuality.landingRolloutEvidence.samples.find(x=>x.stage==='Rollout').normalG=1.63;
  assert.equal(qualifyLandingReport(hard).status,'fail');
 });
+
+test('shipped callback policy waits on the Tokyo duplicate and expires without a new observation',()=>{
+  const {callbackStep}=require('../runtime/apps/server/dist/live-flight/feedback.js');
+  // Report 1797740147644 supplied the timing. Flight state is synthetic.
+  const frame={routeActive:1,routeCapability:1,routeHold:0,routeFault:0,routeControlFault:0,routeChecks:9,
+    routeDirector:0,autopilotServosOn:0,autothrottleOn:0,onGround:0,engineRunningLeft:1,engineRunningRight:1,
+    routeReverseStowed:1,routeReverseDemand:0,aglFeet:33000,indicatedAirspeedKnots:270,pilotIasKt:270,
+    copilotIasKt:270,standbyIasKt:270,pitchDegrees:1,rollDegrees:0,pitchRateDegreesPerSecond:0,
+    rollRateDegreesPerSecond:0,yawRateDegreesPerSecond:0,normalLoadG:1,verticalSpeedFpm:-950,
+    flapDeployRatio:0,gearDeploy0Ratio:0,gearDeploy1Ratio:0,gearDeploy2Ratio:0,simJoystickPitchRatio:0,
+    simJoystickRollRatio:0,rudderRatio:0,throttleRatio:.5,routeStallMs:301,routeStallWaitMs:0,
+    nativeSampleSequence:42035,nativeSampleTimeUs:1301141,routeSimTimeSec:100.050171,nativePathIssuedMs:9811};
+  const ctx={stage:'Descent',eligible:true,now:10313,age:38,lastFeedback:10000,lastClock:100,
+    lastSource:1000000,lastSequence:42034,lastApplied:9811,lastRecovery:0,recoveries:0,anchor:null,sent:new Map([[9811,{}]])};
+  assert.equal(callbackStep(frame,ctx),'anchor');
+  const anchor={clock:frame.routeSimTimeSec,sequence:42035,source:1301141,ack:9811,deadline:10475,telemetry:frame};
+  assert.equal(callbackStep(frame,{...ctx,anchor,now:10438,age:163}),'wait');
+  assert.equal(callbackStep(frame,{...ctx,anchor,now:10475,age:200}),'stop');
+});
