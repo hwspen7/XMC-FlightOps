@@ -33,6 +33,8 @@ xmc::FlightAnalysis flight_analysis;
 xmc::PauseGuard pause_guard;
 xmc::LiveFlight live;
 bool running = false;
+// This SDK notification is diagnostic only. Coincidence is not causality.
+std::optional<std::chrono::steady_clock::time_point> last_scenery_load;
 bool internal_flight_command=false;
 std::vector<XPLMCommandRef> guarded_refs;
 int guard_flight_command(XPLMCommandRef, XPLMCommandPhase phase, void*) {
@@ -219,6 +221,10 @@ float flight_loop(float, float, int, void*) {
         // Timestamp the actual native snapshot, independent of network arrival jitter.
         const auto capture_us = std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count();
         packet += live.telemetry()+live.operations();
+        if (last_scenery_load && now>=*last_scenery_load) {
+            const auto age=std::chrono::duration_cast<std::chrono::milliseconds>(now-*last_scenery_load).count();
+            if (age<=10000) packet+="|routeSceneryLoadAgeMs="+std::to_string(age);
+        }
         packet += "|routeLoopWorkUs="+std::to_string(previous_loop_work_us);
         packet += "|routeCapability="+std::to_string(live.route_capability())+"|routeActive="+(live.physics()?"1":"0");
         packet += std::string("|systemsCapability=")+(live.cockpit_supported()?"1":"0")+"|systemsApplied=" + std::to_string(live.systems_applied());
@@ -281,4 +287,7 @@ PLUGIN_API void XPluginStop() {
 }
 PLUGIN_API int XPluginEnable() { running = true; resolved = false; native_metrics = xmc::NativeMetrics{}; latest_control.discard(); flight_analysis.reset(); throttle_command_rejected = false; return 1; }
 PLUGIN_API void XPluginDisable() { unregister_flight_guards(); live.stop(); running = false; control.release(); restore_mouse(); native_metrics.on_disarm(); latest_control.discard(); }
-PLUGIN_API void XPluginReceiveMessage(XPLMPluginID, int, void*) {}
+PLUGIN_API void XPluginReceiveMessage(XPLMPluginID sender, int message, void*) {
+    if (sender==XPLM_PLUGIN_XPLANE && message==XPLM_MSG_SCENERY_LOADED)
+        last_scenery_load=std::chrono::steady_clock::now();
+}

@@ -153,7 +153,15 @@ bool LiveFlight::stationary_lease(Clock::time_point now) const {
 }
 bool LiveFlight::stall_valid(Clock::time_point now, bool in_transit) const {
     const float clock=XPLMGetDataf(sim_clock_);
-    return now>=stall_start_ && now-stall_start_<observation_limit*(in_transit?2:1) && clock>=stall_clock_ &&
+    // Only a second independently observed freeze can extend the dispatch
+    // window. A running callback loop never gets more time to lose commands.
+    auto limit=observation_limit*(in_transit?2:1);
+    if (stall_observed_ms_>=observation_limit.count()) {
+        const auto window=std::chrono::milliseconds(stall_window_ms_);
+        const auto delivery=std::chrono::milliseconds(stall_observed_ms_)+observation_limit;
+        limit=in_transit?window+observation_limit:std::min(window,delivery);
+    }
+    return now>=stall_start_ && now-stall_start_<limit && clock>=stall_clock_ &&
         clock-stall_clock_<=.2005 && clock-last_physics_clock_<=.30 &&
         route_.enroute_ready() && !XPLMGetDatai(paused_) && !override_value() &&
         XPLMGetDatai(sim_speed_)==1 && XPLMGetDatai(ground_speed_)==1;
@@ -197,9 +205,14 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
                 const auto age=utc-f.issued;
                 stall_age_ms_=static_cast<std::uint32_t>(age);
                 const bool late=now-stall_start_>=observation_limit || age>150;
+                const auto dispatch_limit=stall_observed_ms_>=observation_limit.count()
+                    ?std::min(stall_window_ms_,stall_observed_ms_+200u):200u;
+                // UTC and steady durations truncate independently. Require
+                // the observed UTC barrier before allowing 1 ms of rounding.
                 if (late && (!stall_observed_ms_ || age>=200 ||
-                    f.issued-stall_barrier_>=200 || age>stall_wait_ms_ ||
-                    stall_wait_ms_-age<stall_observed_ms_ || stall_wait_ms_-age>=200)) {
+                    f.issued-stall_barrier_>=dispatch_limit || age>stall_wait_ms_ ||
+                    f.issued<stall_observed_utc_ || stall_wait_ms_-age+1<stall_observed_ms_ ||
+                    stall_wait_ms_-age>=dispatch_limit)) {
                     if(stale_commands_<1000000000u) ++stale_commands_;
                     return;
                 }
@@ -232,7 +245,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     applied_=0; fault_=10;
     preparing_=false; hold_=false; hold_count_=stale_commands_=loop_gap_ms_=command_gap_ms_=0;
     route_tick_=now;
-    stall_ms_=stall_count_=stall_wait_ms_=stall_age_ms_=watchdog_detail_=0; enroute_=short_stall_=paired_stall_=false;
+    stall_ms_=stall_count_=stall_window_ms_=stall_wait_ms_=stall_age_ms_=watchdog_detail_=0; enroute_=short_stall_=paired_stall_=false;
     clock_corrections_=blocked_commands_=0;
     environment_set_=false; scenery_status_=0; ground_probe_at_={}; sampled_={}; clearance_=-9999;
     terrain_misses_=terrain_attempts_=0;terrain_missing_mask_=0;
@@ -263,6 +276,8 @@ std::string LiveFlight::operations() const {
         "|routeHold="+std::to_string(hold_?1:0)+"|routeHoldCount="+std::to_string(hold_count_)+
         "|routeLoopGapMs="+std::to_string(loop_gap_ms_)+"|routeCommandGapMs="+std::to_string(command_gap_ms_)+
         "|routeStallMs="+std::to_string(active?stall_ms_:0)+
+        (active && stall_ms_ && stall_window_ms_>observation_limit.count()
+            ?"|routeStallWindowMs="+std::to_string(stall_window_ms_):"")+
         "|routeStallWaitMs="+std::to_string(stall_wait_ms_)+"|routeStallAgeMs="+std::to_string(stall_age_ms_)+
         "|routeWatchdogDetail="+std::to_string(watchdog_detail_)+
         "|routeStaleCommands="+std::to_string(stale_commands_)+
@@ -355,18 +370,39 @@ void LiveFlight::tick(Clock::time_point now) {
                     clock-last_physics_clock_>.10025))) return watchdog(1);
             ++stall_count_;
             stall_start_=now;
-            stall_observed_ms_=0;stall_delivery_=false;
+            stall_observed_ms_=0;stall_observed_utc_=0;stall_delivery_=false;
             stall_wait_ms_=stall_age_ms_=0;
             stall_clock_=clock;
             stall_ms_=gap_ms(loop_gap);
+            // Share one callback budget across consecutive gaps, never renew it.
+            stall_window_ms_=observation_limit.count();
+            if (!paired_stall_ && clock-last_physics_clock_<=.10025 &&
+                callback_limit.count()-stall_ms_>observation_limit.count())
+                stall_window_ms_=static_cast<std::uint32_t>(callback_limit.count()-stall_ms_);
             stall_barrier_=duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
             return; // Keep ownership briefly without writes or a synthetic ACK.
         }
         if (stall_ms_) {
             stall_wait_ms_=gap_ms(now-stall_start_);
+            if (prior_tick==stall_start_) {
+                // A second actual callback delay is distinct from a live
+                // loop with no command. There must be no intervening tick.
+                if (now-stall_start_<observation_limit) {
+                    stall_window_ms_=observation_limit.count();
+                } else {
+                    const auto delta=XPLMGetDataf(sim_clock_)-stall_clock_;
+                    if (stall_wait_ms_>=stall_window_ms_ || !(delta>0 && delta<=.10025) ||
+                        frame_.issued!=applied_) return watchdog(4);
+                    stall_observed_ms_=stall_wait_ms_;
+                    stall_observed_utc_=duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+                }
+            }
             if (!locked || !stall_valid(now,stall_delivery_)) return watchdog(stall_wait_ms_>=200&&!stall_delivery_?4:5);
             if (frame_.issued==applied_) {
-                if (!stall_observed_ms_ && XPLMGetDataf(sim_clock_)>stall_clock_) stall_observed_ms_=stall_wait_ms_;
+                if (!stall_observed_ms_ && XPLMGetDataf(sim_clock_)>stall_clock_) {
+                    stall_observed_ms_=stall_wait_ms_;
+                    stall_observed_utc_=duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+                }
                 return;
             }
             short_stall_=!paired_stall_ && stall_ms_<=450 && stall_clock_-last_physics_clock_<=.10025;

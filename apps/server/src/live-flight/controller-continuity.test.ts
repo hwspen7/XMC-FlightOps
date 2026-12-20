@@ -57,7 +57,7 @@ it('only permits clock rebasing for independently observed stationary ownership'
  for(const patch of [{onGround:0},{groundSpeedKnots:4},{groundSpeedKnots:NaN},{groundSpeedKnots:null},{routeChecks:17},{routeActive:0},{routeFault:9},{autopilotServosOn:1},{autothrottleOn:1}])expect(stationaryLease({...t,...patch},true)).toBe(false);
 });
 
-import {enrouteGapStep,callbackStep,type EnrouteGapAnchor} from './feedback';
+import {enrouteGapStep,callbackStep,callbackWindow,type EnrouteGapAnchor} from './feedback';
 describe('Bounded simulator enroute clock-gap recovery',()=>{
  // Observed timing from session 1797306238089, 65b9e59:
  // last accepted 147.849579, rejected 148.080490 (230.911 ms).
@@ -242,6 +242,115 @@ describe('Bounded simulator enroute clock-gap recovery',()=>{
      expect(stop).toHaveBeenCalledOnce();
      expect(liveFrame).not.toHaveBeenCalled();
    }finally{time.mockRestore();}
+ });
+ // Session 1797796927316, source a7a03cf. The previous runtime stopped
+ // at +206 ms on sequence 53055. The grant and all later data are synthetic.
+ function consecutiveFixture(grant=true){
+   const f=dispatchFixture(),ack=99946;
+   const {session,telemetry,sim}=f;
+   Object.assign(session['run']!,{lastApplied:ack,lastStamp:53054,sent:new Map([[ack,{}]])});
+   Object.assign(telemetry,{nativeSampleSequence:53054,nativePathIssuedMs:ack,routeStallWaitMs:0,routeStallAgeMs:0});
+   const tick=(wall:number,age:number,arrival=false)=>{
+     vi.mocked(Date.now).mockReturnValue(100000+wall);sim.lastHeartbeatAgeMs=age;
+     if(arrival)session.onCallbackSnapshot(sim);else session.tick();
+   };
+   tick(305,306);
+   Object.assign(telemetry,{nativeSampleSequence:53055,nativeSampleTimeUs:x.lastSource+414439,
+     routeSimTimeSec:x.lastClock+.050171,routeStallMs:414,routeStallWindowMs:grant?636:undefined});
+   tick(414,0,true);tick(431,17);tick(620,205);
+   const nextFrame=(gap:number,patch:Partial<FlightTelemetry>={})=>{
+     Object.assign(telemetry,{nativeSampleSequence:53056,nativeSampleTimeUs:x.lastSource+414439+gap*1000,
+       routeSimTimeSec:x.lastClock+.100342,routeStallWaitMs:gap,...patch});
+     tick(414+gap,0,true);
+   };
+   return {...f,tick,nextFrame};
+ }
+ it('reproduces the 206 ms expiry without a grant, then waits without issuing or integrating stale data',()=>{
+   const time=vi.spyOn(Date,'now');
+   try{
+     const legacy=consecutiveFixture(false);
+     expect(legacy.stop).toHaveBeenCalledWith(expect.stringContaining('observation deadline expired'));
+     expect(legacy.diag.callbackEvents?.at(-1)).toMatchObject({sequence:53055,ackAgeMs:674,observationRemainingMs:-6});
+     const {diag,liveFrame,stop,tick,update,rebaseShortFeedbackGap}=consecutiveFixture();
+     expect(stop).not.toHaveBeenCalled();
+     expect(diag.callbackEvents?.at(-1)).toMatchObject({action:'continued-silence',sequence:53055,heartbeatMs:205,observationRemainingMs:430});
+     tick(1049,635);
+     expect(stop).not.toHaveBeenCalled();
+     tick(1050,636);
+     expect(stop).toHaveBeenCalledOnce();
+     expect(update).not.toHaveBeenCalled();expect(liveFrame).not.toHaveBeenCalled();
+     expect(rebaseShortFeedbackGap).not.toHaveBeenCalled();
+   }finally{time.mockRestore();}
+ });
+ it('uses only measured physics on the next delayed callback and requires a fresh applied command',()=>{
+   const time=vi.spyOn(Date,'now');
+   try{
+     for(const gap of [207,300,414,635]){
+       const {session,sim,telemetry,tick,nextFrame,diag,update,liveFrame,stop}=consecutiveFixture();
+       nextFrame(gap);
+       expect(stop).not.toHaveBeenCalled();expect(update).toHaveBeenCalledOnce();
+       expect(update.mock.calls[0][1]).toBeCloseTo(.050171);
+       expect(diag.clockGapSkippedSeconds).toBeCloseTo(.050171);
+       expect(diag.callbackRecoveries).toBeUndefined();
+       session.onCallbackSnapshot(sim);tick(414+gap+20,20);expect(liveFrame).toHaveBeenCalledOnce();
+       telemetry.nativeSampleSequence++;telemetry.nativeSampleTimeUs+=50000;telemetry.routeSimTimeSec+=.05;
+       Object.assign(telemetry,{routeStallMs:0,routeStallWaitMs:gap+50,routeStallAgeMs:50,
+         nativePathIssuedMs:100414+gap,routeStallWindowMs:undefined});
+       tick(414+gap+50,0);
+       expect(stop).not.toHaveBeenCalled();expect(diag.callbackRecoveries).toBe(1);
+       expect(liveFrame).toHaveBeenCalledTimes(2);
+     }
+   }finally{time.mockRestore();}
+ });
+ it('rejects late packets without a matching second native freeze or matching source and simulator clocks',()=>{
+   const time=vi.spyOn(Date,'now');
+   try{
+     for(const patch of [{routeStallWindowMs:undefined},{routeStallWindowMs:637},{routeStallWaitMs:110},
+       {routeStallWaitMs:240},{routeStallAgeMs:1},{nativeSampleSequence:53057},{routeSimTimeSec:x.lastClock+.050171},
+       {routeSimTimeSec:x.lastClock+.151},{routeActive:0},{routeControlFault:1},{routeDirector:2},{nativePathIssuedMs:99947}]){
+       const {nextFrame,stop,liveFrame,update}=consecutiveFixture();
+       expect(stop).not.toHaveBeenCalled();nextFrame(300,patch);
+       expect(stop).toHaveBeenCalledOnce();expect(liveFrame).not.toHaveBeenCalled();expect(update).not.toHaveBeenCalled();
+     }
+     const timeout=consecutiveFixture();timeout.nextFrame(300);timeout.tick(914,200);
+     expect(timeout.stop).toHaveBeenCalledOnce();expect(timeout.liveFrame).toHaveBeenCalledOnce();
+     expect(timeout.diag.callbackRecoveries).toBeUndefined();
+   }finally{time.mockRestore();}
+ });
+ it('consumes the first ACK on arrival, ignores timer duplicates and rejects stale or mismatched confirmations',()=>{
+   const time=vi.spyOn(Date,'now');
+   try{
+     for(const test of ['good','stale','wrong','late','fault','regressed','invalidAge']){
+       const {tick,telemetry,nextFrame,stop,liveFrame,diag}=consecutiveFixture();
+       nextFrame(300);
+       expect(liveFrame).toHaveBeenCalledOnce();
+       Object.assign(telemetry,{nativeSampleSequence:53057,nativeSampleTimeUs:telemetry.nativeSampleTimeUs+50000,
+         routeSimTimeSec:telemetry.routeSimTimeSec+.05,routeStallMs:0,routeStallWindowMs:undefined,
+         routeStallWaitMs:350,routeStallAgeMs:50,nativePathIssuedMs:100714});
+       if(test==='wrong')telemetry.nativePathIssuedMs--;
+       if(test==='fault')telemetry.routeControlFault=1;
+       if(test==='regressed')telemetry.nativeSampleTimeUs-=50001;
+       if(test==='invalidAge')telemetry.routeStallAgeMs=200;
+       tick(714+(test==='late'?200:test==='stale'?180:50),test==='stale'?160:0,true);
+       if(test==='good'){
+         expect(stop).not.toHaveBeenCalled();expect(diag.callbackRecoveries).toBe(1);
+         tick(774,10);tick(784,20);
+         expect(liveFrame).toHaveBeenCalledTimes(2);expect(diag.callbackRecoveries).toBe(1);
+       }else{
+         expect(stop).toHaveBeenCalledOnce();expect(diag.callbackRecoveries).toBeUndefined();
+         expect(liveFrame).toHaveBeenCalledOnce();
+       }
+     }
+   }finally{time.mockRestore();}
+ });
+ it('never grants consecutive observation to a legacy, noninitial, excessive or paired stall',()=>{
+   const marker={...first,routeStallMs:414,routeStallAgeMs:0,routeStallWaitMs:0,routeStallWindowMs:636};
+   expect(callbackWindow(marker,x.lastClock,false)).toBe(636);
+   expect(callbackWindow(marker,x.lastClock,true)).toBe(200);
+   for(const patch of [{routeStallWindowMs:undefined},{routeStallWindowMs:637},{routeStallWindowMs:0},
+     {routeStallAgeMs:2},{routeStallWaitMs:1},{routeSimTimeSec:x.lastClock+.101},{routeStallMs:1000}]){
+     expect(callbackWindow({...marker,...patch},x.lastClock,false)).toBe(200);
+   }
  });
  it('uses Tokyo descent callback timing and accepts only an on-time applied ACK even if polling runs later',()=>{
    const time=vi.spyOn(Date,'now');

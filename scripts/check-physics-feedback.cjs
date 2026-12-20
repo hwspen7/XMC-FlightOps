@@ -456,10 +456,7 @@ test('LD-12 built offline reviewer recomputes complete synthetic rollout and rej
  assert.equal(qualifyLandingReport(hard).status,'fail');
 });
 
-test('shipped callback policy waits on the Tokyo duplicate and expires without a new observation',()=>{
-  const {callbackStep}=require('../runtime/apps/server/dist/live-flight/feedback.js');
-  // Report 1797740147644 supplied the timing. Flight state is synthetic.
-  const frame={routeActive:1,routeCapability:1,routeHold:0,routeFault:0,routeControlFault:0,routeChecks:9,
+const cleanDescentFrame={routeActive:1,routeCapability:1,routeHold:0,routeFault:0,routeControlFault:0,routeChecks:9,
     routeDirector:0,autopilotServosOn:0,autothrottleOn:0,onGround:0,engineRunningLeft:1,engineRunningRight:1,
     routeReverseStowed:1,routeReverseDemand:0,aglFeet:33000,indicatedAirspeedKnots:270,pilotIasKt:270,
     copilotIasKt:270,standbyIasKt:270,pitchDegrees:1,rollDegrees:0,pitchRateDegreesPerSecond:0,
@@ -467,10 +464,36 @@ test('shipped callback policy waits on the Tokyo duplicate and expires without a
     flapDeployRatio:0,gearDeploy0Ratio:0,gearDeploy1Ratio:0,gearDeploy2Ratio:0,simJoystickPitchRatio:0,
     simJoystickRollRatio:0,rudderRatio:0,throttleRatio:.5,routeStallMs:301,routeStallWaitMs:0,
     nativeSampleSequence:42035,nativeSampleTimeUs:1301141,routeSimTimeSec:100.050171,nativePathIssuedMs:9811};
+
+test('shipped callback policy waits on the Tokyo duplicate and expires without a new observation',()=>{
+  const {callbackStep}=require('../runtime/apps/server/dist/live-flight/feedback.js');
+  // Report 1797740147644 supplied the timing. Flight state is synthetic.
+  const frame={...cleanDescentFrame};
   const ctx={stage:'Descent',eligible:true,now:10313,age:38,lastFeedback:10000,lastClock:100,
     lastSource:1000000,lastSequence:42034,lastApplied:9811,lastRecovery:0,recoveries:0,anchor:null,sent:new Map([[9811,{}]])};
   assert.equal(callbackStep(frame,ctx),'anchor');
   const anchor={clock:frame.routeSimTimeSec,sequence:42035,source:1301141,ack:9811,deadline:10475,telemetry:frame};
   assert.equal(callbackStep(frame,{...ctx,anchor,now:10438,age:163}),'wait');
   assert.equal(callbackStep(frame,{...ctx,anchor,now:10475,age:200}),'stop');
+});
+
+test('shipped native decoder and recovery policy agree on the 414 ms descent interruption',()=>{
+  const {callbackStep,callbackWindow}=require('../runtime/apps/server/dist/live-flight/feedback.js');
+  const read=(wait)=>parseNativeTelemetry(Buffer.from('XMT1|token|armed=0|routeStallMs=414|routeStallWindowMs=636|routeStallAgeMs=0|routeStallWaitMs='+wait),'token').values;
+  const first={...cleanDescentFrame,...read(0),nativeSampleSequence:53055,nativeSampleTimeUs:1414439,nativePathIssuedMs:9946};
+  const ctx={stage:'Descent',eligible:true,now:10414,age:0,lastFeedback:10000,lastClock:100,
+    lastSource:1000000,lastSequence:53054,lastApplied:9946,lastRecovery:0,recoveries:0,anchor:null,sent:new Map([[9946,{}]])};
+  assert.equal(callbackStep(first,ctx),'anchor');
+  const window=callbackWindow(first,ctx.lastClock,false);
+  assert.equal(window,636);
+  const anchor={clock:first.routeSimTimeSec,sequence:53055,source:1414439,ack:9946,deadline:ctx.now+window,telemetry:first};
+  assert.equal(callbackStep(first,{...ctx,anchor,now:10620,age:205}),'wait');
+  // The archive stopped here. Subsequent native timings and physics are synthetic.
+  for(const ms of [207,250,300,414,500,635,636,637]){
+    const next={...first,...read(ms),nativeSampleSequence:53056,nativeSampleTimeUs:1414439+ms*1000,routeSimTimeSec:100.100342};
+    const state={...ctx,anchor,now:ctx.now+ms};
+    assert.equal(callbackStep(next,state),ms<636?'resume':'stop');
+    assert.equal(callbackStep({...next,routeStallWindowMs:null},state),'stop');
+    assert.equal(callbackStep({...next,nativeSampleSequence:53057},state),'stop');
+  }
 });

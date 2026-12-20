@@ -175,3 +175,15 @@ it('accepts bounded callback delivery timing and native watchdog diagnostics',()
   .toMatchObject({routeWatchdogDetail:4,routeStallWaitMs:290,routeStallAgeMs:177});
  for(const v of ['routeWatchdogDetail=8','routeStallWaitMs=-1','routeStallAgeMs=1501','routeStallWaitMs=1.2'])expect(read(v)).toBeNull();
 });
+
+it('parses the bounded consecutive callback window without changing legacy packets',()=>{
+ const read=(n:number)=>parseNativeTelemetry(Buffer.from(`XMT1|${TOKEN}|armed=0|routeStallMs=414|routeStallWindowMs=${n}`),TOKEN);
+ for(const ms of [201,636,750])expect(read(ms)?.values.routeStallWindowMs).toBe(ms);
+ for(const ms of [-1,0,200,300.5,751])expect(read(ms)).toBeNull();
+});
+
+it('limits optional scenery notification ages to a recent ten-second interval',()=>{
+ const read=(n:number)=>parseNativeTelemetry(Buffer.from(`XMT1|${TOKEN}|armed=0|routeSceneryLoadAgeMs=${n}`),TOKEN);
+ for(const ms of [0,205,10000])expect(read(ms)?.values.routeSceneryLoadAgeMs).toBe(ms);
+ for(const ms of [-1,1.1,10001])expect(read(ms)).toBeNull();
+});

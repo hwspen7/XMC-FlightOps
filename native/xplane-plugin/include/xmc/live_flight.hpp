@@ -60,13 +60,13 @@ private:
     bool preparing_{}, hold_{};
     std::uint32_t hold_count_{}, stale_commands_{}, loop_gap_ms_{}, command_gap_ms_{};
     Clock::time_point route_tick_{}, stall_start_{}, last_stall_{};
-    std::uint64_t stall_barrier_{};
+    std::uint64_t stall_barrier_{}, stall_observed_utc_{};
     std::uint32_t stall_ms_{}, stall_count_{};
     float last_physics_clock_{}, stall_clock_{};
     bool enroute_{}, short_stall_{}, paired_stall_{};
     bool stall_valid(Clock::time_point now, bool in_transit=false) const;
     bool stall_delivery_{};
-    std::uint32_t stall_observed_ms_{};
+    std::uint32_t stall_observed_ms_{}, stall_window_ms_{};
     std::uint32_t stall_wait_ms_{}, stall_age_ms_{}, watchdog_detail_{};
     void watchdog(int detail) { watchdog_detail_=detail; fail(7); }
     bool stationary_lease(Clock::time_point now) const;

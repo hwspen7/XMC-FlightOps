@@ -477,7 +477,7 @@ int main(int argc,char** argv){
     assert(!f.active() && paused && f.operations().find("|routeFault=12")!=std::string::npos);
     assert(initializations==1);launch.live.initialize=false;paused=0;
     // Recreate the callback silence separately from a live loop losing commands.
-    for(int scenario=0;scenario<14;++scenario){
+    for(int scenario=0;scenario<24;++scenario){
         paused=0;
         position("psi")=90;position("groundspeed")=0;
         values["sim/flightmodel/failures/onground_any"]=1;
@@ -493,7 +493,40 @@ int main(int argc,char** argv){
         h.live.pilot.throttle=.5;h.live.issued=104050;
         cruise.accept(h,false,104050,now+50ms);cruise.tick(now+50ms);
         assert(cruise.applied_at()==104050);
-        if(scenario>=12){
+        if(scenario>=14){
+            // 1797796927316: 414 ms, 50.171 ms simulated; server stopped
+            // at +206 ms. Subsequent callbacks below are constructed.
+            const auto post=now+464ms;
+            sim+=scenario==22?.12:.050171;
+            const auto base=std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            cruise.tick(post);
+            assert(cruise.active() && cruise.applied_at()==104050);
+            if(scenario!=22)assert(cruise.operations().find("|routeStallWindowMs=636|")!=std::string::npos);
+            if(scenario==20){sim+=.05;cruise.tick(post+80ms);}
+            if(scenario==21)values["sim/cockpit2/autopilot/servos_on"]=1;
+            if(scenario!=17)sim+=scenario==18?.11:.050171;
+            const auto wait=scenario==16?636ms:scenario==15?207ms:300ms;
+            cruise.tick(post+wait);
+            if(scenario==14||scenario==15||scenario==19||scenario==23){
+                assert(cruise.active() && cruise.applied_at()==104050);
+                assert(cruise.operations().find("|routeStallWindowMs=636|")!=std::string::npos);
+                const auto delivery=wait+(scenario==19?200ms:60ms);
+                h.live.issued=base+wait.count()+(scenario==23?-20:0);
+                sim+=.05;
+                cruise.accept(h,false,base+delivery.count(),post+delivery);
+                cruise.tick(post+delivery);
+                if(scenario==14||scenario==15){
+                    assert(cruise.active() && cruise.applied_at()==h.live.issued);
+                    assert(cruise.operations().find("|routeStallMs=0|")!=std::string::npos);
+                    cruise.stop();continue;
+                }
+                if(scenario==23){
+                    assert(cruise.applied_at()==104050);
+                    cruise.tick(post+wait+200ms);
+                }
+            }
+        }else if(scenario>=12){
             // 1797740147644: the server polled the same anchor at +38 and
             // +163 ms. A second observation and its delivery are synthetic.
             const auto post=now+351ms;
