@@ -1,6 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.RecoveryFms = void 0;
+exports.verticalConflict = verticalConflict;
+exports.recordVerticalProfile = recordVerticalProfile;
 const guidance_shaping_1 = require("./guidance-shaping");
 // The original plan remains active during staging. Even for a replacement
 // of identical length, the previous loaded count cannot acknowledge it.
@@ -52,4 +54,28 @@ class RecoveryFms {
     }
 }
 exports.RecoveryFms = RecoveryFms;
+// Native FMC display constraints can change independently of the immutable
+// simulator mission. Any observed conflict inhibits managed vertical authority.
+function verticalConflict(t) {
+    const { routeFmsAltitudeExpected: expected, routeFmsAltitudeActual: actual } = t;
+    return t.routeFmsVerticalBlocked === 1 || (t.routeFmsAltitudeMismatchCount ?? 0) > 0 ||
+        Math.abs(t.routeFmsAltitudeDelta ?? 0) > 1 || (expected != null && actual != null && Math.abs(actual - expected) > 1);
+}
+function recordVerticalProfile(diag, t, atMs, stage) {
+    const { routeFmsAltitudeEvents: event, routeFmsAltitudeIndex: index, routeFmsAltitudeExpected: expectedFt, routeFmsAltitudeActual: actualFt, routeFmsAltitudeDelta: deltaFt, routeFmsEpoch: epoch } = t;
+    if (event == null)
+        return;
+    diag.fmsAltitudeAudit = { routeFmsAltitudeEvents: event, routeFmsAltitudeMismatchCount: t.routeFmsAltitudeMismatchCount,
+        routeFmsVerticalBlocked: t.routeFmsVerticalBlocked, routeFmsAltitudeIndex: index, routeFmsAltitudeExpected: expectedFt,
+        routeFmsAltitudeActual: actualFt, routeFmsAltitudeDelta: deltaFt };
+    if (event <= 0 || index == null || index < 0 || expectedFt == null || actualFt == null || deltaFt == null || actualFt - expectedFt !== deltaFt)
+        return;
+    const rows = diag.fmsAltitudeHistory ??= [];
+    const prior = rows[rows.length - 1];
+    if (prior && prior.event === event && prior.epoch === (epoch ?? null))
+        return;
+    if (rows.length === 64)
+        rows.shift();
+    rows.push({ atMs, stage, epoch: epoch ?? null, event, index, expectedFt, actualFt, deltaFt, blocked: t.routeFmsVerticalBlocked === 1 });
+}
 //# sourceMappingURL=recovery-fms.js.map

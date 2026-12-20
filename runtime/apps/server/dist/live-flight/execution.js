@@ -292,7 +292,7 @@ class RouteExecution {
                 this.released ||= 'Instrument airspeed consensus degraded';
             if (p.faultControl?.releaseAP)
                 this.released ||= 'Simulator fault-control reconfiguration';
-            if (t.routeFmsVerticalBlocked === 1)
+            if ((0, recovery_fms_1.verticalConflict)(t))
                 this.released ||= 'FMS vertical profile diverged; direct feedback retained';
             const confirmed = t.routeDirector === 2 &&
                 t.autopilotServosOn === 1 &&
