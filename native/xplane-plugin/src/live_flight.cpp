@@ -151,9 +151,9 @@ bool LiveFlight::stationary_lease(Clock::time_point now) const {
         player()==player_ && !XPLMGetDatai(paused_) && override_value()==0 &&
         now>=received_ && now-received_<stationary_watchdog && route_.stationary_hold_ready();
 }
-bool LiveFlight::stall_valid(Clock::time_point now) const {
+bool LiveFlight::stall_valid(Clock::time_point now, bool in_transit) const {
     const float clock=XPLMGetDataf(sim_clock_);
-    return now>=stall_start_ && now-stall_start_<observation_limit && clock>=stall_clock_ &&
+    return now>=stall_start_ && now-stall_start_<observation_limit*(in_transit?2:1) && clock>=stall_clock_ &&
         clock-stall_clock_<=.2005 && clock-last_physics_clock_<=.30 &&
         route_.enroute_ready() && !XPLMGetDatai(paused_) && !override_value() &&
         XPLMGetDatai(sim_speed_)==1 && XPLMGetDatai(ground_speed_)==1;
@@ -188,16 +188,30 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
         if (frame_.physics) {
             command_gap_ms_=std::max(command_gap_ms_,gap_ms(now-received_));
             if (stall_ms_) {
-                if (!stall_valid(now)) return fail(7);
-                // The queue can contain datagrams from before the callback gap.
-                if (f.issued<=stall_barrier_ || f.issued>utc || utc-f.issued>150) return;
-                if (!clean_cruise(f) || XPLMGetDataf(sim_clock_)<=stall_clock_) return fail(7);
+                // A command already dispatched after two callbacks can be
+                // sitting in the socket while the simulator thread is blocked.
+                // Charge delivery against the server's separate ACK budget.
+                // No command means no extra wait in tick().
+                stall_wait_ms_=gap_ms(now-stall_start_);
+                if (f.issued<=stall_barrier_ || f.issued>utc) return;
+                const auto age=utc-f.issued;
+                stall_age_ms_=static_cast<std::uint32_t>(age);
+                const bool late=now-stall_start_>=observation_limit || age>150;
+                if (late && (!stall_observed_ms_ || age>=200 ||
+                    f.issued-stall_barrier_>=200 || age>stall_wait_ms_ ||
+                    stall_wait_ms_-age<stall_observed_ms_ || stall_wait_ms_-age>=200)) {
+                    if(stale_commands_<1000000000u) ++stale_commands_;
+                    return;
+                }
+                if (!stall_valid(now,late)) return watchdog(2);
+                if (!clean_cruise(f) || XPLMGetDataf(sim_clock_)<=stall_clock_) return watchdog(3);
+                stall_delivery_=late;
             } else if (enroute_ && now-route_tick_>=std::chrono::milliseconds(300)) {
                 // tick() must inspect the actual simulator clock before any renewal.
                 if (stale_commands_<1000000000u) ++stale_commands_;
                 return;
             } else if (!placing_ && (hold_ || now-received_>moving_watchdog)) {
-                if (!stationary_lease(now)) return fail(7);
+                if (!stationary_lease(now)) return watchdog(6);
                 enter_hold();
                 // Motion may never restart a lapsed session. Require a new safe
                 // stationary command to be applied before accepting motion.
@@ -218,7 +232,7 @@ void LiveFlight::accept(const Command& cmd, bool armed, std::uint64_t utc, Clock
     applied_=0; fault_=10;
     preparing_=false; hold_=false; hold_count_=stale_commands_=loop_gap_ms_=command_gap_ms_=0;
     route_tick_=now;
-    stall_ms_=stall_count_=0; enroute_=short_stall_=paired_stall_=false;
+    stall_ms_=stall_count_=stall_wait_ms_=stall_age_ms_=watchdog_detail_=0; enroute_=short_stall_=paired_stall_=false;
     clock_corrections_=blocked_commands_=0;
     environment_set_=false; scenery_status_=0; ground_probe_at_={}; sampled_={}; clearance_=-9999;
     terrain_misses_=terrain_attempts_=0;terrain_missing_mask_=0;
@@ -249,6 +263,8 @@ std::string LiveFlight::operations() const {
         "|routeHold="+std::to_string(hold_?1:0)+"|routeHoldCount="+std::to_string(hold_count_)+
         "|routeLoopGapMs="+std::to_string(loop_gap_ms_)+"|routeCommandGapMs="+std::to_string(command_gap_ms_)+
         "|routeStallMs="+std::to_string(active?stall_ms_:0)+
+        "|routeStallWaitMs="+std::to_string(stall_wait_ms_)+"|routeStallAgeMs="+std::to_string(stall_age_ms_)+
+        "|routeWatchdogDetail="+std::to_string(watchdog_detail_)+
         "|routeStaleCommands="+std::to_string(stale_commands_)+
         "|routeEnvironmentReady="+std::to_string(environment_ready_?1:0)+
         "|routeEnvironmentSet="+std::to_string(environment_set_?1:0)+
@@ -336,23 +352,29 @@ void LiveFlight::tick(Clock::time_point now) {
                 !(clock>=last_physics_clock_ && clock-last_physics_clock_<=.2005) ||
                 !route_.enroute_ready() || stall_count_>=3 ||
                 (paired_stall_ && (!short_stall_ || prior_tick-last_stall_<moving_watchdog ||
-                    clock-last_physics_clock_>.10025))) return fail(7);
+                    clock-last_physics_clock_>.10025))) return watchdog(1);
             ++stall_count_;
             stall_start_=now;
+            stall_observed_ms_=0;stall_delivery_=false;
+            stall_wait_ms_=stall_age_ms_=0;
             stall_clock_=clock;
             stall_ms_=gap_ms(loop_gap);
             stall_barrier_=duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
             return; // Keep ownership briefly without writes or a synthetic ACK.
         }
         if (stall_ms_) {
-            if (!locked || !stall_valid(now)) return fail(7);
-            if (frame_.issued==applied_) return;
+            stall_wait_ms_=gap_ms(now-stall_start_);
+            if (!locked || !stall_valid(now,stall_delivery_)) return watchdog(stall_wait_ms_>=200&&!stall_delivery_?4:5);
+            if (frame_.issued==applied_) {
+                if (!stall_observed_ms_ && XPLMGetDataf(sim_clock_)>stall_clock_) stall_observed_ms_=stall_wait_ms_;
+                return;
+            }
             short_stall_=!paired_stall_ && stall_ms_<=450 && stall_clock_-last_physics_clock_<=.10025;
             last_stall_=now;
             stall_ms_=0;
         }
         if (now-received_>moving_watchdog || hold_) {
-            if (!stationary_lease(now)) return fail(7);
+            if (!stationary_lease(now)) return watchdog(6);
             enter_hold();
             if (frame_.issued==applied_ || now-received_>moving_watchdog) {
                 // Maintain only the verified idle/brakes. No synthetic ACK,
@@ -360,7 +382,7 @@ void LiveFlight::tick(Clock::time_point now) {
                 if (!route_.hold_stationary()) return fail(9);
                 return;
             }
-            if (!safe_preparation(frame_)) return fail(7);
+            if (!safe_preparation(frame_)) return watchdog(7);
         }
         const bool first=applied_==0;
         if (!weather_.apply(frame_,now)) return fail(8);

@@ -168,3 +168,10 @@ it('accepts only bounded native callback-gap markers',()=>{
  for(const ms of [0,300,964,1050])expect(read(ms)?.values.routeStallMs).toBe(ms);
  for(const ms of [-1,1,299,500.5,1051])expect(read(ms)).toBeNull();
 });
+
+it('accepts bounded callback delivery timing and native watchdog diagnostics',()=>{
+ const read=(s:string)=>parseNativeTelemetry(Buffer.from('XMT1|'+TOKEN+'|armed=0|'+s),TOKEN);
+ expect(read('routeWatchdogDetail=4|routeStallWaitMs=290|routeStallAgeMs=177')?.values)
+  .toMatchObject({routeWatchdogDetail:4,routeStallWaitMs:290,routeStallAgeMs:177});
+ for(const v of ['routeWatchdogDetail=8','routeStallWaitMs=-1','routeStallAgeMs=1501','routeStallWaitMs=1.2'])expect(read(v)).toBeNull();
+});

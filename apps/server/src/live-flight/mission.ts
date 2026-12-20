@@ -13,6 +13,7 @@ const runway=(v:unknown):v is string=>typeof v==='string'&&/^(0[1-9]|[12][0-9]|3
 export function missionRoute(request:unknown,resolve=namedRunway,now=Date.now(),nav?:NavData):Leg{
  const q=request as {origin?:unknown;destination?:unknown;departureRunway?:unknown;arrivalRunway?:unknown;alternate?:unknown;alternateRunway?:unknown;navigationMode?:unknown;cruiseAltitudeFt?:unknown;procedures?:ProcedureSelection};
  if(!q||!valid(q.origin)||!valid(q.destination)||!runway(q.departureRunway)||!runway(q.arrivalRunway)||q.origin===q.destination)throw Error('Enter distinct ICAO airports and explicit runway identifiers.');
+ const {origin,destination}=q;
  const dep=resolve(q.origin,q.departureRunway),arr=resolve(q.destination,q.arrivalRunway);
  for(const r of [dep,arr])if(![r.lat,r.lon,r.course,r.elevation,r.length,r.width].every(Number.isFinite)||Math.abs(r.lat)>70||Math.abs(r.lon)>180||r.course<0||r.course>=360||r.length<1800||r.width<29)throw Error('Runway geometry outside the experimental mission model.');
  let missionAlternate:Leg['info']['missionAlternate'];
@@ -60,7 +61,7 @@ export function missionRoute(request:unknown,resolve=namedRunway,now=Date.now(),
  if(navigation?.procedures)navigation.waypointStations=waypointStations(navigation,modeled,profile.distances);
  if(navigation&&navigation.fixes.some(f=>!modeled.some(p=>delta(p,f).distance<1&&p.mslM>=navigation.cruiseAltitudeFt*.3048-1)))throw Error('Selected airway profile cannot reach its enroute altitude within the available geometry.');
  plan.distanceM=profile.total;plan.last=modeled.length-2;
- return {points:modeled,info:{id:randomUUID(),plannedMission:true,missionAlternate,callsign:'SIM '+q.origin+'-'+q.destination,registration:'',hex:'',start:modeled[0].at,end:modeled[modeled.length-1].at,count:modeled.length,ground:true,barometric:false,preview:modeled,plan,route:{origin:q.origin,destination:q.destination,departure:true,arrival:true,maxGap:0,aircraft:'B738',airline:'Planned simulation mission',number:''}}};
+ return {points:modeled,info:{id:randomUUID(),plannedMission:true,missionAlternate,callsign:'SIM '+q.origin+'-'+q.destination,registration:'',hex:'',start:modeled[0].at,end:modeled[modeled.length-1].at,count:modeled.length,ground:true,barometric:false,preview:modeled,plan,route:{origin,destination,departure:true,arrival:true,maxGap:0,aircraft:'B738',airline:'Planned simulation mission',number:''}}};
  }
 }
 

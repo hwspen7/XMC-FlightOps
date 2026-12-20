@@ -125,6 +125,9 @@ export interface FlightTelemetry extends Partial<Record<IndexedSignal, number | 
   routeMcpVertical?: number | null;
   routeHold?: number | null;
   routeHoldCount?: number | null;
+  routeWatchdogDetail?: number | null;
+  routeStallWaitMs?: number | null;
+  routeStallAgeMs?: number | null;
   routeStallMs?: number | null;
   routeLoopGapMs?: number | null;
   routeCommandGapMs?: number | null;
@@ -334,7 +337,7 @@ export interface PhysicsFeedbackDiagnostics {
   dispatchFailure?:{message:string;stage:string|null;initialize:boolean;inputs:PilotInputs;ops:{engage:boolean;park:boolean;tow:number;moment:number}|null};
   callbackRecoveries?:number;
   callbackEvents?:{atMs:number;stage:string;action:string;heartbeatMs:number|null;ackAgeMs:number|null;
-    wallGapMs:number;sourceGapMs:number|null;simGapMs:number|null;loopGapMs:number|null;sequence:number|null}[];
+    nativeWaitMs?:number|null;nativeCommandAgeMs?:number|null;wallGapMs:number;sourceGapMs:number|null;simGapMs:number|null;loopGapMs:number|null;sequence:number|null}[];
   fmsAltitudeHistory?:{atMs:number;stage:string;epoch:number|null;event:number;index:number;expectedFt:number;actualFt:number;deltaFt:number;blocked:boolean}[];
   peakHeartbeatAgeMs: number;
   peakAckAgeMs: number;
@@ -346,7 +349,7 @@ export interface PhysicsFeedbackDiagnostics {
   nativeLinkEnd?: NativeLinkDiagnostics;
   finalNativeFault?: string;
   finalNativeControlFault?: string;
-  terminalNativeDetail?:Partial<Pick<FlightTelemetry,'routeFault'|'routeControlFault'|'routeFmsRequestedLeg'|'routeFmsFaultDetail'|'routeFmsFaultIndex'|'routeFmsFaultCount'|'routeFmsFaultDestination'|'routeFmsFaultFields'|'routeOwnershipFault'|'routeFmsAltitudeEvents'|'routeFmsAltitudeMismatchCount'|'routeFmsVerticalBlocked'|'routeFmsAltitudeIndex'|'routeFmsAltitudeExpected'|'routeFmsAltitudeActual'|'routeFmsAltitudeDelta'>>;
+  terminalNativeDetail?:Partial<Pick<FlightTelemetry,'routeWatchdogDetail'|'routeStallWaitMs'|'routeStallAgeMs'|'routeFault'|'routeControlFault'|'routeFmsRequestedLeg'|'routeFmsFaultDetail'|'routeFmsFaultIndex'|'routeFmsFaultCount'|'routeFmsFaultDestination'|'routeFmsFaultFields'|'routeOwnershipFault'|'routeFmsAltitudeEvents'|'routeFmsAltitudeMismatchCount'|'routeFmsVerticalBlocked'|'routeFmsAltitudeIndex'|'routeFmsAltitudeExpected'|'routeFmsAltitudeActual'|'routeFmsAltitudeDelta'>>;
   fmsAltitudeAudit?:Partial<Pick<FlightTelemetry,'routeFmsAltitudeEvents'|'routeFmsAltitudeMismatchCount'|'routeFmsVerticalBlocked'|'routeFmsAltitudeIndex'|'routeFmsAltitudeExpected'|'routeFmsAltitudeActual'|'routeFmsAltitudeDelta'>>;
   fmsLegPendingSamples?: number;
   fmsLegPendingSeconds?: number;

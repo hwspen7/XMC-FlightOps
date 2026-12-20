@@ -82,7 +82,7 @@ export class LiveSession {
         r.feedbackDiagnostics.nativeLinkEnd = sim.nativeLinkDiagnostics;
         r.feedbackDiagnostics.finalNativeFault = nativeFaultName(sim.telemetry.routeFault);
         r.feedbackDiagnostics.finalNativeControlFault=nativeControlFaultName(sim.telemetry.routeControlFault);
-        r.feedbackDiagnostics.terminalNativeDetail={routeFault:sim.telemetry.routeFault,routeControlFault:sim.telemetry.routeControlFault,routeFmsRequestedLeg:sim.telemetry.routeFmsRequestedLeg,routeFmsFaultDetail:sim.telemetry.routeFmsFaultDetail,routeFmsFaultIndex:sim.telemetry.routeFmsFaultIndex,routeFmsFaultCount:sim.telemetry.routeFmsFaultCount,routeFmsFaultDestination:sim.telemetry.routeFmsFaultDestination,routeFmsFaultFields:sim.telemetry.routeFmsFaultFields,routeOwnershipFault:sim.telemetry.routeOwnershipFault,routeFmsAltitudeEvents:sim.telemetry.routeFmsAltitudeEvents,routeFmsAltitudeMismatchCount:sim.telemetry.routeFmsAltitudeMismatchCount,routeFmsVerticalBlocked:sim.telemetry.routeFmsVerticalBlocked,routeFmsAltitudeIndex:sim.telemetry.routeFmsAltitudeIndex,routeFmsAltitudeExpected:sim.telemetry.routeFmsAltitudeExpected,routeFmsAltitudeActual:sim.telemetry.routeFmsAltitudeActual,routeFmsAltitudeDelta:sim.telemetry.routeFmsAltitudeDelta};
+        r.feedbackDiagnostics.terminalNativeDetail={routeWatchdogDetail:sim.telemetry.routeWatchdogDetail,routeStallWaitMs:sim.telemetry.routeStallWaitMs,routeStallAgeMs:sim.telemetry.routeStallAgeMs,routeFault:sim.telemetry.routeFault,routeControlFault:sim.telemetry.routeControlFault,routeFmsRequestedLeg:sim.telemetry.routeFmsRequestedLeg,routeFmsFaultDetail:sim.telemetry.routeFmsFaultDetail,routeFmsFaultIndex:sim.telemetry.routeFmsFaultIndex,routeFmsFaultCount:sim.telemetry.routeFmsFaultCount,routeFmsFaultDestination:sim.telemetry.routeFmsFaultDestination,routeFmsFaultFields:sim.telemetry.routeFmsFaultFields,routeOwnershipFault:sim.telemetry.routeOwnershipFault,routeFmsAltitudeEvents:sim.telemetry.routeFmsAltitudeEvents,routeFmsAltitudeMismatchCount:sim.telemetry.routeFmsAltitudeMismatchCount,routeFmsVerticalBlocked:sim.telemetry.routeFmsVerticalBlocked,routeFmsAltitudeIndex:sim.telemetry.routeFmsAltitudeIndex,routeFmsAltitudeExpected:sim.telemetry.routeFmsAltitudeExpected,routeFmsAltitudeActual:sim.telemetry.routeFmsAltitudeActual,routeFmsAltitudeDelta:sim.telemetry.routeFmsAltitudeDelta};
         r.feedbackDiagnostics.nativeHoldCount = Math.max(r.feedbackDiagnostics.nativeHoldCount ?? 0, sim.telemetry.routeHoldCount ?? 0);
         r.feedbackDiagnostics.nativeStaleCommands = Math.max(r.feedbackDiagnostics.nativeStaleCommands ?? 0, sim.telemetry.routeStaleCommands ?? 0);
         r.feedbackDiagnostics.clockCorrections = Math.max(r.feedbackDiagnostics.clockCorrections ?? 0, sim.telemetry.routeClockCorrections ?? 0);
@@ -638,12 +638,19 @@ export class LiveSession {
             ackAgeMs:issued==null?null:now-issued,wallGapMs:now-run.lastFeedback,
             sourceGapMs:t.nativeSampleTimeUs==null||run.lastNativeSource==null?null:(t.nativeSampleTimeUs-run.lastNativeSource)/1000,
             simGapMs:clock==null||run.lastSimTime==null?null:(clock-run.lastSimTime)*1000,
+            nativeWaitMs:t.routeStallWaitMs,nativeCommandAgeMs:t.routeStallAgeMs,
             loopGapMs:t.routeStallMs??null,sequence:t.nativeSampleSequence??null});
         };
         // A resumed command has to be applied by this plugin before any
         // further control update. A repeated pending packet cannot renew it.
         if(run.callbackSent){
-          if(now-run.callbackSent>=200||t.routeFault!==0||t.routeControlFault!==0||t.routeActive!==1||
+          // An ACK may already be in the bridge when the next scheduler
+          // tick runs. Use its receipt time, never extend silence or allow
+          // a late, stale or mismatched ACK to renew control.
+          const elapsed=now-run.callbackSent;
+          const confirmedInTime=age!=null&&Number.isFinite(age)&&age>=0&&age<=150&&elapsed>=age&&elapsed-age<200&&
+            t.routeStallMs===0&&issued===run.callbackSent&&t.routeStallAgeMs!=null&&t.routeStallAgeMs<200;
+          if(elapsed<0||(elapsed>=200&&!confirmedInTime)||t.routeFault!==0||t.routeControlFault!==0||t.routeActive!==1||
              nativeFrameIdentityIssue(t,run.lastStamp,run.lastNativeSource)){
             noteCallback('confirmation-failed');
             return this.stop('Enroute callback recovery lost native confirmation.');
@@ -678,7 +685,7 @@ export class LiveSession {
         run.callbackSilent=false;
         if(callback==='anchor'){
           run.callbackAnchor={clock:clock!,sequence:t.nativeSampleSequence!,source:t.nativeSampleTimeUs!,ack:issued!,
-            deadline:Math.min(now+200,run.lastFeedback+1250),telemetry:{...t}};
+            deadline:Math.min(now-(age??0)+200,run.lastFeedback+1250),telemetry:{...t}};
           noteCallback('callback-gap');
           run.warning='Native callbacks resumed. Checking independent simulator observations.';
           return;

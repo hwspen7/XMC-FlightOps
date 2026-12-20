@@ -133,6 +133,34 @@ describe('Bounded simulator enroute clock-gap recovery',()=>{
    Object.assign(session,{run,stop});
    return {telemetry,sim,session,stop,liveFrame,rebaseShortFeedbackGap,update,diag};
  }
+ it('uses Tokyo descent callback timing and accepts only an on-time applied ACK even if polling runs later',()=>{
+   const time=vi.spyOn(Date,'now');
+   try{
+     for(const elapsed of [177,200]){
+       const {telemetry,sim,session,stop,liveFrame,diag}=dispatchFixture();
+       const tick=(now:number,age:number,seq:number,source:number,physical:number,stall:number,ack:number)=>{
+         time.mockReturnValue(now);sim.lastHeartbeatAgeMs=age;
+         Object.assign(telemetry,{nativeSampleTimeUs:x.lastSource+source,nativeSampleSequence:x.lastSequence+seq,
+           routeSimTimeSec:x.lastClock+physical,routeStallMs:stall,nativePathIssuedMs:ack});
+         session.tick();
+       };
+       // Report 1797733420056, followed by a synthetic acknowledged frame.
+       tick(100251,304,0,0,0,0,x.lastApplied);
+       tick(100373,1,1,425656,.050171,425,x.lastApplied);
+       tick(100486,24,2,515317,.100464,425,x.lastApplied);
+       expect(liveFrame).toHaveBeenCalledOnce();
+       expect(diag.callbackRecoveries).toBeUndefined();
+       Object.assign(telemetry,{routeStallAgeMs:elapsed,routeStallWaitMs:113+elapsed});
+       tick(100486+elapsed+35,35,3,539317+elapsed*1000,.151,0,100486);
+       if(elapsed===177){
+         expect(stop).not.toHaveBeenCalled();expect(diag.callbackRecoveries).toBe(1);
+         expect(liveFrame).toHaveBeenCalledTimes(2);
+       }else{
+         expect(stop).toHaveBeenCalledOnce();expect(diag.callbackRecoveries).toBeUndefined();
+       }
+     }
+   }finally{time.mockRestore();}
+ });
  it('runs both verified callback interruptions through the live session without replaying a command',()=>{
    const time=vi.spyOn(Date,'now');
    try{

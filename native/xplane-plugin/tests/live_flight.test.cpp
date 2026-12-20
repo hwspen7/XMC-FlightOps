@@ -477,7 +477,7 @@ int main(int argc,char** argv){
     assert(!f.active() && paused && f.operations().find("|routeFault=12")!=std::string::npos);
     assert(initializations==1);launch.live.initialize=false;paused=0;
     // Recreate the callback silence separately from a live loop losing commands.
-    for(int scenario=0;scenario<7;++scenario){
+    for(int scenario=0;scenario<12;++scenario){
         paused=0;
         position("psi")=90;position("groundspeed")=0;
         values["sim/flightmodel/failures/onground_any"]=1;
@@ -493,7 +493,27 @@ int main(int argc,char** argv){
         h.live.pilot.throttle=.5;h.live.issued=104050;
         cruise.accept(h,false,104050,now+50ms);cruise.tick(now+50ms);
         assert(cruise.applied_at()==104050);
-        if(scenario==1){
+        if(scenario>=7){
+            // Archive 1797733420056: 425 ms callback gap, another sample
+            // 89.661 ms later, dispatch at +113 ms, failure at +290 ms.
+            // The third clock and arrival time are simulated bounds.
+            const auto post=now+475ms;
+            sim+=.050171;cruise.tick(post);
+            assert(cruise.active() && cruise.applied_at()==104050);
+            sim+=.050293;cruise.tick(post+90ms);
+            const auto base=std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            h.live.issued=base+(scenario==8?90:scenario==9?220:113);
+            h.live.pilot.pitch=.25;
+            sim+=scenario==10?.25:.05;
+            if(scenario!=11)cruise.accept(h,false,base+290,post+290ms);
+            cruise.tick(post+290ms);
+            if(scenario==7){
+                assert(cruise.active() && cruise.applied_at()==h.live.issued);
+                assert(cruise.operations().find("|routeStallMs=0|")!=std::string::npos);
+                cruise.stop();continue;
+            }
+        }else if(scenario==1){
             for(int i=1;i<=11;++i)cruise.tick(now+50ms+i*50ms);
         }else{
             sim+=scenario==2?.50:.04;
