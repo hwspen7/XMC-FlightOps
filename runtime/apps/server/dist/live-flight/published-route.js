@@ -11,7 +11,8 @@ const ident = (s) => /^[A-Z0-9][A-Z0-9-]{0,7}$/.test(s);
 const hash = (s) => (0, node_crypto_1.createHash)('sha256').update(s).digest('hex');
 function branches(text) {
     const groups = new Map();
-    for (const line of text.split(/\r?\n/)) {
+    for (const raw of text.split(/\r?\n/)) {
+        const line = raw.trim();
         if (!/^(SID|STAR|APPCH):/.test(line))
             continue;
         const kind = line.slice(0, line.indexOf(':'));
@@ -43,7 +44,9 @@ function merge(a, b) {
     const minFt = Math.max(a.minFt ?? -2000, b.minFt ?? -2000), maxFt = Math.min(a.maxFt ?? 51000, b.maxFt ?? 51000);
     if (minFt > maxFt)
         throw Error('Conflicting procedure altitude restrictions');
-    return { ...a, minFt, maxFt, maxKt: Math.min(a.maxKt ?? 340, b.maxKt ?? 340) };
+    if (a.interceptFt !== undefined && b.interceptFt !== undefined && a.interceptFt !== b.interceptFt)
+        throw Error('Conflicting glideslope intercepts');
+    return { ...a, interceptFt: a.interceptFt ?? b.interceptFt, minFt, maxFt, maxKt: Math.min(a.maxKt ?? 340, b.maxKt ?? 340) };
 }
 function resolve(d, airport, row, r) {
     const [, , , , id, region, section, subsection] = row.map(x => x.trim());
@@ -58,7 +61,7 @@ function resolve(d, airport, row, r) {
         throw Error('Unresolved procedure fix ' + id + ' ' + region);
     return { ...node };
 }
-function decode(d, airport, b, r) {
+function decode(d, airport, b, r, prior) {
     const result = [];
     let last = -1;
     for (const row of b.rows) {
@@ -68,13 +71,40 @@ function decode(d, airport, b, r) {
         last = seq;
         if (b.kind === 'APPCH' && desc[2] === 'M')
             break;
-        // Fixed-position procedures only. No vectors, holds, course intercepts,
-        // turn radii or conditional termination may silently become a direct leg.
-        if (!['IF', 'TF'].includes(leg) && !(leg === 'CF' && b.kind === 'APPCH' && b.type !== 'A' && result.length) || leg === 'IF' && result.length)
-            throw Error('Unsupported procedure leg ' + leg);
+        const previous = result.at(-1) ?? prior.at(-1);
+        if (leg === 'CA' || leg === 'VA') {
+            const coded = row[20].trim(), target = altitude(row[23]);
+            if (b.kind !== 'SID' || [...prior, ...result].some(f => f.id !== runwayCode(r)) ||
+                row[4].trim() || row[9].trim() || row[21].trim() || row[24].trim() || row[26].trim() || row[27].trim() ||
+                !['', '@', '+'].includes(row[22].trim()) || target === undefined ||
+                !/^\d{4}$/.test(coded) || Number(coded) > 3600 ||
+                Math.abs((0, trajectory_1.shortest)(Number(coded) / 10 - Number(runwayCode(r).slice(2, 4)) * 10)) > 6)
+                throw Error('Unsupported initial ' + leg + ' at ' + seq);
+            const rise = target * .3048 - r.elevation;
+            if (rise < 90 || rise > 450)
+                throw Error('Initial ' + leg + ' outside climb envelope');
+            // Position for profile/terrain preview only. The guidance gate uses
+            // measured altitude and magnetic heading, never this nominal station.
+            const nominalDistanceM = 1400 + rise / .08;
+            result.push({ ...(0, route_1.station)(r, nominalDistanceM), id: leg + target, key: airport + ':gate:' + seq,
+                climbGate: { kind: leg, magneticDeg: Number(coded) / 10, altitudeFt: target, nominalDistanceM } });
+            continue;
+        }
+        if (previous?.climbGate && leg !== 'DF')
+            throw Error('Initial climb requires direct-to-fix termination');
+        if (!['IF', 'TF', 'DF'].includes(leg) && !(leg === 'CF' && b.kind === 'APPCH' && b.type !== 'A' && previous) ||
+            leg === 'IF' && result.length || leg === 'DF' && !previous && b.kind !== 'SID')
+            throw Error('Unsupported procedure leg ' + leg + ' at ' + seq);
         const f = resolve(d, airport, row, r);
+        if (leg === 'DF') {
+            const from = previous ?? r, turn = row[9].trim(), inbound = result.at(-2) ?? prior.at(result.length ? -1 : -2);
+            const incoming = previous?.climbGate || !inbound ? r.course : (0, route_1.delta)(inbound, from).course;
+            const change = (0, trajectory_1.shortest)((0, route_1.delta)(from, f).course - incoming);
+            if (turn && !['L', 'R'].includes(turn) || turn === 'L' && change > 0 || turn === 'R' && change < 0 || Math.abs(change) > 95)
+                throw Error('Unsupported DF turn at ' + seq);
+        }
         if (leg === 'CF') {
-            const from = result.at(-1), a = (0, route_1.offset)(r, from, r.course), z = (0, route_1.offset)(r, f, r.course);
+            const from = previous, a = (0, route_1.offset)(r, from, r.course), z = (0, route_1.offset)(r, f, r.course);
             // Published magnetic final course must agree with the runway designator
             // and the independently resolved true-centerline segment.
             const coded = row[20].trim(), mag = Number(runwayCode(r).slice(2, 4)) * 10;
@@ -90,6 +120,15 @@ function decode(d, airport, b, r) {
             throw Error('Unsupported approach vertical angle');
         if (code === 'C' && z !== undefined) {
             f.minFt = z;
+        }
+        else if (code === 'I' || code === 'J') {
+            // Altitude 2 is the intercept, not an additional crossing altitude.
+            if (b.kind !== 'APPCH' || b.type === 'A' || a === undefined || z === undefined || z < a)
+                throw Error('Invalid glideslope intercept restriction');
+            f.minFt = a;
+            if (code === 'I')
+                f.maxFt = a;
+            f.interceptFt = z;
         }
         else if (['G', 'H', 'V', 'X', 'Y'].includes(code)) {
             // ARINC 424 section 5.29, dual-altitude final records. Intercept
@@ -154,15 +193,39 @@ function join(paths) {
     }
     return out;
 }
-function tryPath(d, airport, bs, r) {
-    try {
-        return join(bs.map(b => decode(d, airport, b, r)));
+class Rejections {
+    examples = new Map();
+    record(name, reason) {
+        const item = this.examples.get(reason) ?? { name, count: 0 };
+        item.count++;
+        this.examples.set(reason, item);
     }
-    catch {
-        return null;
+    describe() {
+        return [...this.examples].sort((a, b) => b[1].count - a[1].count).slice(0, 3)
+            .map(([reason, x]) => x.name + ' ' + reason + ' ×' + x.count).join(', ') || 'no matching runway branch or selection';
     }
 }
-function terminal(d, airport, b, r, kind) {
+function tryPath(d, airport, bs, r, errors) {
+    let out = [];
+    for (const b of bs) {
+        try {
+            const part = decode(d, airport, b, r, out);
+            // Only a coded continuation within one named procedure can start
+            // with a new fix. A new IF always requires the same typed identity.
+            const leg = b.rows[0][11].trim();
+            if (out.length && out.at(-1).key !== part[0].key && ['TF', 'DF', 'CF'].includes(leg))
+                out.push(...part);
+            else
+                out = join([out, part]);
+        }
+        catch (e) {
+            errors.record(b.name + (b.transition ? '/' + b.transition : ''), e.message);
+            return null;
+        }
+    }
+    return out;
+}
+function terminal(d, airport, b, r, kind, errors) {
     const out = [];
     const types = kind === 'SID' ? ['14F', '25M', '36S'] : ['36S', '25M', '14F'];
     const groups = b.filter(x => x.kind === kind);
@@ -182,34 +245,66 @@ function terminal(d, airport, b, r, kind) {
                     const list = (kind === 'SID' ? [rw, c, en] : [en, c, rw]).filter((x) => !!x);
                     if (!list.length)
                         continue;
-                    const fixes = tryPath(d, airport, list, r);
-                    if (fixes && fixes.length >= 2)
+                    const fixes = tryPath(d, airport, list, r, errors);
+                    if (fixes && (fixes.length < 2 || fixes.at(-1)?.climbGate)) {
+                        errors.record(name, 'incomplete procedure');
+                        continue;
+                    }
+                    if (fixes)
                         out.push({ name, transition: en?.transition ?? '', fixes });
                 }
     }
     return out;
 }
-function approaches(d, airport, b, r) {
+function finalCapture(fixes, r) {
+    if (fixes.length < 2 || fixes.at(-1)?.id !== runwayCode(r))
+        throw Error('missing runway terminus');
+    // Walk backwards from the threshold. A base leg inside the 17 km
+    // capture radius is not itself part of the straight final.
+    let straight = 0, intercept;
+    for (let i = fixes.length - 2; i >= 0; i--) {
+        const f = fixes[i], a = (0, route_1.offset)(r, f, r.course), distance = -a.along;
+        if (distance <= straight || Math.abs(a.lateral) > Math.max(25, distance * .01)) {
+            if (fixes.slice(0, i + 1).some(x => x.interceptFt !== undefined))
+                throw Error('off-axis intercept');
+            break;
+        }
+        if (f.interceptFt !== undefined) {
+            if (intercept !== undefined)
+                throw Error('multiple glideslope intercepts');
+            intercept = (f.interceptFt * .3048 - r.elevation - 15.24) / Math.tan(Math.PI / 60);
+            if (intercept < distance - 1 || intercept > 17000)
+                throw Error('intercept outside supported final');
+        }
+        const h = (r.elevation + 15.24 + distance * Math.tan(Math.PI / 60)) / .3048;
+        if (distance <= 17000 && distance <= (intercept ?? 17000) && (h < (f.minFt ?? -2000) - 100 || h > (f.maxFt ?? 51000) + 100))
+            throw Error('3 degree path conflicts at ' + f.id);
+        straight = distance;
+    }
+    if (intercept !== undefined && intercept > straight + 1)
+        throw Error('insufficient aligned intercept leg');
+    const capture = Math.min(17000, intercept ?? straight);
+    if (capture < 6000)
+        throw Error('straight final shorter than 6 km');
+    return capture;
+}
+function approaches(d, airport, b, r, errors) {
     const out = [];
     const rw = runwayCode(r).slice(2);
-    for (const final of b.filter(x => x.kind === 'APPCH' && ['I', 'R', 'L', 'J', 'P'].includes(x.type) && new RegExp('^[IRLJP]' + rw + '(?:-[A-Z])?$').test(x.name))) {
+    // An unsuffixed runway 09 must never select the parallel 09L/R/C.
+    const suffix = rw.length === 2 ? '(?:-[A-Z]|(?![LRC])[A-Z])?' : '(?:-?[A-Z])?';
+    for (const final of b.filter(x => x.kind === 'APPCH' && ['I', 'R', 'L', 'J', 'P'].includes(x.type) && new RegExp('^[IRLJP]' + rw + suffix + '$').test(x.name))) {
         const transitions = b.filter(x => x.kind === 'APPCH' && x.type === 'A' && x.name === final.name);
         for (const tr of [undefined, ...transitions]) {
-            const fixes = tryPath(d, airport, tr ? [tr, final] : [final], r);
-            if (!fixes || fixes.length < 2 || fixes.at(-1)?.id !== runwayCode(r))
+            const fixes = tryPath(d, airport, tr ? [tr, final] : [final], r, errors);
+            if (!fixes)
                 continue;
-            // Current flight controller intercepts its own straight 3° final.
-            // Admit only published fixes compatible with that geometry.
-            const finalFixes = fixes.filter(x => (0, route_1.offset)(r, x, r.course).along >= -17000);
-            if (finalFixes.length < 2 || -(0, route_1.offset)(r, finalFixes[0], r.course).along < 6000)
-                continue;
-            if (finalFixes.some(f => {
-                const a = (0, route_1.offset)(r, f, r.course), h = (r.elevation + 15.24 + Math.max(0, -a.along) * Math.tan(Math.PI / 60)) / .3048;
-                return a.along > 1 || Math.abs(a.lateral) > Math.max(25, -a.along * .01) ||
-                    f.id !== runwayCode(r) && (h < (f.minFt ?? -2000) - 100 || h > (f.maxFt ?? 51000) + 100);
-            }))
-                continue;
-            out.push({ name: final.name, transition: tr?.transition ?? '', fixes });
+            try {
+                out.push({ name: final.name, transition: tr?.transition ?? '', fixes, finalCaptureM: finalCapture(fixes, r) });
+            }
+            catch (e) {
+                errors.record(final.name, e.message);
+            }
         }
     }
     return out;
@@ -259,12 +354,14 @@ function publishedCandidates(d, dep, arr, alt, selection = {}) {
         selection = { ...selection, ...Object.fromEntries(Object.entries(imported.selection).filter(([, v]) => v !== undefined)) };
     }
     const db = branches(rawDep), ab = branches(rawArr);
-    const sids = terminal(d, origin, db, dep, 'SID').filter(p => selected(p, selection.sid, selection.sidTransition));
-    const stars = terminal(d, destination, ab, arr, 'STAR').filter(p => selected(p, selection.star, selection.starTransition));
-    const apps = approaches(d, destination, ab, arr).filter(p => selected(p, selection.approach, selection.approachTransition));
+    const sidErrors = new Rejections(), starErrors = new Rejections(), appErrors = new Rejections();
+    const sids = terminal(d, origin, db, dep, 'SID', sidErrors).filter(p => selected(p, selection.sid, selection.sidTransition));
+    const stars = terminal(d, destination, ab, arr, 'STAR', starErrors).filter(p => selected(p, selection.star, selection.starTransition));
+    const apps = approaches(d, destination, ab, arr, appErrors).filter(p => selected(p, selection.approach, selection.approachTransition));
     if (!sids.length || !stars.length || !apps.length)
         throw Error('No compatible procedure chain. ' + dep.name + ' SID: ' + sids.length + ' · ' + arr.name + ' STAR: ' + stars.length + ' · straight final: ' + apps.length +
-            '. Check runway and procedure selections. Airways + synthetic terminals is a separate mode.');
+            (!sids.length ? ' · SID — ' + sidErrors.describe() : '') + (!stars.length ? ' · STAR — ' + starErrors.describe() : '') +
+            (!apps.length ? ' · APP — ' + appErrors.describe() : ''));
     const choices = [];
     for (const sid of sids)
         for (const star of stars)
@@ -288,7 +385,7 @@ function publishedCandidates(d, dep, arr, alt, selection = {}) {
             if (imported && n.fixes.some((f, i) => f.key !== imported.keys[i]))
                 continue;
             const procedures = { sid: sid.name, sidTransition: sid.transition, star: star.name, starTransition: star.transition, approach: app.name, approachTransition: app.transition,
-                departure: sid.fixes, arrival: star.fixes, approachFixes: app.fixes, source: 'local-cifp', airportDigests: [hash(rawDep), hash(rawArr)] };
+                finalCaptureM: app.finalCaptureM, departure: sid.fixes, arrival: star.fixes, approachFixes: app.fixes, source: 'local-cifp', airportDigests: [hash(rawDep), hash(rawArr)] };
             out.push({ ...n, procedures });
         }
         catch (e) {

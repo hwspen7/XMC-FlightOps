@@ -276,6 +276,7 @@ class RoutePilot {
     asymmetricTrim = 0;
     restoredSeconds = 0;
     airborne = false;
+    climbGatePassed = false;
     touchdown = false;
     stopped = 0;
     pitchBias = 0;
@@ -954,7 +955,8 @@ class RoutePilot {
             !this.circuit &&
             remaining < 20000 &&
             dist > 0 &&
-            dist < 17000 &&
+            dist < (route.plan.navigation?.procedures?.finalCaptureM ?? 17000) &&
+            (!route.plan.navigation?.procedures || remaining < (route.plan.navigation.procedures.finalCaptureM ?? 17000) + 500) &&
             Math.abs(arr.lateral) < Math.max(600, dist * 0.305) &&
             Math.abs((0, trajectory_1.shortest)(arrival.course - p.track)) < 42)
             this.final = true;
@@ -1274,6 +1276,13 @@ class RoutePilot {
                     this.noseContactLatched = true;
             }
         }
+        const sid = route.plan.navigation?.procedures?.departure;
+        const gateIndex = sid?.findIndex(f => !!f.climbGate) ?? -1;
+        const gate = sid?.[gateIndex]?.climbGate;
+        const followGate = gate !== undefined && !this.redirected && this.airborne && !this.circuit && !this.final && !this.touchdown;
+        const hold = followGate && !this.climbGatePassed ? (0, published_profile_1.climbCommand)(gate, departure, dep.along, p.mslM, p.heading, t.magneticHeadingDegrees) : null;
+        if (followGate && !hold)
+            this.climbGatePassed = true;
         const initial = !this.redirected && this.airborne && !this.final && s < 6000 && agl < 460;
         const look = clamp(gs * (this.final ? 6 : 12), 300, 4000);
         const ahead = route.sample(s + look), behind = route.sample(s - look * 0.45);
@@ -1292,6 +1301,13 @@ class RoutePilot {
             course = departure.course;
             lateral = dep.lateral;
             aimAltitude = departure.elevation + Math.max(0, dep.along - 1300) * 0.09;
+        }
+        if (hold) {
+            course = hold.course;
+            lateral = dep.lateral;
+        }
+        else if (followGate && s < gate.nominalDistanceM + look && sid?.[gateIndex + 1]) {
+            course = delta(p, sid[gateIndex + 1]).course;
         }
         if (this.final) {
             lateral = arr.lateral;
@@ -1399,7 +1415,7 @@ class RoutePilot {
             this.lastSpeed = ias;
             this.acceleration += (dt / (1.8 + dt)) * (clamp(a, -12, 12) - this.acceleration);
         }
-        const courseError = clamp((0, trajectory_1.shortest)(course - p.track), -85, 85);
+        const courseError = clamp((0, trajectory_1.shortest)(course - (hold?.headingHold ? p.heading : p.track)), -85, 85);
         const bankLimit = (this.final ? clamp(agl * 0.16, 3, 20) : initial || (missed && agl < 150) ? 15 : degraded ? 17 : 27) * faultControl.bankScale;
         // Lead the turn by the measured bank while the wings level. This
         // damps overshoot when a curved approach joins a short final.

@@ -6,6 +6,7 @@ exports.publishedGeometry = publishedGeometry;
 exports.applyPublishedProfile = applyPublishedProfile;
 exports.publishedSpeedStations = publishedSpeedStations;
 exports.publishedSpeedLimit = publishedSpeedLimit;
+exports.climbCommand = climbCommand;
 const climb_profile_1 = require("./climb-profile");
 const route_1 = require("./route");
 const trajectory_1 = require("./trajectory");
@@ -18,14 +19,14 @@ function constraints(n) {
     const p = n.procedures;
     return [...p.departure, ...n.fixes.map(f => ({ ...f, key: f.key, minFt: n.cruiseAltitudeFt, maxFt: n.cruiseAltitudeFt })), ...p.arrival, ...p.approachFixes];
 }
-function namedFixes(n) { return constraints(n); }
+function namedFixes(n) { return constraints(n).filter(f => !f.climbGate); }
 function waypointStations(n, points, distances) {
     const merged = new Map();
     for (const fix of constraints(n)) {
         const i = points.findIndex(p => (0, route_1.delta)(p, fix).distance < 1);
         if (i < 0)
             throw Error('Published waypoint station unavailable: ' + fix.id);
-        if (i === 0 || fix.id.startsWith('RW'))
+        if (i === 0 || fix.climbGate || /^RW\d{2}[LCR]?$/.test(fix.id))
             continue;
         const prev = merged.get(i);
         if (prev && prev.key !== fix.key)
@@ -43,6 +44,18 @@ function waypointStations(n, points, distances) {
 }
 function publishedGeometry(dep, arr, n) {
     const ordered = [dep, ...constraints(n), (0, route_1.station)(arr, 300)];
+    const capture = n.procedures.finalCaptureM;
+    if (capture && n.procedures.approachFixes.some(f => f.interceptFt !== undefined)) {
+        let index = ordered.length - 1;
+        while (index >= 0 && (0, route_1.offset)(arr, ordered[index], arr.course).along > -capture)
+            index--;
+        if (index < 0 || index >= ordered.length - 1)
+            throw Error('Missing glideslope intercept station');
+        const a = ordered[index], b = ordered[index + 1], start = (0, route_1.offset)(arr, a, arr.course).along, end = (0, route_1.offset)(arr, b, arr.course).along;
+        const t = (-capture - start) / (end - start);
+        if (-capture - start >= 100 && end + capture >= 100)
+            ordered.splice(index + 1, 0, { lat: a.lat + (b.lat - a.lat) * t, lon: (0, trajectory_1.shortest)(a.lon + (0, trajectory_1.shortest)(b.lon - a.lon) * t) });
+    }
     const vertices = [];
     for (const point of ordered) {
         if (vertices.length && (0, route_1.delta)(vertices.at(-1), point).distance < 1)
@@ -94,7 +107,7 @@ function applyPublishedProfile(points, dist, dep, arr, n) {
     for (let i = 0; i < points.length; i++) {
         const a = (0, route_1.offset)(arr, points[i], arr.course);
         high[i] = Math.min(high[i], (0, climb_profile_1.climbLimit)(dep.elevation, dist[i] - 1400));
-        if (total - dist[i] < 18000 && a.along <= 1 && Math.abs(a.lateral) <= Math.max(25, -a.along * .01)) {
+        if (total - dist[i] < (n.procedures.finalCaptureM ?? 17000) + 350 && a.along <= 1 && Math.abs(a.lateral) <= Math.max(25, -a.along * .01)) {
             const h = arr.elevation + 15.24 + Math.max(0, -a.along) * Math.tan(Math.PI / 60);
             low[i] = Math.max(low[i], h - 2);
             high[i] = Math.min(high[i], h + 2);
@@ -133,5 +146,21 @@ function publishedSpeedLimit(stations, distance) {
             cap = Math.min(cap, f.maxKt + Math.max(0, rem - 500) * .004);
     }
     return clamp(cap, 140, 340);
+}
+// Runway-aligned simulator departure. The nominal point used for drawing
+// the profile cannot advance the pilot past a measured altitude condition.
+function climbCommand(gate, runway, along, mslM, heading, magnetic) {
+    if (!Number.isFinite(mslM))
+        throw Error('Missing SID altitude');
+    if (along > gate.nominalDistanceM + 1500)
+        throw Error('SID climb altitude not reached within modeled corridor');
+    if (mslM >= gate.altitudeFt * .3048)
+        return null;
+    if (magnetic == null || !Number.isFinite(magnetic) || !Number.isFinite(heading))
+        throw Error('Missing SID magnetic heading');
+    const course = (0, trajectory_1.shortest)(gate.magneticDeg + heading - magnetic);
+    if (Math.abs((0, trajectory_1.shortest)(course - runway.course)) > 6)
+        throw Error('SID magnetic course outside runway alignment');
+    return { course, headingHold: gate.kind === 'VA' };
 }
 //# sourceMappingURL=published-profile.js.map

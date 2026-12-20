@@ -44,21 +44,26 @@ function parseNavData(fix, nav, awy, mora, source = 'default', terminalAirports)
     let unresolved = 0;
     const diagnostics = { rejected: 0, examples: [] };
     const blocked = new Set(), ambiguousCells = new Set();
-    const examples = new Set();
-    const reject = (at, reason) => {
+    const examples = new Map();
+    const reject = (at, reason, value = '') => {
         diagnostics.rejected++;
         const category = at.split(':')[0] + reason;
-        if (diagnostics.examples.length < 10 && !examples.has(category)) {
-            examples.add(category);
-            diagnostics.examples.push(at + ' ' + reason);
+        let example = examples.get(category);
+        if (!example) {
+            if (examples.size >= 10)
+                return;
+            const suffix = value ? ' [' + value.replace(/[^A-Za-z0-9.+/-]/g, '?').slice(0, 20) + ']' : '';
+            example = { index: examples.size, count: 0, sample: at + ' ' + reason + suffix };
+            examples.set(category, example);
         }
+        diagnostics.examples[example.index] = example.sample + ' ×' + (++example.count);
     };
     const wanted = (area) => area === 'ENRT' || /^[A-Z0-9]{4}$/.test(area) && (!terminalAirports || terminalAirports.has(area));
     const add = (at, id, region, type, lat, lon, area) => {
         if (!nodeId(id))
             return reject(at, 'unsupported identifier');
         if (!regionCode(region))
-            return reject(at, 'invalid region');
+            return reject(at, 'invalid region', region);
         const k = area === 'ENRT' ? key(id, region, type) : area + ':' + key(id, region, type), map = area === 'ENRT' ? nodes : terminalNodes;
         if (blocked.has(k))
             return;
@@ -107,7 +112,7 @@ function parseNavData(fix, nav, awy, mora, source = 'default', terminalAirports)
         }
         const min = Number(x[8]) * 100, max = Number(x[9]) * 100;
         if (!/^\d+$/.test(x[8]) || !/^\d+$/.test(x[9]) || !valid(min, 0, 60000) || !valid(max, min, 60000)) {
-            reject(at, 'invalid airway altitude');
+            reject(at, 'invalid airway altitude', x[8] + '/' + x[9]);
             continue;
         }
         const one = key(x[0], x[1], x[2]), two = key(x[3], x[4], x[5]);
@@ -197,15 +202,22 @@ function planAirway(d, departure, arrival, alt, exact) {
     const direct = (0, route_1.delta)(departure, arrival).distance, start = (0, route_1.station)(departure, 10000), end = (0, route_1.station)(arrival, -22000), height = alt * .3048;
     const connected = new Set(exact ? [] : [...d.edges.keys(), ...[...d.edges.values()].flatMap(es => es.map(e => e.to))]);
     const candidates = exact ? [] : [...d.nodes.values()].filter(n => connected.has(n.key) && (0, route_1.delta)(departure, n).distance + (0, route_1.delta)(n, arrival).distance <= direct * 2.4);
-    const starts = exact ? [exact.start] : candidates.filter(n => { const a = (0, route_1.offset)(departure, n, departure.course); return a.along > 10000 && Math.abs((0, trajectory_1.shortest)((0, route_1.delta)(start, n).course - departure.course)) <= 75 && (0, climb_profile_1.climbLimit)(departure.elevation, 10000 + (0, route_1.delta)(start, n).distance - 1500) >= height; });
-    const ends = exact ? new Map([[exact.end.key, 0]]) : new Map(candidates.filter(n => (0, route_1.delta)(n, end).distance <= 180000 && (0, route_1.delta)(n, arrival).distance >= (height - arrival.elevation) / .0524 + 350).map(n => [n.key, (0, route_1.delta)(n, end).distance + 22000]));
+    // Do not bypass missing grid cells by choosing a farther synthetic
+    // entry. This is a coverage check, not terminal terrain clearance.
+    const covered = (a, b) => (moraFor(d, a, b) ?? Infinity) <= alt;
+    const starts = exact ? [exact.start] : candidates.filter(n => { const a = (0, route_1.offset)(departure, n, departure.course); return a.along > 10000 && Math.abs((0, trajectory_1.shortest)((0, route_1.delta)(start, n).course - departure.course)) <= 75 && (0, climb_profile_1.climbLimit)(departure.elevation, 10000 + (0, route_1.delta)(start, n).distance - 1500) >= height && covered(departure, n); });
+    const ends = exact ? new Map([[exact.end.key, 0]]) : new Map(candidates.filter(n => (0, route_1.delta)(n, end).distance <= 180000 && (0, route_1.delta)(n, arrival).distance >= (height - arrival.elevation) / .0524 + 350 && covered(n, arrival)).map(n => [n.key, (0, route_1.delta)(n, end).distance + 22000]));
     if (!starts.length || !ends.size)
         throw Error('No reachable enroute entry or exit at the selected altitude');
     const dist = new Map(), prev = new Map(), queue = new Map();
+    // A fix can be both a synthetic entry and the end of a directed edge.
+    // Keep entry costs separate until at least one real edge has been flown.
+    const entryKey = (key) => '@' + key;
+    const nodeKey = (key) => key.startsWith('@') ? key.slice(1) : key;
     for (const n of starts) {
-        const v = exact ? 0 : (0, route_1.delta)(start, n).distance + 10000;
-        dist.set(n.key, v);
-        queue.set(n.key, v);
+        const v = exact ? 0 : (0, route_1.delta)(start, n).distance + 10000, k = entryKey(n.key);
+        dist.set(k, v);
+        queue.set(k, v);
     }
     let best, cost = Infinity, visited = 0;
     while (queue.size) {
@@ -225,10 +237,10 @@ function planAirway(d, departure, arrival, alt, exact) {
             best = id;
             cost = v + finish;
         }
-        for (const e of d.edges.get(id) ?? []) {
-            if (alt < e.min || alt > e.max)
+        for (const e of d.edges.get(nodeKey(id)) ?? []) {
+            if (alt < e.min || alt > e.max || e.to === nodeKey(id))
                 continue;
-            const a = d.nodes.get(id), b = d.nodes.get(e.to);
+            const a = d.nodes.get(nodeKey(id)), b = d.nodes.get(e.to);
             if ((0, route_1.delta)(departure, b).distance + (0, route_1.delta)(b, arrival).distance > direct * 2.4)
                 continue;
             const m = moraFor(d, a, b);
@@ -247,7 +259,7 @@ function planAirway(d, departure, arrival, alt, exact) {
     const fixes = [], airways = [];
     let min = 0, max = 60000, moraMax = 0, k = best;
     while (true) {
-        const n = d.nodes.get(k);
+        const n = d.nodes.get(nodeKey(k));
         fixes.unshift({ id: n.id, ...(exact ? { key: n.key } : {}), lat: n.lat, lon: n.lon });
         const p = prev.get(k);
         if (!p)
