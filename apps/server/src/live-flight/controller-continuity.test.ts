@@ -133,6 +133,132 @@ describe('Bounded simulator enroute clock-gap recovery',()=>{
    Object.assign(session,{run,stop});
    return {telemetry,sim,session,stop,liveFrame,rebaseShortFeedbackGap,update,diag};
  }
+ // Flight 1797799397075 recorded the initial and rejected clocks, the first
+ // jump and 62 ms between polls. Source times, scenery ages, ACKs, intermediate
+ // frames and subsequent aircraft observations are synthetic.
+ function catchUpFixture(){
+   const f=dispatchFixture();
+   const base=1285.714478;
+   Object.assign(f.telemetry,{routeSimTimeSec:base,nativeSampleSequence:45834,simRate:4.090124,
+     aglFeet:33115,rollDegrees:-.517,pitchDegrees:.79,verticalSpeedFpm:-910});
+   const run=Reflect.get(f.session,'run');
+   Object.assign(run,{lastStamp:45834,lastSimTime:base,lastClockGapRecovery:88000});
+   f.diag.clockGapRecoveries=1;
+   const sample=(wall:number,clock:number,patch:Partial<FlightTelemetry>={},timer=false)=>{
+     vi.mocked(Date.now).mockReturnValue(100000+wall);
+     Object.assign(f.telemetry,{nativeSampleSequence:f.telemetry.nativeSampleSequence+1,nativeSampleTimeUs:x.lastSource+wall*1000,
+       routeSimTimeSec:clock,routeSceneryLoadAgeMs:wall-11,nativePathIssuedMs:run.lastSent??x.lastApplied,...patch});
+     if(timer)f.session.tick();
+     else f.session.onCallbackSnapshot(f.sim);
+   };
+   return {...f,sample,base};
+ }
+ it('processes fast native frames before timer polling can combine two valid steps into a discontinuity',()=>{
+   const time=vi.spyOn(Date,'now');
+   try{
+     const f=catchUpFixture();
+     for(const [wall,clock] of [[30,1285.814942],[62,1285.965820],[92,1286.066284],[124,1286.217041]]){
+       f.sample(wall,clock);
+       if(wall===62||wall===124)f.session.tick();
+     }
+     expect(f.stop).not.toHaveBeenCalled();
+     expect(f.liveFrame).toHaveBeenCalledTimes(4);
+     expect(f.diag.clockGapAttempts).toBeUndefined();
+     expect(f.diag.simulatedSeconds).toBeCloseTo(.502563,6);
+     expect(f.update.mock.calls.every(([,dt])=>dt>0&&dt<=.2)).toBe(true);
+   }finally{time.mockRestore();}
+ });
+ it('rebases two independent catch-up frames once without integrating 502.563 ms or sending on a duplicate',()=>{
+   const time=vi.spyOn(Date,'now');
+   try{
+     for(const timer of [true,false]){
+       const f=catchUpFixture();
+       f.sample(62,1285.965820,{},timer);
+       f.session.tick();
+       expect(f.liveFrame).not.toHaveBeenCalled();
+       f.sample(124,1286.217041,{},timer);
+       f.session.tick();
+       expect(f.stop).not.toHaveBeenCalled();
+       expect(f.liveFrame).toHaveBeenCalledOnce();
+       expect(f.rebaseShortFeedbackGap).toHaveBeenCalledWith(expect.objectContaining({nativeSampleSequence:45836}));
+       expect(f.update.mock.calls.map(([,dt])=>dt)).toEqual([0]);
+       expect(f.diag.clockGapSkippedSeconds).toBeCloseTo(.502563,6);
+       expect(f.diag.clockGapRecoveries).toBe(2);
+       expect(f.diag.callbackEvents?.map(e=>e.action)).toEqual(['clock-anchor','clock-rebase']);
+       expect(f.diag.callbackEvents?.[1]).toMatchObject({sequence:45836,previousSequence:45834,sourceGapMs:124,
+         anchorClockSec:1285.965820,simClockSec:1286.217041,sceneryLoadAgeMs:113});
+       f.sample(174,1286.267273,{simRate:1},true);
+       expect(f.stop).not.toHaveBeenCalled();
+       expect(f.update.mock.calls[1][1]).toBeCloseTo(.050232,6);
+       expect(f.diag.simulatedSeconds).toBeCloseTo(.050232,6);
+     }
+   }finally{time.mockRestore();}
+ });
+ it('does not authorize a second long step from a timestamp alone, an expired window or invalid aircraft state',()=>{
+   const time=vi.spyOn(Date,'now');
+   try{
+     for(const patch of [{routeSceneryLoadAgeMs:undefined,simRate:1},{routeSceneryLoadAgeMs:3000,simRate:1},
+       {nativeSampleSequence:45837},{nativeSampleTimeUs:x.lastSource+64000},{nativeSampleTimeUs:x.lastSource+280000},
+       {routeSimTimeSec:1286.28},{routeSimRateSet:2},{routeGroundRateSet:2},{routeControlFault:1},{routeStallMs:320},
+       {aglFeet:1400},{gearDeploy0Ratio:1},{routeDirector:2},{pilotIasKt:210},{nativePathIssuedMs:99998}]){
+       const f=catchUpFixture();
+       f.sample(62,1285.965820,{},true);
+       f.sample(124,1286.217041,patch,true);
+       expect(f.stop,JSON.stringify(patch)).toHaveBeenCalledOnce();
+       expect(f.liveFrame).not.toHaveBeenCalled();
+       expect(f.update).not.toHaveBeenCalled();
+     }
+     const expired=catchUpFixture();
+     expired.sample(62,1285.965820,{},true);
+     expired.sample(450,1286.217041,{},true);
+     expect(expired.stop).toHaveBeenCalledOnce();
+     expect(expired.liveFrame).not.toHaveBeenCalled();
+   }finally{time.mockRestore();}
+ });
+ it('preserves all available steps over a burst, independent of timer phase and scenery notifications',()=>{
+   const time=vi.spyOn(Date,'now');
+   try{
+     for(const rate of [2,3,4.09])for(const period of [25,31,40,48])for(const phase of [0,11,29,49]){
+       const f=catchUpFixture();
+       let nextPoll=phase;
+       for(let i=1;i<=40;i++){
+         const wall=i*period;
+         f.sample(wall,f.base+wall*rate/1000,{routeSceneryLoadAgeMs:undefined,simRate:rate});
+         if(wall>=nextPoll){f.session.tick();nextPoll+=50;}
+       }
+       expect(f.stop).not.toHaveBeenCalled();
+       expect(f.liveFrame).toHaveBeenCalledTimes(40);
+       expect(f.diag.clockGapAttempts).toBeUndefined();
+       expect(f.diag.simulatedSeconds).toBeCloseTo(40*period*rate/1000,6);
+     }
+   }finally{time.mockRestore();}
+ });
+ it('keeps the timer cadence in ordinary flight and rejects stale, foreign or out-of-scope catch-up',()=>{
+   const time=vi.spyOn(Date,'now');
+   try{
+     const f=catchUpFixture();
+     f.sample(30,f.base+.03,{simRate:1,routeSceneryLoadAgeMs:undefined});
+     expect(f.liveFrame).not.toHaveBeenCalled();
+     f.session.tick();
+     expect(f.liveFrame).toHaveBeenCalledOnce();
+     f.session.onCallbackSnapshot(f.sim);
+     expect(f.liveFrame).toHaveBeenCalledOnce();
+     for(const mode of ['Final','Rollout','scenario','near','foreign','cooldown','budget']){
+       const f=catchUpFixture(),run=Reflect.get(f.session,'run');
+       if(mode==='scenario')run.route.scenario={};
+       else if(mode==='near')run.route.pilot.progress.remainingM=18000;
+       else if(mode==='foreign')f.sim.livePlugin!.session=42;
+       else if(mode==='cooldown')run.lastClockGapRecovery=99999;
+       else if(mode==='budget')f.diag.clockGapRecoveries=3;
+       else run.route.pilot.progress.stage=mode;
+       f.sample(62,1285.965820);
+       expect(f.liveFrame).not.toHaveBeenCalled();
+       expect(f.diag.clockGapAttempts).toBeUndefined();
+       if(mode==='budget'||mode==='cooldown')expect(f.stop).toHaveBeenCalledOnce();
+       else expect(f.stop).not.toHaveBeenCalled();
+     }
+   }finally{time.mockRestore();}
+ });
  // Report 1797740147644. The archive ends on the repeated frame.
  // Absolute source origin, other aircraft fields and subsequent packets are synthetic.
  function tokyoDescent(){

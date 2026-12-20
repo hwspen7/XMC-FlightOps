@@ -13,7 +13,7 @@ import {IncidentRun} from './incidents';
 import { FlightAudit, stopped, pauseAndReleaseObserved, reverseStowObserved, handoverRetryAllowed, terminalMotionObserved, saveEvidence, saveInterruptedEvidence } from './evidence';
 import { landingCompletionMessage } from './landing-qualification';
 import { captureLandingTerminal, qualifyLandingReport } from './landing-rollout-evidence';
-import { feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, controllerClockStep, nativeFrameIdentityIssue, reverseFrameIssue, stationaryLease, discardReorderedFrame, deferContactDisagreement, resolvedRolloutFrame, unloadedLayout, releaseClockStep, releaseRebaseIssue, type ContactAnchor, CALLBACK_OBSERVATION_MS, callbackWindow, callbackStep, enrouteGapStep, type EnrouteGapAnchor } from './feedback';
+import { catchUpSignal, feedbackIssue, recoveryMode, nativeFaultName, nativeControlFaultName, controllerClockStep, nativeFrameIdentityIssue, reverseFrameIssue, stationaryLease, discardReorderedFrame, deferContactDisagreement, resolvedRolloutFrame, unloadedLayout, releaseClockStep, releaseRebaseIssue, type ContactAnchor, CALLBACK_OBSERVATION_MS, callbackWindow, callbackStep, enrouteGapStep, type EnrouteGapAnchor } from './feedback';
 import { playerProfile, type FlightEvidence } from '@xplane/shared';
 import { onlineSearch, onlineTrack, type ProviderResult } from './flight-provider';
 import { RoutePilot, onRunway, initialInputs, measured, FlightRoute } from './route';
@@ -548,8 +548,24 @@ export class LiveSession {
     if(!run?.route || !run.playback || run.phase!=='tracking' || status.livePlugin?.session!==run.session) return;
     // A later snapshot must not overwrite the first confirmation while the
     // scheduler is delayed. Pending marked packets cannot resend a command.
-    const stall=status.telemetry.routeStallMs;
-    if(run.callbackSent ? stall===0 : !!stall)this.tick();
+    const t=status.telemetry,stall=t.routeStallMs;
+    if(run.callbackSent || stall){
+      if(run.callbackSent ? stall===0 : !!stall)this.tick();
+      return;
+    }
+    // The timer only sees the latest packet. During simulator catch-up,
+    // consume intermediate observations before the next one replaces them.
+    // Keep the regular cadence outside normal enroute flight.
+    const {pilot,scenario}=run.route;
+    // Commands are identified by their wall millisecond. A queued packet in
+    // the same millisecond must never create an indistinguishable command.
+    if(run.lastSent===Date.now())return;
+    if(run.clockGap){this.tick();return;}
+    if(!pilot.manualHandover||scenario||pilot.flight.gainTrial||run.callbackAnchor||run.contactAnchor||
+       !['Climb','Cruise','Descent'].includes(pilot.progress?.stage??'')||(pilot.progress?.remainingM??0)<=18000||
+       run.lastSimTime===null||t.routeSimTimeSec==null||t.nativeSampleSequence==null||t.nativeSampleSequence<=run.lastStamp)return;
+    const advance=t.routeSimTimeSec-run.lastSimTime;
+    if(advance>=.10||(advance>0&&catchUpSignal(t)))this.tick();
   }
 
   tick() {
@@ -649,9 +665,11 @@ export class LiveSession {
         const t=sim.telemetry;
         const noteCallback=(action:string,reason?:string)=>{
           const events=diag.callbackEvents??=[];
+          const observation=run.callbackAnchor??run.clockGap;
           if(events.length>=64)events.splice(0,1);
           events.push({atMs:now-run.started,stage:stage??'unknown',action,reason,heartbeatMs:age??null,
-            observationRemainingMs:run.callbackAnchor?run.callbackAnchor.deadline-now:undefined,
+            observationRemainingMs:observation?observation.deadline-now:undefined,
+            simRate:t.simRate,previousClockSec:run.lastSimTime,previousSequence:run.lastStamp,anchorClockSec:run.clockGap?.clock,
             ackAgeMs:issued==null?null:now-issued,wallGapMs:now-run.lastFeedback,
             sourceGapMs:t.nativeSampleTimeUs==null||run.lastNativeSource==null?null:(t.nativeSampleTimeUs-run.lastNativeSource)/1000,
             simGapMs:clock==null||run.lastSimTime==null?null:(clock-run.lastSimTime)*1000,
@@ -771,6 +789,7 @@ export class LiveSession {
           return this.stop('Physics feedback lost: recovery deadline expired' + (problem ? ' (' + problem + ')' : ' before fresh feedback') + '.');
         if(run.clockGap&&(now>=run.clockGap.deadline||problem)){
           const reason='Short enroute clock recovery failed: '+(problem||'fresh observation deadline expired');
+          noteCallback('clock-rejected',reason);
           run.route.audit.recordRejectedUpdate(sim.telemetry,reason);
           return this.stop(reason);
         }
@@ -811,6 +830,7 @@ export class LiveSession {
         } else {
           try {
             const stamp = sim.telemetry.nativeSampleSequence!;
+            if (run.lastSent===now&&!stationary)return;
             if (run.lastStamp === stamp) {
               if (!stationary || run.recoverySince || now - run.lastSent < 100) return;
               diag.stationaryKeepalives = (diag.stationaryKeepalives ?? 0) + 1;
@@ -838,19 +858,27 @@ export class LiveSession {
               run.callbackSent=now;
             }else if(run.clockGap||(!resetClock&&clock!=null&&previousClock!==null&&clock-previousClock>.2005)){
               const mode=enrouteGapStep(sim.telemetry,{stage,eligible,now,age,lastFeedback:run.lastFeedback,lastClock:previousClock,lastSequence:run.lastStamp,lastSource:run.lastNativeSource,lastApplied:run.lastApplied,lastRecovery:run.lastClockGapRecovery,recoveries:diag.clockGapRecoveries??0,anchor:run.clockGap});
-              if(mode==='stop')throw Error('Simulator control interval exceeds observed controller limit (short enroute recovery unavailable).');
+              if(mode==='stop'){
+                const reason='Simulator control interval exceeds observed controller limit (short enroute recovery unavailable).';
+                noteCallback('clock-rejected',reason);
+                throw Error(reason);
+              }
               if(mode==='anchor'){
                 run.clockGap={clock:clock!,sequence:stamp,source:sim.telemetry.nativeSampleTimeUs!,ack:issued!,deadline:Math.min(run.lastFeedback+450,run.recoveryDeadline||Infinity),telemetry:{...sim.telemetry}};
+                noteCallback('clock-anchor');
                 diag.clockGapAttempts=(diag.clockGapAttempts??0)+1;
                 if(diag.events.length<64)diag.events.push({atMs:now-run.started,state:'clock-gap-hold',detail:'Observe-only clock gap '+((clock!-previousClock!)*1000).toFixed(3)+' ms in '+stage});
                 run.warning='Short enroute clock gap: awaiting independent fresh feedback.';
                 return;
               }
               if(mode==='wait')return;
-              if(mode==='resume'&&run.clockGap){
-                recoveredClockGap=run.clockGap.clock-previousClock!;
-                previousClock=run.clockGap.clock;
-                pilot.flight.rebaseShortFeedbackGap(run.clockGap.telemetry);
+              if((mode==='resume'||mode==='rebase')&&run.clockGap){
+                const useCurrent=mode==='rebase';
+                const baseline=useCurrent?clock!:run.clockGap.clock;
+                recoveredClockGap=baseline-previousClock!;
+                previousClock=baseline;
+                noteCallback(useCurrent?'clock-rebase':'clock-resume');
+                pilot.flight.rebaseShortFeedbackGap(useCurrent?t:run.clockGap.telemetry);
               }
             }
             const dt = controllerClockStep(clock, previousClock, resetClock);

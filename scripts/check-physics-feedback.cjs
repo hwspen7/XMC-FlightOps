@@ -497,3 +497,27 @@ test('shipped native decoder and recovery policy agree on the 414 ms descent int
     assert.equal(callbackStep({...next,nativeSampleSequence:53057},state),'stop');
   }
 });
+
+test('shipped runtime handles consecutive accelerated descent samples and never integrates the missing interval',()=>{
+  const {enrouteGapStep,controllerClockStep}=require('../runtime/apps/server/dist/live-flight/feedback.js');
+  // Report 1797799397075 supplies simulator timing. Packet spacing, scenery
+  // ages, command timestamps and aircraft state are controlled test inputs.
+  const sample=(seq,clock,ms)=>({...cleanDescentFrame,...parseNativeTelemetry(Buffer.from(
+    'XMT1|token|armed=0|routeStallMs=0|routeClockReady=1|routeSimRateSet=1|routeGroundRateSet=1'+
+    '|routeSceneryLoadAgeMs='+(ms-11)+'|nativeSampleSequence='+seq+'|nativeSampleTimeUs='+(1000000+ms*1000)+
+    '|routeSimTimeSec='+clock),'token').values,nativePathIssuedMs:9683});
+  const ctx={stage:'Descent',eligible:true,now:10062,age:0,lastFeedback:10000,lastClock:1285.714478,
+    lastSource:1000000,lastSequence:45834,lastApplied:9683,lastRecovery:0,recoveries:1,anchor:null};
+  const first=sample(45835,1285.965820,62),next=sample(45836,1286.217041,124);
+  assert.equal(enrouteGapStep(first,ctx),'anchor');
+  const anchor={clock:first.routeSimTimeSec,sequence:45835,source:1062000,ack:9683,deadline:10450,telemetry:first};
+  const state={...ctx,anchor,now:10124};
+  assert.equal(enrouteGapStep(first,state),'wait');
+  assert.equal(enrouteGapStep(next,state),'rebase');
+  assert.throws(()=>controllerClockStep(next.routeSimTimeSec,anchor.clock,false),/interval/);
+  assert.equal(controllerClockStep(next.routeSimTimeSec,next.routeSimTimeSec,false),0);
+  assert.equal(enrouteGapStep(next,{...state,now:10134}),'stop'); // 451 ms ACK
+  assert.equal(enrouteGapStep({...next,routeSceneryLoadAgeMs:null},state),'stop');
+  assert.equal(enrouteGapStep({...next,routeFault:7},state),'stop');
+  assert.equal(enrouteGapStep(next,{...state,stage:'Final'}),'stop');
+});

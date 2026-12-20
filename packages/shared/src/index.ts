@@ -341,6 +341,7 @@ export interface PhysicsFeedbackDiagnostics {
   callbackEvents?:{atMs:number;stage:string;action:string;reason?:string;observationRemainingMs?:number;heartbeatMs:number|null;ackAgeMs:number|null;
     nativeSourceUs?:number|null;receivedAt?:number|null;simClockSec?:number|null;serverTickGapMs?:number;
     previousLoopWorkUs?:number|null;sceneryLoadAgeMs?:number|null;
+    simRate?:number|null;previousClockSec?:number|null;previousSequence?:number;anchorClockSec?:number;
     nativeWindowMs?:number|null;nativeWaitMs?:number|null;nativeCommandAgeMs?:number|null;wallGapMs:number;sourceGapMs:number|null;simGapMs:number|null;loopGapMs:number|null;sequence:number|null}[];
   fmsAltitudeHistory?:{atMs:number;stage:string;epoch:number|null;event:number;index:number;expectedFt:number;actualFt:number;deltaFt:number;blocked:boolean}[];
   peakHeartbeatAgeMs: number;

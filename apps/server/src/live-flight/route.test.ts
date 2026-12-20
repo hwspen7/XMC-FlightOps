@@ -2402,3 +2402,28 @@ it('rebuilds the recovery FMS after verified AP release without letting the old 
  expect(exec.progress?.fmsOriginalOnly).toBe(false);
  expect(()=>exec.update({...t,routeDirector:2,routeChecks:19},.05)).toThrow(/Unexpected autopilot/);
 });
+
+it('rebases a clean airborne controller on the current observation and resumes with only measured time',()=>{
+ const pilot=new RoutePilot(path,plan,true,true);
+ Object.assign(pilot,{airborne:true,rolling:true,manualHandover:true});
+ pilot.path.distance=30000;
+ const t={...telemetry(),routeSimTimeSec:1285.714478,routeActive:1,routeDirector:0,routeHold:0,routeControlFault:0,
+   longitudeDegrees:30000/111195,onGround:0,groundSpeedKnots:250,indicatedAirspeedKnots:230,trueAirspeedKnots:250,
+   pilotIasKt:230,copilotIasKt:230,standbyIasKt:230,aglFeet:6550,altitudeFeet:6550,grossWeightKg:65000,normalLoadG:1,
+   throttleRatio:.5,rudderRatio:0,simJoystickPitchRatio:0,simJoystickRollRatio:0,windSpeedKnots:0,windFromTrueDegrees:90,
+   flapDeployRatio:0,gearDeploy0Ratio:0,gearDeploy1Ratio:0,gearDeploy2Ratio:0};
+ pilot.update(t,.05);
+ const before=pilot.progress!.elapsed;
+ t.routeSimTimeSec=1286.217041;
+ t.longitudeDegrees+=65/111195;
+ pilot.rebaseShortFeedbackGap(t);
+ pilot.update(t,0);
+ expect(pilot.progress!.elapsed).toBe(before);
+ expect(pilot.progress!.actual.lon).toBeCloseTo(t.longitudeDegrees,8);
+ t.routeSimTimeSec+=.050232;
+ pilot.update(t,.050232);
+ expect(pilot.progress!.elapsed).toBeCloseTo(before+.050232,6);
+ expect(pilot.faultController.latest.mode).toBe('normal');
+ expect([pilot.inputs.pitch,pilot.inputs.throttle,pilot.inputs.roll].every(Number.isFinite)).toBe(true);
+ expect(()=>pilot.rebaseShortFeedbackGap({...t,grossWeightKg:null})).toThrow(/consistent measured/);
+});
