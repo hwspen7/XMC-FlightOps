@@ -41,18 +41,23 @@ export function parseNavData(fix:string,nav:string,awy:string,mora:string,source
  const nodes=new Map<string,Node>(),edges=new Map<string,Edge[]>(),grid=new Map<string,number>(),terminalNodes=new Map<string,NavNode>();let unresolved=0;
  const diagnostics:NavDiagnostics={rejected:0,examples:[]};
  const blocked=new Set<string>(),ambiguousCells=new Set<string>();
- const examples=new Set<string>();
- const reject=(at:string,reason:string)=>{
+ const examples=new Map<string,{index:number;count:number;sample:string}>();
+ const reject=(at:string,reason:string,value='')=>{
   diagnostics.rejected++;
   const category=at.split(':')[0]+reason;
-  if(diagnostics.examples.length<10&&!examples.has(category)){
-   examples.add(category);diagnostics.examples.push(at+' '+reason);
+  let example=examples.get(category);
+  if(!example){
+   if(examples.size>=10)return;
+   const suffix=value?' ['+value.replace(/[^A-Za-z0-9.+/-]/g,'?').slice(0,20)+']':'';
+   example={index:examples.size,count:0,sample:at+' '+reason+suffix};
+   examples.set(category,example);
   }
+  diagnostics.examples[example.index]=example.sample+' ×'+(++example.count);
  };
  const wanted=(area:string)=>area==='ENRT'||/^[A-Z0-9]{4}$/.test(area)&&(!terminalAirports||terminalAirports.has(area));
  const add=(at:string,id:string,region:string,type:string,lat:number,lon:number,area:string)=>{
   if(!nodeId(id))return reject(at,'unsupported identifier');
-  if(!regionCode(region))return reject(at,'invalid region');
+  if(!regionCode(region))return reject(at,'invalid region',region);
   const k=area==='ENRT'?key(id,region,type):area+':'+key(id,region,type),map=area==='ENRT'?nodes:terminalNodes;
   if(blocked.has(k))return;
   const old=map.get(k);
@@ -82,7 +87,7 @@ export function parseNavData(fix:string,nav:string,awy:string,mora:string,source
   }
   const min=Number(x[8])*100,max=Number(x[9])*100;
   if(!/^\d+$/.test(x[8])||!/^\d+$/.test(x[9])||!valid(min,0,60000)||!valid(max,min,60000)){
-   reject(at,'invalid airway altitude');continue;
+   reject(at,'invalid airway altitude',x[8]+'/'+x[9]);continue;
   }
   const one=key(x[0],x[1],x[2]),two=key(x[3],x[4],x[5]);if(!nodes.has(one)||!nodes.has(two)){unresolved++;continue;}
   const addEdge=(from:string,to:string)=>{const list=edges.get(from)??[];list.push({to,name:x[10],min,max});edges.set(from,list);};
@@ -139,20 +144,30 @@ export function planAirway(d:NavData,departure:RouteRunway,arrival:RouteRunway,a
  const direct=delta(departure,arrival).distance,start=station(departure,10000),end=station(arrival,-22000),height=alt*.3048;
  const connected=new Set(exact?[]:[...d.edges.keys(),...[...d.edges.values()].flatMap(es=>es.map(e=>e.to))]);
  const candidates=exact?[]:[...d.nodes.values()].filter(n=>connected.has(n.key)&&delta(departure,n).distance+delta(n,arrival).distance<=direct*2.4);
- const starts=exact?[exact.start]:candidates.filter(n=>{const a=offset(departure,n,departure.course);return a.along>10000&&Math.abs(shortest(delta(start,n).course-departure.course))<=75&&climbLimit(departure.elevation,10000+delta(start,n).distance-1500)>=height;});
- const ends=exact?new Map([[exact.end.key,0]]):new Map(candidates.filter(n=>delta(n,end).distance<=180000&&delta(n,arrival).distance>=(height-arrival.elevation)/.0524+350).map(n=>[n.key,delta(n,end).distance+22000]));
+ // Do not bypass missing grid cells by choosing a farther synthetic
+ // entry. This is a coverage check, not terminal terrain clearance.
+ const covered=(a:Pos,b:Pos)=>(moraFor(d,a,b)??Infinity)<=alt;
+ const starts=exact?[exact.start]:candidates.filter(n=>{const a=offset(departure,n,departure.course);return a.along>10000&&Math.abs(shortest(delta(start,n).course-departure.course))<=75&&climbLimit(departure.elevation,10000+delta(start,n).distance-1500)>=height&&covered(departure,n);});
+ const ends=exact?new Map([[exact.end.key,0]]):new Map(candidates.filter(n=>delta(n,end).distance<=180000&&delta(n,arrival).distance>=(height-arrival.elevation)/.0524+350&&covered(n,arrival)).map(n=>[n.key,delta(n,end).distance+22000]));
  if(!starts.length||!ends.size)throw Error('No reachable enroute entry or exit at the selected altitude');
  const dist=new Map<string,number>(),prev=new Map<string,{from:string;edge:Edge;mora:number}>(),queue=new Map<string,number>();
- for(const n of starts){const v=exact?0:delta(start,n).distance+10000;dist.set(n.key,v);queue.set(n.key,v);}
+ // A fix can be both a synthetic entry and the end of a directed edge.
+ // Keep entry costs separate until at least one real edge has been flown.
+ const entryKey=(key:string)=>'@'+key;
+ const nodeKey=(key:string)=>key.startsWith('@')?key.slice(1):key;
+ for(const n of starts){
+  const v=exact?0:delta(start,n).distance+10000,k=entryKey(n.key);
+  dist.set(k,v);queue.set(k,v);
+ }
  let best:string|undefined,cost=Infinity,visited=0;
  while(queue.size){
   let id='',v=Infinity;for(const [k,n] of queue)if(n<v){id=k;v=n;}queue.delete(id);
   if(v>=cost||v>direct*2.5)break;
   if(++visited>12000)throw Error('Enroute search budget exhausted');
   const finish=ends.get(id);if(finish!==undefined&&prev.has(id)&&v+finish<cost){best=id;cost=v+finish;}
-  for(const e of d.edges.get(id)??[]){
-   if(alt<e.min||alt>e.max)continue;
-   const a=d.nodes.get(id)!,b=d.nodes.get(e.to)!;
+  for(const e of d.edges.get(nodeKey(id))??[]){
+   if(alt<e.min||alt>e.max||e.to===nodeKey(id))continue;
+   const a=d.nodes.get(nodeKey(id))!,b=d.nodes.get(e.to)!;
    if(delta(departure,b).distance+delta(b,arrival).distance>direct*2.4)continue;
    const m=moraFor(d,a,b);if(m===null||alt<m)continue;
    const next=v+delta(a,b).distance;if(next>=(dist.get(e.to)??Infinity))continue;
@@ -161,6 +176,6 @@ export function planAirway(d:NavData,departure:RouteRunway,arrival:RouteRunway,a
  }
  if(!best)throw Error('No directed airway route with complete MORA and altitude coverage');
  const fixes:MissionNavigation['fixes']=[],airways:string[]=[];let min=0,max=60000,moraMax=0,k=best;
- while(true){const n=d.nodes.get(k)!;fixes.unshift({id:n.id,...(exact?{key:n.key}:{}),lat:n.lat,lon:n.lon});const p=prev.get(k);if(!p)break;airways.unshift(p.edge.name);min=Math.max(min,p.edge.min);max=Math.min(max,p.edge.max);moraMax=Math.max(moraMax,p.mora);k=p.from;if(fixes.length>60)throw Error('Enroute waypoint limit exceeded');}
+ while(true){const n=d.nodes.get(nodeKey(k))!;fixes.unshift({id:n.id,...(exact?{key:n.key}:{}),lat:n.lat,lon:n.lon});const p=prev.get(k);if(!p)break;airways.unshift(p.edge.name);min=Math.max(min,p.edge.min);max=Math.min(max,p.edge.max);moraMax=Math.max(moraMax,p.mora);k=p.from;if(fixes.length>60)throw Error('Enroute waypoint limit exceeded');}
  return {cycle:d.cycle,source:d.source,cruiseAltitudeFt:alt,fixes,airways,minAltitudeFt:min,maxAltitudeFt:max,moraMaxFt:moraMax,terminalClearance:'unverified'};
 }

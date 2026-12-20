@@ -85,3 +85,19 @@ it('loads selected airport data from a Windows-style world database with unrelat
   expect(planAirway(d,dep,arr,10000).airways).toContain('V1');
  }finally{await rm(root,{recursive:true,force:true});}
 });
+
+it('groups global rejections by reason with line number and raw altitude pair while keeping bad edges out',()=>{
+ const d=parseNavData(fix,nav,awy.replace('99\n','CCC K1 3 AAAAA K1 11 F 1 200 080 V1\nCCC K1 3 BBBBB K1 11 F 1 400 100 V1\n99\n'),mora);
+ expect(d.diagnostics?.examples).toEqual(['earth_awy.dat:5 invalid airway altitude [200/080] ×2']);
+ expect(d.edges.has('3:K1:CCC')).toBe(false);
+});
+
+it('separates eligible entry costs from real airway arrivals when both endpoints could be entries',()=>{
+ const d=parseNavData(fix,nav,awy,mora);
+ const near={...arr,lon:2.9};
+ const r=planAirway(d,dep,near,10000);
+ expect(r.airways.length).toBeGreaterThan(0);
+ expect(r.fixes.length).toBe(r.airways.length+1);
+ d.edges.clear();
+ expect(()=>planAirway(d,dep,near,10000)).toThrow();
+});

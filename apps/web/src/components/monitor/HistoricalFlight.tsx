@@ -329,6 +329,7 @@ export function HistoricalFlight({ planning, socket, tabs, checks, initialHex }:
           {leg?.plan?.navigation?.procedures&&<details open><summary>Published procedure route</summary>
             <p>SID {leg.plan.navigation.procedures.sid} {leg.plan.navigation.procedures.sidTransition} · STAR {leg.plan.navigation.procedures.star} {leg.plan.navigation.procedures.starTransition} · APP {leg.plan.navigation.procedures.approach} {leg.plan.navigation.procedures.approachTransition}</p>
             <p>{leg.plan.navigation.fixes.map(f=>f.id.split(' ')[0]).join(' → ')}</p>
+            {leg.plan.navigation.procedures.departure.map(f=>f.climbGate&&<p key={f.key}>Initial {f.climbGate.kind==='VA'?'heading':'course'} {f.climbGate.magneticDeg}° magnetic to {f.climbGate.altitudeFt} ft MSL. Turn position estimated on map. Flight uses measured altitude.</p>)}
             <p>FMS uses verified fix positions and planned altitudes. Missed approach uses separate simulator recovery.</p>
           </details>}
           {leg?.plan?.terrain&&<p>Local DEM corridor · {leg.plan.terrain.tiles.length} tiles · {leg.plan.terrain.segments.length} segments · minimum margin {Math.round(leg.plan.terrain.minMarginM)} m. Simulator terrain screening only. Obstacles unverified.</p>}

@@ -1,5 +1,5 @@
 import {climbLimit} from './climb-profile';
-import type {LivePoint,MissionNavigation,ProcedureFix,RouteRunway} from '@xplane/shared';
+import type {DepartureGate,LivePoint,MissionNavigation,ProcedureFix,RouteRunway} from '@xplane/shared';
 import {delta,offset,station} from './route';
 import {shortest} from './trajectory';
 const kt=1.94384449;
@@ -11,13 +11,13 @@ function constraints(n:MissionNavigation):ProcedureFix[]{
  const p=n.procedures!;
  return [...p.departure,...n.fixes.map(f=>({...f,key:f.key!,minFt:n.cruiseAltitudeFt,maxFt:n.cruiseAltitudeFt})),...p.arrival,...p.approachFixes];
 }
-export function namedFixes(n:MissionNavigation){return constraints(n);}
+export function namedFixes(n:MissionNavigation){return constraints(n).filter(f=>!f.climbGate);}
 export function waypointStations(n:MissionNavigation,points:LivePoint[],distances:number[]){
  const merged=new Map<number,ProcedureFix>();
  for(const fix of constraints(n)){
   const i=points.findIndex(p=>delta(p,fix).distance<1);
   if(i<0)throw Error('Published waypoint station unavailable: '+fix.id);
-  if(i===0||fix.id.startsWith('RW'))continue;
+  if(i===0||fix.climbGate||/^RW\d{2}[LCR]?$/.test(fix.id))continue;
   const prev=merged.get(i);
   if(prev&&prev.key!==fix.key)throw Error('Distinct published fix identities share the same station');
   if(prev){
@@ -29,7 +29,16 @@ export function waypointStations(n:MissionNavigation,points:LivePoint[],distance
  return [...merged.entries()].sort((a,b)=>a[0]-b[0]).map(([i,fix])=>({fix,distanceM:distances[i]}));
 }
 export function publishedGeometry(dep:RouteRunway,arr:RouteRunway,n:MissionNavigation){
- const ordered=[dep,...constraints(n),station(arr,300)];
+ const ordered:{lat:number;lon:number}[]=[dep,...constraints(n),station(arr,300)];
+ const capture=n.procedures!.finalCaptureM;
+ if(capture&&n.procedures!.approachFixes.some(f=>f.interceptFt!==undefined)){
+  let index=ordered.length-1;
+  while(index>=0&&offset(arr,ordered[index],arr.course).along> -capture)index--;
+  if(index<0||index>=ordered.length-1)throw Error('Missing glideslope intercept station');
+  const a=ordered[index],b=ordered[index+1],start=offset(arr,a,arr.course).along,end=offset(arr,b,arr.course).along;
+  const t=(-capture-start)/(end-start);
+  if(-capture-start>=100&&end+capture>=100)ordered.splice(index+1,0,{lat:a.lat+(b.lat-a.lat)*t,lon:shortest(a.lon+shortest(b.lon-a.lon)*t)});
+ }
  const vertices:{lat:number;lon:number}[]=[];
  for(const point of ordered){
   if(vertices.length&&delta(vertices.at(-1)!,point).distance<1)continue;
@@ -73,7 +82,7 @@ export function applyPublishedProfile(points:LivePoint[],dist:number[],dep:Route
  for(let i=0;i<points.length;i++){
   const a=offset(arr,points[i],arr.course);
   high[i]=Math.min(high[i],climbLimit(dep.elevation,dist[i]-1400));
-  if(total-dist[i]<18000&&a.along<=1&&Math.abs(a.lateral)<=Math.max(25,-a.along*.01)){
+  if(total-dist[i]<(n.procedures!.finalCaptureM??17000)+350&&a.along<=1&&Math.abs(a.lateral)<=Math.max(25,-a.along*.01)){
    const h=arr.elevation+15.24+Math.max(0,-a.along)*Math.tan(Math.PI/60);
    low[i]=Math.max(low[i],h-2);high[i]=Math.min(high[i],h+2);
   }
@@ -105,4 +114,16 @@ export function publishedSpeedLimit(stations:{distance:number;maxKt:number}[],di
   if(rem>=-500)cap=Math.min(cap,f.maxKt+Math.max(0,rem-500)*.004);
  }
  return clamp(cap,140,340);
+}
+
+// Runway-aligned simulator departure. The nominal point used for drawing
+// the profile cannot advance the pilot past a measured altitude condition.
+export function climbCommand(gate:DepartureGate,runway:RouteRunway,along:number,mslM:number,heading:number,magnetic:number|null){
+ if(!Number.isFinite(mslM))throw Error('Missing SID altitude');
+ if(along>gate.nominalDistanceM+1500)throw Error('SID climb altitude not reached within modeled corridor');
+ if(mslM>=gate.altitudeFt*.3048)return null;
+ if(magnetic==null||!Number.isFinite(magnetic)||!Number.isFinite(heading))throw Error('Missing SID magnetic heading');
+ const course=shortest(gate.magneticDeg+heading-magnetic);
+ if(Math.abs(shortest(course-runway.course))>6)throw Error('SID magnetic course outside runway alignment');
+ return {course,headingHold:gate.kind==='VA'};
 }

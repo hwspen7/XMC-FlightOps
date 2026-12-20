@@ -936,12 +936,17 @@ export interface RouteRunway {
   elevation: number;
   width: number;
 }
+export interface DepartureGate {
+ kind:'CA'|'VA'; magneticDeg:number; altitudeFt:number; nominalDistanceM:number;
+}
 export interface ProcedureFix {
+ climbGate?:DepartureGate;
+ interceptFt?:number;
  id:string; key:string; lat:number; lon:number; minFt?:number; maxFt?:number; maxKt?:number;
 }
 export interface PublishedProcedures {
  sid:string; sidTransition:string; star:string; starTransition:string; approach:string; approachTransition:string;
- departure:ProcedureFix[]; arrival:ProcedureFix[]; approachFixes:ProcedureFix[];
+ finalCaptureM?:number; departure:ProcedureFix[]; arrival:ProcedureFix[]; approachFixes:ProcedureFix[];
  source:'local-cifp'; airportDigests:string[];
 }
 export interface MissionNavigation {
