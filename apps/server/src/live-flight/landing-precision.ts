@@ -173,8 +173,14 @@ export function compressionPitch(request:number,previous:number,entry:number,t:P
  if(left==null||right==null||left<=0||right<=0||mass<35000||mass>95000||
     ![left,right,mass,pitch,rate,elapsed,load].every(Number.isFinite)||elapsed<0||load<.85||load>1.35)return request;
  const share=(left+right)/(mass*9.81);
- const high=unit((pitch-2.85)/.5)*unit((rate+1.2)/.45)*unit((.9-elapsed)/.25);
+ const early=unit((.9-elapsed)/.25);
+ const high=unit((pitch-2.85)/.5)*unit((rate+1.2)/.45);
  const light=unit((.22-share)/.065);
  const cap=Math.max(0,Math.min(previous,entry+.06-.19*unit((.155-share)/.1)));
- return request-high*light*Math.max(0,request-cap);
+ // As the nose starts to settle, the high-attitude blend can fade while
+ // both mains still carry very little weight. Keep the cap through a
+ // moderate descent, releasing it for a fast drop or low attitude.
+ const unloading=unit((.18-share)/.03)*unit((pitch-2.85)/.35)*unit((rate+1.4)/.32);
+ const limited=request-early*high*light*Math.max(0,request-cap);
+ return limited-early*unloading*Math.max(0,limited-Math.max(0,previous));
 }

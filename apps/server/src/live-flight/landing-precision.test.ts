@@ -152,7 +152,7 @@ it('keeps the captured pitch request through the initial transient but releases 
  expect(mainGearPitch(3,3,.25,u,1,1.04)).toBeLessThan(u);
 });
 
-import {mainUnloadRelief,derotationSupport} from './landing-precision';
+import {mainUnloadRelief,derotationSupport,compressionPitch} from './landing-precision';
 import {newClosureCheck,observeClosure} from './landing-planning';
 it('retains nose-drop damping and never infers force from a wheel bit',()=>{
  const v={pitch:3.84,rate:-.59,elapsed:.55,mass:76324,left:0,right:13245,load:.974};
@@ -223,4 +223,21 @@ it('never uses pre-nose brake relief to override urgent braking or verified whee
  expect(coordinatedRollout(state(),{...t,remaining:260}).brake).toBe(1);
  expect(coordinatedRollout(state(),{...t,main:false})).toMatchObject({brake:0,spoiler:0,reverse:0});
  expect(coordinatedRollout(state(),{...t,ground:false})).toMatchObject({brake:0,spoiler:0,reverse:0});
+});
+
+it('limits only renewed aft demand with light bilateral support and pitch margin',()=>{
+ const v={pitch:3.25,rate:-1.05,elapsed:.56,mass:77000,left:12500,right:21000,load:1.01};
+ for(const mass of [40000,77000,94000]){
+  const contact={...v,mass,left:mass*9.81*.06,right:mass*9.81*.07};
+  expect(compressionPitch(.75,.54,.59,contact)).toBeCloseTo(.54,6);
+  expect(compressionPitch(.4,.54,.59,contact)).toBe(.4);
+  expect(compressionPitch(.75,-.1,.59,contact)).toBeCloseTo(0,6);
+ }
+ for(const patch of [{pitch:2.79},{rate:-1.4},{elapsed:.9},{left:null},{right:NaN},{right:0},
+    {mass:0},{load:1.4},{left:90000,right:90000}]){
+  expect(compressionPitch(.75,.54,.59,{...v,...patch})).toBe(.75);
+ }
+ const fading=compressionPitch(.75,.54,.59,{...v,rate:-1.24});
+ expect(fading).toBeGreaterThan(.54);
+ expect(fading).toBeLessThan(.75);
 });
