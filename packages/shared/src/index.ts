@@ -946,7 +946,7 @@ export interface PublishedProcedures {
 export interface MissionNavigation {
  cycle:string; source:'default'|'custom'; cruiseAltitudeFt:number;
  fixes:{id:string;lat:number;lon:number;key?:string}[]; airways:string[]; minAltitudeFt:number; maxAltitudeFt:number; moraMaxFt:number;
- terminalClearance:'unverified'|'terrain-screened-synthetic';
+ terminalClearance:'unverified'|'terrain-screened-synthetic'|'terrain-screened-procedures';
  procedures?:PublishedProcedures;
  importedRoute?:string;
  waypointStations?:{fix:ProcedureFix;distanceM:number}[];
@@ -954,7 +954,7 @@ export interface MissionNavigation {
 export interface TerrainRoutePlan {
  version:'hgt-corridor-1'; source:'local-hgt'; tiles:{name:string;sha256:string;resolution:number}[];
  segments:{fromM:number;toM:number;lat:number;lon:number;endLat:number;endLon:number;halfWidthM:number;terrainMaxM:number;plannedMinM:number;requiredClearanceM:number}[];
- minMarginM:number; terminalScope:'synthetic-runway-aligned'; obstacleClearance:'unverified';
+ minMarginM:number; terminalScope:'synthetic-runway-aligned'|'published-procedure-corridor'; obstacleClearance:'unverified';
 }
 export interface MissionPlanEvidence {
  version:'independent-mission-1'; digest:string; routeDistanceM:number; fixCount:number; source:'local-scenery'; navigation:'geometry'|'airway'; alternateRouteDistanceM:number|null;

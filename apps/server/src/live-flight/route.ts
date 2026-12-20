@@ -1,3 +1,4 @@
+import {climbLimit} from './climb-profile';
 import {applyPublishedProfile,publishedSpeedLimit,publishedSpeedStations} from './published-profile';
 import {entryWindow,finalTrim,trackTrim,verifiedVertical,type VerticalCheck} from './terminal-motion';
 import {compressionPitch,settlingPitch,derotationSupport,mainUnloadRelief,precisionZone,stationFlareSink,mainGearPitch,precisionAllowance,precisionApproach} from './landing-precision';
@@ -168,7 +169,7 @@ export class FlightRoute {
       this.points.forEach((fix,i)=>{
         const s=this.distances[i],remaining=this.total-s;
         const height=i===0?departure.elevation:i===this.points.length-1?arrival.elevation:
-          Math.min(ceiling,departure.elevation+Math.max(0,s-1400)*.08,arrival.elevation+Math.max(0,remaining-300)*.0524+15);
+          Math.min(ceiling,climbLimit(departure.elevation,s-1400),arrival.elevation+Math.max(0,remaining-300)*.0524+15);
         this.points[i]={...fix,mslM:height,speedMps:i===0||i===this.points.length-1?0:230/kt,climbMps:0,systems:undefined};
       });
     }
@@ -511,7 +512,7 @@ export class RoutePilot {
     this.circuit=0;this.circuitTime=0;this.recoveryContactStart=undefined;this.recoveryGroundSeen=false;this.reason='Replanned arrival · '+arrival.name;
   }
   private installRecoveryRoute(arrival:RouteRunway,points:LivePoint[]){
-    const plan={...this.plan,arrival,first:1,last:points.length-2};
+    const plan={...this.plan,arrival,first:1,last:points.length-2,navigation:undefined,missionEvidence:undefined,terrain:undefined};
     const next=new FlightRoute(points,plan,true);
     if(!Number.isFinite(next.total) || next.total<12000)throw Error('Invalid recovery geometry.');
     plan.distanceM=next.total;

@@ -1,3 +1,4 @@
+import {climbLimit} from './climb-profile';
 import {readFile,stat} from 'node:fs/promises';
 import {join} from 'node:path';
 import type {RouteRunway,MissionNavigation} from '@xplane/shared';
@@ -82,9 +83,9 @@ export function moraFor(d:NavData,a:Pos,b:Pos):number|null{
 export function planAirway(d:NavData,departure:RouteRunway,arrival:RouteRunway,alt:number,exact?:{start:NavNode;end:NavNode}):MissionNavigation{
  if(!Number.isInteger(alt)||!valid(alt,8000,34000))throw Error('Invalid enroute cruise altitude');
  const direct=delta(departure,arrival).distance,start=station(departure,10000),end=station(arrival,-22000),height=alt*.3048;
- const connected=new Set([...d.edges.keys(),...[...d.edges.values()].flatMap(es=>es.map(e=>e.to))]);
- const candidates=[...d.nodes.values()].filter(n=>connected.has(n.key)&&delta(departure,n).distance+delta(n,arrival).distance<=direct*2.4);
- const starts=exact?[exact.start]:candidates.filter(n=>{const a=offset(departure,n,departure.course);return a.along>10000&&Math.abs(shortest(delta(start,n).course-departure.course))<=75&&delta(start,n).distance<=140000&&10000+delta(start,n).distance>=(height-departure.elevation)/.08+1500;});
+ const connected=new Set(exact?[]:[...d.edges.keys(),...[...d.edges.values()].flatMap(es=>es.map(e=>e.to))]);
+ const candidates=exact?[]:[...d.nodes.values()].filter(n=>connected.has(n.key)&&delta(departure,n).distance+delta(n,arrival).distance<=direct*2.4);
+ const starts=exact?[exact.start]:candidates.filter(n=>{const a=offset(departure,n,departure.course);return a.along>10000&&Math.abs(shortest(delta(start,n).course-departure.course))<=75&&climbLimit(departure.elevation,10000+delta(start,n).distance-1500)>=height;});
  const ends=exact?new Map([[exact.end.key,0]]):new Map(candidates.filter(n=>delta(n,end).distance<=180000&&delta(n,arrival).distance>=(height-arrival.elevation)/.0524+350).map(n=>[n.key,delta(n,end).distance+22000]));
  if(!starts.length||!ends.size)throw Error('No reachable enroute entry or exit at the selected altitude');
  const dist=new Map<string,number>(),prev=new Map<string,{from:string;edge:Edge;mora:number}>(),queue=new Map<string,number>();

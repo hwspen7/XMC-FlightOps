@@ -69,7 +69,21 @@ function decode(d:NavData,airport:string,b:Branch,r:RouteRunway):ProcedureFix[]{
   }
   if((desc[1]==='Y'||desc[2]==='Y')&&f.id!==runwayCode(r))throw Error('Unsupported fly-over restriction');
   const code=row[22].trim(),a=altitude(row[23]),z=altitude(row[24]);
-  if(a!==undefined){
+  const angle=row[28].trim();
+  if(b.kind==='APPCH'&&angle&&angle!=='-300'&&angle!=='0000')throw Error('Unsupported approach vertical angle');
+  if(code==='C'&&z!==undefined){
+   f.minFt=z;
+  }else if(['G','H','V','X','Y'].includes(code)){
+   // ARINC 424 section 5.29, dual-altitude final records. Intercept
+   // records I/J are distinct and cannot be substituted for a fix.
+   if(b.kind!=='APPCH'||b.type==='A'||a===undefined||z===undefined)throw Error('Incomplete vertical path restriction');
+   const pos=offset(r,f,r.course),pathFt=(r.elevation+15.24-Math.min(0,pos.along)*Math.tan(Math.PI/60))/.3048;
+   if(pos.along>1||pos.along< -17000||Math.abs(pos.lateral)>Math.max(25,-pos.along*.01)||
+      Math.abs(pathFt-z)>100||((code==='G'||code==='X')&&a!==z)||
+      (code==='Y'?z>a:z<a))throw Error('Conflicting approach path altitude');
+   f.minFt=Math.max(z-100,code==='Y'?-2000:a);
+   f.maxFt=Math.min(z+100,code==='H'||code==='V'?51000:a);
+  }else if(a!==undefined){
    if(code==='+'||code==='B')f.minFt=code==='B'?z:a;
    if(code==='-'||code==='B')f.maxFt=a;
    if(code===''||code==='@'){f.minFt=a;f.maxFt=a;}
@@ -111,8 +125,10 @@ function terminal(d:NavData,airport:string,b:Branch[],r:RouteRunway,kind:'SID'|'
   const trans=rows.filter(x=>types[2].includes(x.type));
   // A common-only route may apply to all runways; a published runway
   // transition takes precedence and must explicitly match this runway.
-  const rs=run.length?run.filter(x=>x.transition===runwayCode(r)):[undefined];
-  const cs=common.length?common.filter(x=>!x.transition||x.transition==='ALL'||x.transition===runwayCode(r)):[undefined];
+  const rw=runwayCode(r);
+  const applies=(t:string)=>t===rw||t==='ALL'||(/^RW[0-9]{2}[LR]$/.test(rw)&&t===rw.slice(0,4)+'B');
+  const rs=run.length?run.filter(x=>applies(x.transition)):[undefined];
+  const cs=common.length?common.filter(x=>!x.transition||applies(x.transition)):[undefined];
   for(const rw of rs)for(const c of cs)for(const en of trans.length?trans:[undefined]){
    const list=(kind==='SID'?[rw,c,en]:[en,c,rw]).filter((x):x is Branch=>!!x);
    if(!list.length)continue;

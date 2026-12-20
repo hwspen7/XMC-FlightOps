@@ -289,7 +289,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
              <p>Full sample stream for pose replay. Preview uses downsampled points. Missing ground speed, track and vertical speed are derived from positions. Validate placeholder values before use.</p>
              {p?.recorded&&<details open><summary>Nearest source sample</summary><div className="xlf-values">{Object.entries(p.recorded).map(([name,v])=><div key={name}><small>{name}</small><b>{v}</b></div>)}</div></details>}
           </div>}
-          {leg?.plannedMission&&<p role="alert">Independent simulation mission · {leg.plan?.navigation?.procedures?'published navigation data':'generated geometry'} · estimated times · simulator weather only. {leg.missionAlternate?'Fuel alternate: '+leg.missionAlternate.runway:'No alternate selected; total fuel budget remains unverified.'}</p>}
+          {leg?.plannedMission&&<p role="alert">Independent simulation mission · {leg.plan?.navigation?.procedures?'published navigation data':leg.plan?.navigation?'airways with synthetic terminals':'generated geometry'} · estimated times · simulator weather only. {leg.missionAlternate?'Fuel alternate: '+leg.missionAlternate.runway:'No alternate selected; total fuel budget remains unverified.'}</p>}
           {progress?.faultControl&&progress.faultControl.mode!=='normal'&&<p role="alert">SIMULATOR FAULT CONTROL · {progress.faultControl.mode.toUpperCase()} · {progress.faultControl.reasons.join(' · ')}</p>}
           {progress?.controlAuthority&&<p>Observed control authority · {(['pitch','roll','yaw'] as const).map(axis=>{const a=progress.controlAuthority!.axes[axis];return axis+' '+a.status+(a.ratio!=null?' ('+Math.round(a.ratio*100)+'% local response)':'')+(a.confidence==='unverified'?' [unverified]':'');}).join(' · ')}</p>}
           {progress?.gainTrial&&<p role="alert">EXPERIMENTAL SIMULATOR GAIN TRIAL · {progress.gainTrial.profile.regime} · {progress.gainTrial.status} · {Math.round(progress.gainTrial.activeSeconds)} s applied. {progress.gainTrial.abortReason??''}</p>}
@@ -300,7 +300,7 @@ export function HistoricalFlight({ socket, tabs, checks, initialHex }: Props) {
             <p>{leg.plan.navigation.fixes.map(f=>f.id.split(' ')[0]).join(' → ')}</p>
             <p>FMS uses verified fix positions and planned altitudes. Missed approach uses separate simulator recovery.</p>
           </details>}
-          {leg?.plan?.terrain&&<p>Local DEM corridor · {leg.plan.terrain.tiles.length} tiles · {leg.plan.terrain.segments.length} segments · minimum margin {Math.round(leg.plan.terrain.minMarginM)} m. Synthetic simulator planning only; obstacles unverified.</p>}
+          {leg?.plan?.terrain&&<p>Local DEM corridor · {leg.plan.terrain.tiles.length} tiles · {leg.plan.terrain.segments.length} segments · minimum margin {Math.round(leg.plan.terrain.minMarginM)} m. Simulator terrain screening only. Obstacles unverified.</p>}
           {leg?.scenarioId&&<p role="alert">Synthetic route · simulated guidance and times. No recorded flight track. {leg.scenarioId==='AO-2023-007'?'Runways assumed.':'Runways from the investigation.'}</p>}
           {p ? (
             <AviationChart

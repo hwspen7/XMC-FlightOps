@@ -58,7 +58,7 @@ export class MissionExecutionAudit{
    const assessment=publishedPassageAssessment(this.plan,this.passages);
    missing.push(...assessment.missing);failures.push(...assessment.failures);
   }
-  return {publishedFixPassages:this.plan.airwayPlan?.procedures?this.passages:undefined,plan:this.plan,samples:this.samples,airborneSamples:this.air,coveredM:this.covered,maxDistanceM:this.max,continuityBreaks:this.breaks,missingProbeSamples:this.missing,offCorridorSamples:this.off,lowTerrainSamples:this.low,replanDetected:this.replan,stages:[...this.stages],verdict:{status:failures.length?'fail':missing.length?'unverified':'pass',missing,failures,scope:'Independent simulator mission geometry and measured corridor execution; synthetic terminal terrain only, not obstacle or procedural clearance'}};
+  return {publishedFixPassages:this.plan.airwayPlan?.procedures?this.passages:undefined,plan:this.plan,samples:this.samples,airborneSamples:this.air,coveredM:this.covered,maxDistanceM:this.max,continuityBreaks:this.breaks,missingProbeSamples:this.missing,offCorridorSamples:this.off,lowTerrainSamples:this.low,replanDetected:this.replan,stages:[...this.stages],verdict:{status:failures.length?'fail':missing.length?'unverified':'pass',missing,failures,scope:this.plan.airwayPlan?.procedures?'Measured simulator waypoint passage and terrain corridor. Obstacle clearance unverified.':'Independent simulator mission geometry and measured corridor execution; synthetic terminal terrain only, not obstacle or procedural clearance'}};
  }
 }
 export function publishedPassageAssessment(plan:MissionPlanEvidence,passages:MissionExecutionEvidence['publishedFixPassages']){
@@ -90,7 +90,7 @@ export function qualifyIndependentMission(r:FlightEvidence){
  if(e?.verdict.status==='fail')failures.push('Measured corridor violation');else if(e?.verdict.status!=='pass')missing.push('Measured independent mission execution not qualified');
  if(e&&(!valid(e.samples,100,1e8)||!valid(e.airborneSamples,20,e.samples)||!valid(e.coveredM,e.plan.routeDistanceM*.9,e.plan.routeDistanceM*1.01)||!valid(e.maxDistanceM,e.plan.routeDistanceM*.95,e.plan.routeDistanceM*1.01)||e.continuityBreaks!==0||e.missingProbeSamples!==0||e.replanDetected||!Array.isArray(e.stages)||required.some(x=>!e.stages.includes(x))||!e.stages.some(x=>x.startsWith('Rollout'))))missing.push('Measured route, clock or stage coverage invalid');
  if(e&&(e.offCorridorSamples!==0||e.lowTerrainSamples!==0))failures.push('Measured corridor or terrain-margin violations');
- const airway=(n:MissionNavigation|undefined)=>!!n&&/^\d{4}$/.test(n.cycle)&&['default','custom'].includes(n.source)&&valid(n.cruiseAltitudeFt,8000,34000)&&valid(n.minAltitudeFt,0,n.cruiseAltitudeFt)&&valid(n.maxAltitudeFt,n.cruiseAltitudeFt,60000)&&valid(n.moraMaxFt,0,n.cruiseAltitudeFt)&&n.terminalClearance==='terrain-screened-synthetic'&&Array.isArray(n.fixes)&&n.fixes.length>=2&&n.fixes.length<=60&&n.fixes.every(f=>typeof f.id==='string'&&!!f.id&&valid(f.lat,-90,90)&&valid(f.lon,-180,180))&&Array.isArray(n.airways)&&n.airways.length===n.fixes.length-1&&n.airways.every(x=>typeof x==='string'&&!!x);
+ const airway=(n:MissionNavigation|undefined)=>!!n&&/^\d{4}$/.test(n.cycle)&&['default','custom'].includes(n.source)&&valid(n.cruiseAltitudeFt,8000,34000)&&valid(n.minAltitudeFt,0,n.cruiseAltitudeFt)&&valid(n.maxAltitudeFt,n.cruiseAltitudeFt,60000)&&valid(n.moraMaxFt,0,n.cruiseAltitudeFt)&&n.terminalClearance===(n.procedures?'terrain-screened-procedures':'terrain-screened-synthetic')&&Array.isArray(n.fixes)&&n.fixes.length>=2&&n.fixes.length<=60&&n.fixes.every(f=>typeof f.id==='string'&&!!f.id&&valid(f.lat,-90,90)&&valid(f.lon,-180,180))&&Array.isArray(n.airways)&&n.airways.length===n.fixes.length-1&&n.airways.every(x=>typeof x==='string'&&!!x);
  if(r?.missionProfile==='published-procedures'&&!e?.plan.airwayPlan?.procedures)missing.push('Published procedure identity unavailable');
  if(e?.plan.airwayPlan?.procedures){
   if(r.missionProfile!=='published-procedures')missing.push('Published mission profile identity mismatch');
@@ -99,10 +99,10 @@ export function qualifyIndependentMission(r:FlightEvidence){
  }
  if(e?.plan.navigation==='airway'&&!airway(e.plan.airwayPlan))missing.push('Qualified airway chain, cycle or altitude constraints unavailable');
  if(e?.plan.navigation==='airway'&&e.plan.alternateRouteDistanceM!==null&&(!airway(e.plan.alternateAirwayPlan)||e.plan.alternateAirwayPlan!.cycle!==e.plan.airwayPlan?.cycle||e.plan.alternateAirwayPlan!.source!==e.plan.airwayPlan?.source))missing.push('Same-cycle alternate airway route unavailable');
- const complete=(t:typeof terrain,distance:number)=>{
+ const complete=(t:typeof terrain,distance:number,nav?:MissionNavigation)=>{
   if(!t||t.version!=='hgt-corridor-1'||t.source!=='local-hgt'||!Array.isArray(t.tiles)||!t.tiles.length||!Array.isArray(t.segments)||!t.segments.length||t.segments.length>6000||!valid(t.minMarginM,0,30000))return false;
   if(t.tiles.some(v=>!/^([NS]\d{2}[EW]\d{3})\.hgt$/.test(v.name)||!(/^[a-f0-9]{64}$/.test(v.sha256))||![1201,3601].includes(v.resolution))||new Set(t.tiles.map(v=>v.name)).size!==t.tiles.length)return false;
-  if(t.terminalScope!=='synthetic-runway-aligned'||t.obstacleClearance!=='unverified')return false;
+  if(t.terminalScope!==(nav?.procedures?'published-procedure-corridor':'synthetic-runway-aligned')||t.obstacleClearance!=='unverified')return false;
   let end=0,minimum=Infinity;
   let previous:typeof t.segments[number]|undefined;
   for(const s of t.segments){
@@ -119,8 +119,8 @@ export function qualifyIndependentMission(r:FlightEvidence){
   }
   return Math.abs(end-distance)<=Math.max(1,distance*.0001)&&Math.abs(minimum-t.minMarginM)<=1e-5;
  };
- if(!e||!complete(terrain,e.plan.routeDistanceM))missing.push('Terrain corridor coverage missing');
- if(e?.plan.alternateRouteDistanceM!==null&&e?.plan.alternateRouteDistanceM!==undefined){const p=e.plan;if(!complete(p.alternateTerrain,p.alternateRouteDistanceM!))missing.push('Alternate route terrain screening unavailable');if(!p.alternateDigest||!(/^[a-f0-9]{64}$/.test(p.alternateDigest))||!p.alternateRunway||!p.alternatePhaseDistances||Object.values(p.alternatePhaseDistances).some(v=>!valid(v,0,1e7))||Math.abs(Object.values(p.alternatePhaseDistances).reduce((a,b)=>a+b,0)-p.alternateRouteDistanceM!)>1)missing.push('Complete alternate route identity and fuel profile unavailable');}
+ if(!e||!complete(terrain,e.plan.routeDistanceM,e.plan.airwayPlan))missing.push('Terrain corridor coverage missing');
+ if(e?.plan.alternateRouteDistanceM!==null&&e?.plan.alternateRouteDistanceM!==undefined){const p=e.plan;if(!complete(p.alternateTerrain,p.alternateRouteDistanceM!,p.alternateAirwayPlan))missing.push('Alternate route terrain screening unavailable');if(!p.alternateDigest||!(/^[a-f0-9]{64}$/.test(p.alternateDigest))||!p.alternateRunway||!p.alternatePhaseDistances||Object.values(p.alternatePhaseDistances).some(v=>!valid(v,0,1e7))||Math.abs(Object.values(p.alternatePhaseDistances).reduce((a,b)=>a+b,0)-p.alternateRouteDistanceM!)>1)missing.push('Complete alternate route identity and fuel profile unavailable');}
  if(r?.flightQuality?.landingQualification?.status==='fail')failures.push('Landing qualification failed');else if(r?.flightQuality?.landingQualification?.status!=='pass')missing.push('Independent landing qualification unavailable');
  return {status:failures.length?'fail':missing.length?'unverified':'pass',missing,failures,scope:'Offline simulator mission evidence; no report authentication or actual aviation use'};
 }

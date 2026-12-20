@@ -95,3 +95,33 @@ it('requires actual passage observations and independently rejects lateral, spee
  const restricted=n.waypointStations!.findIndex(s=>s.fix.maxKt===220);
  expect(publishedPassageAssessment(plan,samples.map((s,i)=>i===restricted?{...s,iasKt:240,altFt:6000}:s)).failures.length).toBe(2);
 });
+
+import {climbLimit} from './climb-profile';
+it('moves high-altitude top of climb beyond the premature Tokyo FMC fix without changing initial climb',()=>{
+ expect(climbLimit(0,50000)).toBe(4000);
+ expect(climbLimit(0,132590-1400)/.3048).toBeGreaterThan(29000);
+ expect(climbLimit(0,132590-1400)/.3048).toBeLessThan(30000);
+ expect(climbLimit(0,174323-1400)/.3048).toBeGreaterThan(34400);
+ expect(climbLimit(8000,10000)).toBe(8400);
+ expect(climbLimit(climbLimit(0,90000),40000)).toBeCloseTo(climbLimit(0,130000),6);
+ const leg=missionRoute({...req,navigationMode:'geometry'},resolve,0);
+ const fms=buildFms(new FlightRoute(leg.points,leg.info.plan!,false,true));
+ const toc=fms.find(f=>f.altitude>34000);
+ expect(toc?.distance).toBeGreaterThan(168000);
+ expect(toc?.distance).toBeLessThan(180000);
+});
+
+it('checks both final path altitude and procedure minima against the modeled approach',()=>{
+ const withFinal=(alt:string,angle:string)=>{
+  const d=db();
+  const lines=d.procedures!.get('BBBB')!.split('\n');
+  const faf=lines[5].split(',');
+  faf[22]='H';faf[23]='01100';faf[24]=alt;faf[28]=angle;
+  lines[5]=faf.join(',');d.procedures!.set('BBBB',lines.join('\n'));
+  return missionRoute(req,resolve,0,d);
+ };
+ expect(withFinal('01197','-300').info.plan!.navigation!.procedures!.approachFixes[1].minFt).toBe(1100);
+ expect(()=>withFinal('00900','-300')).toThrow();
+ expect(()=>withFinal('02100','-300')).toThrow();
+ expect(()=>withFinal('01197','-350')).toThrow();
+});

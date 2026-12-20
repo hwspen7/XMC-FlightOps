@@ -17,7 +17,8 @@ export async function prepareIndependentMission(request:unknown,resolve:(icao:st
  const make=provider??(()=>localTerrain(root!));
  if(strict){
   plan.terrain=await screenTerrain(leg.points,plan.departure,plan.arrival,make());
-  if(plan.navigation)plan.navigation.terminalClearance='terrain-screened-synthetic';
+  if(plan.navigation)plan.navigation.terminalClearance=plan.navigation.procedures?'terrain-screened-procedures':'terrain-screened-synthetic';
+  if(plan.navigation?.procedures)plan.terrain.terminalScope='published-procedure-corridor';
  }
  let alternateTerrain:RoutePlan['terrain'],alternateRouteDistanceM:number|null=null,alternateDigest:string|undefined,alternateAirwayPlan:RoutePlan['navigation'];
  if(q.alternate&&q.alternateRunway){
@@ -28,7 +29,13 @@ export async function prepareIndependentMission(request:unknown,resolve:(icao:st
   const profile=new FlightRoute(alt.points,alt.info.plan!,false,true);
   leg.info.missionAlternate={runway:alt.info.plan!.arrival.name,distanceM:alternateRouteDistanceM,phaseDistances:remainingFuelDistances(profile,profile.total)};
   if(strict)alternateTerrain=await screenTerrain(alt.points,alt.info.plan!.departure,alt.info.plan!.arrival,make());
-  alt.info.plan!.terrain=alternateTerrain;if(strict&&alt.info.plan!.navigation)alt.info.plan!.navigation!.terminalClearance='terrain-screened-synthetic';alternateAirwayPlan=alt.info.plan!.navigation;alternateDigest=missionDigest(alt.points,alt.info.plan!);
+  alt.info.plan!.terrain=alternateTerrain;
+  alternateAirwayPlan=alt.info.plan!.navigation;
+  if(alternateTerrain&&alternateAirwayPlan){
+   alternateAirwayPlan.terminalClearance=alternateAirwayPlan.procedures?'terrain-screened-procedures':'terrain-screened-synthetic';
+   if(alternateAirwayPlan.procedures)alternateTerrain.terminalScope='published-procedure-corridor';
+  }
+  alternateDigest=missionDigest(alt.points,alt.info.plan!);
  }
  plan.missionEvidence={version:'independent-mission-1',digest:'',routeDistanceM:plan.distanceM,fixCount:leg.points.length,source:'local-scenery',navigation:plan.navigation?'airway':'geometry',alternateRouteDistanceM,...(plan.terrain?{terrain:plan.terrain}:{}),...(alternateTerrain?{alternateTerrain}:{}),airwayPlan:plan.navigation,alternateAirwayPlan,alternateDigest,alternateRunway:leg.info.missionAlternate?.runway,alternatePhaseDistances:leg.info.missionAlternate?.phaseDistances};
  plan.missionEvidence.digest=missionDigest(leg.points,plan);

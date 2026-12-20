@@ -1,3 +1,4 @@
+import {climbLimit} from './climb-profile';
 import type {LivePoint,MissionNavigation,ProcedureFix,RouteRunway} from '@xplane/shared';
 import {delta,offset,station} from './route';
 import {shortest} from './trajectory';
@@ -5,7 +6,7 @@ const kt=1.94384449;
 const clamp=(n:number,a:number,b:number)=>Math.min(b,Math.max(a,n));
 // Use the existing simulator profile's nominal climb and descent gradients.
 // They are planning feasibility bounds, not certified aircraft performance.
-const climb=.08,descent=.0524;
+const descent=.0524;
 function constraints(n:MissionNavigation):ProcedureFix[]{
  const p=n.procedures!;
  return [...p.departure,...n.fixes.map(f=>({...f,key:f.key!,minFt:n.cruiseAltitudeFt,maxFt:n.cruiseAltitudeFt})),...p.arrival,...p.approachFixes];
@@ -71,14 +72,14 @@ export function applyPublishedProfile(points:LivePoint[],dist:number[],dep:Route
  // Match the existing terminal controller's runway-relative 3° reference.
  for(let i=0;i<points.length;i++){
   const a=offset(arr,points[i],arr.course);
-  high[i]=Math.min(high[i],dep.elevation+Math.max(0,dist[i]-1400)*climb);
+  high[i]=Math.min(high[i],climbLimit(dep.elevation,dist[i]-1400));
   if(total-dist[i]<18000&&a.along<=1&&Math.abs(a.lateral)<=Math.max(25,-a.along*.01)){
    const h=arr.elevation+15.24+Math.max(0,-a.along)*Math.tan(Math.PI/60);
    low[i]=Math.max(low[i],h-2);high[i]=Math.min(high[i],h+2);
   }
  }
  low[0]=high[0]=dep.elevation;low[points.length-1]=high[points.length-1]=arr.elevation;
- for(let i=1;i<points.length;i++)high[i]=Math.min(high[i],high[i-1]+(dist[i]-dist[i-1])*climb);
+ for(let i=1;i<points.length;i++)high[i]=Math.min(high[i],climbLimit(high[i-1],dist[i]-dist[i-1]));
  // Threshold-to-touchdown segment is a flare, not an enroute descent.
  for(let i=points.length-2;i>=0;i--)high[i]=Math.min(high[i],high[i+1]+(dist[i+1]-dist[i])*descent+(i===points.length-2?2:0));
  for(let i=0;i<points.length;i++){

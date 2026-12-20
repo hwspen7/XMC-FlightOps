@@ -289,6 +289,10 @@ export function FlightResult({ report: r }: { report: FlightEvidence }) {
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
   const landing=r.flightQuality?.landingQualification;
+  const plan=r.missionExecution?.plan, nav=plan?.airwayPlan, procedures=nav?.procedures;
+  const feedback=r.feedbackDiagnostics, terminal=feedback?.terminalNativeDetail;
+  const watchdog=['unspecified','callback entry checks failed','delivery state invalid','command or clock invalid',
+    'observation deadline expired','clock or authority changed','motion command timed out','unsafe stationary restart'];
   const fmsAudit=r.feedbackDiagnostics?.terminalNativeDetail?.routeFmsAltitudeEvents!=null?r.feedbackDiagnostics.terminalNativeDetail:r.feedbackDiagnostics?.fmsAltitudeAudit;
   return (
     <section className="xlf-physics xlf-report" aria-label="Last flight report">
@@ -304,6 +308,16 @@ export function FlightResult({ report: r }: { report: FlightEvidence }) {
         {r.departure} → {r.arrival}
       </p>
       <p>{r.message}</p>
+      {plan&&<p>Route source · {procedures&&nav
+        ? 'AIRAC '+nav.cycle+' · SID '+procedures.sid+' · '+nav.airways.join(' / ')+' · STAR '+procedures.star+' · APP '+procedures.approach
+        : nav?'AIRAC '+nav.cycle+' · airways with synthetic terminals':'Generated geometry'}
+        {r.missionExecution?.replanDetected&&' · Replanned in flight'}</p>}
+      {terminal?.routeFault===7&&terminal.routeWatchdogDetail!=null&&<p role="alert">
+        Command watchdog · {watchdog[terminal.routeWatchdogDetail]??'unknown'}
+        {terminal.routeWatchdogDetail>=2&&terminal.routeWatchdogDetail<=5&&
+         ' · callback wait '+n(terminal.routeStallWaitMs)+' ms · command age '+n(terminal.routeStallAgeMs)+' ms'}
+      </p>}
+      {!!feedback?.callbackEvents?.length&&<p>Callback recoveries confirmed · {feedback.callbackRecoveries??0} · Last event · {feedback.callbackEvents.at(-1)?.action}</p>}
       <p role={landing?.status==='fail'?'alert':undefined}>Landing quality · {landing?.status.toUpperCase()??'UNVERIFIED'}{r.flightQuality?.landingControlRevision?' · '+r.flightQuality.landingControlRevision:''}</p>
       {!!landing?.failures.length&&<p role="alert">{landing.failures.join(' · ')}</p>}
       {!!landing?.missing.length&&<p>{landing.missing.join(' · ')}</p>}
@@ -322,7 +336,7 @@ export function FlightResult({ report: r }: { report: FlightEvidence }) {
           {r.samples} samples · {r.stages.length} stage changes
         </summary>
         <p>
-          Peak acknowledgement age {r.maxAckMs} ms · {r.terrainSamples} airborne frames with terrain data
+          Peak acknowledgement age {Math.max(r.maxAckMs,feedback?.peakAckAgeMs??0)} ms · {r.terrainSamples} airborne frames with terrain data
         </p>
         <p>
           FMS {!r.fmsExpected ? 'off' : r.verified ? 'lateral route verified' : 'unverified'} · Native AP{' '}
